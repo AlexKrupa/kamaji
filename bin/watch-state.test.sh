@@ -73,9 +73,9 @@ check "hash: same scripts, same hash" "$before" "$(WATCH_BIN="$d/scripts" watch_
 echo '# changed' >>"$d/scripts/watchd.sh"
 after=$(WATCH_BIN="$d/scripts" watch_scripts_hash)
 check "hash changes when a script changes" yes "$([ "$before" != "$after" ] && echo yes || echo no)"
-cp "$here"/repo-slug.sh "$d/scripts/"
+cp "$here"/../repo-slug.sh "$d/"
 before=$(WATCH_BIN="$d/scripts" watch_scripts_hash)
-echo '# changed' >>"$d/scripts/repo-slug.sh"
+echo '# changed' >>"$d/repo-slug.sh"
 after=$(WATCH_BIN="$d/scripts" watch_scripts_hash)
 check "hash changes when repo-slug.sh changes" yes \
   "$([ "$before" != "$after" ] && echo yes || echo no)"

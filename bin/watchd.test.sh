@@ -332,10 +332,10 @@ check "script hash changed: new hash" "$(watch_scripts_hash)" "$(cat "$WATCHD_DI
 # A copy of the scripts, so that a check can change them under a live daemon and client.
 reset
 mkdir -p "$d/wbin"
-for file in watch.sh watchd.sh watch-gitlab.sh watch-lib.sh watch-state.sh watch-report.jq \
-  repo-slug.sh; do
+for file in watch.sh watchd.sh watch-gitlab.sh watch-lib.sh watch-state.sh watch-report.jq; do
   cp "$here/$file" "$d/wbin/"
 done
+cp "$here/../repo-slug.sh" "$d/"
 export WATCH_BIN="$d/wbin"
 start a --interval 600 --fresh
 wait_for 10 "[ -f '$sub' ] && [ -s '$WATCHD_DIR/rounds/app' ]"

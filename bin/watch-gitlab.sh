@@ -69,9 +69,9 @@ set -euo pipefail
 
 die() { echo "watch-gitlab: $1" >&2; exit 1; }
 # shellcheck source=watch-lib.sh
-source "$HOME/.config/agents/bin/watch-lib.sh"
+source "$HOME/.config/agents/bin/watch/watch-lib.sh"
 # shellcheck source=watch-state.sh
-source "$HOME/.config/agents/bin/watch-state.sh"
+source "$HOME/.config/agents/bin/watch/watch-state.sh"
 
 repo=$PWD
 mrs=()

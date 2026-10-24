@@ -37,9 +37,9 @@
 set -uo pipefail
 
 # shellcheck source=watch-lib.sh
-source "$HOME/.config/agents/bin/watch-lib.sh"
+source "$HOME/.config/agents/bin/watch/watch-lib.sh"
 # shellcheck source=watch-state.sh
-source "$HOME/.config/agents/bin/watch-state.sh"
+source "$HOME/.config/agents/bin/watch/watch-state.sh"
 
 tick=${WATCHD_TICK:-5}
 idle_seconds=${WATCHD_IDLE_SECONDS:-600}

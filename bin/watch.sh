@@ -42,7 +42,7 @@ set -euo pipefail
 
 die() { echo "watch: $1" >&2; exit 1; }
 # shellcheck source=watch-state.sh
-source "$HOME/.config/agents/bin/watch-state.sh"
+source "$HOME/.config/agents/bin/watch/watch-state.sh"
 
 if [[ ${1:-} == kind ]]; then
   [[ $# -ge 2 ]] || die "kind needs a kind"
@@ -161,7 +161,7 @@ fi
 
 cd "$repo" 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || die "not a git repo: $repo"
 top=$(git rev-parse --show-toplevel)
-slug=$("$WATCH_BIN/repo-slug.sh")
+slug=$("$WATCH_BIN/../repo-slug.sh")
 key=$(watch_key "$top" "$review" "${mrs[@]}")
 sub=$WATCHD_DIR/subs/$key.json
 inbox=$WATCHD_DIR/inbox/$key.jsonl

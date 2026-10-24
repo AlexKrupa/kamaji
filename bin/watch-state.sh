@@ -1,9 +1,9 @@
 # State paths, keys, and locks of the watch client, the watch daemon, and the check engine.
-# Source this file. WATCH_BIN is the folder of the watch scripts.
+# Source this file. WATCH_BIN is the folder of the watch scripts. repo-slug.sh is in its parent.
 # The event log and the workspace files are the data of the herdr plugin `watch`, which sends the
 # notifications and writes the sidebar values. The watch scripts make no herdr call.
 
-WATCH_BIN=${WATCH_BIN:-$HOME/.config/agents/bin}
+WATCH_BIN=${WATCH_BIN:-$HOME/.config/agents/bin/watch}
 WATCHD_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/watchd
 WATCH_ENGINE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/watch-gitlab
 
@@ -13,7 +13,7 @@ WATCH_ENGINE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/watch-gitlab
 watch_key() {
   local repo=$1 review=$2 key top
   shift 2
-  key=$(cd "$repo" && "$WATCH_BIN/repo-slug.sh") || return
+  key=$(cd "$repo" && "$WATCH_BIN/../repo-slug.sh") || return
   if (($#)); then
     top=$(git -C "$repo" rev-parse --show-toplevel) || return
     key=$key-$(printf %s "$top" | shasum | cut -c1-12)
@@ -75,7 +75,7 @@ watch_unlock() {
 watch_scripts_hash() {
   cat "$WATCH_BIN"/watchd.sh "$WATCH_BIN"/watch.sh "$WATCH_BIN"/watch-gitlab.sh \
     "$WATCH_BIN"/watch-lib.sh "$WATCH_BIN"/watch-report.jq \
-    "$WATCH_BIN"/watch-state.sh "$WATCH_BIN"/repo-slug.sh 2>/dev/null | shasum | cut -c1-40
+    "$WATCH_BIN"/watch-state.sh "$WATCH_BIN"/../repo-slug.sh 2>/dev/null | shasum | cut -c1-40
 }
 
 # Usage: watch_log SLUG KEY MESSAGE. An empty SLUG or KEY prints `-`.
