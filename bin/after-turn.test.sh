@@ -2,7 +2,7 @@
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
-script="$here/herdr-after-turn.sh"
+script="$here/after-turn.sh"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 fail=0
@@ -45,7 +45,8 @@ case $1 in
 esac
 EOF
 chmod +x "$tmp/integrations/fake/agent.sh" "$tmp/integrations/other/agent.sh"
-export PATH="$tmp/bin:$PATH" MOCK_LOG="$tmp/calls.log" HERDR_AFTER_TURN_SLEEP=0 \
+unset REX_SESSION
+export PATH="$tmp/bin:$PATH" MOCK_LOG="$tmp/calls.log" AFTER_TURN_SLEEP=0 HERDR_ENV=1 \
   AGENT_INTEGRATIONS="$tmp/integrations"
 wait_call="herdr agent wait wL:p1 --until idle --until done --timeout 600000"
 
@@ -122,19 +123,19 @@ check "no prompt text and no action: no herdr call" "" "$(cat "$MOCK_LOG")"
 : >"$MOCK_LOG"
 err=$(MOCK_KIND=none "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
 check "unknown kind: exit 1" 1 "$code"
-check "unknown kind: error" "herdr-after-turn: no agent integration for herdr kind 'none'" "$err"
+check "unknown kind: error" "after-turn: no agent integration for agent kind 'none'" "$err"
 check "unknown kind: no wait and no prompt" "" "$(grep -e 'agent wait' -e 'agent prompt' "$MOCK_LOG")"
 
 : >"$MOCK_LOG"
 err=$(MOCK_KIND= "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
 check "no agent: exit 1" 1 "$code"
-check "no agent: error" "herdr-after-turn: no agent in pane wL:p1" "$err"
+check "no agent: error" "after-turn: no agent in pane wL:p1" "$err"
 check "no agent: no wait" "" "$(grep 'agent wait' "$MOCK_LOG")"
 
 : >"$MOCK_LOG"
 err=$("$script" wL:p1 --clear old 'effort high' 'model opus' <<<"p" 2>&1 >/dev/null); code=$?
 check "adapter has no action: exit 1" 1 "$code"
-check "adapter has no action: adapter error" "herdr-after-turn: fake: no model action" "$err"
+check "adapter has no action: adapter error" "after-turn: fake: no model action" "$err"
 check "adapter has no action: no wait and no prompt" "" \
   "$(grep -e 'agent wait' -e 'agent prompt' "$MOCK_LOG")"
 
