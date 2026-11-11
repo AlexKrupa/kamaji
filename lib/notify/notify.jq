@@ -5,7 +5,7 @@
 #   $notify_opened: the router actions that give a notification for an opened event
 #   out: {title, body, sound}, or nothing
 #
-# Pure: watch.sh does the reads and the herdr calls.
+# Pure: the watchers of herdr and Rex do the reads and the notifications.
 
 def capital: (.[0:1] | ascii_upcase) + .[1:];
 def lower: (.[0:1] | ascii_downcase) + .[1:];
