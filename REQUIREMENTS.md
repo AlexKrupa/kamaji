@@ -69,8 +69,9 @@ from a design spec that the user approved.
 - W2.16 The daemon reads a small git key of each worktree every 5 s, and it reads the stack and runs
   the conflict test only when the key changes.
 - W2.17 (spec) The daemon never runs `git status` or another full read of a checkout on each tick.
-- W2.18 The daemon fetches the default branch of each managed repo on a timer and tests each
-  worktree for a conflict with it, also a branch with no MR.
+- W2.18 While a managed repo has an agent record, the daemon fetches the default branch of the
+  repo on a timer. It tests each worktree that is not on the default branch for a conflict with
+  it, also a branch with no MR.
 - W2.19 (spec) The daemon fetches the default branch one time for each repo, for all worktrees of
   the repo.
 - W2.20 (spec) The conflict test merges the top branch of the stack with `origin/<default>`, one

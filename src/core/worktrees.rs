@@ -342,12 +342,17 @@ pub struct ConflictTest {
 
 /// The top branch has the commits of all branches below it. The commits of an ended branch are
 /// in the default branch, or are not for it: they leave the test.
-pub fn conflict_tests(branch: Option<&str>, branches: &[SpiceBranch], ended: &[String]) -> Vec<ConflictTest> {
+pub fn conflict_tests(
+    branch: Option<&str>,
+    default: &str,
+    branches: &[SpiceBranch],
+    ended: &[String],
+) -> Vec<ConflictTest> {
     let is_ended = |name: &str| ended.iter().any(|known| known == name);
     let stack: Vec<&SpiceBranch> = branches.iter().filter(|branch| branch.down.is_some()).collect();
     if stack.is_empty() {
         return branch
-            .filter(|name| !is_ended(name))
+            .filter(|name| *name != default && !is_ended(name))
             .map(|tip| ConflictTest {
                 base: None,
                 tip: tip.to_string(),
@@ -641,9 +646,12 @@ mod tests {
     fn conflict_tests_start_above_the_highest_ended_branch() {
         let branches = parse_spice_log(STACK);
 
-        assert_eq!(conflict_tests(Some("b"), &branches, &[]), [conflict_test(None, "b")]);
         assert_eq!(
-            conflict_tests(Some("b"), &branches, &["a".to_string()]),
+            conflict_tests(Some("b"), "main", &branches, &[]),
+            [conflict_test(None, "b")]
+        );
+        assert_eq!(
+            conflict_tests(Some("b"), "main", &branches, &["a".to_string()]),
             [conflict_test(Some("a"), "b")]
         );
     }
@@ -653,20 +661,25 @@ mod tests {
         let branches = parse_spice_log(STACK);
 
         assert_eq!(
-            conflict_tests(Some("b"), &branches, &["b".to_string()]),
+            conflict_tests(Some("b"), "main", &branches, &["b".to_string()]),
             [conflict_test(None, "a")]
         );
         assert_eq!(
-            conflict_tests(Some("b"), &branches, &["a".to_string(), "b".to_string()]),
+            conflict_tests(Some("b"), "main", &branches, &["a".to_string(), "b".to_string()]),
             []
         );
     }
 
     #[test]
     fn conflict_tests_with_no_stack_test_the_open_branch() {
-        assert_eq!(conflict_tests(Some("b"), &[], &[]), [conflict_test(None, "b")]);
-        assert_eq!(conflict_tests(Some("b"), &[], &["b".to_string()]), []);
-        assert_eq!(conflict_tests(None, &[], &[]), []);
+        assert_eq!(conflict_tests(Some("b"), "main", &[], &[]), [conflict_test(None, "b")]);
+        assert_eq!(conflict_tests(Some("b"), "main", &[], &["b".to_string()]), []);
+        assert_eq!(conflict_tests(None, "main", &[], &[]), []);
+    }
+
+    #[test]
+    fn conflict_tests_skip_the_default_branch() {
+        assert_eq!(conflict_tests(Some("main"), "main", &[], &[]), []);
     }
 
     fn names(branches: &[SpiceBranch]) -> Vec<String> {

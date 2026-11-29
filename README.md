@@ -167,14 +167,15 @@ flowchart TB
   (`refs/spice/data` and `origin/HEAD`). The key of a worktree is its HEAD, its branch, and the
   shared refs. When the key changes, the round reads the git-spice stack
   (`git-spice log short --json`). Then it runs the conflict test: `git merge-tree` of the top
-  branch and `origin/<default>`. The test does not use the branches of merged or closed MRs. If a
-  branch below the top has an ended MR, only the commits above that branch count. When an MR ends,
-  the next local round runs the test again.
+  branch and `origin/<default>`. The test does not use the default branch or the branches of
+  merged or closed MRs. If a branch below the top has an ended MR, only the commits above that
+  branch count. When an MR ends, the next local round runs the test again.
 - Managed loop: one round is the fetch of origin, the fast-forward of the main checkout, the MR
   lookup of new branches, and one check for each target, in parallel. A blocked fast-forward is one
-  open `pull-blocked` item. With no `origin/HEAD`, the fetch and the fast-forward are off. Then the
-  loop waits: 120 seconds with a live hub agent of the repo, 900 seconds with none. A live agent
-  with a shorter `--interval` makes the wait shorter. A poke ends the wait early. After a network
+  open `pull-blocked` item. With no `origin/HEAD`, or with no agent record of the repo, the fetch
+  and the fast-forward are off: a fetch over SSH can ask to unlock the SSH agent. Then the loop
+  waits: 120 seconds with a live hub agent of the repo, 900 seconds with none. A live agent with a
+  shorter `--interval` makes the wait shorter. A poke ends the wait early. After a network
   error or a system sleep, the loop waits for the network.
 - Targets: each review link, and the MRs of each worktree and of each live author agent. A repo
   with a hub agent also has the hub (the project) and the own open MRs with no worktree (key

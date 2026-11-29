@@ -502,7 +502,7 @@ impl Daemon {
                 let mut state = WorktreeState::new(worktree.path, repo.clone(), worktree.branch, key, &branches);
                 state.ended_branches = ended_branches;
                 if let Some(default) = &refs.default_branch {
-                    for test in conflict_tests(state.branch.as_deref(), &branches, &state.ended_branches) {
+                    for test in conflict_tests(state.branch.as_deref(), default, &branches, &state.ended_branches) {
                         match conflict(&state.path, default, test.base.as_deref(), &test.tip) {
                             Ok(files) => state.conflict.extend(files),
                             Err(text) => self.log("", "", &format!("{}: {}", state.path.display(), first_line(&text))),
@@ -711,13 +711,15 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             break;
         }
         let default = block_in_place(|| shared_refs(&repo)).default_branch;
+        // A fetch can need an unlock of the SSH agent, which a repo with no agent must not ask for.
+        let has_agent = !daemon.live_subs(&slug).await.is_empty();
         match default.clone() {
             None if no_default_logged => {}
             None => {
                 daemon.log(&slug, "", "no default branch: origin/HEAD is not set");
                 no_default_logged = true;
             }
-            Some(default) => {
+            Some(default) if has_agent => {
                 no_default_logged = false;
                 match fetch(&repo, &default, FETCH_TIMEOUT).await {
                     Ok(()) => daemon.pull(&slug, &repo, &default).await,
@@ -733,6 +735,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
                     }
                 }
             }
+            Some(_) => no_default_logged = false,
         }
         daemon.lookups(&repo, &slug, default.as_deref()).await;
         let network = daemon.gitlab_round(&repo, &slug).await;

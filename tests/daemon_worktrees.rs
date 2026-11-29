@@ -249,6 +249,14 @@ fn push(w: &Watchd, pusher: &Path, message: &str) {
     w.env.git(pusher, &["push", "-q", "origin", "main"]);
 }
 
+/// A managed repo fetches only while it has an agent record.
+fn watch_in(w: &Watchd, folder: &Path) {
+    let mut watch = w.watch_command(&[]);
+    watch.current_dir(folder);
+    let run = w.run(watch);
+    assert_eq!(run.code, 0, "{}", run.err);
+}
+
 fn head(w: &Watchd, folder: &Path) -> String {
     w.env.git(folder, &["rev-parse", "HEAD"])
 }
@@ -285,7 +293,7 @@ fn managed_loop() -> &'static Checks {
         let mut c = Checks::default();
         let (pusher, work) = origin(&w);
         let follow = w.follower(&w.env.dir);
-        w.client_in(&work, &["status"]);
+        watch_in(&w, &work);
 
         push(&w, &pusher, "two");
         wait_for(10, || head(&w, &work) == head(&w, &pusher));
@@ -329,6 +337,23 @@ fn managed_loop_fetches_and_fast_forwards() {
 }
 
 #[test]
+fn managed_loop_with_no_agent_does_not_fetch() {
+    let mut w = Watchd::new();
+    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let (pusher, work) = origin(&w);
+    let follow = w.follower(&w.env.dir);
+    w.client_in(&work, &["status"]);
+    let before = head(&w, &work);
+
+    push(&w, &pusher, "two");
+    w.managed_rounds(3);
+
+    assert_eq!(head(&w, &work), before, "{}", w.log());
+    assert!(!work.join(".git/FETCH_HEAD").exists(), "no fetch");
+    end(follow);
+}
+
+#[test]
 fn managed_loop_without_origin_head() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
@@ -365,7 +390,7 @@ fn managed_loop_waits_for_the_network() {
     );
     std::fs::write(w.env.dir.join("bin/nc"), "#!/bin/sh\nexit 1\n").unwrap();
     let follow = w.follower(&w.env.dir);
-    w.client_in(&work, &["status"]);
+    watch_in(&w, &work);
 
     wait_for(10, || w.log_count("network down") > 0);
     sleep(3);
@@ -404,7 +429,7 @@ fn local_state_has_the_conflict_with_main() {
     std::fs::write(wt.join("f"), "branch\n").unwrap();
     w.env.git(&wt, &["commit", "-q", "-am", "branch"]);
     let follow = w.follower(&w.env.dir);
-    w.client_in(&wt, &["status"]);
+    watch_in(&w, &wt);
     wait_for(5, || !w.worktree_state(&wt).is_null());
     let before = w.worktree_state(&wt)["conflict"].clone();
 
@@ -448,7 +473,7 @@ fn merged_lower_branch_leaves_the_conflict_test() {
     commit_f(&w, &pusher, "A\nB\n3\n4\n5\n");
     w.env.git(&pusher, &["push", "-q", "origin", "main"]);
     let follow = w.follower(&w.env.dir);
-    w.client_in(&wt, &["status"]);
+    watch_in(&w, &wt);
     wait_for(10, || w.worktree_state(&wt)["conflict"] == json!(["f"]));
     let before = w.worktree_state(&wt)["conflict"].clone();
 
@@ -474,7 +499,7 @@ fn merged_branch_of_a_lookup_leaves_the_conflict_test() {
     w.env.git(&pusher, &["push", "-q", "origin", "main"]);
     std::fs::write(w.events.join("lookup-b"), "20\n").unwrap();
     let follow = w.follower(&w.env.dir);
-    w.client_in(&wb, &["status"]);
+    watch_in(&w, &wb);
     wait_for(10, || {
         w.worktree_state(&wb)["conflict"] == json!(["f"]) && reviews(&w) != json!([])
     });
