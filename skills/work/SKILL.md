@@ -47,8 +47,9 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is
    context for the new work. Else, find the branch in the message:
    - A GitLab MR URL, pipeline URL, or job URL, or an MR reference `!<iid>`: run
-     `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or iid>`. The branch is `source_branch` in
-     the JSON, and the MR title is `title`. If the script fails, report its stderr and stop.
+     `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or iid>`. The branch is
+     `source_branch` in the JSON, and the MR title is `title`. If the script fails, report its
+     stderr and stop.
    - A branch name, for example `feature/foo`: the branch exists if
      `git show-ref --verify refs/heads/<name>` or `git ls-remote --exit-code --heads origin <name>`
      finds it.
@@ -168,8 +169,8 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
    with `work-start:` is an error. If the line has `agent not ready`, it is exit `4`. Else, it is
    exit `1`.
 
-   Existing mode: if the slug text is an MR title or a ticket title, add it. Then add `--branch <name>`. Do not
-   add `--base`:
+   Existing mode: if the slug text is an MR title or a ticket title, add it. Then add
+   `--branch <name>`. Do not add `--base`:
 
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' --branch 'ABC-123/foo' \
@@ -180,10 +181,11 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
 8. Report the result, then end the turn. The user fixes each error, so the turn has no more tool
    calls after the report. The stale bump branch below is the only exception.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
-     branch can be from an older bump with the same branch name. Run `git fetch origin`. Find each dependency version that
-     `git diff origin/<default>...<branch>` changes. If `origin/<default>` has the same version or
-     a newer version of each dependency, the local branch is stale. Run the script again with
-     `--reset-local` after `--branch <name>`, then report its result. Else, report the error.
+     branch can be from an older bump with the same branch name. Run `git fetch origin`. Find each
+     dependency version that `git diff origin/<default>...<branch>` changes. If
+     `origin/<default>` has the same version or a newer version of each dependency, the local
+     branch is stale. Run the script again with `--reset-local` after `--branch <name>`, then
+     report its result. Else, report the error.
    - Exit `0`, new, split, or existing mode: one line from the JSON:
      `<branch> - <worktree> - <model or "default model"> - <effort> (<picked or given>)`.
    - Exit `0`, next mode: "`<branch>` on `<base>`, `<fresh or continue>` handoff. This session
