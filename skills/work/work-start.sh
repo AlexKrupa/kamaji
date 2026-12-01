@@ -7,12 +7,12 @@
 #          [--continue [--mr URL]]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
 #          [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]
-# Starts work on a ticket. Reads the first prompt on stdin. Branch: <ticket-id>/<slug>, or <slug>
-# with no ticket id. Session name: "[<ticket-id>] <slug-text>", only "<slug-text>" for the
-# placeholder ID or no ticket id. One positional argument is the slug text. In existing mode:
-# "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument is the title), or
-# NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ", "<ticket-id>: ",
-# "<ticket-id> ") of the title go.
+# Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
+# <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
+# "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
+# In existing mode: "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument
+# is the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
+# "<ticket-id>: ", "<ticket-id> ") of the title go.
 # In new and next mode, the agent in the multiplexer pane of this script gives the kind of the new
 # agent.
 # In existing mode, --kind KIND gives it, else the kind of the only agent integration. Existing

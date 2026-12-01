@@ -15,8 +15,8 @@ allowed-tools:
 
 # work
 
-Starts work on one ticket. The agent that does the work gets the user's message and reads the
-ticket itself.
+Starts work on one ticket, or work with no ticket. The agent that does the work gets the user's
+message and reads the ticket itself, if there is one.
 
 Input: the skill arguments are the user's message, in free text. It can contain a ticket key, a
 tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order.
