@@ -63,8 +63,8 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
    - Else, in existing mode: if the branch name starts with an issue key, that key is the ticket
      id.
    - Else, use the placeholder id from the repo's agent instruction file (`CLAUDE.md` or
-     `AGENTS.md`), for example `ABC-0`. If the repo has no placeholder id, ask the user for a
-     ticket id.
+     `AGENTS.md`), for example `ABC-0`.
+   - Else, there is no ticket id. Do not ask the user for one. The branch has no ticket prefix.
 3. Mode: if the message has the word `split` or `fork`, it is split mode. If step 1 found a
    branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Next mode:
    run `work-start.sh tops`. Each output line is a top branch of the stack above the current
@@ -75,8 +75,8 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
    - Real ticket id: read only the ticket title, with the tracker tool from the project
      instructions. The slug text is the title. If the context has no tool that reads the tracker,
      use the placeholder rule below.
-   - Placeholder id: 3 to 6 words that tell what the message asks for. Do not read the tracker.
-     Existing mode with no MR has no slug text.
+   - Placeholder id or no ticket id: 3 to 6 words that tell what the message asks for. Do not
+     read the tracker. Existing mode with no MR has no slug text.
    - If the tracker read fails or the ticket does not exist, stop and report it. Do not run the
      script.
 5. New, split, and existing mode:
@@ -146,7 +146,8 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
 
    If the user named a base, add `--base <ref>` before `--`. In new, split, and next mode,
    if the repo's agent instruction file has a placeholder id, add `--placeholder <id>` before
-   `--`. Split mode: the new mode command with `--split` before `--`. With `continue`, also add
+   `--`. With no ticket id, leave out the ticket id: the slug text is the first argument.
+   Split mode: the new mode command with `--split` before `--`. With `continue`, also add
    `--continue`, and the summary goes on fd 3 as in next mode. Next mode: the same
    command with the ticket id, the slug text, and the handoff options from step 6, and no
    `--base` and no `--` part. With `continue`, the summary goes on fd 3 in a second quoted heredoc:

@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Usage: work-start.sh mode
 #        work-start.sh tops
-#        work-start.sh <ticket-id> <slug-text> [--base REF] [--placeholder ID]
+#        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
 #          [--split [--continue]] [-- <agent flags>...]
-#        work-start.sh <ticket-id> <slug-text> [--onto BRANCH] [--placeholder ID]
+#        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID]
 #          [--continue [--mr URL]]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
 #          [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]
-# Starts work on a ticket. Reads the first prompt on stdin. Branch: <ticket-id>/<slug>.
-# Session name: "[<ticket-id>] <slug-text>", only "<slug-text>" for the placeholder ID. In
-# existing mode: "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument is
-# the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
-# "<ticket-id>: ", "<ticket-id> ") of the title go.
+# Starts work on a ticket. Reads the first prompt on stdin. Branch: <ticket-id>/<slug>, or <slug>
+# with no ticket id. Session name: "[<ticket-id>] <slug-text>", only "<slug-text>" for the
+# placeholder ID or no ticket id. One positional argument is the slug text. In existing mode:
+# "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument is the title), or
+# NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ", "<ticket-id>: ",
+# "<ticket-id> ") of the title go.
 # In new and next mode, the agent in the multiplexer pane of this script gives the kind of the new
 # agent.
 # In existing mode, --kind KIND gives it, else the kind of the only agent integration. Existing
@@ -141,12 +142,15 @@ if [[ -n $existing ]]; then
   elif [[ -n $ticket ]]; then title="[$ticket] $text"
   else title=$text; fi
 else
-  [[ -n $ticket && -n $text && -z $reset_local$no_track$kind$skill ]] \
-    || die "usage: work-start.sh <ticket-id> <slug-text> [--base REF] [-- <agent flags>...]"
+  # One positional argument is the slug text.
+  if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
+  [[ -n $text && -z $reset_local$no_track$kind$skill ]] \
+    || die "usage: work-start.sh [<ticket-id>] <slug-text> [--base REF] [-- <agent flags>...]"
   slug=$(short_slug "$text" 40)
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
-  branch="$ticket/$slug"
-  if [[ $ticket == "$placeholder" ]]; then title=$text; else title="[$ticket] $text"; fi
+  if [[ -z $ticket ]]; then branch=$slug title=$text
+  elif [[ $ticket == "$placeholder" ]]; then branch="$ticket/$slug" title=$text
+  else branch="$ticket/$slug" title="[$ticket] $text"; fi
 fi
 git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "not a valid branch name: $branch"
 start_effort=""

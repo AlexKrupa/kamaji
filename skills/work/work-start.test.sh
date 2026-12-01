@@ -243,6 +243,15 @@ check "default branch dev/x: base and tracked" "dev/x true" \
 check "default branch dev/x: git-spice base" \
   "git-spice -C $work branch track ABC-0/fix-it --base dev/x" "$(grep '^git-spice' "$MOCK_LOG")"
 
+# New mode with no ticket id: the slug text is the only positional argument.
+fresh
+run 'fix the typo' 'Fix README typo'
+check "no ticket: exit 0" 0 "$code"
+check "no ticket: branch name is the slug" "fix-readme-typo" "$(jq -r .branch <<<"$out")"
+check "no ticket: the slug text is the session name" \
+  "herdr agent start fix-readme-typo --kind fake --pane wT:p1 -- --fake-name Fix README typo" \
+  "$(grep '^herdr agent start' "$MOCK_LOG")"
+
 # Agent flags, symbols in the slug text, a multi-line prompt with shell characters.
 fresh
 run $'ABC-7\n\nFix `x` in "$HOME" dir' ABC-7 'Add: --base support (v2)' \
@@ -519,6 +528,18 @@ check "continue placeholder: rename with the slug text only" "rename Second part
   "$(wait_next | sed -n 4p)"
 check "continue placeholder: no MR line, no related files" \
   $'- Previous session: "ABC-0/old", id sid-1\n\nSummary of the previous session:\ns' \
+  "$(wait_next | tail -n4)"
+
+# Next mode, continue: no ticket id on the old and the new branch.
+fresh
+git -C "$work" worktree add -q "$d/linked" -b old-part
+HOME="$tmp/home$n" summary=s cwd="$d/linked" run p 'Second part' --continue
+check "continue no ticket: exit 0" 0 "$code"
+check "continue no ticket: branch name is the slug" "second-part" "$(jq -r .branch <<<"$out")"
+check "continue no ticket: rename with the slug text only" "rename Second part" \
+  "$(wait_next | sed -n 4p)"
+check "continue no ticket: no MR line, no related files" \
+  $'- Previous session: "old-part", id sid-1\n\nSummary of the previous session:\ns' \
   "$(wait_next | tail -n4)"
 
 # Next mode, continue with no summary on fd 3.
