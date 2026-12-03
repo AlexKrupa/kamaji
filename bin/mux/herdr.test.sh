@@ -14,8 +14,9 @@ check() {
 
 # Fake herdr: logs each call on one line, with "|" for newlines in the arguments. Prints
 # $MOCK_OUT, default {}. MOCK_FAIL=1 prints an error to stderr and exits 1. MOCK_ERROR prints its
-# value to stderr and exits 1. For the subcommand "pane get", MOCK_OUT_pane_get replaces MOCK_OUT
-# and MOCK_FAIL_pane_get=1 prints a JSON error and exits 1.
+# value to stderr and exits 1. For the subcommand "pane get", MOCK_OUT_pane_get replaces MOCK_OUT,
+# MOCK_FAIL_pane_get=1 prints a JSON error and exits 1, and MOCK_ERROR_pane_get prints its value to
+# stderr and exits 1.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/herdr" <<'EOF'
 #!/bin/sh
@@ -23,7 +24,8 @@ printf 'herdr %s' "$*" | tr '\n' '|' >>"$MOCK_LOG"; echo >>"$MOCK_LOG"
 if [ -n "${MOCK_FAIL:-}" ]; then echo 'herdr: pane w1:p9 not found' >&2; exit 1; fi
 if [ -n "${MOCK_ERROR:-}" ]; then printf '%s\n' "$MOCK_ERROR" >&2; exit 1; fi
 command=$(printf '%s_%s' "$1" "${2:-}" | tr -c 'A-Za-z0-9_' _)
-eval "failed=\${MOCK_FAIL_$command:-} out=\${MOCK_OUT_$command:-}"
+eval "failed=\${MOCK_FAIL_$command:-} out=\${MOCK_OUT_$command:-} error=\${MOCK_ERROR_$command:-}"
+if [ -n "$error" ]; then printf '%s\n' "$error" >&2; exit 1; fi
 if [ -n "$failed" ]; then
   printf '{"error":{"code":"pane_not_found","message":"pane %s not found"}}\n' "$3" >&2; exit 1
 fi
@@ -124,6 +126,31 @@ operation agent-wait "herdr agent wait w1:p1 --until idle --until done --timeout
 
 operation agent-prompt "herdr agent prompt w1:p1 line 1|line 2" "" '{}' \
   -- agent-prompt w1:p1 $'line 1\nline 2'
+
+submit="herdr agent prompt w1:p1 fix it --wait --until working --until blocked --timeout 10000"
+retry="herdr agent send-keys w1:p1 enter
+herdr agent wait w1:p1 --until working --until blocked --timeout 5000"
+stalled='{"error":{"code":"agent_prompt_stalled","message":"no working state"}}'
+
+operation agent-submit "$submit" "" '{}' -- agent-submit w1:p1 "fix it"
+
+MOCK_ERROR_agent_prompt=$stalled operation "agent-submit with a missed Enter sends Enter again" \
+  "$submit
+$retry" "" '{}' -- agent-submit w1:p1 "fix it"
+
+: >"$MOCK_LOG"
+err=$(MOCK_ERROR_agent_prompt=$stalled MOCK_ERROR_agent_wait='{"error":{"code":"timeout"}}' \
+  "$script" agent-submit w1:p1 "fix it" 2>&1 >/dev/null); code=$?
+check "agent-submit with two missed Enters: exit 1 and the message" \
+  "1 mux/herdr: the agent in w1:p1 did not start a turn after a second Enter" "$code $err"
+check "agent-submit with two missed Enters: herdr calls" "$submit
+$retry" "$(cat "$MOCK_LOG")"
+
+: >"$MOCK_LOG"
+err=$(MOCK_ERROR_agent_prompt='{"error":{"code":"agent_blocked","message":"agent is blocked"}}' \
+  "$script" agent-submit w1:p1 "fix it" 2>&1 >/dev/null); code=$?
+check "agent-submit to a blocked agent: exit 1, the message, no second Enter" \
+  "1 agent is blocked $submit" "$code $err $(cat "$MOCK_LOG")"
 
 operation "agent-list replaces tabs and newlines in titles with spaces" "herdr agent list" \
   $'w1:p1\tidle\t/repo\ta b c d\nw1:p2\tworking\t/wt\t' \

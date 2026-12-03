@@ -30,6 +30,9 @@
 #   agent is not ready
 # - agent-wait <pane>: exit 0 when the agent is idle or done, 1 after 600 s
 # - agent-prompt <pane> <text>: submits <text>
+# - agent-submit <pane> <text>: submits <text> and makes sure that the agent starts a turn. If it
+#   does not, sends Enter one more time. Exit 1 if the agent still does not start. Rex: the same as
+#   agent-prompt.
 # - agent-list: TSV pane, status, cwd, title
 # - notify <title> <body>
 # Exit codes: 0 ok, 1 error (stderr has the backend error text), 4 not in a multiplexer, 5 and 6

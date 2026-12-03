@@ -400,7 +400,7 @@ if [[ -z $started ]]; then
   fail "agent-start failed: $out"
 fi
 
-"$bin/mux.sh" agent-prompt "$pane" "$prompt" || fail "agent-prompt failed"
+"$bin/mux.sh" agent-submit "$pane" "$prompt" || fail "agent-submit failed"
 
 jq -n --arg mode "$mode" --arg branch "$branch" --arg base "$base" --argjson tracked "$tracked" \
   --arg worktree "$worktree" --arg workspace "$workspace" --arg pane "$pane" --arg agent "$name" \

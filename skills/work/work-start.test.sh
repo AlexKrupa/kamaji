@@ -225,7 +225,7 @@ Fix README typo!" \
 check "new: prompt from stdin" "ABC-0 fix the typo" "$(cat "$MOCK_PROMPT")"
 check "new: prompt pasted with no typed line before it" \
   "herdr agent start abc-0-fix-readme-typo --kind fake --pane wT:p1 -- --fake-name Fix README typo!
-herdr agent prompt wT:p1 ABC-0 fix the typo" "$(grep -B1 '^herdr agent prompt' "$MOCK_LOG")"
+herdr agent prompt wT:p1 ABC-0 fix the typo --wait --until working --until blocked --timeout 10000" "$(grep -B1 '^herdr agent prompt' "$MOCK_LOG")"
 check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main checkout stays on main" main "$(git -C "$work" branch --show-current)"

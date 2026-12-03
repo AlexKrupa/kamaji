@@ -20,6 +20,7 @@ run() {
   case $code in
     agent_pane_busy) exit 5 ;;
     agent_not_ready) exit 6 ;;
+    agent_prompt_stalled) exit 7 ;;
     *) exit 1 ;;
   esac
 }
@@ -89,6 +90,20 @@ case $operation in
   agent-wait) call agent wait "$1" --until idle --until "done" --timeout 600000 ;;
   # No --wait: a prompt that makes no working state gives agent_prompt_stalled.
   agent-prompt) call agent prompt "$1" "$2" ;;
+  agent-submit)
+    # herdr sends Enter 300 ms after the text and does not check it. On a busy machine, the agent
+    # can miss that Enter, and the text stays in its input box.
+    code=0
+    error=$( (call agent prompt "$1" "$2" --wait --until working --until blocked --timeout 10000) \
+      2>&1) || code=$?
+    if ((code != 7)); then
+      [[ -z $error ]] || printf '%s\n' "$error" >&2
+      exit "$code"
+    fi
+    call agent send-keys "$1" enter
+    (call agent wait "$1" --until working --until blocked --timeout 5000) 2>/dev/null \
+      || die "the agent in $1 did not start a turn after a second Enter"
+    ;;
   agent-list)
     query ".result.agents[] | [.pane_id, .agent_status, .cwd, .terminal_title_stripped] | $tsv" \
       agent list

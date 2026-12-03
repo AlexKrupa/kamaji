@@ -196,7 +196,7 @@ tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order
      worktree stay as they are: the user fixes the cause, then runs `/work` again.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or next mode:
      also tell the user that `/work` again needs a new branch name. The branch in the message
-     stays. If the message names `agent-start` or `agent-prompt`, its worktree workspace stays
+     stays. If the message names `agent-start` or `agent-submit`, its worktree workspace stays
      too. The user can continue there or remove them.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell
      the user that the worktree workspace stays. The user can continue there, or close it

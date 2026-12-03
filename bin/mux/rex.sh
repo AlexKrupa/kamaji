@@ -201,7 +201,7 @@ case $operation in
     done
     die "the agent in $1 did not end its turn in $seconds s"
     ;;
-  agent-prompt)
+  agent-prompt | agent-submit)
     # As in herdr. With no agent, the shell runs the text. In a dialog, Enter selects an answer.
     state=$(agent_state "$1") || exit 1
     case $state in
