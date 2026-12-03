@@ -180,6 +180,7 @@ pub enum Blocked {
     Changes,
     NoFastForward,
     LocalCommits,
+    Failed(String),
 }
 
 impl Blocked {
@@ -189,6 +190,7 @@ impl Blocked {
             Blocked::Changes => "the checkout has changes in tracked files".to_string(),
             Blocked::NoFastForward => format!("cannot fast-forward {default} to origin/{default}"),
             Blocked::LocalCommits => format!("{default} has local commits"),
+            Blocked::Failed(error) => error.clone(),
         }
     }
 }
@@ -230,8 +232,8 @@ pub fn fast_forward(main: &Path, branch: &str) -> Result<bool, Blocked> {
     }
 }
 
-/// Moves the checked-out `branch` to `new_head`. After a force push, the reset drops no commit
-/// that is not in `old_head`. Returns false if the branch has `new_head` already.
+/// After a force push, it resets only a branch with no commit outside `old_head`. Returns false if
+/// the branch has `new_head` already.
 pub fn follow_head(worktree: &Path, branch: &str, old_head: Option<&str>, new_head: &str) -> Result<bool, Blocked> {
     let current = git(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     if current.trim_end() != branch {
@@ -247,11 +249,12 @@ pub fn follow_head(worktree: &Path, branch: &str, old_head: Option<&str>, new_he
     let moved = if is_ancestor(worktree, "HEAD", new_head) {
         git(worktree, &["merge", "-q", "--ff-only", new_head])
     } else if old_head.is_some_and(|old_head| is_ancestor(worktree, "HEAD", old_head)) {
-        git(worktree, &["reset", "-q", "--hard", new_head])
+        // `--hard` can overwrite untracked files, `--keep` stops.
+        git(worktree, &["reset", "-q", "--keep", new_head])
     } else {
         return Err(Blocked::LocalCommits);
     };
-    moved.map_err(|_| Blocked::NoFastForward)?;
+    moved.map_err(Blocked::Failed)?;
     let remote = format!("refs/remotes/origin/{branch}");
     let _ = git(worktree, &["update-ref", &remote, new_head]);
     Ok(true)
@@ -491,7 +494,6 @@ mod tests {
         assert_eq!(blocked.text("main"), "cannot fast-forward main to origin/main");
     }
 
-    /// A review clone on `main` and the head of an author commit on top of it, in the clone.
     fn review_clone(name: &str) -> (PathBuf, PathBuf, String, String) {
         let (pusher, clone) = origin_and_clones(name);
         let old_head = git(&clone, &["rev-parse", "HEAD"]);
@@ -553,6 +555,26 @@ mod tests {
 
         assert_eq!(blocked, Blocked::Changes);
         assert_eq!(git(&clone, &["rev-parse", "HEAD"]), old_head);
+    }
+
+    #[test]
+    fn follow_head_keeps_untracked_files_after_a_force_push() {
+        let (pusher, clone, _, _) = review_clone("follow-untracked");
+        git(&clone, &["merge", "-q", "--ff-only", "origin/main"]);
+        let reviewed = git(&clone, &["rev-parse", "HEAD"]);
+        std::fs::write(pusher.join("u"), "pushed\n").unwrap();
+        git(&pusher, &["add", "u"]);
+        git(&pusher, &["commit", "-q", "--amend", "-m", "amended"]);
+        git(&pusher, &["push", "-q", "-f", "origin", "main"]);
+        fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
+        let amended = git(&pusher, &["rev-parse", "HEAD"]);
+        std::fs::write(clone.join("u"), "local\n").unwrap();
+
+        let blocked = follow_head(&clone, "main", Some(&reviewed), &amended).unwrap_err();
+
+        assert!(matches!(blocked, Blocked::Failed(_)), "{blocked:?}");
+        assert_eq!(std::fs::read_to_string(clone.join("u")).unwrap(), "local\n");
+        assert_eq!(git(&clone, &["rev-parse", "HEAD"]), reviewed);
     }
 
     #[test]

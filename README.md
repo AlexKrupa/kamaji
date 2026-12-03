@@ -194,10 +194,11 @@ flowchart TB
     the branch.
   - Other pushes: the check fetches the MR head (`refs/merge-requests/<iid>/head`), with no local
     ref, so that the agent has the commits. A failed fetch is one log line, and the event goes out.
-  - Review branch: after the fetch, the local branch of a review worktree moves to the MR head and
-    sets `origin/<branch>` to it. A fast-forward merges. After a force push, a reset is done only
-    if the branch has no commit after `old_head`. Changes in tracked files, local commits, or
-    another branch keep the branch, with one log line.
+  - Review branch: after the fetch, the daemon moves the local branch of a review worktree to the
+    MR head and sets `origin/<branch>` to it. It fast-forwards the branch. If a force push replaced
+    the branch and it has no commit after `old_head`, the daemon resets it. Changes in tracked
+    files, an untracked file in the way, local commits, or another branch keep the branch, with
+    one log line.
   - Filter: `src/core/filter.rs` keeps the event kinds of the mode of the key, and drops the events
     that fail a condition of the mode. With an `events` list in the agent record
     (`watchd watch --events`), it keeps only these kinds, plus `merged` and `closed`.

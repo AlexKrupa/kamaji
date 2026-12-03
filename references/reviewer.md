@@ -46,7 +46,7 @@ Handle a `pushed` event first. Then the other events read the new code.
 5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, report
    updated." Under Info: the findings that the push fixed.
 6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the
-   MR, because it has local changes or commits. The review read the files at the MR head."
+   MR. The review read the files at the MR head."
 
 ## Comments
 

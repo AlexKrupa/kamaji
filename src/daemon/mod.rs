@@ -380,8 +380,8 @@ impl Daemon {
         end
     }
 
-    /// Fetches the MR head of a push from elsewhere, so that the agent has its commits. A review
-    /// worktree then follows the MR head. It runs with no lock, because a fetch can take minutes.
+    /// Fetches the MR head of a push from elsewhere, so that the agent has its commits. It runs with
+    /// no lock, because a fetch can take minutes.
     async fn mark_pushes(&self, target: &Target, mut events: Vec<Event>) -> Vec<Event> {
         for event in &mut events {
             let (EventKind::Pushed, Some(iid), Some(Some(head))) = (event.kind, event.iid, event.new_head.clone())
