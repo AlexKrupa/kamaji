@@ -677,12 +677,15 @@ from a design spec that the user approved.
   findings, the new findings, and the open findings.
 - W16.15 (spec) Right after the review watch starts, if the remote MR branch is not the reviewed
   head, the agent handles it as a `pushed` event.
-- W16.16 (spec) The review watch report shows if the local branch is behind or diverged after a
+- W16.16 (spec) The review watch report shows if the local branch stays behind the MR after a
   push.
 - W16.17 On a `resolved` event, the agent checks that a commit fixes the thread, with an Info row if
   fixed and a "Needs you" row if not.
 - W16.18 The agent runs its own `git fetch` only when the new head of a push is not present after
   the daemon fetch.
+- W16.19 (spec) After an author push, the daemon moves the local branch of the review worktree to
+  the MR head: a fast-forward, or after a force push a reset. Changes in tracked files, commits
+  after the old head, or another branch keep the branch.
 
 ## W17 Bump agent
 

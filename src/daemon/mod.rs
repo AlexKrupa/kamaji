@@ -26,8 +26,8 @@ use crate::engine::state::OwnMr;
 use crate::engine::{Engine, EngineArgs, EngineError, GitlabEngine, MrCache, remote_url, split_remote};
 use crate::key::{author_key, is_worktree_key, repo_slug};
 use crate::local::{
-    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_mr_head, list_worktrees, repo_of,
-    shared_refs, spice_log, worktree_key,
+    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_mr_head, follow_head,
+    list_worktrees, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::nap::{NapEnd, nap};
 use crate::paths::{StateDirs, home};
@@ -380,8 +380,8 @@ impl Daemon {
         end
     }
 
-    /// Fetches the MR head of a push from elsewhere, so that the agent has its commits. It runs with
-    /// no lock, because a fetch can take minutes.
+    /// Fetches the MR head of a push from elsewhere, so that the agent has its commits. A review
+    /// worktree then follows the MR head. It runs with no lock, because a fetch can take minutes.
     async fn mark_pushes(&self, target: &Target, mut events: Vec<Event>) -> Vec<Event> {
         for event in &mut events {
             let (EventKind::Pushed, Some(iid), Some(Some(head))) = (event.kind, event.iid, event.new_head.clone())
@@ -396,6 +396,21 @@ impl Daemon {
                 fetch_mr_head(&target.repo, iid, FETCH_TIMEOUT).await
             {
                 self.log(&target.slug, &target.key, &format!("fetch of MR {iid}: {text}"));
+                continue;
+            }
+            match target.mode {
+                Mode::Review => {
+                    let old_head = event.old_head.clone().flatten();
+                    let result =
+                        block_in_place(|| follow_head(&target.repo, &event.branch, old_head.as_deref(), &head));
+                    let line = match result {
+                        Ok(true) => format!("review branch {} moved to {head}", event.branch),
+                        Ok(false) => continue,
+                        Err(blocked) => format!("review branch stays: {}", blocked.text(&event.branch)),
+                    };
+                    self.log(&target.slug, &target.key, &line);
+                }
+                Mode::Hub | Mode::Author => {}
             }
         }
         events

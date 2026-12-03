@@ -33,20 +33,20 @@ Handle a `pushed` event first. Then the other events read the new code.
 
 1. If `git cat-file -e <new_head>` fails, run
    `git fetch <remote> <source_branch> <target_branch>`. Do not use `"$FMR" fetch`. After a force
-   push, it stops. The local branch does not move.
+   push, it stops. Do not move the local branch: the daemon moves it.
 2. Run `~/.config/agents/bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
    - If it exits `1` with `unknown commit`, the old version is not in the local repo. Put it under
      Needs you, and propose a full review of the MR. Stop here.
    - If the output is empty, put "Rebased, no content change." under Info. Stop here.
 3. Review only the lines of the output. Read the files at `new_head` with
-   `git show <new_head>:<path>`, because the working tree has the old version. Use the severity
+   `git show <new_head>:<path>`, because the working tree can have the old version. Use the severity
    rules and the finding format of `review-diff`. Do not use `review-diff` for the full MR again.
 4. Add a section to the end of the report: `## Update <date> <first 8 characters of new_head>`.
    It has the findings that the push fixed, the new findings, and the findings that stay open.
 5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, report
    updated." Under Info: the findings that the push fixed.
-6. If the local branch is not at `new_head`, add under Info: "The local branch is behind the MR.
-   The review read the files at the MR head."
+6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the
+   MR, because it has local changes or commits. The review read the files at the MR head."
 
 ## Comments
 

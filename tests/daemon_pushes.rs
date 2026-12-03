@@ -35,8 +35,12 @@ fn push_mr_head(w: &Watchd, origin: &Path, folder: &Path) -> String {
 }
 
 fn pushed(head: &str) -> String {
+    pushed_over("h1", head)
+}
+
+fn pushed_over(old_head: &str, new_head: &str) -> String {
     format!(
-        r#"{{"kind":"pushed","iid":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b","old_base":"b1","old_head":"h1","new_base":"b1","new_head":"{head}"}}"#
+        r#"{{"kind":"pushed","iid":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b","old_base":"b1","old_head":"{old_head}","new_base":"b1","new_head":"{new_head}"}}"#
     )
 }
 
@@ -106,4 +110,23 @@ fn failed_fetch_still_delivers_pushed() {
     assert_eq!(events[0]["kind"], "pushed");
     assert_eq!(w.log_count("fetch of MR 5:"), 1, "{}", w.log());
     assert_eq!(w.log_count(" of 5:"), 0, "{}", w.log());
+}
+
+#[test]
+fn force_push_moves_the_review_branch() {
+    let w = Watchd::new();
+    let (origin, pusher) = origin(&w);
+    let reviewed = w.env.git(&w.env.repo, &["rev-parse", "HEAD"]);
+    w.env
+        .git(&pusher, &["commit", "-q", "--amend", "--allow-empty", "-m", "amended"]);
+    let head = push_mr_head(&w, &origin, &pusher);
+    let review = format!("{}-review-5", w.author_key());
+    w.events(&review, &[pushed_over(&reviewed, &head)]);
+
+    let run = w.watch_wait(&["--review", "--mr", "5"]);
+
+    let events = events(&run);
+    assert_eq!(events.len(), 1, "{}", run.out);
+    assert_eq!(events[0]["kind"], "pushed");
+    assert_eq!(w.env.git(&w.env.repo, &["rev-parse", "HEAD"]), head, "{}", w.log());
 }
