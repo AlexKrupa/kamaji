@@ -5,7 +5,7 @@ description: >-
   worktree workspace with its own agent, or as the next stacked branch in the current
   worktree. Also continues an existing branch, GitLab MR, or MR pipeline in its own workspace.
   Also splits a different issue off the default branch into a new workspace with a handoff.
-argument-hint: "[ticket | branch | mr] [split] [fresh | continue] [from <ref>] [<model> <effort>]"
+argument-hint: "[ticket | branch | mr] [split] [fresh | continue] [from <ref>] [<model> <effort>] [/skill ...] [prompt]"
 disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
@@ -19,7 +19,17 @@ Starts work on one ticket, or work with no ticket. The agent that does the work 
 message and reads the ticket itself, if there is one.
 
 Input: the skill arguments are the user's message, in free text. It can contain a ticket key, a
-tracker URL, a branch, a GitLab MR, a base, a model, and an effort, in any order.
+tracker URL, a branch, a GitLab MR, a base, a model, an effort, option words, skill names, and the
+prompt, in any order. The prompt can have more than one line. The new agent gets the whole message
+word for word, with the skill names first. An option word in the prose of the prompt can count as
+an option, for example "continue" or "high". To avoid this, put the options first and use other
+words in the prompt. Examples:
+
+```text
+/work split /debug the flaky FooTest on main
+/work split opus high
+let's analyze the case from this conversation
+```
 
 ## Prerequisites
 
