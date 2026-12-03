@@ -9,7 +9,7 @@ use tokio::net::UnixStream;
 
 use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
-use crate::core::subs::{HubMode, Mode};
+use crate::core::subs::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, Mode};
 use crate::core::worktrees::Kind;
 use crate::daemon::store::Store;
 use crate::engine::event::EventKind;
@@ -42,7 +42,7 @@ struct WatchArgs {
 impl WatchArgs {
     fn parse(args: Vec<String>) -> Result<WatchArgs, String> {
         let mut parsed = WatchArgs {
-            max_interval_seconds: 600,
+            max_interval_seconds: DEFAULT_MAX_INTERVAL_SECONDS,
             ..WatchArgs::default()
         };
         let mut args = args.into_iter();
@@ -57,6 +57,10 @@ impl WatchArgs {
                         .filter(|minutes| *minutes > 0)
                         .and_then(|minutes| minutes.checked_mul(60))
                         .ok_or("--max-interval needs minutes")?;
+                }
+                // The fixed wait of older watch commands, which sessions still run.
+                "--interval" => {
+                    args.next();
                 }
                 "--session" => parsed.session = Some(session_id(args.next())?),
                 "--fresh" => parsed.fresh = true,
@@ -694,6 +698,7 @@ mod tests {
         assert_eq!(parse(&["--max-interval", "30"]), Ok(1800));
         assert_eq!(parse(&["--max-interval", "0"]), needs);
         assert_eq!(parse(&["--max-interval", "1m"]), needs);
+        assert_eq!(parse(&["--interval", "120"]), Ok(600));
     }
 
     fn parse_events(flags: &[&str]) -> Result<Vec<EventKind>, String> {

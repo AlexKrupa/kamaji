@@ -41,6 +41,12 @@ impl HubMode {
     }
 }
 
+pub const DEFAULT_MAX_INTERVAL_SECONDS: u64 = 600;
+
+pub fn default_max_interval_seconds() -> u64 {
+    DEFAULT_MAX_INTERVAL_SECONDS
+}
+
 /// The session of the last watch owns the key.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
@@ -49,8 +55,9 @@ pub struct Agent {
     pub repo: PathBuf,
     pub mode: Mode,
     pub mrs: Vec<u64>,
-    /// The longest wait between two rounds of the repo. Older records name it `interval`.
-    #[serde(alias = "interval")]
+    /// The longest wait between two rounds of the repo. An older record has a fixed `interval`
+    /// instead, and gets the default cap.
+    #[serde(default = "default_max_interval_seconds")]
     pub max_interval_seconds: u64,
     pub session: String,
     #[serde(default)]
@@ -167,11 +174,11 @@ mod tests {
     }
 
     #[test]
-    fn an_old_record_loads_its_interval_as_the_cap() {
+    fn an_old_record_with_an_interval_gets_the_default_cap() {
         let line = r#"{"key":"k","slug":"app","repo":"/r","mode":"hub","mrs":[],"interval":120,"session":"s"}"#;
 
         let sub: Agent = serde_json::from_str(line).unwrap();
 
-        assert_eq!(sub.max_interval_seconds, 120);
+        assert_eq!(sub.max_interval_seconds, DEFAULT_MAX_INTERVAL_SECONDS);
     }
 }

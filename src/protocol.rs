@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RoutedEvent};
-use crate::core::subs::{Agent, HubMode, Mode, Session, SessionKey};
+use crate::core::subs::{Agent, HubMode, Mode, Session, SessionKey, default_max_interval_seconds};
 use crate::core::worktrees::Kind;
 use crate::core::worktrees::WorktreeState;
 use crate::engine::event::EventKind;
@@ -82,7 +82,7 @@ pub struct WatchRequest {
     pub repo: PathBuf,
     pub mode: Mode,
     pub mrs: Vec<u64>,
-    #[serde(alias = "interval")]
+    #[serde(default = "default_max_interval_seconds")]
     pub max_interval_seconds: u64,
     pub session: String,
     pub fresh: bool,

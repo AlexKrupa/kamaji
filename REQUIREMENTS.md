@@ -100,11 +100,12 @@ from a design spec that the user approved.
   no live agent waits 15 minutes.
 - W3.7 (spec) The fetch of the default branch uses the same intervals as the project-wide poll.
 - W3.8 (spec) After each quiet round, the wait doubles, up to the cap. A quiet round has no engine
-  event and no move of the default branch.
+  event and no move of the default branch. A round with a failed check keeps the wait.
 - W3.9 The cap of a repo is the smallest `--max-interval` of its live agents, in minutes. The
-  default cap is 10 minutes.
-- W3.10 A wait of a session sets the wait of its repos back to 120 s and starts no round. Each round
-  checks all targets of the repo.
+  default cap is 10 minutes. A cap below 120 s is the whole wait.
+- W3.10 A wait of a session sets the wait of its repos back to 120 s. The next round starts 120 s
+  after the last round. A poke also sets the wait back to 120 s. Each round checks all targets of
+  the repo.
 - W3.11 The daemon calls GitLab only through `glab api` child processes, and it uses the `glab`
   login, and the tests can use a fake `glab`.
 - W3.12 (spec) At most 8 `glab` calls run at the same time for the daemon, and a cancelled call does
