@@ -356,7 +356,7 @@ mod tests {
             repo: setup.base.clone(),
             mode: Mode::Hub,
             mrs: Vec::new(),
-            interval: 120,
+            max_interval_seconds: 600,
             session: "s".to_string(),
             ended_mrs: Vec::new(),
             events: Vec::new(),

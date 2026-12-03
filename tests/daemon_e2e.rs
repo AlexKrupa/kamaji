@@ -166,7 +166,8 @@ fn review_and_hub() -> &'static Checks {
 fn shared_fetch() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_gitlab_engine();
+        let mut w = Watchd::with_gitlab_engine();
+        w.env.remove_env("WATCHD_MANAGED_SECONDS");
         let mut c = Checks::default();
         gql(&w, 5, |_| {});
         w.env.fixture(
@@ -200,9 +201,9 @@ fn shared_fetch() -> &'static Checks {
             &String::from_utf8_lossy(&hasher.wait_with_output().unwrap().stdout)[..12]
         );
         w.env.clear_calls();
-        w.watch(&["--interval", "600", "--review", "--mr", "5"]);
+        w.watch(&["--review", "--mr", "5"]);
         wait_for(10, || w.rounds_of(&first) >= 1);
-        let mut command = w.watch_command(&["--interval", "600", "--review", "--mr", "5"]);
+        let mut command = w.watch_command(&["--review", "--mr", "5"]);
         command.current_dir(&app2);
         w.run(command);
         wait_for(10, || w.rounds_of(&second) >= 1 && w.rounds_of(&first) >= 2);

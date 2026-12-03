@@ -347,6 +347,7 @@ async fn wait(
         memory.next_waiter += 1;
         let number = memory.next_waiter;
         memory.waiters.insert(session.clone(), number);
+        memory.reset_backoff(&session);
         number
     };
     // An older waiter of the session gets its answer.

@@ -82,7 +82,8 @@ pub struct WatchRequest {
     pub repo: PathBuf,
     pub mode: Mode,
     pub mrs: Vec<u64>,
-    pub interval: u64,
+    #[serde(alias = "interval")]
+    pub max_interval_seconds: u64,
     pub session: String,
     pub fresh: bool,
     /// Empty means all kinds of the mode.

@@ -96,13 +96,15 @@ from a design spec that the user approved.
 - W3.4 While a managed repo has a hub agent, the hub check finds the open MRs of the user, and the
   daemon polls an own MR that has no managed worktree.
 - W3.5 The daemon fetches an MR that two watches or two sources name only one time in each round.
-- W3.6 A managed repo polls every 120 s while a hub agent of the repo is live, and every 15 minutes
-  with no hub agent.
+- W3.6 A managed repo with a live agent waits 120 s after a round with activity. A managed repo with
+  no live agent waits 15 minutes.
 - W3.7 (spec) The fetch of the default branch uses the same intervals as the project-wide poll.
-- W3.8 (spec) A live agent with a shorter `--interval` makes the poll interval of its repo shorter.
-- W3.9 The poll interval of a repo is 120 s with a live hub agent and 900 s with none.
-- W3.10 A live agent with a shorter `--interval` makes that interval the poll interval of the repo,
-  and each round checks all targets of the repo.
+- W3.8 (spec) After each quiet round, the wait doubles, up to the cap. A quiet round has no engine
+  event and no move of the default branch.
+- W3.9 The cap of a repo is the smallest `--max-interval` of its live agents, in minutes. The
+  default cap is 10 minutes.
+- W3.10 A wait of a session sets the wait of its repos back to 120 s and starts no round. Each round
+  checks all targets of the repo.
 - W3.11 The daemon calls GitLab only through `glab api` child processes, and it uses the `glab`
   login, and the tests can use a fake `glab`.
 - W3.12 (spec) At most 8 `glab` calls run at the same time for the daemon, and a cancelled call does

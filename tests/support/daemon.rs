@@ -154,7 +154,9 @@ impl Watchd {
     pub fn new() -> Watchd {
         // A failed test leaves the lock poisoned: the next test can still run.
         let serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let env = TestEnv::new();
+        let mut env = TestEnv::new();
+        // A short wait after each round, with no backoff.
+        env.set_env("WATCHD_MANAGED_SECONDS", "1");
         let events = env.dir.join("events");
         std::fs::create_dir_all(&events).unwrap();
         let herdr = format!(
@@ -172,6 +174,13 @@ impl Watchd {
             fake_engine: true,
             _serial: serial,
         }
+    }
+
+    /// The managed loops use the real waits: 120 s after a round.
+    pub fn with_real_wait() -> Watchd {
+        let mut watchd = Watchd::new();
+        watchd.env.remove_env("WATCHD_MANAGED_SECONDS");
+        watchd
     }
 
     pub fn with_gitlab_engine() -> Watchd {
@@ -214,9 +223,7 @@ impl Watchd {
 
     pub fn watch_command(&self, args: &[&str]) -> Command {
         let mut command = self.command();
-        command
-            .args(["watch", "--interval", "1", "--session", &self.session_id()])
-            .args(args);
+        command.args(["watch", "--session", &self.session_id()]).args(args);
         command
     }
 

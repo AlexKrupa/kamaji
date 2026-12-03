@@ -97,6 +97,23 @@ pub struct Daemon {
     views: Mutex<Option<(Instant, Views)>>,
 }
 
+#[derive(Default)]
+struct CheckEnd {
+    network: bool,
+    /// The engine found a change: an event, before the filter of the watch.
+    active: bool,
+}
+
+/// The wait of a repo with a live agent, after a round with activity.
+const BASE_WAIT: Duration = Duration::from_secs(120);
+/// The wait of a repo with no live agent.
+const IDLE_WAIT: Duration = Duration::from_secs(900);
+
+/// The wait doubles after each quiet round, up to the cap.
+fn backoff(base: Duration, cap: Duration, quiet_rounds: u32) -> Duration {
+    base.saturating_mul(2_u32.saturating_pow(quiet_rounds)).min(cap)
+}
+
 pub struct Memory {
     pub store: Store,
     /// The slug of each poked key.
@@ -105,6 +122,8 @@ pub struct Memory {
     fails: HashMap<String, u32>,
     pub last_poll: BTreeMap<String, i64>,
     pub next_round: BTreeMap<String, i64>,
+    /// The rounds in a row with no event and no move of the default branch, for each slug.
+    quiet_rounds: HashMap<String, u32>,
     managed: HashMap<PathBuf, ManagedTask>,
     /// The number of the connected waiter of each session.
     pub waiters: HashMap<String, u64>,
@@ -126,6 +145,7 @@ impl Memory {
             fails: HashMap::new(),
             last_poll: BTreeMap::new(),
             next_round: BTreeMap::new(),
+            quiet_rounds: HashMap::new(),
             managed: HashMap::new(),
             waiters: HashMap::new(),
             next_waiter: 0,
@@ -138,6 +158,18 @@ impl Memory {
         self.pokes.insert(key.to_string(), slug.to_string());
         for task in self.managed.values().filter(|task| task.slug == slug) {
             task.wake.notify_waiters();
+        }
+    }
+
+    /// A wait shows activity in the repos of the session. It starts no round: the wake-up makes a
+    /// longer nap shorter.
+    pub fn reset_backoff(&mut self, session: &str) {
+        for sub in self.store.session_subs(session) {
+            if self.quiet_rounds.remove(&sub.slug).is_some_and(|quiet| quiet > 0) {
+                for task in self.managed.values().filter(|task| task.slug == sub.slug) {
+                    task.wake.notify_waiters();
+                }
+            }
         }
     }
 
@@ -242,7 +274,7 @@ impl Daemon {
 
     /// Returns true for a network error. A permanent error, or 5 other errors in a row, ends the agent
     /// record of the key, if any.
-    async fn check(self: &Arc<Self>, target: Target, skip: Vec<u64>, cache: Arc<MrCache>) -> bool {
+    async fn check(self: &Arc<Self>, target: Target, skip: Vec<u64>, cache: Arc<MrCache>) -> CheckEnd {
         let item_mrs = {
             let mut memory = self.lock().await;
             memory.pokes.remove(&target.key);
@@ -278,9 +310,10 @@ impl Daemon {
         };
         let mut memory = self.lock().await;
         let (slug, key) = (target.slug.as_str(), target.key.as_str());
-        let mut network = false;
+        let mut end = CheckEnd::default();
         match result {
             Ok(events) => {
+                end.active = !events.is_empty();
                 memory.fails.remove(key);
                 let chosen = memory.store.sub(key).map(|sub| sub.events).unwrap_or_default();
                 let events = filter(target.mode, &chosen, events);
@@ -302,7 +335,7 @@ impl Daemon {
             }
             Err(EngineError::Network(text)) => {
                 self.log(slug, key, &format!("network error: {}", first_line(&text)));
-                network = true;
+                end.network = true;
             }
             Err(EngineError::Permanent(text)) => {
                 self.log(slug, key, &format!("error: {}", first_line(&text)));
@@ -329,7 +362,7 @@ impl Daemon {
         }
         drop(memory);
         self.changed.notify_waiters();
-        network
+        end
     }
 
     /// Fetches the MR head of a push from elsewhere, so that the agent has its commits. It runs with
@@ -521,12 +554,22 @@ impl Daemon {
         self.lock().await.store.repos().iter().any(|known| known == repo)
     }
 
-    fn managed_interval(&self, agents: &[Agent]) -> Duration {
+    async fn wait_after_round(&self, slug: &str) -> Duration {
+        let memory = self.lock().await;
         if let Some(interval) = self.test_interval {
             return interval;
         }
-        let hub = agents.iter().any(|agent| agent.mode == Mode::Hub);
-        Duration::from_secs(if hub { 120 } else { 900 })
+        let quiet_rounds = memory.quiet_rounds.get(slug).copied().unwrap_or(0);
+        let cap = memory
+            .store
+            .live_subs(Some(slug))
+            .iter()
+            .map(|agent| Duration::from_secs(agent.max_interval_seconds))
+            .min();
+        match cap {
+            Some(cap) => backoff(BASE_WAIT, cap, quiet_rounds),
+            None => IDLE_WAIT,
+        }
     }
 
     /// Returns false if the loop must stop.
@@ -541,29 +584,31 @@ impl Daemon {
     }
 
     /// One pending item while the fast-forward is blocked: an unchanged reason sends no new event.
-    async fn pull(self: &Arc<Self>, slug: &str, repo: &Path, default: &str) {
+    /// Returns true if the default branch moved.
+    async fn pull(self: &Arc<Self>, slug: &str, repo: &Path, default: &str) -> bool {
         let (main, branch) = (repo.to_path_buf(), default.to_string());
         let result = match tokio::task::spawn_blocking(move || fast_forward(&main, &branch)).await {
             Ok(result) => result,
             Err(error) => {
                 self.log(slug, "", &format!("fast-forward of {default}: {error}"));
-                return;
+                return false;
             }
         };
         let item = format!("pull:{default}");
         let memory = self.lock().await;
-        match result {
+        let moved = match result {
             Ok(moved) => {
                 if moved {
                     self.log(slug, "", &format!("fast-forward: {default}"));
                 }
                 memory.store.remove_item(slug, &item);
+                moved
             }
             Err(blocked) => {
                 let text = blocked.text(default);
                 let pending = memory.store.pending_item(slug, &item).and_then(|pending| pending.event);
                 if pending.is_some_and(|event| event.detail == text) {
-                    return;
+                    return false;
                 }
                 self.log(slug, "", &format!("pull blocked: {text}"));
                 let event = Event {
@@ -580,11 +625,12 @@ impl Daemon {
                 let (memory, _) = self.route(memory, &hub, vec![event]).await;
                 drop(memory);
                 self.changed.notify_waiters();
-                return;
+                return false;
             }
-        }
+        };
         drop(memory);
         self.changed.notify_waiters();
+        moved
     }
 
     /// The targets of one round, and the review MRs that the hub check skips.
@@ -666,7 +712,7 @@ impl Daemon {
         }
     }
 
-    async fn gitlab_round(self: &Arc<Self>, repo: &Path, slug: &str) -> bool {
+    async fn gitlab_round(self: &Arc<Self>, repo: &Path, slug: &str) -> CheckEnd {
         let (targets, skip) = self.round_targets(repo, slug).await;
         let round = std::env::temp_dir().join(format!("watchd-round-{}-{slug}-{}", std::process::id(), now_seconds()));
         let _ = std::fs::create_dir_all(&round);
@@ -676,10 +722,13 @@ impl Daemon {
             let (daemon, skip, cache) = (self.clone(), skip.clone(), cache.clone());
             checks.spawn(async move { daemon.check(target, skip, cache).await });
         }
-        let mut network = false;
+        let mut end = CheckEnd::default();
         while let Some(result) = checks.join_next().await {
             match result {
-                Ok(failed) => network |= failed,
+                Ok(check) => {
+                    end.network |= check.network;
+                    end.active |= check.active;
+                }
                 Err(error) => self.log(slug, "", &format!("check task: {error}")),
             }
         }
@@ -691,7 +740,7 @@ impl Daemon {
             .retain(|key, poked| poked != slug || targets.iter().any(|target| target.key == *key));
         memory.last_poll.insert(slug.to_string(), now_seconds());
         self.log(slug, "", &format!("round done: {} target(s)", targets.len()));
-        network
+        end
     }
 }
 
@@ -713,6 +762,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
         let default = block_in_place(|| shared_refs(&repo)).default_branch;
         // A fetch can need an unlock of the SSH agent, which a repo with no agent must not ask for.
         let has_agent = !daemon.live_subs(&slug).await.is_empty();
+        let mut moved = false;
         match default.clone() {
             None if no_default_logged => {}
             None => {
@@ -722,7 +772,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             Some(default) if has_agent => {
                 no_default_logged = false;
                 match fetch(&repo, &default, FETCH_TIMEOUT).await {
-                    Ok(()) => daemon.pull(&slug, &repo, &default).await,
+                    Ok(()) => moved = daemon.pull(&slug, &repo, &default).await,
                     Err(FetchError::Network(text)) if !online(host.as_deref()).await => {
                         daemon.log(&slug, "", &format!("network down: {}", first_line(&text)));
                         match daemon.wait_network(&repo, host.as_deref()).await {
@@ -738,32 +788,45 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             Some(_) => no_default_logged = false,
         }
         daemon.lookups(&repo, &slug, default.as_deref()).await;
-        let network = daemon.gitlab_round(&repo, &slug).await;
+        let round = daemon.gitlab_round(&repo, &slug).await;
         if daemon.stopping() {
             break;
         }
+        {
+            let mut memory = daemon.lock().await;
+            let quiet_rounds = memory.quiet_rounds.entry(slug.clone()).or_default();
+            *quiet_rounds = match moved || round.active {
+                true => 0,
+                false => quiet_rounds.saturating_add(1),
+            };
+        }
         // A network error with the network up, as for HTTP 502, gets the normal wait.
-        if network && !online(host.as_deref()).await {
+        if round.network && !online(host.as_deref()).await {
             match daemon.wait_network(&repo, host.as_deref()).await {
                 true => continue,
                 false => break,
             }
         }
-        let agents = daemon.live_subs(&slug).await;
-        let interval = agents
-            .iter()
-            .map(|agent| Duration::from_secs(agent.interval))
-            .fold(daemon.managed_interval(&agents), Duration::min);
-        daemon
-            .lock()
-            .await
-            .next_round
-            .insert(slug.clone(), now_seconds() + interval.as_secs() as i64);
-        let end = nap(interval, NAP_STEP, now_seconds, |step| {
-            let (daemon, wake, slug) = (daemon.clone(), wake.clone(), slug.clone());
-            async move { (daemon.nap_step(&wake, &slug, step).await, full_wake().await) }
-        })
-        .await;
+        let round_end = Instant::now();
+        // A wake-up with no poke and no stop is a reset of the backoff: the nap starts again with
+        // the new wait.
+        let end = loop {
+            let left = daemon.wait_after_round(&slug).await.saturating_sub(round_end.elapsed());
+            daemon
+                .lock()
+                .await
+                .next_round
+                .insert(slug.clone(), now_seconds() + left.as_secs() as i64);
+            let end = nap(left, NAP_STEP, now_seconds, |step| {
+                let (daemon, wake, slug) = (daemon.clone(), wake.clone(), slug.clone());
+                async move { (daemon.nap_step(&wake, &slug, step).await, full_wake().await) }
+            })
+            .await;
+            if end == NapEnd::Interrupted && !daemon.interrupted(&slug).await {
+                continue;
+            }
+            break end;
+        };
         if end == NapEnd::Asleep && !daemon.wait_network(&repo, host.as_deref()).await {
             break;
         }
@@ -771,6 +834,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
     let mut memory = daemon.lock().await;
     memory.last_poll.remove(&slug);
     memory.next_round.remove(&slug);
+    memory.quiet_rounds.remove(&slug);
     daemon.log(&slug, "", &format!("managed loop stop: {}", repo.display()));
 }
 
@@ -991,6 +1055,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::WatchRequest;
 
     #[test]
     fn inherited_fd_closes_on_the_next_exec() {
@@ -1057,6 +1122,79 @@ mod tests {
 
         let woken = tokio::time::timeout(Duration::from_secs(2), napping).await;
         assert!(woken.is_ok_and(|woken| woken.unwrap()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn backoff_doubles_after_each_quiet_round_up_to_the_cap() {
+        let (base, cap) = (Duration::from_secs(120), Duration::from_secs(600));
+
+        let waits: Vec<u64> = (0..5).map(|quiet| backoff(base, cap, quiet).as_secs()).collect();
+
+        assert_eq!(waits, [120, 240, 480, 600, 600]);
+        assert_eq!(backoff(base, cap, u32::MAX), cap);
+    }
+
+    #[test]
+    fn backoff_with_a_cap_below_the_base_is_the_cap() {
+        let wait = backoff(Duration::from_secs(120), Duration::from_secs(60), 0);
+
+        assert_eq!(wait, Duration::from_secs(60));
+    }
+
+    fn hub_watch(base: &Path, key: &str, max_interval_seconds: u64) -> WatchRequest {
+        WatchRequest {
+            key: key.to_string(),
+            slug: "app".to_string(),
+            repo: base.join("app"),
+            mode: Mode::Hub,
+            mrs: Vec::new(),
+            max_interval_seconds,
+            session: "s".to_string(),
+            fresh: false,
+            events: Vec::new(),
+            hub_mode: HubMode::Auto,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_wait_after_a_round_uses_the_smallest_cap_of_the_repo() {
+        let (base, daemon, _) = napping_daemon("cap");
+        {
+            let mut memory = daemon.lock().await;
+            memory.store.ensure_dirs().unwrap();
+            memory.store.watch(&hub_watch(&base, "app", 1800), now_seconds());
+            memory.store.watch(&hub_watch(&base, "app-own", 300), now_seconds());
+            memory.quiet_rounds.insert("app".to_string(), 5);
+        }
+
+        let wait = daemon.wait_after_round("app").await;
+
+        assert_eq!(wait, Duration::from_secs(300));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wait_resets_the_backoff_and_wakes_the_nap_with_no_poke() {
+        let (base, daemon, wake) = napping_daemon("reset");
+        {
+            let mut memory = daemon.lock().await;
+            memory.store.ensure_dirs().unwrap();
+            memory.store.watch(&hub_watch(&base, "app", 600), now_seconds());
+            memory.quiet_rounds.insert("app".to_string(), 3);
+        }
+        let napping = {
+            let daemon = daemon.clone();
+            tokio::spawn(async move { daemon.nap_step(&wake, "app", Duration::from_secs(10)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        daemon.lock().await.reset_backoff("s");
+
+        let woken = tokio::time::timeout(Duration::from_secs(2), napping).await;
+        assert!(woken.is_ok_and(|woken| woken.unwrap()));
+        assert!(!daemon.lock().await.quiet_rounds.contains_key("app"));
+        assert!(!daemon.interrupted("app").await, "the reset starts a round");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

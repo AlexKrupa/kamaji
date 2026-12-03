@@ -29,7 +29,7 @@ fn die(message: &str) -> i32 {
 #[derive(Default)]
 struct WatchArgs {
     repo: Option<PathBuf>,
-    interval: u64,
+    max_interval_seconds: u64,
     session: Option<String>,
     fresh: bool,
     review: bool,
@@ -42,18 +42,21 @@ struct WatchArgs {
 impl WatchArgs {
     fn parse(args: Vec<String>) -> Result<WatchArgs, String> {
         let mut parsed = WatchArgs {
-            interval: 120,
+            max_interval_seconds: 600,
             ..WatchArgs::default()
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--repo" => parsed.repo = Some(args.next().ok_or("--repo needs a path")?.into()),
-                "--interval" => {
-                    let seconds = args.next().filter(|value| digits(value));
-                    parsed.interval = seconds
-                        .and_then(|value| value.parse().ok())
-                        .ok_or("--interval needs seconds")?;
+                "--max-interval" => {
+                    parsed.max_interval_seconds = args
+                        .next()
+                        .filter(|value| digits(value))
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .filter(|minutes| *minutes > 0)
+                        .and_then(|minutes| minutes.checked_mul(60))
+                        .ok_or("--max-interval needs minutes")?;
                 }
                 "--session" => parsed.session = Some(session_id(args.next())?),
                 "--fresh" => parsed.fresh = true,
@@ -260,7 +263,7 @@ pub async fn watch(args: Vec<String>) -> i32 {
         repo: target.top,
         mode: target.mode,
         mrs: args.mrs,
-        interval: args.interval,
+        max_interval_seconds: args.max_interval_seconds,
         session,
         fresh: args.fresh,
         events,
@@ -678,6 +681,19 @@ mod tests {
 
         assert_eq!(parse("!5"), Ok(vec![5]));
         assert_eq!(parse("!!5"), Err("--mr needs an MR number".to_string()));
+    }
+
+    #[test]
+    fn max_interval_takes_minutes_and_stores_seconds() {
+        let parse = |flags: &[&str]| {
+            WatchArgs::parse(flags.iter().map(|flag| flag.to_string()).collect()).map(|args| args.max_interval_seconds)
+        };
+        let needs = Err("--max-interval needs minutes".to_string());
+
+        assert_eq!(parse(&[]), Ok(600));
+        assert_eq!(parse(&["--max-interval", "30"]), Ok(1800));
+        assert_eq!(parse(&["--max-interval", "0"]), needs);
+        assert_eq!(parse(&["--max-interval", "1m"]), needs);
     }
 
     fn parse_events(flags: &[&str]) -> Result<Vec<EventKind>, String> {

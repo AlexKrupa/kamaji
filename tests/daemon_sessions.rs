@@ -131,13 +131,13 @@ fn all_merged() -> &'static Checks {
 fn watch_again() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         let mut c = Checks::default();
         w.events("app", &[ev("todo", 5)]);
-        w.watch_wait(&["--interval", "600"]);
+        w.watch_wait(&[]);
         w.events("app", &[ev("todo", 6)]);
         let started = Instant::now();
-        let run = w.watch_wait(&["--interval", "600"]);
+        let run = w.watch_wait(&[]);
         c.check(
             "watch of a key with a record: one round now",
             format!("0 {} yes", ev("todo", 6)),
@@ -147,23 +147,6 @@ fn watch_again() -> &'static Checks {
                 norow(&run.out),
                 yes_no(started.elapsed().as_secs() <= 5)
             ),
-        );
-        c
-    })
-}
-
-fn smallest_interval() -> &'static Checks {
-    static CHECKS: OnceLock<Checks> = OnceLock::new();
-    CHECKS.get_or_init(|| {
-        let w = Watchd::new();
-        let mut c = Checks::default();
-        w.watch(&["--interval", "600"]);
-        w.watch(&["--mr", "5"]);
-        let before = w.rounds_of("app");
-        c.check(
-            "smallest interval used",
-            "yes",
-            yes_no(wait_for(10, || w.rounds_of("app") - before > 1)),
         );
         c
     })
@@ -231,11 +214,6 @@ fn all_mrs_merged_the_client_takes_the_inbox() {
 #[test]
 fn watch_of_a_key_with_a_record_one_round_now() {
     watch_again().assert("watch of a key with a record: one round now");
-}
-
-#[test]
-fn smallest_interval_used() {
-    smallest_interval().assert("smallest interval used");
 }
 
 #[test]

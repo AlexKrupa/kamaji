@@ -174,9 +174,11 @@ flowchart TB
   lookup of new branches, and one check for each target, in parallel. A blocked fast-forward is one
   open `pull-blocked` item. With no `origin/HEAD`, or with no agent record of the repo, the fetch
   and the fast-forward are off: a fetch over SSH can ask to unlock the SSH agent. Then the loop
-  waits: 120 seconds with a live hub agent of the repo, 900 seconds with none. A live agent with a
-  shorter `--interval` makes the wait shorter. A poke ends the wait early. After a network
-  error or a system sleep, the loop waits for the network.
+  waits: 120 seconds with a live agent of the repo, 900 seconds with none. After each quiet round
+  (no event, no move of the default branch), the wait doubles, up to the smallest
+  `--max-interval` of the live agents (default: 10 minutes). A `wait` of a session sets the wait
+  back to 120 seconds. A poke ends the wait early. After a network error or a system sleep, the
+  loop waits for the network.
 - Targets: each review link, and the MRs of each worktree and of each live author agent. A repo
   with a hub agent also has the hub (the project) and the own open MRs with no worktree (key
   `<slug>-own`). An away hub session counts until its record ends. An MR is in one author or own

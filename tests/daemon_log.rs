@@ -70,12 +70,12 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         let author = w.author_key();
         w.events(&author, &[ev("pipeline", 5)]);
-        w.watch_wait(&["--interval", "600", "--mr", "5"]);
+        w.watch_wait(&["--mr", "5"]);
         w.events(&author, &[ev("merged", 5)]);
-        w.watch(&["--interval", "600", "--mr", "5"]);
+        w.watch(&["--mr", "5"]);
         wait_for(5, || !w.has_sub(&author));
         c.check(
             "all MRs merged: worktree stage done",
@@ -85,16 +85,16 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         let author = w.author_key();
         w.env.commit(&w.env.repo, "one");
         w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
         w.env.fake_spice(&w.env.repo, STACK);
         w.events(&author, &[ev("pipeline", 5)]);
-        w.watch_wait(&["--interval", "600", "--mr", "5"]);
+        w.watch_wait(&["--mr", "5"]);
         assert!(wait_for(5, || w.worktree_state(&w.env.repo)["stack"] == json!(["b", "c"])));
         w.events(&author, &[ev("merged", 5)]);
-        w.watch(&["--interval", "600", "--mr", "5"]);
+        w.watch(&["--mr", "5"]);
         wait_for(5, || !w.has_sub(&author));
         c.check(
             "all MRs merged with an open branch above: no stage",
@@ -104,9 +104,9 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
-        w.watch_wait(&["--interval", "600", "--mr", "5"]);
+        w.watch_wait(&["--mr", "5"]);
         w.unsubscribe(&["--repo", &repo_of(&w), "--mr", "5"]);
         c.check(
             "unsubscribe: worktree stage stopped",
@@ -171,10 +171,10 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         write_work(&w, json!({"kind": "mine", "stage": "done"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
-        w.watch_wait(&["--interval", "600", "--mr", "5"]);
+        w.watch_wait(&["--mr", "5"]);
         let run = kind(&w, &w.env.repo, &["review"]);
         c.check(
             "kind during a live watch keeps the stage",
@@ -190,14 +190,14 @@ fn log_and_worktrees() -> &'static Checks {
             ("review", "review", true, &["--review", "--mr", "5"][..]),
             ("hub", "hub", false, &[][..]),
         ] {
-            let w = Watchd::new();
+            let w = Watchd::with_real_wait();
             let key = match (review, args.is_empty()) {
                 (true, _) => format!("{}-review-5", w.author_key()),
                 (false, true) => "app".to_string(),
                 (false, false) => w.author_key(),
             };
             w.events(&key, &[ev("comment", 5)]);
-            let mut watch_args = vec!["--interval", "600"];
+            let mut watch_args = Vec::new();
             watch_args.extend(args);
             w.watch_wait(&watch_args);
             c.check(
@@ -212,10 +212,10 @@ fn log_and_worktrees() -> &'static Checks {
             herdr |= w.herdr_called();
         }
 
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         write_work(&w, json!({"kind": "bump"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
-        w.watch_wait(&["--interval", "600", "--mr", "5"]);
+        w.watch_wait(&["--mr", "5"]);
         c.check(
             "subscribe keeps an existing kind",
             "bump",

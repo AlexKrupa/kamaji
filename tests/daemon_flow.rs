@@ -26,14 +26,14 @@ fn hub_client() -> &'static Checks {
         let sub = w.sub_of("app");
         c.check(
             "subscription: record",
-            format!("app app hub [] 1 {}", w.session_id()),
+            format!("app app hub [] 600 {}", w.session_id()),
             format!(
                 "{} {} {} {} {} {}",
                 sub["key"].as_str().unwrap_or_default(),
                 sub["slug"].as_str().unwrap_or_default(),
                 sub["mode"].as_str().unwrap_or_default(),
                 sub["mrs"],
-                sub["interval"],
+                sub["max_interval_seconds"],
                 sub["session"].as_str().unwrap_or_default()
             ),
         );

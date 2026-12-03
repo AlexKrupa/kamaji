@@ -580,7 +580,7 @@ mod tests {
             repo: repo.into(),
             mode,
             mrs: mrs.to_vec(),
-            interval: 120,
+            max_interval_seconds: 600,
             session: "s".to_string(),
             ended_mrs: vec![9],
             events: Vec::new(),

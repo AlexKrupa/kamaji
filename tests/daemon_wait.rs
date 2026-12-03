@@ -21,10 +21,10 @@ fn raw_request(w: &Watchd, request: &Value) -> Value {
 
 #[test]
 fn watch_exits_0_at_once_and_writes_the_record_with_the_session() {
-    let w = Watchd::new();
+    let w = Watchd::with_real_wait();
     let started = Instant::now();
 
-    let run = w.watch(&["--interval", "600"]);
+    let run = w.watch(&[]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert!(started.elapsed().as_secs() <= 10, "{:?}", started.elapsed());
@@ -115,7 +115,7 @@ fn wait_after_a_permanent_error_exits_1_with_the_error_text() {
 fn wait_after_an_error_with_events_in_the_inbox_gives_the_error_then_the_events() {
     let w = Watchd::new();
     w.events("app", &[ev("todo", 5)]);
-    assert_eq!(w.watch(&["--interval", "1"]).code, 0);
+    assert_eq!(w.watch(&[]).code, 0);
     let filled = wait_for(10, || !w.inbox_of("app").is_empty());
     w.fake("app", "err", "watchd: HTTP 403 on todos\n");
     w.fake("app", "exit", "5\n");

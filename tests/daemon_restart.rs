@@ -29,9 +29,7 @@ fn install_copy(copy: &Path) {
 
 fn watch_copy(w: &Watchd, copy: &Path, args: &[&str]) -> Command {
     let mut command = w.command_of(copy);
-    command
-        .args(["watch", "--interval", "1", "--session", &w.session_id()])
-        .args(args);
+    command.args(["watch", "--session", &w.session_id()]).args(args);
     command
 }
 
@@ -89,10 +87,10 @@ fn new_binary() -> &'static Checks {
 fn new_binary_client() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         let mut c = Checks::default();
         let copy = copy_binary(&w);
-        w.run(watch_copy(&w, &copy, &["--interval", "600", "--fresh"]));
+        w.run(watch_copy(&w, &copy, &["--fresh"]));
         let client = w.start(wait_copy(&w, &copy));
         wait_for(10, || w.rounds_of("app") >= 1 && w.waiting(&w.session_id()));
         let old = w.daemon_pid();
@@ -111,7 +109,7 @@ fn new_binary_client() -> &'static Checks {
         c.check(
             "a new binary: the record keeps its flags, and the engine state stays",
             "600 no",
-            format!("{} {}", sub["interval"], yes_no(fresh)),
+            format!("{} {}", sub["max_interval_seconds"], yes_no(fresh)),
         );
         c
     })
@@ -145,10 +143,10 @@ fn daemon_killed() -> &'static Checks {
 
 fn slow_check(w: &Watchd) -> support::daemon::Background {
     w.events("app", &[ev("todo", 5)]);
-    w.watch_wait(&["--interval", "600"]);
+    w.watch_wait(&[]);
     w.fake("app", "sleep", "3\n");
     w.events("app", &[ev("todo", 6)]);
-    w.watch(&["--interval", "600"]);
+    w.watch(&[]);
     let client = w.start(w.wait_command());
     wait_for(5, || events_taken(w));
     client
@@ -157,7 +155,7 @@ fn slow_check(w: &Watchd) -> support::daemon::Background {
 fn killed_during_check() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         let mut c = Checks::default();
         let client = slow_check(&w);
         kill(w.daemon_pid(), libc::SIGKILL);
@@ -212,7 +210,7 @@ fn log_size() -> &'static Checks {
 fn sigterm_during_check() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Watchd::with_real_wait();
         let mut c = Checks::default();
         let client = slow_check(&w);
         let pid = w.daemon_pid();

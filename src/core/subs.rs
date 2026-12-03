@@ -49,7 +49,9 @@ pub struct Agent {
     pub repo: PathBuf,
     pub mode: Mode,
     pub mrs: Vec<u64>,
-    pub interval: u64,
+    /// The longest wait between two rounds of the repo. Older records name it `interval`.
+    #[serde(alias = "interval")]
+    pub max_interval_seconds: u64,
     pub session: String,
     #[serde(default)]
     pub ended_mrs: Vec<u64>,
@@ -111,7 +113,7 @@ mod tests {
             repo: "/r".into(),
             mode: Mode::Author,
             mrs,
-            interval: 120,
+            max_interval_seconds: 600,
             session: "s".to_string(),
             ended_mrs: Vec::new(),
             events: Vec::new(),
@@ -159,8 +161,17 @@ mod tests {
 
     #[test]
     fn agent_record_has_the_fields_of_the_bash_client() {
-        let line = r#"{"key":"app-1-review-5","slug":"app","repo":"/r","mode":"author","mrs":[5],"interval":120,"session":"s","ended_mrs":[]}"#;
+        let line = r#"{"key":"app-1-review-5","slug":"app","repo":"/r","mode":"author","mrs":[5],"max_interval_seconds":600,"session":"s","ended_mrs":[]}"#;
         let sub: Agent = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&sub).unwrap(), line);
+    }
+
+    #[test]
+    fn an_old_record_loads_its_interval_as_the_cap() {
+        let line = r#"{"key":"k","slug":"app","repo":"/r","mode":"hub","mrs":[],"interval":120,"session":"s"}"#;
+
+        let sub: Agent = serde_json::from_str(line).unwrap();
+
+        assert_eq!(sub.max_interval_seconds, 120);
     }
 }

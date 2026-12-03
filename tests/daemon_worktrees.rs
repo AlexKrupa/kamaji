@@ -567,14 +567,14 @@ fn polling_of_a_worktree_stops_after_merge() {
 
 #[test]
 fn poke_of_a_key_with_no_target_ends_with_the_round() {
-    let w = Watchd::new();
+    let w = Watchd::with_real_wait();
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["status"]);
     wait_for(5, || !w.worktree_state(&wt).is_null());
 
-    let run = w.watch(&["--interval", "600", "--mr", "12"]);
+    let run = w.watch(&["--mr", "12"]);
     let rounds = w.log_count("round done");
     w.local_rounds(3);
 
@@ -739,7 +739,7 @@ fn worktree_agents() -> &'static Checks {
             after_record(&["--mr", "13"], &[pushed(12), pushed(13)]),
         );
         c.check(
-            "old watch command: --interval 1 --mr 12 gets the MR 12 event",
+            "old watch command: --mr 12 gets the MR 12 event",
             "0 12",
             after_record(&["--mr", "12"], &[pushed(12)]),
         );
@@ -756,7 +756,7 @@ fn watch_in_a_linked_worktree_waits_for_its_mrs() {
 
 #[test]
 fn old_watch_command_with_mr_still_works() {
-    worktree_agents().assert("old watch command: --interval 1 --mr 12 gets the MR 12 event");
+    worktree_agents().assert("old watch command: --mr 12 gets the MR 12 event");
 }
 
 #[test]
