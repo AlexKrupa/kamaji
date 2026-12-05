@@ -252,6 +252,21 @@ check "no ticket: the slug text is the session name" \
   "herdr agent start fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name Fix README typo" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
+# --ticket-url sets an empty value of the repo and keeps an existing value.
+fresh
+run 'fix it' ABC-7 'Fix it' --ticket-url 'https://t/browse/{key}'
+check "ticket url: exit 0" 0 "$code"
+check "ticket url: sets the empty value" 'https://t/browse/{key}' \
+  "$(git -C "$work" config --local watchd.ticketUrl)"
+fresh
+git -C "$work" config watchd.ticketUrl 'https://old/{key}'
+run 'fix it' ABC-7 'Fix it' --ticket-url 'https://t/browse/{key}'
+check "ticket url: keeps the existing value" 'https://old/{key}' \
+  "$(git -C "$work" config --local watchd.ticketUrl)"
+run 'fix it' ABC-8 'Fix it' --ticket-url 'https://t/browse/ABC-8'
+check "ticket url: a URL with no {key} fails" "1 work-start: --ticket-url needs a URL with {key}" \
+  "$code $err"
+
 # Agent flags, symbols in the slug text, a multi-line prompt with shell characters.
 fresh
 run $'ABC-7\n\nFix `x` in "$HOME" dir' ABC-7 'Add: --base support (v2)' \

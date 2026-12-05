@@ -2,11 +2,11 @@
 # Usage: work-start.sh mode
 #        work-start.sh tops
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
-#          [--split [--continue]] [-- <agent flags>...]
+#          [--ticket-url URL] [--split [--continue]] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID]
-#          [--continue [--mr URL]]
+#          [--ticket-url URL] [--continue [--mr URL]]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
-#          [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]
+#          [--ticket-url URL] [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
 # <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
 # "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
@@ -40,6 +40,9 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
+# --ticket-url URL: the ticket URL of the tracker, with `{key}` in place of the ticket id. If git
+# has no `watchd.ticketUrl` value for the repo, the script sets it in the local config of the repo,
+# which all its worktrees share. watchd makes the ticket link of a branch from it.
 # New and next mode, and existing mode with no --skill, set the kind `mine` of the worktree with
 # `watchd kind`. With --skill, the skill sets the kind.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
@@ -101,7 +104,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" continue="" mr="" placeholder="" split=""
-reset_local="" no_track="" kind="" skill="" url=""
+reset_local="" no_track="" kind="" skill="" url="" ticket_url=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -111,6 +114,9 @@ while (($#)); do
     --continue) continue=1; shift ;;
     --mr) [[ $# -ge 2 ]] || die "--mr needs a URL"; mr=$2; shift 2 ;;
     --placeholder) [[ $# -ge 2 ]] || die "--placeholder needs an id"; placeholder=$2; shift 2 ;;
+    --ticket-url)
+      [[ $# -ge 2 && $2 == *'{key}'* ]] || die "--ticket-url needs a URL with {key}"
+      ticket_url=$2; shift 2 ;;
     --split) split=1; shift ;;
     --reset-local) reset_local=1; shift ;;
     --no-track) no_track=1; shift ;;
@@ -193,6 +199,9 @@ fi
 
 if [[ -z $existing ]]; then
   if git show-ref --verify --quiet "refs/heads/$branch"; then die "branch exists: $branch"; fi
+fi
+if [[ -n $ticket_url ]] && ! git config --get watchd.ticketUrl >/dev/null; then
+  git config --local watchd.ticketUrl "$ticket_url"
 fi
 
 if [[ -z $existing$split && $(mode_of) == next ]]; then

@@ -7,6 +7,7 @@ use super::state::{self, MrState, MrsState, Need, PipelineState};
 use super::{CheckContext, EngineError, add_jobs, all_ok, api_json, api_pages};
 use crate::glab::{self, Task, permission_for};
 use crate::nap::is_network_error;
+use crate::platform::now_seconds;
 
 const MR_QUERY: &str = "query($path: ID!, $iid: String!) {
   currentUser { username }
@@ -655,7 +656,7 @@ fn minus(left: &[String], right: &[String]) -> Vec<String> {
     left.iter().filter(|value| !right.contains(value)).cloned().collect()
 }
 
-fn new_state(mr: &NormMr, old: &MrState, me: &str) -> MrState {
+fn new_state(mr: &NormMr, old: &MrState, me: &str, now: i64) -> MrState {
     let transient = transient(&mr.merge_status);
     let old_approved = old.approved_by.clone().unwrap_or_default();
     let seen = old.seen_head.is_none()
@@ -664,6 +665,7 @@ fn new_state(mr: &NormMr, old: &MrState, me: &str) -> MrState {
             .iter()
             .any(|note| note.id > old.last_note_id && note.author == me)
         || (mr.approved_by.iter().any(|user| user == me) && !old_approved.iter().any(|user| user == me));
+    let same_text = old.title.as_ref() == Some(&mr.title) && old.description.as_ref() == Some(&mr.description);
     MrState {
         state: Some(mr.state.clone()),
         draft: Some(mr.draft),
@@ -692,6 +694,12 @@ fn new_state(mr: &NormMr, old: &MrState, me: &str) -> MrState {
         head: mr.head.clone(),
         resolved: Some(mr.resolved_mine.iter().map(|thread| thread.id.clone()).collect()),
         url: Some(mr.url.clone()),
+        // A state from before this field gets the time of its next check.
+        text_changed_at: if same_text {
+            old.text_changed_at.or(Some(now))
+        } else {
+            Some(now)
+        },
     }
 }
 
@@ -858,7 +866,14 @@ fn before_first_check(new: &MrState) -> MrState {
 
 /// `author`: the first check of an open MR reports a failed pipeline and a conflict. The author
 /// can start a watch after the problem began, and no later change would wake the agent.
-pub fn mrs_compare(now: &[NormMr], old: Option<&MrsState>, me: &str, author: bool) -> (MrsState, Vec<Event>) {
+/// `time`: the time of the check, as Unix time.
+pub fn mrs_compare(
+    now: &[NormMr],
+    old: Option<&MrsState>,
+    me: &str,
+    author: bool,
+    time: i64,
+) -> (MrsState, Vec<Event>) {
     let fallback = MrState::default();
     let mut mrs = BTreeMap::new();
     let mut events = Vec::new();
@@ -869,7 +884,7 @@ pub fn mrs_compare(now: &[NormMr], old: Option<&MrsState>, me: &str, author: boo
     for mr in now {
         let key = mr.iid.to_string();
         let old_mr = old.and_then(|old| old.mrs.get(&key));
-        let mut new = new_state(mr, old_mr.unwrap_or(&fallback), me);
+        let mut new = new_state(mr, old_mr.unwrap_or(&fallback), me, time);
         // GitLab checks the merge into the target branch only, but the MR below must merge first.
         if stacked(mr) && new.merge_status.as_deref() == Some("mergeable") {
             new.merge_status = Some("stacked".to_string());
@@ -971,7 +986,7 @@ pub async fn check_mrs(ctx: &CheckContext) -> Result<Vec<Event>, EngineError> {
         .map(|data| data.current_user.username.clone())
         .unwrap_or_default();
     let now: Vec<NormMr> = data.iter().map(|data| normalize(data, &me)).collect();
-    let (new_state, events) = mrs_compare(&now, old.as_ref(), &me, !ctx.args.review);
+    let (new_state, events) = mrs_compare(&now, old.as_ref(), &me, !ctx.args.review, now_seconds());
     let events = add_jobs(ctx, &ctx.project_ref, events).await?;
     state::save(&ctx.state, &new_state)?;
     Ok(events)
@@ -1016,7 +1031,7 @@ mod tests {
     }
 
     fn compare(data: &MrData, old: Option<&MrsState>) -> (MrsState, Vec<Event>) {
-        mrs_compare(&[normalize(data, "me")], old, "me", true)
+        mrs_compare(&[normalize(data, "me")], old, "me", true, 0)
     }
 
     fn lines(events: &[Event]) -> Vec<String> {
@@ -1062,7 +1077,7 @@ mod tests {
     fn first_check_reports_no_passed_pipeline_ended_mr_or_review() {
         let (_, passed) = compare(&broken("opened", "SUCCESS"), None);
         let (_, merged) = compare(&broken("merged", "FAILED"), None);
-        let (_, review) = mrs_compare(&[normalize(&broken("opened", "FAILED"), "me")], None, "me", false);
+        let (_, review) = mrs_compare(&[normalize(&broken("opened", "FAILED"), "me")], None, "me", false, 0);
 
         assert_eq!(lines(&passed).len(), 2, "{passed:?}");
         assert_eq!(passed[0].kind, EventKind::Conflict);
@@ -1110,11 +1125,11 @@ mod tests {
                 "me",
             )
         };
-        let (first, _) = mrs_compare(&[below("opened"), normalize(&mr(|_| {}), "me")], None, "me", true);
+        let (first, _) = mrs_compare(&[below("opened"), normalize(&mr(|_| {}), "me")], None, "me", true, 0);
 
-        let (stacked, stacked_events) = mrs_compare(&[below("opened"), above("a")], Some(&first), "me", true);
+        let (stacked, stacked_events) = mrs_compare(&[below("opened"), above("a")], Some(&first), "me", true, 0);
         let (retargeted, retargeted_events) =
-            mrs_compare(&[below("merged"), above("main")], Some(&stacked), "me", true);
+            mrs_compare(&[below("merged"), above("main")], Some(&stacked), "me", true, 0);
 
         assert!(stacked_events.is_empty(), "{stacked_events:?}");
         assert!(!stacked.needs.contains(&Need::Ready), "{:?}", stacked.needs);
@@ -1171,6 +1186,25 @@ mod tests {
         let replied = mr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first, second])]));
         let (state, _) = compare(&replied, Some(&old));
         assert_eq!(state.present, vec!["thread:d1"]);
+    }
+
+    #[test]
+    fn text_changed_at_moves_on_a_title_or_description_change_only() {
+        let at = |data: &MrData, old: Option<&MrsState>, time: i64| {
+            let (state, _) = mrs_compare(&[normalize(data, "me")], old, "me", true, time);
+            let changed_at = state.mrs["5"].text_changed_at;
+            (state, changed_at)
+        };
+
+        let (first, first_at) = at(&mr(|_| {}), None, 10);
+        let (same, same_at) = at(&mr(|mr| mr["draft"] = json!(true)), Some(&first), 20);
+        let (_, title_at) = at(&mr(|mr| mr["title"] = json!("New")), Some(&same), 30);
+        let (_, description_at) = at(&mr(|mr| mr["description"] = json!("New")), Some(&same), 40);
+
+        assert_eq!(
+            (first_at, same_at, title_at, description_at),
+            (Some(10), Some(10), Some(30), Some(40))
+        );
     }
 
     #[test]

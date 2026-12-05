@@ -50,6 +50,22 @@ pub struct WorktreeState {
     /// The files and URLs of the work that clients recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<StoredArtifact>,
+    /// The ended MRs of the stack, in end order. They stay while the stack has a branch that did
+    /// not end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended_records: Vec<EndedRecord>,
+}
+
+/// A merged or closed MR. The engine drops the state of an ended MR, and `git-spice repo sync`
+/// deletes its branch, so the view takes the branch, title, and URL from here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EndedRecord {
+    pub branch: String,
+    pub iid: u64,
+    pub title: Option<String>,
+    pub url: String,
+    /// `merged` or `closed`.
+    pub state: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +230,7 @@ impl WorktreeState {
             stage: None,
             needs: BTreeMap::new(),
             artifacts: Vec::new(),
+            ended_records: Vec::new(),
         }
     }
 
@@ -237,6 +254,9 @@ impl WorktreeState {
         self.mrs = read.mrs;
         self.branch_mrs = read.branch_mrs;
         self.conflict = read.conflict;
+        if stack_ended(self) {
+            self.ended_records.clear();
+        }
     }
 }
 
@@ -393,6 +413,31 @@ mod tests {
             ended: ended.to_vec(),
             ..WorktreeState::new(path.into(), "/r".into(), Some("b".into()), "k".into(), &[])
         }
+    }
+
+    #[test]
+    fn ended_records_stay_while_a_stack_branch_did_not_end() {
+        let read = |stack: &[&str]| WorktreeState {
+            stack: stack.iter().map(|name| name.to_string()).collect(),
+            ..worktree("/w", &[], &[])
+        };
+        let mut state = WorktreeState {
+            ended_branches: vec!["a".into()],
+            ended_records: vec![EndedRecord {
+                branch: "a".into(),
+                iid: 1,
+                title: None,
+                url: "u".into(),
+                state: "merged".into(),
+            }],
+            ..worktree("/w", &[], &[1])
+        };
+
+        state.set_local(read(&["a", "b"]));
+        let kept = state.ended_records.len();
+        state.set_local(read(&["a"]));
+
+        assert_eq!((kept, state.ended_records.len()), (1, 0));
     }
 
     fn own(iids: &[u64]) -> Vec<OwnMr> {

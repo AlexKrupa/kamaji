@@ -282,7 +282,7 @@ the worktree. A review key also has `-review-IID` at the end.
 | `watchd/format` | The format version of the state (see "Migration") |
 | `watchd/events.jsonl` | The event log, which `follow` reads |
 | `watchd/repos.json` | The managed set |
-| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, MRs and the MR of each stack branch, conflict, kind, stage, artifacts. `HASH` is the first 12 characters of the SHA-1 of the path. |
+| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, MRs and the MR of each stack branch, conflict, kind, stage, artifacts with the time of their last record, and the ended MRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the MR that it reviews |
 | `watchd/subs/KEY.json` | One agent record, with the ID of its session |
 | `watchd/sessions/ID.json` | One session: the owner PID and `owner_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose record ended while the session had them. `upgraded` is true from a format change that deleted a record of the session to the next wait. |

@@ -76,6 +76,10 @@ let's analyze the case from this conversation
    - Else, use the placeholder id from the repo's agent instruction file (`CLAUDE.md` or
      `AGENTS.md`), for example `ABC-0`.
    - Else, there is no ticket id. Do not ask the user for one. The branch has no ticket prefix.
+   - Ticket URL, for a real ticket id only: the tracker URL of the ticket, with `{key}` in place
+     of the ticket id, for example `https://<site>.atlassian.net/browse/{key}`. Take it from the
+     tracker URL in the message, else build it from the tracker site in the project
+     instructions. If neither gives a tracker site, there is no ticket URL. Do not ask the user.
 3. Mode: if the message has the word `split` or `fork`, it is split mode. If step 1 found a
    branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Next mode:
    run `work-start.sh tops`. Each output line is a top branch of the stack above the current
@@ -157,7 +161,9 @@ let's analyze the case from this conversation
 
    If the user named a base, add `--base <ref>` before `--`. In new, split, and next mode,
    if the repo's agent instruction file has a placeholder id, add `--placeholder <id>` before
-   `--`. With no ticket id, leave out the ticket id: the slug text is the first argument.
+   `--`. In all modes, if step 2 found a ticket URL, add `--ticket-url '<URL>'`, before `--` if
+   the command has it. With no ticket id, leave out the ticket id: the slug text is the first
+   argument.
    Split mode: the new mode command with `--split` before `--`. With `continue`, also add
    `--continue`, and the summary goes on fd 3 as in next mode. Next mode: the same
    command with the ticket id, the slug text, and the handoff options from step 6, and no

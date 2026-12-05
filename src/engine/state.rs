@@ -113,6 +113,10 @@ pub struct MrState {
     pub resolved: Option<Vec<String>>,
     #[serde(default)]
     pub url: Option<String>,
+    /// The time of the first check, or of the last check with a new title or description, as Unix
+    /// time. `None` only in a state from before this field.
+    #[serde(default)]
+    pub text_changed_at: Option<i64>,
 }
 
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, EngineError> {

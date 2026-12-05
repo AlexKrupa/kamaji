@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::worktrees::WorktreeState;
+use crate::core::worktrees::{EndedRecord, WorktreeState};
 use crate::engine::event::EventKind;
 use crate::engine::state::{MrState, MrsState};
 use crate::report::{Row, RowSection, sentence, without_anchor};
@@ -59,6 +59,9 @@ pub struct StoredArtifact {
     pub kind: String,
     pub target: String,
     pub branch: Option<String>,
+    /// The time of the last record, as Unix time. `None` in a state from before this field.
+    #[serde(default)]
+    pub written_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,9 +102,10 @@ pub fn view_text(view: &View) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
-/// The branches come in stack order. With no stack, the checked-out branch has the first MR. An MR
-/// or a row of an MR that no branch has gets a branch with no name. A row with no MR goes to the
-/// checked-out branch.
+/// The branches come in stack order, after the ended branches that left the stack. With no stack,
+/// the checked-out branch has the first MR. An MR or a row of an MR that no branch has gets a
+/// branch with no name. A row with no MR goes to the checked-out branch. An ended branch has no
+/// rows.
 pub fn compose(
     key: &str,
     worktree: &WorktreeState,
@@ -110,11 +114,19 @@ pub fn compose(
     drafts: &BTreeMap<String, String>,
     ticket_url: Option<&str>,
 ) -> View {
+    let record_of = |name: &str| worktree.ended_records.iter().find(|record| record.branch == name);
     let mut branches: Vec<Branch> = worktree
-        .stack
+        .ended_records
         .iter()
-        .map(|name| empty_branch(Some(name.clone()), worktree.branch_mrs.get(name).copied()))
+        .filter(|record| !worktree.stack.contains(&record.branch))
+        .map(|record| empty_branch(Some(record.branch.clone()), Some(record.iid)))
         .collect();
+    let stack_start = branches.len();
+    let in_stack = worktree.stack.iter().map(|name| {
+        let iid = worktree.branch_mrs.get(name).copied();
+        empty_branch(Some(name.clone()), iid.or(record_of(name).map(|record| record.iid)))
+    });
+    branches.extend(in_stack);
     if branches.is_empty() {
         let iid = worktree
             .mrs
@@ -148,37 +160,59 @@ pub fn compose(
         };
         branches[index].rows.push(view_row(row));
     }
+    let records: Vec<Option<&EndedRecord>> = branches
+        .iter()
+        .map(|branch| branch.name.as_deref().and_then(record_of))
+        .collect();
     // The local conflict test is of the top branch of the stack.
     let top = worktree
         .stack
         .len()
         .checked_sub(1)
+        .map(|top| stack_start + top)
         .filter(|_| !worktree.conflict.is_empty());
     let mut common: Vec<Artifact> = Vec::new();
     for (index, branch) in branches.iter_mut().enumerate() {
         let mr = branch.iid.and_then(|iid| engine.mrs.get(&iid.to_string()));
+        let record = records[index];
         let name = branch.name.as_deref();
         branch.title = mr
             .and_then(|mr| mr.title.clone())
+            .or_else(|| record.and_then(|record| record.title.clone()))
             .or_else(|| name.and_then(|name| drafts.get(name).cloned()))
             .or_else(|| name.map(str::to_string))
             .or_else(|| branch.iid.map(|iid| format!("!{iid}")))
             .unwrap_or_default();
-        branch.status = status_parts(mr.unwrap_or(&MrState::default()), top == Some(index));
-        branch.rows.sort_by_key(|row| urgency(row.section));
         let ticket = ticket_url.zip(name.and_then(ticket_key));
         branch
             .artifacts
             .extend(ticket.map(|(url, key)| artifact("ticket", &url.replace("{key}", &key))));
-        branch.artifacts.extend(mr.map(mr_artifacts).unwrap_or_default());
+        match record {
+            Some(record) => {
+                branch.status = vec![record.state.clone()];
+                branch.rows.clear();
+                branch.artifacts.push(artifact("MR", &without_anchor(&record.url)));
+            }
+            None => {
+                branch.status = status_parts(mr.unwrap_or(&MrState::default()), top == Some(index));
+                branch.rows.sort_by_key(|row| urgency(row.section));
+                branch.artifacts.extend(mr.map(mr_artifacts).unwrap_or_default());
+            }
+        }
     }
     for stored in &worktree.artifacts {
-        let place = stored
+        let index = stored
             .branch
             .as_ref()
-            .and_then(|name| branches.iter_mut().find(|branch| branch.name.as_ref() == Some(name)));
-        let list = match place {
-            Some(branch) => &mut branch.artifacts,
+            .and_then(|name| branches.iter().position(|branch| branch.name.as_ref() == Some(name)));
+        let list = match index {
+            Some(index) => {
+                let mr = branches[index].iid.and_then(|iid| engine.mrs.get(&iid.to_string()));
+                if !is_shown(stored, records[index].is_some(), mr) {
+                    continue;
+                }
+                &mut branches[index].artifacts
+            }
             None => &mut common,
         };
         list.retain(|other| (&other.kind, &other.target) != (&stored.kind, &stored.target));
@@ -315,6 +349,29 @@ fn status_parts(mr: &MrState, local_conflict: bool) -> Vec<String> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// A merged or closed branch keeps only the kinds that tell what the work was. The other kinds are
+/// of the work in progress.
+fn is_kept_after_end(kind: &str) -> bool {
+    matches!(kind, "ticket" | "MR" | "spec" | "plan")
+}
+
+/// A new artifact of these kinds replaces the old one of the same kind on its branch.
+pub fn is_one_per_branch(kind: &str) -> bool {
+    matches!(kind, "review" | "handoff")
+}
+
+/// An MR draft of an open MR shows only after a write that is newer than the last change of the MR
+/// text: the user edits the draft again.
+fn is_shown(stored: &StoredArtifact, ended: bool, mr: Option<&MrState>) -> bool {
+    if ended {
+        return is_kept_after_end(&stored.kind);
+    }
+    match (stored.kind.as_str(), mr) {
+        ("MR draft", Some(mr)) => stored.written_at > mr.text_changed_at,
+        _ => true,
+    }
 }
 
 /// The first match of `[A-Z][A-Z0-9]+-[0-9]+`.
@@ -474,6 +531,7 @@ mod tests {
             kind: kind.into(),
             target: target.into(),
             branch: branch.map(str::to_string),
+            written_at: None,
         }
     }
 
@@ -530,6 +588,120 @@ mod tests {
             ]
         );
         assert_eq!(view.branches[1].artifacts, [artifact("review", "/s/review.md")]);
+    }
+
+    fn record(branch: &str, iid: u64) -> EndedRecord {
+        EndedRecord {
+            branch: branch.into(),
+            iid,
+            title: Some("Extract repo".into()),
+            url: format!("{MR_URL}#note_1"),
+            state: "merged".into(),
+        }
+    }
+
+    #[test]
+    fn ended_branch_that_left_the_stack_keeps_what_the_work_was() {
+        let worktree = WorktreeState {
+            ended_records: vec![record("APP-1-x", 410)],
+            artifacts: vec![
+                stored("spec", "/s/spec.md", Some("APP-1-x")),
+                stored("review", "/s/review.md", Some("APP-1-x")),
+                stored("MR draft", "/s/draft.md", Some("APP-1-x")),
+            ],
+            ..worktree(&["APP-2-y"], &[])
+        };
+        let rows = [row(
+            1,
+            RowSection::Info,
+            Some(410),
+            Some(event(EventKind::Merged, Some(410))),
+        )];
+
+        let view = compose(
+            "app",
+            &worktree,
+            &MrsState::default(),
+            &rows,
+            &no_drafts(),
+            Some("https://t/{key}"),
+        );
+
+        assert_eq!(view.heading.as_deref(), Some("Stack of 2"));
+        assert!(view.artifacts.is_empty());
+        let ended = &view.branches[0];
+        assert_eq!(
+            (ended.title.as_str(), ended.iid, ended.status.as_slice()),
+            ("Extract repo", Some(410), ["merged".to_string()].as_slice())
+        );
+        assert!(ended.rows.is_empty());
+        assert_eq!(
+            ended.artifacts,
+            [
+                artifact("ticket", "https://t/APP-1"),
+                artifact("MR", MR_URL),
+                artifact("spec", "/s/spec.md")
+            ]
+        );
+        assert_eq!(view.branches[1].name.as_deref(), Some("APP-2-y"));
+    }
+
+    #[test]
+    fn ended_branch_in_the_stack_takes_the_record() {
+        let worktree = WorktreeState {
+            ended_records: vec![record("APP-1-x", 410)],
+            ..worktree(&["APP-1-x", "APP-1-y"], &[("APP-1-x", 410)])
+        };
+
+        let view = compose(
+            "app",
+            &worktree,
+            &MrsState::default(),
+            &[],
+            &no_drafts(),
+            Some("https://t/{key}"),
+        );
+
+        assert_eq!(view.heading.as_deref(), Some("APP-1 · stack of 2"));
+        assert_eq!(view.artifacts, [artifact("ticket", "https://t/APP-1")]);
+        let ended = &view.branches[0];
+        assert_eq!(
+            (ended.title.as_str(), ended.status.as_slice()),
+            ("Extract repo", ["merged".to_string()].as_slice())
+        );
+        assert_eq!(ended.artifacts, [artifact("MR", MR_URL)]);
+    }
+
+    #[test]
+    fn mr_draft_shows_after_a_write_that_is_newer_than_the_mr_text() {
+        let draft = |written_at: i64| WorktreeState {
+            artifacts: vec![StoredArtifact {
+                written_at: Some(written_at),
+                ..stored("MR draft", "/s/draft.md", Some("a/x"))
+            }],
+            ..worktree(&["a/x"], &[("a/x", 410)])
+        };
+        let engine = engine(
+            410,
+            MrState {
+                text_changed_at: Some(100),
+                ..open_mr(None)
+            },
+        );
+        let kinds_at = |written_at: i64| {
+            let view = compose("app", &draft(written_at), &engine, &[], &no_drafts(), None);
+            kinds(&view.branches[0].artifacts).join(" ")
+        };
+        let no_mr = WorktreeState {
+            artifacts: vec![stored("MR draft", "/s/draft.md", Some("a/x"))],
+            ..worktree(&["a/x"], &[])
+        };
+
+        let without_mr = compose("app", &no_mr, &MrsState::default(), &[], &no_drafts(), None);
+
+        assert_eq!(kinds(&without_mr.branches[0].artifacts), ["MR draft"]);
+        assert_eq!(kinds_at(50), "MR");
+        assert_eq!(kinds_at(150), "MR MR draft");
     }
 
     #[test]

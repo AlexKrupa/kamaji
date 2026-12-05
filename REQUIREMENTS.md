@@ -543,10 +543,12 @@ from a design spec that the user approved.
   no change send no line.
 - W13.3 (spec) A view has the key, the worktree path, whether the path is the main checkout, the
   session of the agent record of the key or null, the heading (W13.10), the common artifacts, and
-  the branches in stack order.
-- W13.4 (spec) A branch has its name, its title (the MR title, else the MR draft title, else the
-  branch name), the MR iid or null, the status parts, the rows with Needs you first, and the
-  artifacts. A stack branch with no MR shows no MR and no pipeline artifact.
+  the branches: the ended branches that left the stack in end order (W27.11), then the stack
+  order.
+- W13.4 (spec) A branch has its name, its title (the MR title, else the title of its ended MR,
+  else the MR draft title, else the branch name), the MR iid or null, the status parts, the rows
+  with Needs you first, and the artifacts. A stack branch with no MR shows no MR and no pipeline
+  artifact. An ended branch has no rows.
 - W13.5 (spec) The hub view has one entry for each MR or default-branch pipeline, and no common
   artifacts. Only an MR of the user has status parts.
 - W13.6 (spec) A row has its id, section, kind, text, result, and URL. The kind comes from the event:
@@ -1024,7 +1026,7 @@ from a design spec that the user approved.
 
 - W27.1 (spec) An artifact is a file or a URL of the work in a worktree or on one branch, with a
   kind and a target.
-- W27.2 (spec) watchd adds the MR while it is open, and its pipeline while it runs and after it
+- W27.2 (spec) watchd adds the MR, and the pipeline of an open MR while it runs and after it
   fails. A passed pipeline has no artifact.
 - W27.3 (spec) watchd adds a ticket for the ticket key of each branch name: the first match of
   `[A-Z][A-Z0-9]+-[0-9]+`. The URL comes from the git config `watchd.ticketUrl` of the repo, a URL
@@ -1032,8 +1034,9 @@ from a design spec that the user approved.
   build of the views reads the value again.
 - W27.4 (spec) `watchd artifact <kind> <target> [--branch <name> | --common]` records an artifact
   for the worktree of the current folder. Its branch is the checked-out branch, the `--branch`
-  value, or none with `--common`. The same kind and target again replaces the old entry. Outside a
-  git worktree, the command exits 1 with the folder in the error.
+  value, or none with `--common`. The same kind and target again replaces the old entry. A
+  `review` or a `handoff` replaces the old entry of its kind and branch. Each entry has the time of
+  its last record. Outside a git worktree, the command exits 1 with the folder in the error.
 - W27.5 (spec) An artifact that all branches of a stack share shows in the common list. One branch
   keeps its artifacts.
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it.
@@ -1042,3 +1045,14 @@ from a design spec that the user approved.
 - W27.8 (spec) The mod records a `Write` of a file under `~/.ai/<repo>/<folder>/`: `specs` spec,
   `plans` plan, `reviews` review, `handoffs` handoff, `prs` MR draft, and `tickets` ticket draft. A
   `Read` records only a handoff. A failed call does not block the tool call.
+- W27.9 (spec) `work-start.sh --ticket-url <URL with {key}>` sets `watchd.ticketUrl` in the local
+  config of the repo if git has no value. `/work` builds the URL from the tracker URL in the message
+  or from the tracker site in the project instructions.
+- W27.10 (spec) If the last record of an `MR draft` artifact is newer than the last change of the
+  MR title or description, a branch with an MR shows the draft. Else the draft hides. The engine state of an MR
+  has the time of that change, and the time of the first check for a new MR.
+- W27.11 (spec) watchd keeps a record of each merged or closed MR of a worktree: branch, iid,
+  title, URL, and end state. The records stay while the stack has a branch that did not end. An
+  ended branch shows its end state as the only status part, and keeps its MR, ticket, spec, and
+  plan artifacts. It drops the pipeline, MR draft, ticket draft, review, and handoff artifacts,
+  and an artifact of an unknown kind.

@@ -14,7 +14,9 @@ use crate::core::items::{
     Item, Items, Owner, RoutedEvent, assign_rows, move_items, prune_ended, prune_items, prune_moved,
 };
 use crate::core::subs::{Agent, Mode, Session, SessionKey, add_ended};
-use crate::core::worktrees::{Kind, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, stack_ended};
+use crate::core::worktrees::{
+    EndedRecord, Kind, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, stack_ended,
+};
 use crate::engine::event::{Event, EventKind};
 use crate::engine::router::Routing;
 use crate::engine::state::{MrsState, Need};
@@ -25,7 +27,7 @@ use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, w
 use crate::platform::{local_time, now_seconds, process_alive, utc_timestamp};
 use crate::protocol::{DebugState, SubStatus, WatchRequest};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
-use crate::view::{ArtifactBranch, StoredArtifact, View, compose, compose_hub};
+use crate::view::{ArtifactBranch, StoredArtifact, View, compose, compose_hub, is_one_per_branch};
 
 pub const ALL_ENDED: &str = "all MRs merged or closed";
 
@@ -616,8 +618,9 @@ impl Store {
         self.write_worktree(&state);
     }
 
-    /// The same kind and target again replaces the old entry. Before the first local round, git
-    /// gives the checked-out branch.
+    /// The same kind and target again replaces the old entry. A kind of `is_one_per_branch`
+    /// replaces the old entry of its kind and branch. Before the first local round, git gives the
+    /// checked-out branch.
     pub fn add_artifact(&self, folder: &Path, kind: String, target: String, branch: ArtifactBranch) {
         self.update_worktree(folder, |state| {
             let branch = match branch {
@@ -630,10 +633,17 @@ impl Store {
                 ArtifactBranch::Named(name) => Some(name),
                 ArtifactBranch::Common => None,
             };
-            state
-                .artifacts
-                .retain(|old| (&old.kind, &old.target) != (&kind, &target));
-            state.artifacts.push(StoredArtifact { kind, target, branch });
+            let one_per_branch = is_one_per_branch(&kind);
+            state.artifacts.retain(|old| {
+                let replaced = old.kind == kind && (old.target == target || (one_per_branch && old.branch == branch));
+                !replaced
+            });
+            state.artifacts.push(StoredArtifact {
+                kind,
+                target,
+                branch,
+                written_at: Some(now_seconds()),
+            });
         });
     }
 
@@ -1035,6 +1045,24 @@ impl Store {
                 state.ended.extend(&ended);
                 state.ended.sort_unstable();
                 state.ended.dedup();
+            }
+            for ended in &ended_events {
+                let event = &ended.event;
+                let Some(iid) = event.iid else {
+                    continue;
+                };
+                let state_name = match event.kind {
+                    EventKind::Merged => "merged",
+                    _ => "closed",
+                };
+                state.ended_records.retain(|record| record.iid != iid);
+                state.ended_records.push(EndedRecord {
+                    branch: event.branch.clone(),
+                    iid,
+                    title: event.title.clone(),
+                    url: event.url.clone(),
+                    state: state_name.to_string(),
+                });
             }
             state
                 .ended_branches
@@ -1470,7 +1498,6 @@ mod tests {
     use super::*;
     use crate::core::subs::HubMode;
     use crate::report::{Add, AddSection};
-    use crate::view::StoredArtifact;
 
     #[test]
     fn record_of_an_unknown_format_is_removed_with_a_log_line() {
@@ -1948,16 +1975,22 @@ mod tests {
         (store, path)
     }
 
-    fn stored(kind: &str, target: &str, branch: Option<&str>) -> StoredArtifact {
-        StoredArtifact {
-            kind: kind.to_string(),
-            target: target.to_string(),
-            branch: branch.map(str::to_string),
-        }
+    fn stored(kind: &str, target: &str, branch: Option<&str>) -> (String, String, Option<String>) {
+        (kind.to_string(), target.to_string(), branch.map(str::to_string))
     }
 
     fn add(store: &Store, path: &Path, kind: &str, target: &str, branch: ArtifactBranch) {
         store.add_artifact(path, kind.to_string(), target.to_string(), branch);
+    }
+
+    /// The kind, target, and branch of each stored artifact. Each artifact must have a write time.
+    fn artifacts(store: &Store, path: &Path) -> Vec<(String, String, Option<String>)> {
+        let artifacts = store.worktree(path).unwrap().artifacts;
+        assert!(artifacts.iter().all(|artifact| artifact.written_at.is_some()));
+        artifacts
+            .into_iter()
+            .map(|artifact| (artifact.kind, artifact.target, artifact.branch))
+            .collect()
     }
 
     #[test]
@@ -1967,9 +2000,8 @@ mod tests {
         add(&store, &path, "spec", "/s.md", ArtifactBranch::CheckedOut);
         add(&store, &path, "plan", "/p.md", ArtifactBranch::Named("a/y".to_string()));
 
-        let artifacts = store.worktree(&path).unwrap().artifacts;
         assert_eq!(
-            artifacts,
+            artifacts(&store, &path),
             [
                 stored("spec", "/s.md", Some("a/x")),
                 stored("plan", "/p.md", Some("a/y"))
@@ -1983,10 +2015,7 @@ mod tests {
 
         add(&store, &path, "spec", "/s.md", ArtifactBranch::Common);
 
-        assert_eq!(
-            store.worktree(&path).unwrap().artifacts,
-            [stored("spec", "/s.md", None)]
-        );
+        assert_eq!(artifacts(&store, &path), [stored("spec", "/s.md", None)]);
     }
 
     #[test]
@@ -1998,8 +2027,72 @@ mod tests {
         add(&store, &path, "spec", "/s.md", ArtifactBranch::Common);
 
         assert_eq!(
-            store.worktree(&path).unwrap().artifacts,
+            artifacts(&store, &path),
             [stored("review", "/r.md", Some("a/x")), stored("spec", "/s.md", None)]
+        );
+    }
+
+    #[test]
+    fn new_review_replaces_the_review_of_its_branch_only() {
+        let (store, path) = artifact_store("artifact-review");
+
+        add(&store, &path, "review", "/r1.md", ArtifactBranch::CheckedOut);
+        add(
+            &store,
+            &path,
+            "review",
+            "/r2.md",
+            ArtifactBranch::Named("a/y".to_string()),
+        );
+        add(&store, &path, "spec", "/s1.md", ArtifactBranch::CheckedOut);
+        add(&store, &path, "spec", "/s2.md", ArtifactBranch::CheckedOut);
+        add(&store, &path, "review", "/r3.md", ArtifactBranch::CheckedOut);
+
+        assert_eq!(
+            artifacts(&store, &path),
+            [
+                stored("review", "/r2.md", Some("a/y")),
+                stored("spec", "/s1.md", Some("a/x")),
+                stored("spec", "/s2.md", Some("a/x")),
+                stored("review", "/r3.md", Some("a/x"))
+            ]
+        );
+    }
+
+    #[test]
+    fn ended_mr_gets_a_record() {
+        let (store, path) = artifact_store("ended-record");
+        let target = Target {
+            key: "app".to_string(),
+            slug: "app".to_string(),
+            mode: Mode::Author,
+            repo: path.clone(),
+            mrs: vec![7],
+        };
+        let merged = RoutedEvent {
+            event: Event::new(
+                EventKind::Merged,
+                Some(7),
+                Some("Add foo"),
+                "https://g/-/merge_requests/7",
+                "bob",
+                "merged",
+                "a/x",
+            ),
+            row: 1,
+        };
+
+        store.end_mrs(&target, &[merged]);
+
+        assert_eq!(
+            store.worktree(&path).unwrap().ended_records,
+            [EndedRecord {
+                branch: "a/x".to_string(),
+                iid: 7,
+                title: Some("Add foo".to_string()),
+                url: "https://g/-/merge_requests/7".to_string(),
+                state: "merged".to_string(),
+            }]
         );
     }
 }
