@@ -1049,8 +1049,8 @@ from a design spec that the user approved.
   config of the repo if git has no value. `/work` builds the URL from the tracker URL in the message
   or from the tracker site in the project instructions.
 - W27.10 (spec) If the last record of an `MR draft` artifact is newer than the last change of the
-  MR title or description, a branch with an MR shows the draft. Else the draft hides. The engine state of an MR
-  has the time of that change, and the time of the first check for a new MR.
+  MR title or description, a branch with an MR shows the draft. Else the draft hides. The engine
+  state of an MR has the time of that change, and the time of the first check for a new MR.
 - W27.11 (spec) watchd keeps a record of each merged or closed MR of a worktree: branch, iid,
   title, URL, and end state. The records stay while the stack has a branch that did not end. An
   ended branch shows its end state as the only status part, and keeps its MR, ticket, spec, and

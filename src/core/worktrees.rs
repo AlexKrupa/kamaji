@@ -56,8 +56,8 @@ pub struct WorktreeState {
     pub ended_records: Vec<EndedRecord>,
 }
 
-/// A merged or closed MR. The engine drops the state of an ended MR, and `git-spice repo sync`
-/// deletes its branch, so the view takes the branch, title, and URL from here.
+/// A merged or closed MR. The view takes the branch, title, and URL from here: the engine drops
+/// the state of an ended MR, and `git-spice repo sync` deletes its branch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EndedRecord {
     pub branch: String,

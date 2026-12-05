@@ -114,7 +114,7 @@ pub fn compose(
     drafts: &BTreeMap<String, String>,
     ticket_url: Option<&str>,
 ) -> View {
-    let record_of = |name: &str| worktree.ended_records.iter().find(|record| record.branch == name);
+    let record_of = |name: &str| worktree.ended_records.iter().rev().find(|record| record.branch == name);
     let mut branches: Vec<Branch> = worktree
         .ended_records
         .iter()
@@ -162,7 +162,11 @@ pub fn compose(
     }
     let records: Vec<Option<&EndedRecord>> = branches
         .iter()
-        .map(|branch| branch.name.as_deref().and_then(record_of))
+        .map(|branch| {
+            let record = branch.name.as_deref().and_then(record_of);
+            // A new MR of the branch of an ended MR is live.
+            record.filter(|record| branch.iid == Some(record.iid))
+        })
         .collect();
     // The local conflict test is of the top branch of the stack.
     let top = worktree
@@ -351,8 +355,7 @@ fn status_parts(mr: &MrState, local_conflict: bool) -> Vec<String> {
     .collect()
 }
 
-/// A merged or closed branch keeps only the kinds that tell what the work was. The other kinds are
-/// of the work in progress.
+/// A merged or closed branch keeps only the kinds that tell what the work was.
 fn is_kept_after_end(kind: &str) -> bool {
     matches!(kind, "ticket" | "MR" | "spec" | "plan")
 }
@@ -670,6 +673,19 @@ mod tests {
             ("Extract repo", ["merged".to_string()].as_slice())
         );
         assert_eq!(ended.artifacts, [artifact("MR", MR_URL)]);
+    }
+
+    #[test]
+    fn new_mr_of_an_ended_branch_is_live() {
+        let worktree = WorktreeState {
+            ended_records: vec![record("a/x", 409)],
+            ..worktree(&["a/x", "a/y"], &[("a/x", 410)])
+        };
+
+        let view = compose("app", &worktree, &engine(410, open_mr(None)), &[], &no_drafts(), None);
+
+        let branch = &view.branches[0];
+        assert_eq!((branch.iid, branch.status.is_empty()), (Some(410), true));
     }
 
     #[test]

@@ -1983,7 +1983,6 @@ mod tests {
         store.add_artifact(path, kind.to_string(), target.to_string(), branch);
     }
 
-    /// The kind, target, and branch of each stored artifact. Each artifact must have a write time.
     fn artifacts(store: &Store, path: &Path) -> Vec<(String, String, Option<String>)> {
         let artifacts = store.worktree(path).unwrap().artifacts;
         assert!(artifacts.iter().all(|artifact| artifact.written_at.is_some()));
