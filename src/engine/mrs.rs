@@ -14,7 +14,7 @@ const MR_QUERY: &str = "query($path: ID!, $iid: String!) {
   project(fullPath: $path) { mergeRequest(iid: $iid) {
     iid title webUrl sourceBranch targetBranch state draft
     mergeUser { username }
-    headPipeline { id status sha }
+    headPipeline { id status sha mergeRequestEventType }
     approvedBy { nodes { username } }
     detailedMergeStatus conflicts mergeable
   } }
@@ -82,6 +82,8 @@ pub struct GqlPipeline {
     pub status: String,
     #[serde(default)]
     pub sha: Option<String>,
+    #[serde(default, rename = "mergeRequestEventType")]
+    pub event_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -421,7 +423,7 @@ pub struct NormMr {
     pub head: Option<String>,
     pub resolved_mine: Vec<ResolvedThread>,
     pub pipeline: Option<PipelineState>,
-    pub pipeline_sha: Option<String>,
+    pub pipeline_of_head: bool,
     pub approved_by: Vec<String>,
     pub merge_status: String,
     pub conflicts: Option<bool>,
@@ -581,7 +583,12 @@ pub fn normalize(data: &MrData, me: &str) -> NormMr {
             id: num(&pipeline.id),
             status: pipeline.status.to_lowercase(),
         }),
-        pipeline_sha: mr.base.head_pipeline.as_ref().and_then(|pipeline| pipeline.sha.clone()),
+        // A merged results pipeline runs on a temporary merge commit, not on the head.
+        pipeline_of_head: mr.base.head_pipeline.as_ref().is_some_and(|pipeline| {
+            matches!(pipeline.event_type.as_deref(), Some("MERGED_RESULT" | "MERGE_TRAIN"))
+                || pipeline.sha.is_some()
+                    && pipeline.sha == mr.diff_refs.as_ref().and_then(|refs| refs.head_sha.clone())
+        }),
         approved_by: mr
             .base
             .approved_by
@@ -660,12 +667,11 @@ fn minus(left: &[String], right: &[String]) -> Vec<String> {
     left.iter().filter(|value| !right.contains(value)).cloned().collect()
 }
 
-/// The detail of a `no-pipeline` event, or `None` if the head of the open MR has a usable pipeline.
-/// A manual, skipped, or canceled pipeline can be the intent of the CI configuration, thus it counts
-/// as missing only while GitLab needs a pipeline for the merge.
+/// A manual, skipped, or canceled pipeline counts as missing only while the merge needs a pipeline,
+/// because the CI configuration can stop it on purpose.
 fn missing_pipeline(mr: &NormMr) -> Option<String> {
     let head = mr.head.as_ref().filter(|_| mr.state == "opened")?;
-    let pipeline = mr.pipeline.as_ref().filter(|_| mr.pipeline_sha.as_ref() == Some(head));
+    let pipeline = mr.pipeline.as_ref().filter(|_| mr.pipeline_of_head);
     match pipeline {
         None => Some(format!("no pipeline for {}", head.chars().take(8).collect::<String>())),
         Some(pipeline) => {
@@ -721,9 +727,10 @@ fn new_state(mr: &NormMr, old: &MrState, me: &str, now: i64) -> MrState {
             Some(now)
         },
         // A push gets one check interval, because GitLab creates its pipeline after the push.
-        no_pipeline_head: match missing_pipeline(mr).is_some() && old.head == mr.head {
-            true => mr.head.clone(),
-            false => old.no_pipeline_head.clone(),
+        no_pipeline_head: if missing_pipeline(mr).is_some() && old.head == mr.head {
+            mr.head.clone()
+        } else {
+            old.no_pipeline_head.clone()
         },
     }
 }
@@ -1320,6 +1327,16 @@ mod tests {
         let events = second_check(&at_head("h2", pipeline("h1", "SUCCESS"), "MERGEABLE"));
 
         assert_eq!(no_pipeline_count(&events), 1, "{events:?}");
+    }
+
+    #[test]
+    fn merged_results_pipeline_is_the_pipeline_of_the_head() {
+        let mut merged = pipeline("m1", "SUCCESS");
+        merged["mergeRequestEventType"] = json!("MERGED_RESULT");
+
+        let events = second_check(&at_head("h1", merged, "CI_MUST_PASS"));
+
+        assert_eq!(no_pipeline_count(&events), 0, "{events:?}");
     }
 
     #[test]

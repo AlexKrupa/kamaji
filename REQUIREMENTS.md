@@ -199,7 +199,7 @@ from a design spec that the user approved.
   this rule.
 - W5.27 A `no-pipeline` event reports an open MR with no usable pipeline for its head. GitLab shows
   no pipeline of the head, or a manual, skipped, or canceled pipeline of the head while the merge
-  status is `ci_must_pass`.
+  status is `ci_must_pass`. A merged results or merge train pipeline is a pipeline of the head.
 - W5.28 (spec) A `no-pipeline` event comes only if the head is the same as at the last check, and
   only once for each head. GitLab creates the pipeline of a push after the push.
 
