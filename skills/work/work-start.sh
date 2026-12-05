@@ -366,14 +366,9 @@ else
 fi
 
 # herdr agent names: a lowercase letter first, then [a-z0-9_-], 32 characters max, unique among
-# live agents. Branches often differ only in the last word, so a long name loses middle words.
-name=$(slugify "$branch")
-last=${name##*-}
-if ((${#name} <= 32 || ${#last} > 16)); then
-  name=$(short_slug "$name" 32)
-else
-  name="$(short_slug "${name%-*}" $((31 - ${#last})))-$last"
-fi
+# live agents. Repos can have the same branch, so the pane id makes the name unique.
+pane_tag=$(slugify "$pane")
+name="$(short_slug "$branch" $((31 - ${#pane_tag})))-$pane_tag"
 
 if [[ -n ${NONO_CAP_FILE:-} ]]; then
   # nono denies `herdr agent start` in the sandbox, and finds this mediated command by name on PATH.

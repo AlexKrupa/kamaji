@@ -219,14 +219,14 @@ check "new: worktree opened from the main checkout" \
   "herdr worktree create --cwd $work --branch ABC-0/fix-readme-typo --no-focus" \
   "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "new: agent started with the slug text as session name for a placeholder ticket" \
-  "herdr agent start abc-0-fix-readme-typo --kind fake --pane wT:p1 -- --fake-name \
+  "herdr agent start abc-0-fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name \
 Fix README typo!" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "new: prompt from stdin" "ABC-0 fix the typo" "$(cat "$MOCK_PROMPT")"
 check "new: prompt pasted with no typed line before it" \
-  "herdr agent start abc-0-fix-readme-typo --kind fake --pane wT:p1 -- --fake-name Fix README typo!
+  "herdr agent start abc-0-fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name Fix README typo!
 herdr agent prompt wT:p1 ABC-0 fix the typo --wait --until working --until blocked --timeout 10000" "$(grep -B1 '^herdr agent prompt' "$MOCK_LOG")"
-check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo" \
+check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo-wt-p1" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main checkout stays on main" main "$(git -C "$work" branch --show-current)"
 check "new: sets kind mine in the new worktree" "watchd kind mine $tmp/wt-path" \
@@ -249,7 +249,7 @@ run 'fix the typo' 'Fix README typo'
 check "no ticket: exit 0" 0 "$code"
 check "no ticket: branch name is the slug" "fix-readme-typo" "$(jq -r .branch <<<"$out")"
 check "no ticket: the slug text is the session name" \
-  "herdr agent start fix-readme-typo --kind fake --pane wT:p1 -- --fake-name Fix README typo" \
+  "herdr agent start fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name Fix README typo" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
 # Agent flags, symbols in the slug text, a multi-line prompt with shell characters.
@@ -258,7 +258,7 @@ run $'ABC-7\n\nFix `x` in "$HOME" dir' ABC-7 'Add: --base support (v2)' \
   -- --model opus --effort high
 check "flags: slug drops symbols" "ABC-7/add-base-support-v2" "$(jq -r .branch <<<"$out")"
 check "flags: session name with the ticket and agent flags passed" \
-  "herdr agent start abc-7-add-base-support-v2 --kind fake --pane wT:p1 -- --fake-name \
+  "herdr agent start abc-7-add-base-support-v2-wt-p1 --kind fake --pane wT:p1 -- --fake-name \
 [ABC-7] Add: --base support (v2) --model opus --effort high" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "flags: prompt arrives with no changes" $'ABC-7\n\nFix `x` in "$HOME" dir' \
@@ -269,13 +269,13 @@ fresh
 NONO_CAP_FILE="$tmp/cap" run p ABC-7 'Add it' -- --effort high
 check "sandbox flags: exit 0" 0 "$code"
 check "sandbox flags: start-fake gets name, pane, title, effort" \
-  "start-fake [abc-7-add-it] [wT:p1] [[ABC-7] Add it] [high]" \
+  "start-fake [abc-7-add-it-wt-p1] [wT:p1] [[ABC-7] Add it] [high]" \
   "$(grep -e '^start-fake' -e '^herdr agent start' "$MOCK_LOG")"
 check "sandbox flags: prompt sent" p "$(cat "$MOCK_PROMPT")"
 fresh
 NONO_CAP_FILE="$tmp/cap" run p ABC-7 'Add it'
 check "sandbox no flags: start-fake gets no effort" \
-  "start-fake [abc-7-add-it] [wT:p1] [[ABC-7] Add it]" \
+  "start-fake [abc-7-add-it-wt-p1] [wT:p1] [[ABC-7] Add it]" \
   "$(grep '^start-fake' "$MOCK_LOG")"
 fresh
 NONO_CAP_FILE="$tmp/cap" run p ABC-7 'Add it' -- --model opus --effort high
@@ -290,16 +290,8 @@ fresh
 run p ABC-8 'Implement the new payment provider integration for checkout'
 check "long: slug cut at a word end" "ABC-8/implement-the-new-payment-provider" \
   "$(jq -r .branch <<<"$out")"
-check "long: agent name keeps the last word" "abc-8-implement-the-new-provider" \
+check "long: agent name cut at a word end, with the pane id" "abc-8-implement-the-new-wt-p1" \
   "$(jq -r .agent <<<"$out")"
-
-# Long branch whose last word is the unique part.
-fresh
-run p ABC-0 'debug main pipeline 3113423142'
-check "long suffix: agent name keeps the last word" \
-  "herdr agent start abc-0-debug-main-3113423142 --kind fake --pane wT:p1 -- --fake-name \
-[ABC-0] debug main pipeline 3113423142" \
-  "$(grep '^herdr agent start' "$MOCK_LOG")"
 
 # Bad input.
 fresh
@@ -652,7 +644,7 @@ check "existing: worktree opened for the branch" \
   "herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "existing: agent started in the root pane, with the ticket title as session name" \
-  "herdr agent start abc-5-review-me --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
+  "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "existing: prompt from stdin" $'ABC-5\n\nReview it' "$(cat "$MOCK_PROMPT")"
 check "existing: output has pane, worktree, and workspace" "wT:p1 $tmp/wt-path wT" \
@@ -678,7 +670,7 @@ push_branch ABC-5/review-me
 run p 'Draft: Review me' --branch ABC-5/review-me --no-track
 check "existing no ticket id: exit 0" 0 "$code"
 check "existing no ticket id: the title is the session name" \
-  "herdr agent start abc-5-review-me --kind fake --pane wT:p1 -- --fake-name Review me" \
+  "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
 # An MR title with the ticket id or the draft marker in front: the session name has the id once.
@@ -688,7 +680,7 @@ for mr_title in '[ABC-5] Review me' 'Draft: [ABC-5] Review me' 'ABC-5: Review me
   push_branch ABC-5/review-me
   run p ABC-5 "$mr_title" --branch ABC-5/review-me
   check "existing MR title '$mr_title': ticket id once in the session name" \
-    "herdr agent start abc-5-review-me --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
+    "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
     "$(grep '^herdr agent start' "$MOCK_LOG")"
 done
 
@@ -808,7 +800,7 @@ check "existing closed: exit 0" 0 "$code"
 check "existing closed: worktree opened" "herdr worktree open --cwd $work --path /wt/old --no-focus" \
   "$(grep '^herdr worktree open' "$MOCK_LOG")"
 check "existing closed: agent started in the root pane, with the branch as session name" \
-  "herdr agent start abc-5-review-me --kind fake --pane wO:p1 -- --fake-name ABC-5/review-me" \
+  "herdr agent start abc-5-review-me-wo-p1 --kind fake --pane wO:p1 -- --fake-name ABC-5/review-me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "existing closed: output has the worktree" "/wt/old wO" \
   "$(jq -r '"\(.worktree) \(.workspace_id)"' <<<"$out")"
@@ -820,7 +812,7 @@ MOCK_OPEN_WARNING="warning: config is old" MOCK_WT_LIST='{"result":{"worktrees":
 {"branch":"ABC-5/review-me","path":"/wt/old","is_prunable":false}]}}' run p --branch ABC-5/review-me
 check "existing closed with a herdr warning: exit 0" 0 "$code"
 check "existing closed with a herdr warning: agent started in the root pane" \
-  "herdr agent start abc-5-review-me --kind fake --pane wO:p1 -- --fake-name ABC-5/review-me" \
+  "herdr agent start abc-5-review-me-wo-p1 --kind fake --pane wO:p1 -- --fake-name ABC-5/review-me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
 # Existing branch from a linked worktree: a new workspace, the linked worktree stays.
@@ -834,7 +826,7 @@ check "existing from linked: worktree opened from the main checkout" \
   "herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "existing from linked: agent flags passed" \
-  "herdr agent start abc-5-review-me --kind fake --pane wT:p1 -- --fake-name ABC-5/review-me \
+  "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name ABC-5/review-me \
 --effort low" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "existing from linked: linked worktree stays on its branch" ABC-1/old \
@@ -883,7 +875,7 @@ push_branch ABC-5/review-me
 MOCK_KIND= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track --kind fake
 check "given kind: exit 0" 0 "$code"
 check "given kind: agent of that kind started" \
-  "herdr agent start abc-5-review-me --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
+  "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "given kind: no pane lookup" "" \
   "$(grep -e '^herdr pane current' -e '^herdr agent get' "$MOCK_LOG")"
@@ -901,7 +893,7 @@ fresh
 push_branch ABC-5/review-me
 MOCK_KIND= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track
 check "existing with no kind and one adapter: that kind" \
-  "herdr agent start abc-5-review-me --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
+  "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 check "existing with no kind and one adapter: no pane lookup" "" \
   "$(grep -e '^herdr pane current' -e '^herdr agent get' "$MOCK_LOG")"
