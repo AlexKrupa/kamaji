@@ -163,9 +163,11 @@ pub fn compose(
     let records: Vec<Option<&EndedRecord>> = branches
         .iter()
         .map(|branch| {
-            let record = branch.name.as_deref().and_then(record_of);
             // A new MR of the branch of an ended MR is live.
-            record.filter(|record| branch.iid == Some(record.iid))
+            worktree
+                .ended_records
+                .iter()
+                .find(|record| branch.name.as_ref() == Some(&record.branch) && branch.iid == Some(record.iid))
         })
         .collect();
     // The local conflict test is of the top branch of the stack.
