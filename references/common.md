@@ -75,10 +75,10 @@ This part is for the roles that watch MRs: `author.md`, `reviewer.md`, and `bump
 Each mode gets only the kinds of its list. The lists are in
 `~/.config/agents/daemon/src/core/filter.rs`.
 
-| Mode   | Event kinds                    | Condition                                                                     |
-| ------ | ------------------------------ | ----------------------------------------------------------------------------- |
-| Author | All MR kinds except `resolved` | `pushed` only if the local branch of the MR and its reflog have no `new_head` |
-| Review | All MR kinds                   | `unaddressed` only for the threads with a comment of the user                 |
+| Mode   | Event kinds                       | Condition                                                                     |
+| ------ | --------------------------------- | ----------------------------------------------------------------------------- |
+| Author | All MR kinds except `resolved`    | `pushed` only if the local branch of the MR and its reflog have no `new_head` |
+| Review | All MR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
 
 The watch wakes you only for the kinds of the event table of the role file, and in the author and
 review roles also for `own-comment` (see "Own comments"). The daemon handles the other events. They

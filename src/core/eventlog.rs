@@ -130,6 +130,7 @@ pub fn sound(routed: &RoutedEvent) -> Sound {
         | EventKind::DefaultFailed
         | EventKind::Comment
         | EventKind::Conflict
+        | EventKind::NoPipeline
         | EventKind::PullBlocked => Sound::Request,
         EventKind::Pipeline if event.jobs.is_some() => Sound::Request,
         EventKind::Pipeline

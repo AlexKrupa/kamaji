@@ -461,7 +461,7 @@ fn view_row(row: &Row) -> ViewRow {
 fn row_kind(kind: EventKind) -> &'static str {
     match kind {
         EventKind::Comment | EventKind::OwnComment | EventKind::Note | EventKind::Unaddressed => "comment",
-        EventKind::Pipeline | EventKind::DefaultFailed => "pipeline",
+        EventKind::Pipeline | EventKind::DefaultFailed | EventKind::NoPipeline => "pipeline",
         EventKind::Approved | EventKind::Unapproved | EventKind::Todo => "review",
         EventKind::Resolved => "thread",
         EventKind::Pushed => "commits",

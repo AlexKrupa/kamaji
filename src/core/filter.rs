@@ -24,6 +24,7 @@ const AUTHOR_KINDS: &[EventKind] = &[
     EventKind::Closed,
     EventKind::Unaddressed,
     EventKind::Pushed,
+    EventKind::NoPipeline,
 ];
 
 const REVIEW_KINDS: &[EventKind] = &[
@@ -89,6 +90,7 @@ pub fn wakes(role: Role, event: &Event) -> bool {
             Role::Review => false,
         },
         EventKind::Conflict | EventKind::Merged => matches!(role, Role::Author | Role::Hub),
+        EventKind::NoPipeline => role == Role::Author,
         EventKind::Resolved | EventKind::Description => matches!(role, Role::Review | Role::Hub),
         EventKind::Todo
         | EventKind::Opened
@@ -338,6 +340,16 @@ mod tests {
         assert!(!wakes(Role::Author, &pipeline(false)));
         assert!(wakes(Role::Author, &event(EventKind::Comment)));
         assert!(!wakes(Role::Author, &event(EventKind::Approved)));
+    }
+
+    #[test]
+    fn only_the_author_gets_and_wakes_for_a_missing_pipeline() {
+        let missing = || vec![event(EventKind::NoPipeline)];
+
+        assert_eq!(filter(Mode::Author, &[], missing()), missing());
+        assert!(filter(Mode::Review, &[], missing()).is_empty());
+        assert!(wakes(Role::Author, &event(EventKind::NoPipeline)));
+        assert!(!wakes(Role::Bump, &event(EventKind::NoPipeline)));
     }
 
     #[test]

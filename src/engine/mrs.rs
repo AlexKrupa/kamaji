@@ -14,7 +14,7 @@ const MR_QUERY: &str = "query($path: ID!, $iid: String!) {
   project(fullPath: $path) { mergeRequest(iid: $iid) {
     iid title webUrl sourceBranch targetBranch state draft
     mergeUser { username }
-    headPipeline { id status }
+    headPipeline { id status sha }
     approvedBy { nodes { username } }
     detailedMergeStatus conflicts mergeable
   } }
@@ -80,6 +80,8 @@ pub struct GqlMrBase {
 pub struct GqlPipeline {
     pub id: String,
     pub status: String,
+    #[serde(default)]
+    pub sha: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -419,6 +421,7 @@ pub struct NormMr {
     pub head: Option<String>,
     pub resolved_mine: Vec<ResolvedThread>,
     pub pipeline: Option<PipelineState>,
+    pub pipeline_sha: Option<String>,
     pub approved_by: Vec<String>,
     pub merge_status: String,
     pub conflicts: Option<bool>,
@@ -578,6 +581,7 @@ pub fn normalize(data: &MrData, me: &str) -> NormMr {
             id: num(&pipeline.id),
             status: pipeline.status.to_lowercase(),
         }),
+        pipeline_sha: mr.base.head_pipeline.as_ref().and_then(|pipeline| pipeline.sha.clone()),
         approved_by: mr
             .base
             .approved_by
@@ -656,6 +660,22 @@ fn minus(left: &[String], right: &[String]) -> Vec<String> {
     left.iter().filter(|value| !right.contains(value)).cloned().collect()
 }
 
+/// The detail of a `no-pipeline` event, or `None` if the head of the open MR has a usable pipeline.
+/// A manual, skipped, or canceled pipeline can be the intent of the CI configuration, thus it counts
+/// as missing only while GitLab needs a pipeline for the merge.
+fn missing_pipeline(mr: &NormMr) -> Option<String> {
+    let head = mr.head.as_ref().filter(|_| mr.state == "opened")?;
+    let pipeline = mr.pipeline.as_ref().filter(|_| mr.pipeline_sha.as_ref() == Some(head));
+    match pipeline {
+        None => Some(format!("no pipeline for {}", head.chars().take(8).collect::<String>())),
+        Some(pipeline) => {
+            let stopped = matches!(pipeline.status.as_str(), "manual" | "skipped" | "canceled");
+            (stopped && mr.merge_status == "ci_must_pass")
+                .then(|| format!("pipeline {} {}", pipeline.id, pipeline.status))
+        }
+    }
+}
+
 fn new_state(mr: &NormMr, old: &MrState, me: &str, now: i64) -> MrState {
     let transient = transient(&mr.merge_status);
     let old_approved = old.approved_by.clone().unwrap_or_default();
@@ -699,6 +719,11 @@ fn new_state(mr: &NormMr, old: &MrState, me: &str, now: i64) -> MrState {
             old.text_changed_at.or(Some(now))
         } else {
             Some(now)
+        },
+        // A push gets one check interval, because GitLab creates its pipeline after the push.
+        no_pipeline_head: match missing_pipeline(mr).is_some() && old.head == mr.head {
+            true => mr.head.clone(),
+            false => old.no_pipeline_head.clone(),
         },
     }
 }
@@ -833,6 +858,16 @@ fn mr_events(mr: &NormMr, old: &MrState, new: &MrState, me: &str) -> Vec<Event> 
             ..pushed
         });
     }
+    if new.no_pipeline_head != old.no_pipeline_head
+        && let Some(detail) = missing_pipeline(mr)
+    {
+        let missing = event(EventKind::NoPipeline, mr, "", &detail, None);
+        let missing = Event {
+            new_head: Some(new.no_pipeline_head.clone()),
+            ..missing
+        };
+        events.push(with_item(missing, format!("no-pipeline:{}", mr.iid)));
+    }
     for thread in mr.resolved_mine.iter().filter(|thread| thread.by != me) {
         if old.resolved.as_ref().is_some_and(|ids| ids.contains(&thread.id)) {
             continue;
@@ -942,6 +977,9 @@ pub fn mrs_compare(
         }
         if conflict(s) {
             present.push(format!("conflict:{}", mr.iid));
+        }
+        if missing_pipeline(mr).is_some() {
+            present.push(format!("no-pipeline:{}", mr.iid));
         }
     }
     if !events.is_empty() {
@@ -1231,6 +1269,84 @@ mod tests {
                 r#"{"kind":"resolved","iid":5,"title":"T","url":"u#note_1","actor":"bob","detail":"Rename","branch":"b","path":"a.kt","line":4}"#,
             ]
         );
+    }
+
+    fn at_head(head: &str, pipeline: Value, merge_status: &str) -> MrData {
+        mr(|m| {
+            m["diffRefs"] = json!({"baseSha": "b1", "headSha": head});
+            m["headPipeline"] = pipeline;
+            m["detailedMergeStatus"] = json!(merge_status);
+        })
+    }
+
+    fn pipeline(sha: &str, status: &str) -> Value {
+        json!({"id": "gid://gitlab/Ci::Pipeline/7", "status": status, "sha": sha})
+    }
+
+    fn second_check(data: &MrData) -> Vec<Event> {
+        let (old, _) = compare(data, None);
+        compare(data, Some(&old)).1
+    }
+
+    fn no_pipeline_count(events: &[Event]) -> usize {
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::NoPipeline)
+            .count()
+    }
+
+    #[test]
+    fn no_pipeline_comes_one_check_after_a_push_and_once_for_each_head() {
+        let pushed = at_head("h2345678901", Value::Null, "CI_MUST_PASS");
+        let (first, _) = compare(&at_head("h1", pipeline("h1", "SUCCESS"), "MERGEABLE"), None);
+
+        let (after_push, push_events) = compare(&pushed, Some(&first));
+        let (next, next_events) = compare(&pushed, Some(&after_push));
+        let (_, later_events) = compare(&pushed, Some(&next));
+
+        assert_eq!(no_pipeline_count(&push_events), 0, "{push_events:?}");
+        assert_eq!(
+            lines(&next_events),
+            vec![
+                r#"{"kind":"no-pipeline","iid":5,"title":"T","url":"u","actor":"","detail":"no pipeline for h2345678","branch":"b","new_head":"h2345678901","item":"no-pipeline:5"}"#
+            ]
+        );
+        assert!(next.present.contains(&"no-pipeline:5".to_string()));
+        assert!(later_events.is_empty(), "{later_events:?}");
+    }
+
+    #[test]
+    fn pipeline_of_an_older_head_is_missing() {
+        let events = second_check(&at_head("h2", pipeline("h1", "SUCCESS"), "MERGEABLE"));
+
+        assert_eq!(no_pipeline_count(&events), 1, "{events:?}");
+    }
+
+    #[test]
+    fn head_pipeline_that_runs_passed_or_failed_is_not_missing() {
+        for status in ["CREATED", "RUNNING", "SUCCESS", "FAILED"] {
+            let data = at_head("h1", pipeline("h1", status), "CI_MUST_PASS");
+
+            let (state, _) = compare(&data, None);
+            let events = compare(&data, Some(&state)).1;
+
+            assert_eq!(no_pipeline_count(&events), 0, "{status}: {events:?}");
+            assert!(!state.present.contains(&"no-pipeline:5".to_string()), "{status}");
+        }
+    }
+
+    #[test]
+    fn manual_pipeline_is_missing_only_when_the_merge_needs_a_pipeline() {
+        let needed = second_check(&at_head("h1", pipeline("h1", "MANUAL"), "CI_MUST_PASS"));
+        let optional = second_check(&at_head("h1", pipeline("h1", "MANUAL"), "NOT_APPROVED"));
+
+        assert_eq!(
+            lines(&needed),
+            vec![
+                r#"{"kind":"no-pipeline","iid":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 manual","branch":"b","new_head":"h1","item":"no-pipeline:5"}"#
+            ]
+        );
+        assert_eq!(no_pipeline_count(&optional), 0, "{optional:?}");
     }
 
     #[test]

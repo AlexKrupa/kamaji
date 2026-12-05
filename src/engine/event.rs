@@ -24,6 +24,7 @@ pub enum EventKind {
     Closed,
     Unaddressed,
     Pushed,
+    NoPipeline,
     Resolved,
     PullBlocked,
 }

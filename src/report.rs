@@ -352,6 +352,7 @@ pub fn sentence(event: &Event) -> String {
         EventKind::Approved => by(actor, "approved"),
         EventKind::Unapproved => by(actor, "removed the approval"),
         EventKind::Conflict => "Merge conflict".to_string(),
+        EventKind::NoPipeline => "Pipeline needed".to_string(),
         EventKind::Mergeable if detail.is_empty() => "Ready to merge".to_string(),
         EventKind::Mergeable => format!("Ready to merge, {detail}"),
         EventKind::Merged => "Merged".to_string(),

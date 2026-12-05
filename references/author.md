@@ -46,6 +46,7 @@ to run the unsubscribe command. This also covers a sync that deletes a merged br
 | ------------------ | ----------------------- | -------------------- |
 | `pipeline`, failed | See "Pipeline failures" | Agent or Needs you    |
 | `conflict`         | See "Conflicts"         | Agent or Needs you    |
+| `no-pipeline`      | See "Missing pipelines" | Agent or Needs you    |
 | `merged`           | See "Merged MRs"        | Info, Agent/Needs you |
 | `comment`          | See "Comments"          | Needs you            |
 | `pushed`           | See "Pushes"            | Needs you            |
@@ -102,8 +103,22 @@ Else do "Push".
 
 ## Merged MRs
 
-If no open MR of the stack is above the merged MR, do nothing more. If the session is not idle,
-put the restack under Needs you as "fix waits, session not idle". Else do "Push".
+If no branch of the stack is above the branch of the merged MR, do nothing more. A branch with no
+MR counts. If the session is not idle, put the restack under Needs you as "fix waits, session not
+idle". Else do "Push".
+
+## Missing pipelines
+
+A `no-pipeline` event is an open MR that GitLab shows with no usable pipeline for its head
+`new_head`. GitLab started no pipeline, or the pipeline of the head stopped (manual, skipped, or
+canceled) and the merge needs a pipeline.
+
+1. If the session is not idle, put the event under Needs you as "fix waits, session not idle".
+   Stop.
+2. Do "Push".
+3. If `git rev-parse <branch>` still gives `new_head`, the push started no pipeline. Run the host
+   command "Start an MR pipeline". Else do nothing more: the push started a pipeline, and the watch
+   gives a new `no-pipeline` event if GitLab does not show it.
 
 ## Pushes
 

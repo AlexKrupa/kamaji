@@ -22,6 +22,7 @@ of the watch daemon, on PATH.
 | URL of a commit                       | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
 | Logs of the failed jobs of a pipeline | `~/.config/agents/bin/gitlab-pipeline.sh failed-logs <pipeline id>`                                                                  |
 | Retry a job                           | `glab ci retry <job id>`                                                                                                             |
+| Start an MR pipeline                  | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                                                           |
 | Retry a job and wait for the new job  | `~/.config/agents/skills/hub/hub-retry.sh <job id>`                                                                                  |
 
 - `<id>` is the session ID. The runner file tells how to get it.

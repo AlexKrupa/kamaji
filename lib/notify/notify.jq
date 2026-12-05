@@ -34,6 +34,7 @@ def texts:
     elif .kind == "approved" then by($a; "approved") | [., .]
     elif .kind == "unapproved" then by($a; "removed the approval") | [., .]
     elif .kind == "conflict" then ["Merge conflict", "merge conflict"]
+    elif .kind == "no-pipeline" then ["Pipeline needed", "pipeline needed"]
     elif .kind == "mergeable" then ["Ready to merge", "ready to merge"]
     elif .kind | IN("merged", "closed") then .kind | [capital, .]
     elif .kind | IN("draft", "ready") then by($a; "marked it as \(.kind)") | [., .]

@@ -117,6 +117,9 @@ pub struct MrState {
     /// time. `None` only in a state from before this field.
     #[serde(default)]
     pub text_changed_at: Option<i64>,
+    /// The head of the last `no-pipeline` event.
+    #[serde(default)]
+    pub no_pipeline_head: Option<String>,
 }
 
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, EngineError> {

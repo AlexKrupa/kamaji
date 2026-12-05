@@ -55,6 +55,10 @@
 //!                            daemon adds local: true if the local branch or its
 //!                            reflog has new_head
 //!   resolved                 a different user resolved a thread that the user started
+//!   no-pipeline              the open MR has no usable pipeline for its head (new_head): no
+//!                            pipeline of the head, or a manual, skipped, or canceled one while
+//!                            the merge status is ci_must_pass. Only if the head is the same as at
+//!                            the last check, and once for each head
 //! Comments, reactions, and threads on a diff line also have path and line. The actor of a change
 //! is the author of the newest system note of that change, or empty.
 //!
@@ -74,6 +78,8 @@
 //!   pipeline:<iid>           failed pipeline              the head pipeline of the open MR failed
 //!   conflict:<iid>           conflict                     the merge status of the open MR is
 //!                                                         conflict or need_rebase
+//!   no-pipeline:<iid>        no-pipeline                  the open MR has no usable pipeline for
+//!                                                         its head
 //!
 //! An author watch has its own state for each worktree. A review watch has its own state for each MR.
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a

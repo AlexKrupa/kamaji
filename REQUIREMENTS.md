@@ -197,6 +197,11 @@ from a design spec that the user approved.
   target branch is the source branch of another open MR of the watch. An MR into a release branch
   stays mergeable. The `mergeable` event, the `Ready` need, and the `ready to merge` status follow
   this rule.
+- W5.27 A `no-pipeline` event reports an open MR with no usable pipeline for its head. GitLab shows
+  no pipeline of the head, or a manual, skipped, or canceled pipeline of the head while the merge
+  status is `ci_must_pass`.
+- W5.28 (spec) A `no-pipeline` event comes only if the head is the same as at the last check, and
+  only once for each head. GitLab creates the pipeline of a push after the push.
 
 ## W6 Watches
 
@@ -376,9 +381,9 @@ from a design spec that the user approved.
   next check if the MR is not a draft`.
 - W8.53 (spec) The wait uses the draft state of the to-do response and makes no extra GitLab call.
 - W8.54 (spec) The daemon wakes the agent of an author, review, or bump watch only for the events of
-  its role. Author: `comment`, `own-comment`, a failed `pipeline`, `conflict`, `merged`, and
-  `pushed`. Review: `comment`, `own-comment`, `pushed`, `resolved`, and `description`. Bump:
-  `comment`, `pushed`, and a failed or passed `pipeline`. The hub router decides for the hub.
+  its role. Author: `comment`, `own-comment`, a failed `pipeline`, `conflict`, `merged`, `pushed`,
+  and `no-pipeline`. Review: `comment`, `own-comment`, `pushed`, `resolved`, and `description`.
+  Bump: `comment`, `pushed`, and a failed or passed `pipeline`. The hub router decides for the hub.
 - W8.55 (spec) The other events are Info rows of the view, and the agent does not see them. A round
   with only such events writes the rows of the key and puts nothing in the inbox. The agent report
   of a later round shows them too.
@@ -430,6 +435,8 @@ from a design spec that the user approved.
   assessment stays until the item goes away.
 - W9.21 The report, the notification, and the sidebar use the same GitLab state, and they never show
   different states of one item.
+- W9.22 (spec) A `no-pipeline` item stays pending while the open MR has no usable pipeline for its
+  head.
 
 ## W10 State, restart, and log
 
@@ -626,7 +633,7 @@ from a design spec that the user approved.
 - W15.12 On a merge conflict, the agent syncs, restacks, resolves trivial conflicts, and pushes, and
   for other conflicts it stops the rebase and reports under "Needs you".
 - W15.13 After a `merged` event, the agent runs sync, restack, and submit only when it is idle and
-  an open MR is above.
+  a branch of the stack is above, with or without an MR.
 - W15.14 The agent does auto-fixes only when the session is idle: a clean working tree, no rebase in
   progress, and no other task.
 - W15.15 When the session is not idle, an auto-fix shows under "Needs you" as "fix waits, session
@@ -649,6 +656,8 @@ from a design spec that the user approved.
   the branch, and it reports under "Needs you" that the local branch is behind or diverged.
 - W15.26 An agent never commits or pushes on its own on the MR of a different person, except on a
   bump MR of a bot, and it commits or pushes when the user tells it to.
+- W15.27 After a `no-pipeline` event, the idle agent syncs, restacks, and submits. If the push did
+  not change the head, it starts an MR pipeline.
 
 ## W16 Review agent
 

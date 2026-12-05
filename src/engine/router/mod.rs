@@ -246,6 +246,7 @@ fn actions_of(routed: &RoutedEvent, mr: &MrRound, facts: &Facts) -> Vec<Action> 
             | EventKind::Closed
             | EventKind::Unaddressed
             | EventKind::Pushed
+            | EventKind::NoPipeline
             | EventKind::Resolved,
             HubMode::Auto | HubMode::Manual,
         ) => worktree_item_action(facts),
