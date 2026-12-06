@@ -7,7 +7,7 @@
 # and gets the log lines after the last one that it read.
 set -u
 
-notify_dir=$HOME/.config/agents/bin/watch
+notify_dir=$HOME/.config/agents/watchd/lib/notify
 config=${WATCH_NOTIFY_CONFIG:-$notify_dir/notify.json}
 watchd=${WATCHD:-$HOME/.local/bin/watchd}
 notify_opened=$(jq -c '.notify_opened // ["bump"]' "$config" 2>/dev/null) \

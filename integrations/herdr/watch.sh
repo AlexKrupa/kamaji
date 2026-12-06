@@ -16,7 +16,7 @@
 #   reader         the id of the last event log line read
 #   pending.json   the opened events that wait for the route action of the hub
 #   tokens.json    the tokens written to each workspace
-# The notification rules ~/.config/agents/bin/watch/notify.jq have their configuration in
+# The notification rules ~/.config/agents/watchd/lib/notify/notify.jq have their configuration in
 # notify.json in the same folder: notify_opened, the route actions of an opened event that give a
 # notification.
 
@@ -25,7 +25,7 @@ set -u
 root=${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")" && pwd)}
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
 state_dir=$state_home/herdr-watchd
-notify_dir=$HOME/.config/agents/bin/watch
+notify_dir=$HOME/.config/agents/watchd/lib/notify
 config=${WATCH_NOTIFY_CONFIG:-$notify_dir/notify.json}
 watchd=${WATCHD:-$HOME/.local/bin/watchd}
 

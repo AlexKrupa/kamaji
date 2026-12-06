@@ -45,7 +45,7 @@ opened() { # opened <time>
 }
 # notify <line>...: the output of notify.jq for one group.
 notify() {
-  printf '%s\n' "$@" | jq -sc --argjson notify_opened '["bump"]' -f ~/.config/agents/bin/watch/notify.jq
+  printf '%s\n' "$@" | jq -sc --argjson notify_opened '["bump"]' -f ~/.config/agents/watchd/lib/notify/notify.jq
 }
 
 check "one comment" \
