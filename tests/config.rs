@@ -4,12 +4,10 @@ use std::path::Path;
 
 use support::{Run, TestEnv};
 
-/// The user file is under `HOME`, so each test has its own `HOME`.
 fn config_get(env: &TestEnv, folder: &Path, args: &[&str]) -> Run {
     Run::of(
         env.command()
             .current_dir(folder)
-            .env("HOME", &env.dir)
             .args(["config", "get"])
             .args(args)
             .output()
@@ -18,9 +16,7 @@ fn config_get(env: &TestEnv, folder: &Path, args: &[&str]) -> Run {
 }
 
 fn write_user_file(env: &TestEnv, text: &str) {
-    let folder = env.dir.join(".config/watchd");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("config.toml"), text).unwrap();
+    std::fs::write(env.dir.join("config.toml"), text).unwrap();
 }
 
 #[test]

@@ -74,6 +74,13 @@ check "event with a route that notifies: one note for the start" \
 check "event with a route that does not notify: the event body" \
   '{"title":"Add retry banner to login","body":"@anna requested your review","sound":"request"}' \
   "$(notify "$(line r1 todo anna review_requested '.route = {action: "review", notify: false}')")"
+check "opened with no route: no note" '' \
+  "$(notify "$(line r1 opened bob opened)")"
+check "opened with a bump route that notifies: one note for the start" \
+  '{"title":"Add retry banner to login","body":"Bump agent started","sound":"none"}' \
+  "$(notify "$(line r1 opened bob opened '.route = {action: "bump", notify: true}')")"
+check "opened with a route that does not notify: no note" '' \
+  "$(notify "$(line r1 opened bob opened '.route = {action: "bump", notify: false}')")"
 check "start-failed" \
   '{"title":"Add retry banner to login","body":"Review agent did not start: An agent works on the branch","sound":"request"}' \
   "$(notify "$(start_failed review 'An agent works on the branch')")"

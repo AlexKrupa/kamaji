@@ -47,7 +47,6 @@ fn unreadable() -> String {
 
 pub struct Store {
     pub dirs: StateDirs,
-    /// The config of each repo. An invalid file gives a log line.
     pub config: ConfigCache,
     last_id: std::sync::Mutex<Option<u64>>,
 }
@@ -814,7 +813,7 @@ impl Store {
         }
     }
 
-    /// One event line for each event. The first event of a row gets the route of the row.
+    /// The first event of a row gets the route of the row.
     pub fn log_events(&self, target: &Target, events: &[RowEvent], routes: &BTreeMap<u64, EventRoute>, now: i64) {
         let mut routed_rows = BTreeSet::new();
         let lines = events
@@ -1345,11 +1344,6 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// The template of the ticket URL, with the variable `id`.
-    fn ticket_url(&self, repo: &Path) -> Option<String> {
-        self.config.get(repo).ticket.url
-    }
-
     fn worktree_view(&self, key: &str, worktree: &WorktreeState) -> View {
         compose(
             key,
@@ -1357,7 +1351,7 @@ impl Store {
             &self.forge_state(key),
             &self.rows(key),
             &draft_titles(&worktree.artifacts),
-            self.ticket_url(&worktree.repo).as_deref(),
+            self.config.get(&worktree.repo).ticket.url.as_deref(),
         )
     }
 

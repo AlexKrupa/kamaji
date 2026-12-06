@@ -25,9 +25,6 @@ notify = true
 [ticket]
 "#;
 
-/// The variables of `routes.<name>.args`.
-pub const ARGS_VARIABLES: [&str; 4] = ["url", "number", "title", "branch"];
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -36,7 +33,6 @@ pub struct Config {
 }
 
 impl Default for Config {
-    /// The built-in defaults.
     fn default() -> Config {
         parse(defaults_table(), Path::new("")).expect("the built-in defaults are a valid config")
     }
@@ -54,13 +50,22 @@ pub struct Routes {
 #[serde(deny_unknown_fields)]
 pub struct Route {
     pub skill: String,
-    /// A template with the variables of `ARGS_VARIABLES`.
+    /// A template with the variables `url`, `number`, `title`, and `branch`.
     pub args: String,
     /// The followers show one notification for the start of the agent.
     pub notify: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+impl Route {
+    pub fn fill_args(&self, url: &str, number: &str, title: &str, branch: &str) -> Result<String, ConfigError> {
+        fill(
+            &self.args,
+            &[("url", url), ("number", number), ("title", title), ("branch", branch)],
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ticket {
     /// A template with the variable `id`.
@@ -70,7 +75,7 @@ pub struct Ticket {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfigError {
-    /// Empty for an error of a template that is not in a file.
+    /// Empty for an error that is not in one file.
     pub path: PathBuf,
     pub text: String,
 }
@@ -94,6 +99,10 @@ impl ConfigError {
 }
 
 pub fn user_file() -> PathBuf {
+    #[cfg(feature = "test-support")]
+    if let Some(file) = std::env::var_os("WATCHD_FAKE_USER_CONFIG").filter(|value| !value.is_empty()) {
+        return file.into();
+    }
     home().join(".config/watchd/config.toml")
 }
 
@@ -154,9 +163,10 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
         .try_into()
         .map_err(|error: toml::de::Error| ConfigError::new(path, error.message()))?;
     let error = |key: &str, error: ConfigError| ConfigError::new(path, format!("{key}: {}", error.text));
-    let args_values = ARGS_VARIABLES.map(|name| (name, ""));
     for (name, route) in [("review", &config.routes.review), ("bump", &config.routes.bump)] {
-        fill(&route.args, &args_values).map_err(|text| error(&format!("routes.{name}.args"), text))?;
+        route
+            .fill_args("", "", "", "")
+            .map_err(|text| error(&format!("routes.{name}.args"), text))?;
     }
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
@@ -175,7 +185,7 @@ fn toml_error(error: &toml::de::Error, text: &str) -> String {
     }
 }
 
-/// Replaces each `{name}` with its value. A `{` with no `}` stays as it is.
+/// A `{` with no `}` stays as it is.
 pub fn fill(template: &str, values: &[(&str, &str)]) -> Result<String, ConfigError> {
     let mut filled = String::new();
     let mut rest = template;

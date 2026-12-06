@@ -58,7 +58,7 @@ elif any(.[]; .route.notify == true) then
   | {title: ($start.event.title // $start.event.branch),
      body: "\($start.route.action | capital) agent started", sound: group_sound}
 else
-  map(select((.event.kind | IN("unaddressed", "own-comment") | not) and (.event.own != true)))
+  map(select((.event.kind | IN("unaddressed", "own-comment", "opened") | not) and (.event.own != true)))
   | select(length > 0)
   | {title: (.[0].event.title // .[0].event.branch),
      body: (if length == 1 then (.[0].event | texts[0])

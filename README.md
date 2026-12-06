@@ -115,7 +115,6 @@ placeholder = "ABC-0"                           # The ticket id of work with no 
 
 - The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
   skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
-
 - The daemon reads the files at each hub round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.

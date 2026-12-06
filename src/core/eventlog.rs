@@ -15,7 +15,7 @@ pub enum LineType {
     StartFailed,
 }
 
-/// `request`: the event is `unaddressed`: it waits for the user. The plugin plays a sound.
+/// `request`: the event asks for the user, and the plugin plays a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sound {
@@ -114,7 +114,7 @@ pub struct StartFailedLine {
     pub number: u64,
     pub action: RouteAction,
     pub title: String,
-    /// The first line of the error text.
+    /// The last line of the error text that is not empty: the reason of a failed script.
     pub error: String,
 }
 
@@ -243,7 +243,12 @@ pub fn start_failed_line(
         number,
         action,
         title: title.to_string(),
-        error: error.lines().next().unwrap_or_default().to_string(),
+        error: error
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default()
+            .to_string(),
     }
 }
 
@@ -325,6 +330,15 @@ mod tests {
             serde_json::to_string(&LogLine::StartFailed(line)).unwrap(),
             r#"{"type":"start-failed","time":1000,"slug":"app","key":"app","number":61,"action":"review","title":"Fix login","error":"An agent works on the branch"}"#
         );
+    }
+
+    #[test]
+    fn start_failed_error_is_the_last_line_that_is_not_empty() {
+        let error = "hint: a warning of git\nwork-start: cannot update ABC-1/x\n\n";
+
+        let line = start_failed_line(1000, "app", 61, RouteAction::Review, "Fix login", error);
+
+        assert_eq!(line.error, "work-start: cannot update ABC-1/x");
     }
 
     #[test]

@@ -161,8 +161,7 @@ mod tests {
     use super::*;
 
     /// The `work/work-start.sh` of the folder writes its arguments to `<folder>/args`, one on each
-    /// line, writes the
-    /// stderr text, and exits with the code.
+    /// line, writes the stderr text, and exits with the code.
     fn scripts(name: &str, code: i32, stderr: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);

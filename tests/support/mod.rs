@@ -214,6 +214,7 @@ impl TestEnv {
             .stdin(Stdio::null())
             .env("PATH", path)
             .env("XDG_STATE_HOME", &self.state)
+            .env("WATCHD_FAKE_USER_CONFIG", self.dir.join("config.toml"))
             .env("MOCK_LOG", self.dir.join("calls.log"))
             .env("MOCK_DIR", &self.mock)
             .env("GIT_CONFIG_NOSYSTEM", "1")

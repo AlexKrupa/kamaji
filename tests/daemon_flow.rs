@@ -482,6 +482,18 @@ fn review_request_event_line_has_the_notify_value_of_the_project_file() {
 }
 
 #[test]
+fn an_invalid_project_file_gives_one_log_line_with_its_path() {
+    let w = Watchd::new();
+    let file = w.env.repo.join(".watchd.toml");
+    std::fs::write(&file, "[routes.review]\nskil = \"x\"\n").unwrap();
+
+    let lines = review_request_lines(&w);
+
+    assert_eq!(lines[0], r#""event" {"action":"review","notify":true}"#);
+    assert_eq!(w.log_count(&format!("config: {}", file.display())), 1, "{}", w.log());
+}
+
+#[test]
 fn the_daemon_creates_its_state_folder_and_log() {
     let w = Watchd::new();
     std::fs::remove_dir_all(&w.env.state).unwrap();

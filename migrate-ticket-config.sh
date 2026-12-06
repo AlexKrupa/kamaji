@@ -6,8 +6,12 @@
 # - The git config key `watchd.ticketUrl` of the repo becomes `url` under `[ticket]` in
 #   `.watchd.toml` of the main checkout, with `{key}` changed to `{id}`. The other keys of the file
 #   stay. The script removes the git key and prints `changed: <repo>`.
+# - A bare repo has no project file. The script keeps its git key and prints `bare: <repo>: <url>`.
+#   Move that url by hand.
 # - Each line of `CLAUDE.md` or `AGENTS.md` in the main checkout that names a placeholder id gives
 #   `placeholder: <file>: <line>`. Move that id by hand to `placeholder` under `[ticket]`.
+#
+# A repo with `watchd.stateHome` has its own managed set. Move its git key by hand.
 #
 # Usage: migrate-ticket-config.sh
 set -euo pipefail
@@ -43,10 +47,12 @@ set_ticket_url() {
 placeholders=()
 while IFS= read -r repo; do
   [[ -d $repo ]] || continue
-  common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
+  common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
   main=$(dirname "$common")
   url=$(git -C "$repo" config --local --get watchd.ticketUrl || true)
-  if [[ -n $url ]]; then
+  if [[ -n $url && $(git -C "$common" config --bool core.bare) == true ]]; then
+    echo "bare: $repo: $url"
+  elif [[ -n $url ]]; then
     set_ticket_url "$main/.watchd.toml" "${url//\{key\}/\{id\}}"
     git -C "$repo" config --local --unset-all watchd.ticketUrl
     echo "changed: $repo"

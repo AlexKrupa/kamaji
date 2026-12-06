@@ -401,7 +401,8 @@ from a design spec that the user approved.
 - W8.61 (spec) In manual mode, a bump PR with no review request and a failed trunk pipeline give no
   row.
 - W8.62 The mode comes only from the argument of `/hub`. No per-repo setting keeps it.
-- W8.63 (spec) The watchd code has no skill names: the config gives the skill of each route.
+- W8.63 (spec) Only the built-in config defaults of watchd have skill names: the config gives the
+  skill of each route.
 - W8.64 (spec) Two TOML files give the config: the user file `~/.config/watchd/config.toml` and
   the project file `.watchd.toml` in the main checkout of the repo. Both have the same keys, and a
   project value replaces the user value for each key. Built-in defaults fill the other keys.
@@ -484,11 +485,6 @@ from a design spec that the user approved.
   deleted watch then gets an error that tells the agent to run `watchd watch` again.
 - W10.18 The event log has one line for each event with the key, repo, PR title, time, and a sound
   class, and any program can read it.
-- W10.25 (spec) The first event line of a row with an agent start of the hub has a `route` field
-  with the action and the `notify` value of the route. The other event lines have no `route`
-  field. The router decides before the daemon writes the event lines.
-- W10.26 (spec) A failed agent start, or a start on a branch with an agent, writes a
-  `start-failed` line with the PR number and title, the action, and the error text.
 - W10.19 (spec) The event log keeps 7 days of events.
 - W10.20 (spec) The daemon removes the forge state of a key that has had no watch for 7 days.
 - W10.21 (spec) The daemon log has one line for each forge round, error, start, stop, watch change,
@@ -496,6 +492,11 @@ from a design spec that the user approved.
 - W10.22 At start, the daemon cuts a log of over 10000 lines to its last 5000 lines.
 - W10.23 The error texts of the client, the daemon, and the forge checks start with `watchd: `.
 - W10.24 The error text of an ended watch contains its key, except the upgrade error of W10.17.
+- W10.25 (spec) The first event line of a row with an agent start of the hub has a `route` field
+  with the action and the `notify` value of the route. The other event lines have no `route`
+  field. The router decides before the daemon writes the event lines.
+- W10.26 (spec) A failed agent start, or a start on a branch with an agent, writes a
+  `start-failed` line with the PR number and title, the action, and the error text.
 
 ## W11 Client commands
 
@@ -589,8 +590,8 @@ from a design spec that the user approved.
   artifacts, for a view of the main worktree that is not of the session, and while a survey holds
   the band. A session in the main worktree with no `/hub` gets no band.
 - W13.10 (spec) The band has a dim rounded border and 1 column of padding. A stack heading shows the
-  ticket key and `stack of N`, or `Stack of N` with no shared key. Each branch shows its title in
-  bold, then dim ` · !number · ` and the PR status, then its rows and artifacts.
+  ticket id and `stack of N`, or `Stack of N` with no shared ticket id. Each branch shows its title
+  in bold, then dim ` · !number · ` and the PR status, then its rows and artifacts.
 - W13.11 (spec) A row shows a `●` in the theme color `permission` for Needs you or a dim `·` for the
   others, the kind, the text, and a yellow `→ result`. A red bullet looks like an error. An artifact
   shows a dim `↗`, the kind, and the full target. A file under `HOME` shows as `~/...`.
@@ -1074,10 +1075,10 @@ from a design spec that the user approved.
   `plans` plan, `reviews` review, `handoffs` handoff, `prs` PR draft, and `tickets` ticket draft. A
   `Read` records only a handoff. A failed call does not block the tool call.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with `watchd
-  config get ticket.placeholder` and `watchd config get ticket.url`, not from the agent instruction
-  file. With no placeholder, there is no ticket id. A tracker URL in the message still gives the
-  ticket and its site. `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each managed repo to
-  the project file, one time on each computer.
+  config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder, there is
+  no ticket id. A tracker URL in the message still gives the ticket and its site.
+  `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each managed repo to the project file, one
+  time on each computer.
 - W27.10 (spec) If the last record of a `PR draft` artifact is newer than the last change of the
   PR title or description, a branch with a PR shows the draft. Else the draft hides. The forge
   state of a PR has the time of that change, and the time of the first check for a new PR.

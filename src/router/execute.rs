@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::retry::Retry;
 use super::{Action, Decision, Routing, routing};
-use crate::config::{Config, Route, fill};
+use crate::config::{Config, Route};
 use crate::core::eventlog::{EventRoute, LogLine, RouteAction, StartFailedLine, route_line, start_failed_line};
 use crate::core::items::RowEvent;
 use crate::daemon::store;
@@ -21,7 +21,6 @@ pub struct ExecuteContext<'a> {
     /// The hub key.
     pub key: &'a str,
     pub workspaces: &'a dyn Workspaces,
-    /// The config of the repo, for the skill and the args of an agent start.
     pub config: &'a Config,
     pub dirs: &'a StateDirs,
     /// Starts the task of a retry, which runs after the forge round.
@@ -184,7 +183,6 @@ fn stale_agents(ctx: &ExecuteContext<'_>, routing: &mut Routing, branch: &str) {
     }
 }
 
-/// The PR of a start action.
 struct Start {
     action: RouteAction,
     number: u64,
@@ -203,14 +201,8 @@ fn start_agent(
     start: &Start,
     started: &str,
 ) -> (bool, Option<StartFailedLine>) {
-    let number = start.number.to_string();
-    let values = [
-        ("url", start.url.as_str()),
-        ("number", number.as_str()),
-        ("title", start.title.as_str()),
-        ("branch", start.branch.as_str()),
-    ];
-    let result = fill(&route.args, &values)
+    let result = route
+        .fill_args(&start.url, &start.number.to_string(), &start.title, &start.branch)
         .map_err(|error| StartError::Failed(error.to_string()))
         .and_then(|args| {
             let start = AgentStart {
@@ -408,7 +400,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn failed_start_writes_start_failed_line() {
-        let setup = Setup::new("failed-line", "work-start: not a git repo: /x\nmore text");
+        let setup = Setup::new(
+            "failed-line",
+            "hint: a warning of git\nwork-start: not a git repo: /x\n",
+        );
 
         let (_, lines) = execute(vec![start_review(3)], &[], &setup.context()).await;
 
