@@ -78,7 +78,7 @@ plugin_state=$SAMPLE_STATE/herdr-watchd
 
 start_follower() {
   if [ "${SAMPLE_NO_MUX:-}" = 1 ]; then return 0; fi
-  XDG_STATE_HOME=$SAMPLE_STATE WATCHD=$watchd "$HOME/.config/herdr/plugins/watchd/watch.sh" ensure
+  XDG_STATE_HOME=$SAMPLE_STATE WATCHD=$watchd "$HOME/.config/agents/watchd/integrations/herdr/watch.sh" ensure
 }
 
 # The follower and its child processes hold the lock file while they live.

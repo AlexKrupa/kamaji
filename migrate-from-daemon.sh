@@ -121,4 +121,4 @@ for entry in "${roles[@]}"; do
   [[ -n $dry_run ]] || (cd "$path" && watchd role "$role") || echo "watchd-upgrade: role $role failed in $path" >&2
 done
 
-echo "Restart the Rex watch pane if one is open. It runs ~/.config/rex/watchd.sh now."
+echo "Restart the Rex watch pane if one is open. It runs ~/.config/agents/watchd/integrations/rex/watchd.sh now."

@@ -274,6 +274,9 @@ the `changed` signal, and the waiting connections read the files again.
 | `src/workspaces.rs` | The skill scripts of the agent starts and the agent list |
 | `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls |
 | `integrations/claude-code/` | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file |
+| `integrations/herdr/` | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it. |
+| `integrations/rex/` | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event. `~/.config/rex/init.lua` opens it. |
+| `lib/notify/` | `notify.jq`, the notification of a group of event log lines, and its configuration `notify.json`. The herdr plugin and the Rex watch pane use it. |
 | `tests/` | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, and a fake `git-spice` |
 
 ## State files
