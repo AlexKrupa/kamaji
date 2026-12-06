@@ -7,7 +7,7 @@
 # with no build:
 #
 #   chezmoi git pull
-#   chezmoi apply --exclude scripts ~/.config/fish/conf.d/claude.fish \
+#   chezmoi apply -P --exclude scripts ~/.config/fish/conf.d/claude.fish \
 #     ~/.config/agents/watchd/migrate-from-daemon.sh
 #   exec fish
 #   claude-restart --run ~/.config/agents/watchd/migrate-from-daemon.sh
