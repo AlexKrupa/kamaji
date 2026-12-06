@@ -13,26 +13,27 @@ check() {
 }
 
 # Fake herdr: logs each call on one line, with "|" for newlines in the arguments.
-# MOCK_WAIT_FAIL=1 makes `agent wait` fail. `agent get` gives the harness MOCK_KIND, default fake.
+# MOCK_WAIT_FAIL=1 makes `agent wait` fail. `agent get` gives the harness MOCK_HARNESS, default
+# fake.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/herdr" <<'EOF'
 #!/bin/sh
 printf 'herdr %s' "$*" | tr '\n' '|' >>"$MOCK_LOG"; echo >>"$MOCK_LOG"
 if [ "$1 $2" = "agent wait" ] && [ -n "${MOCK_WAIT_FAIL:-}" ]; then exit 1; fi
 if [ "$1 $2" = "agent get" ]; then
-  echo '{"result":{"agent":{"agent":"'"${MOCK_KIND-fake}"'"}}}'; exit 0
+  echo '{"result":{"agent":{"agent":"'"${MOCK_HARNESS-fake}"'"}}}'; exit 0
 fi
 echo '{}'
 EOF
 chmod +x "$tmp/bin/herdr"
 
 # Fake adapters. fake prints "FAKE <action> <argument>" and has no model action. other has the
-# kind other.
+# harness other.
 mkdir -p "$tmp/integrations/fake" "$tmp/integrations/other"
 cat >"$tmp/integrations/fake/agent.sh" <<'EOF'
 #!/bin/sh
 case $1 in
-  kind) echo fake ;;
+  harness) echo fake ;;
   model) echo "fake: no model action" >&2; exit 3 ;;
   *) echo "FAKE $1 $2" ;;
 esac
@@ -40,7 +41,7 @@ EOF
 cat >"$tmp/integrations/other/agent.sh" <<'EOF'
 #!/bin/sh
 case $1 in
-  kind) echo other ;;
+  harness) echo other ;;
   *) echo "OTHER $1 $2" ;;
 esac
 EOF
@@ -85,9 +86,9 @@ herdr agent prompt wL:p1 /plan x" \
   "$(cat "$MOCK_LOG")"
 
 : >"$MOCK_LOG"
-MOCK_KIND=other "$script" wL:p1 'effort high' <<<"p" >/dev/null 2>&1; code=$?
-check "other kind: exit 0" 0 "$code"
-check "other kind: the adapter of that kind" "herdr agent prompt wL:p1 OTHER effort high" \
+MOCK_HARNESS=other "$script" wL:p1 'effort high' <<<"p" >/dev/null 2>&1; code=$?
+check "other harness: exit 0" 0 "$code"
+check "other harness: the adapter of that harness" "herdr agent prompt wL:p1 OTHER effort high" \
   "$(grep 'OTHER' "$MOCK_LOG")"
 
 : >"$MOCK_LOG"
@@ -121,13 +122,13 @@ check "no prompt text and no action: exit 1" 1 "$code"
 check "no prompt text and no action: no herdr call" "" "$(cat "$MOCK_LOG")"
 
 : >"$MOCK_LOG"
-err=$(MOCK_KIND=none "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
-check "unknown kind: exit 1" 1 "$code"
-check "unknown kind: error" "after-turn: no integration for harness 'none'" "$err"
-check "unknown kind: no wait and no prompt" "" "$(grep -e 'agent wait' -e 'agent prompt' "$MOCK_LOG")"
+err=$(MOCK_HARNESS=none "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
+check "unknown harness: exit 1" 1 "$code"
+check "unknown harness: error" "after-turn: no integration for harness 'none'" "$err"
+check "unknown harness: no wait and no prompt" "" "$(grep -e 'agent wait' -e 'agent prompt' "$MOCK_LOG")"
 
 : >"$MOCK_LOG"
-err=$(MOCK_KIND= "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
+err=$(MOCK_HARNESS= "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
 check "no agent: exit 1" 1 "$code"
 check "no agent: error" "after-turn: no agent in pane wL:p1" "$err"
 check "no agent: no wait" "" "$(grep 'agent wait' "$MOCK_LOG")"

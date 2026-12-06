@@ -184,8 +184,8 @@ impl Store {
         // watch means that the watch ended or that the user stopped it. A session that still waits
         // for the upgrade error of an earlier reset keeps it, because that reset deleted the
         // watches.
-        // The harness PID lets an inherit after `/clear` take the upgrade error. Format 4 named it
-        // `owner_pid`.
+        // The harness PID lets an inherit after `/clear` take the upgrade error. In format 4, its
+        // field is `owner_pid`.
         let raw = |path: PathBuf| {
             let text = std::fs::read_to_string(path).ok()?;
             serde_json::from_str::<serde_json::Value>(&text).ok()
@@ -855,8 +855,8 @@ impl Store {
                 }
                 false => {
                     let mut saved = self.routing(&key);
-                    // A pending item keeps its row: a row that an earlier forge round handled can wake
-                    // now, and a row with a waking event in the inbox stays waking.
+                    // A pending item keeps its row: a row that an earlier forge round handled can
+                    // wake now, and a row with a waking event in the inbox stays waking.
                     let waiting: Vec<u64> = self
                         .inbox(&key)
                         .into_iter()
@@ -1018,7 +1018,6 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// The PRs of the items of the key.
     pub fn item_prs(&self, key: &str) -> Vec<u64> {
         let items = self.read::<Items>(&self.dirs.items(key)).unwrap_or_default();
         let mut numbers: Vec<u64> = items.items.iter().filter_map(|item| item.number).collect();

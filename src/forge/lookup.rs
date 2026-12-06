@@ -1,4 +1,5 @@
-//! The open PR of a branch, read-only: the PR of a worktree with no git-spice PR and no review link.
+//! The open PR of a branch, read-only: the PR of a worktree with no git-spice PR and no review
+//! link.
 
 use std::path::Path;
 

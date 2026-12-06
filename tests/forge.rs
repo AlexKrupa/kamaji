@@ -457,9 +457,9 @@ fn author_basics() -> &'static Checks {
         let cache = env.dir.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
         env.clear_calls();
-        env.set_env("WATCH_PR_CACHE", cache.to_str().unwrap());
+        env.set_env("WATCHD_PR_CACHE", cache.to_str().unwrap());
         env.run(&["--pr", "5"]);
-        env.run(&["--fresh", "--pr", "5"]);
+        env.run(&["--reset", "--pr", "5"]);
         c.check("PR cache: second fetch reads the cache", 1, iid_calls(&env));
         c.check(
             "PR cache: file written",
@@ -474,14 +474,14 @@ fn author_basics() -> &'static Checks {
         )
         .unwrap();
         env.clear_calls();
-        env.set_env("WATCH_PR_CACHE", other.to_str().unwrap());
-        env.run(&["--fresh", "--pr", "5"]);
+        env.set_env("WATCHD_PR_CACHE", other.to_str().unwrap());
+        env.run(&["--reset", "--pr", "5"]);
         c.check(
             "PR cache: the PR of a different project is not read",
             1,
             iid_calls(&env),
         );
-        env.remove_env("WATCH_PR_CACHE");
+        env.remove_env("WATCHD_PR_CACHE");
 
         gql(&env, 5, pipeline(50, "FAILED"));
         c.check(
@@ -961,15 +961,15 @@ fn review_pushes() -> &'static Checks {
             env.run(&review).out,
         );
         refs(&env, "b2", "h4");
-        let run = env.run(&["--review", "--fresh", "--pr", "5"]);
+        let run = env.run(&["--review", "--reset", "--pr", "5"]);
         c.check(
-            "review: --fresh: old state not used, exit 0 and no events",
+            "review: --reset: old state not used, exit 0 and no events",
             "0 ",
             format!("{} {}", run.code, run.out),
         );
         refs(&env, "b2", "h5");
         c.check(
-            "review: --fresh: new state saved",
+            "review: --reset: new state saved",
             pushed("h5", "b2", "h4", "b2"),
             env.run(&review).out,
         );
@@ -1855,13 +1855,13 @@ fn review_pushed_after_a_rebase() {
 }
 
 #[test]
-fn review_fresh_old_state_not_used_exit_0_and_no_events() {
-    review_pushes().assert("review: --fresh: old state not used, exit 0 and no events");
+fn review_reset_old_state_not_used_exit_0_and_no_events() {
+    review_pushes().assert("review: --reset: old state not used, exit 0 and no events");
 }
 
 #[test]
-fn review_fresh_new_state_saved() {
-    review_pushes().assert("review: --fresh: new state saved");
+fn review_reset_new_state_saved() {
+    review_pushes().assert("review: --reset: new state saved");
 }
 
 #[test]

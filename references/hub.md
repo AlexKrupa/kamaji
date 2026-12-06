@@ -2,8 +2,8 @@
 
 The role file of `hub`: the hub role for the project of the repo. The watch finds to-do items, new
 PRs of other people, comments on PRs of other people, reactions on your comments in these PRs, and
-failed pipelines of the trunk. The hub has its own report, so the "PR events" part of
-`common.md` does not apply.
+failed pipelines of the trunk. The hub has its own report. Thus the "PR events" part of `common.md`
+does not apply.
 
 ## Start
 
@@ -12,17 +12,16 @@ manual watch command.
 
 ## Events
 
-A PR can have a live review watch, for example of a review agent or a bump agent. For that
-PR, the watch gives only the review request and the `opened` event. That agent reports the other
-events.
+A PR can have a live review watch, for example of a review agent or a bump agent. For that PR, the
+watch gives only the review request and the `opened` event. That agent reports the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
 view of the watch shows them: `pull-blocked`, `note`, `reaction`, and the items of own worktrees.
 The next report also has their rows.
 
-A `trunk-failed` event is a failed pipeline of the trunk. Its `number` and `title` are
-null. Its `previous` is the status of the earlier trunk pipeline. All other events are PR
-events. The `actor` of an `opened` event is the PR author.
+A `trunk-failed` event is a failed pipeline of the trunk. Its `number` and `title` are null. Its
+`previous` is the status of the earlier trunk pipeline. All other events are PR events. The `actor`
+of an `opened` event is the PR author.
 
 Each event has `row`: the id of its row. The user does not see it. An event that waits for the user
 is a pending item, for example a to-do item or a failed pipeline. The watch keeps the pending
@@ -34,15 +33,16 @@ For each result with exit `0`, do these steps:
    event. The daemon starts the review and bump agents (see "Review and bump agents"). Such an
    event comes if the daemon cannot read the PR author. A new hub session also gets the pending
    items of the hub. Each action gives a cell: the Proposal or result text of a row.
-2. Run the host command "Report" with the JSON of your actions. It prints nothing on success. The
-   view of the watch shows the rows. Then write one short line in the chat, or nothing. If a row
-   needs a decision or a conversation, add it to Needs you, and write to the user. The JSON
-   fields:
+2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
+   success. The view of the watch shows the rows. Then write one short line in the chat, or
+   nothing. If a row needs a decision or a conversation, add it to Needs you, and write to the
+   user. The JSON fields:
    - `cells`: the text for each row, for example `{"2": "Review agent started"}`.
    - `agent`: the rows of the events that an agent handles now. A pending item in it goes away.
    - `dismiss`: the rows that need nothing more.
    - `add`: a row with no event, as
-     `{"section": "agent", "number": <number or null>, "what": "<text>", "result": "<text>"}`. The section `needs` opens an item that waits for the user.
+     `{"section": "agent", "number": <number or null>, "what": "<text>", "result": "<text>"}`.
+     The section `needs` opens an item that waits for the user.
 
 The watch continues: do not start it again.
 
@@ -51,8 +51,8 @@ row of the section `agent`. Run the report command with it.
 
 ## Items of own worktrees
 
-The daemon checks the PRs of each own worktree, also when no agent runs in the worktree, and
-the open PRs of the user that have no worktree. If no agent waits for an event of these PRs, its
+The daemon checks the PRs of each own worktree, also when no agent runs in the worktree, and the
+open PRs of the user that have no worktree. If no agent waits for an event of these PRs, its
 pending item comes to the hub. The view shows it as one row, for example `!12: @anna commented`.
 The user starts work on it with `/work`.
 
@@ -80,13 +80,13 @@ In manual mode, the daemon starts no agent and retries no job.
 
 ## Auto-debug
 
-The daemon retries each failed job of a trunk pipeline with a runner failure, 2 times at
-most, and the view shows the results. The runner reasons are `runner_system_failure`,
+The daemon retries each failed job of a trunk pipeline with a runner failure, 2 times at most, and
+the view shows the results. The runner reasons are `runner_system_failure`,
 `stuck_or_timeout_failure`, `scheduler_failure`, and `api_failure`. A `trunk-failed` event has
 only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as
 a new `trunk-failed` event with only that job. For the jobs of the event, the hub starts a debug
-agent in its own herdr workspace. Do these steps for each `trunk-failed` event. The
-pipeline id is the last part of `url`. The row is the row of the event. Put it in `agent`. Each
+agent in its own herdr workspace. Do these steps for each `trunk-failed` event. The pipeline id is
+the last part of `url`. The row is the row of the event. Put it in `agent`. Each
 result below is its cell, or an `agent` row with `number` null if it comes after the report.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host

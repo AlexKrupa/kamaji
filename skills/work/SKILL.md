@@ -2,9 +2,9 @@
 name: work
 description: >-
   When the user runs /work, use this skill. It starts a ticket, or work with no ticket: in a new
-  workspace with its own agent, or as a stacked branch in the current
-  worktree. Also opens an existing branch, PR, or PR pipeline in its own workspace.
-  Also splits a different issue off trunk into a new workspace with a handoff.
+  workspace with its own agent, or as a stacked branch in the current worktree. Also opens an
+  existing branch, PR, or PR pipeline in its own workspace. Also splits a different issue off trunk
+  into a new workspace with a handoff.
 argument-hint: "[ticket | branch | pr] [split] [from <ref>] [<model> <effort>] [/skill ...] [prompt]"
 disable-model-invocation: true
 allowed-tools:
@@ -38,16 +38,13 @@ let's analyze the case from this conversation
 
 ## Modes
 
-- `existing`: the message names a branch that exists (step 1). The work opens that branch
-  in its own worktree, with a new agent. This mode applies in the main worktree and in a linked
-  worktree.
-- `split`: the message has the option word `split`. The work starts as in `new` mode,
-  also from a linked worktree. This session stays as it is. It sends a handoff to the new agent.
-  Use it for a different issue that this session found, for example a flaky test on
-  trunk.
+- `existing`: the message names a branch that exists (step 1). The work opens that branch in its own
+  worktree, with a new agent. This mode applies in the main worktree and in a linked worktree.
+- `split`: the message has the option word `split`. The work starts as in `new` mode, also from a
+  linked worktree. This session stays as it is. It sends a handoff to the new agent. Use it for a
+  different issue that this session found, for example a flaky test on trunk.
 - Else, `work-start.sh mode` in the skill folder prints the mode:
-  - `new` (main worktree): the work starts in a new worktree from trunk, with a new
-    agent.
+  - `new` (main worktree): the work starts in a new worktree from trunk, with a new agent.
   - `stack` (linked worktree): the old work is done. The work starts on a new branch in this
     worktree, stacked on the current branch or on a top branch of its stack. This session clears
     after the turn and gets the new prompt with a handoff from this session.
@@ -80,11 +77,11 @@ let's analyze the case from this conversation
      of the ticket id, for example `https://<site>.atlassian.net/browse/{key}`. Take it from the
      tracker URL in the message, else build it from the tracker site in the project
      instructions. If neither gives a tracker site, there is no ticket URL. Do not ask the user.
-3. Mode: if the message has the word `split`, it is split mode. If step 1 found a
-   branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode:
-   run `work-start.sh tops`. Each output line is a top branch of the stack above the current
-   branch. If there is output, ask the user: stack on the current branch, or on a top branch? If
-   there is more than one top branch, ask which. Then end the turn and continue after the answer.
+3. Mode: if the message has the word `split`, it is split mode. If step 1 found a branch, it is
+   existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
+   `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
+   there is output, ask the user: stack on the current branch, or on a top branch? If there is more
+   than one top branch, ask which. Then end the turn and continue after the answer.
 4. Slug text, in English words. The script also makes the session name from it.
    - A PR from step 1: the slug text is the PR title.
    - Real ticket id: read only the ticket title, with the tracker tool from the project
@@ -202,19 +199,17 @@ let's analyze the case from this conversation
      report its result. Else, report the error.
    - Exit `0`, new, split, or existing mode: one line from the JSON:
      `<branch> - <worktree> - <model or "default model"> - <effort> (<picked or given>)`.
-   - Exit `0`, stack mode: "`<branch>` on `<base>`. This session
-     clears after this turn and starts the new prompt. Do not type in this pane until the prompt
-     shows."
+   - Exit `0`, stack mode: "`<branch>` on `<base>`. This session clears after this turn and starts
+     the new prompt. Do not type in this pane until the prompt shows."
    - Exit `1` or `5`: the stderr text, word for word. Exit `5` is existing mode with a branch
      that is open in a workspace. The error is a report for the user, not a task. The repo and the
      worktree stay as they are: the user fixes the cause, then runs `/work` again.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or stack mode:
-     also tell the user that `/work` again needs a new branch name. The branch in the message
-     stays. If the message names `agent-start` or `agent-submit`, its workspace stays
-     too. The user can continue there or remove them.
-   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell
-     the user that the workspace stays. The user can continue there, or close it
-     and run `/work` again.
+     also tell the user that `/work` again needs a new branch name. The branch in the message stays.
+     If the message names `agent-start` or `agent-submit`, its workspace stays too. The user can
+     continue there or remove them.
+   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell the
+     user that the workspace stays. The user can continue there, or close it and run `/work` again.
    - Exit `4`: the stderr text names the pane id. Run
      `~/.config/agents/bin/mux.sh pane-read <pane-id> 40` and report what blocks the agent.
      The prompt was not sent. Tell the user to send the message in that pane after the block is

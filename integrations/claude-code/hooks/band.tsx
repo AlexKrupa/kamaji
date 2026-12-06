@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Artifact, Branch, View, ViewRow } from '../types'
 
-const shownView = atom({ plugin: 'watchd', key: 'view' } as const, null, { shape: 'view-2' })
+const shownView = atom({ plugin: 'watchd', key: 'view' } as const, null, { shape: 'view-3' })
 
 const RESTART_MS = 2000
 /** A slow daemon start must not hold the tool call. */

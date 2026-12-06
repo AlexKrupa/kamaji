@@ -1,4 +1,4 @@
-# A job that fails in its script makes the router ask the agent, so the hub item stays open.
+# A job that fails in its script makes the router ask the agent. The hub item stays open.
 agent start hub
 forge_state hub '{"status": ["trunk-failed"]}'
 event hub '{"kind": "trunk-failed", "number": null, "title": null,

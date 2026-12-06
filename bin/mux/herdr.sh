@@ -78,14 +78,14 @@ case $operation in
     fields="[.result.worktree.path, .result.workspace.workspace_id, .result.root_pane.pane_id]"
     query "$fields | $tsv" worktree create --cwd "$1" --branch "$2" --no-focus
     ;;
-  agent-kind) query '.result.agent.agent // empty' agent get "$1" ;;
+  agent-harness) query '.result.agent.agent // empty' agent get "$1" ;;
   agent-session) query '.result.agent.agent_session.value // empty' agent get "$1" ;;
   agent-start)
-    pane=$1 name=$2 kind=$3
+    pane=$1 name=$2 harness=$3
     shift 3
-    [[ ${1:-} == -- ]] || die "usage: agent-start <pane> <name> <kind> -- <agent arguments>"
+    [[ ${1:-} == -- ]] || die "usage: agent-start <pane> <name> <harness> -- <agent arguments>"
     shift
-    call agent start "$name" --kind "$kind" --pane "$pane" -- "$@"
+    call agent start "$name" --kind "$harness" --pane "$pane" -- "$@"
     ;;
   agent-wait) call agent wait "$1" --until idle --until "done" --timeout 600000 ;;
   # No --wait: a prompt that makes no working state gives agent_prompt_stalled.

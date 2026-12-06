@@ -138,28 +138,28 @@ case $operation in
   workspace-label) query '.label' session inspect "$1" --json ;;
   workspace-rename) call session rename "$1" "$2" ;;
   workspace-close) call session kill "$1" ;;
-  agent-kind)
+  agent-harness)
     state=$(agent_state "$1") || exit 1
     [[ -n $state ]] || exit 0
     query '.foreground.name // empty' block call -b "$1" process
     ;;
   agent-session) die "agent sessions are not supported" ;;
   agent-start)
-    pane=$1 name=$2 kind=$3
+    pane=$1 name=$2 harness=$3
     shift 3
-    [[ ${1:-} == -- ]] || die "usage: agent-start <pane> <name> <kind> -- <agent arguments>"
+    [[ ${1:-} == -- ]] || die "usage: agent-start <pane> <name> <harness> -- <agent arguments>"
     shift
     # Single quotes, with '"'"' for a quote and '"\\"' for a backslash: the same words in POSIX
     # shells and fish. fish reads \' and \\ in single quotes as escapes.
     quote="'\"'\"'"
     backslash="'\"\\\\\"'"
-    command="'$kind'"
+    command="'$harness'"
     for arg in "$@"; do
       arg=${arg//\'/$quote}
       command+=" '${arg//\\/$backslash}'"
     done
     # A resume action finds the agents by this label: the label stays after a server restart.
-    call block rename "$pane" "$kind: $name"
+    call block rename "$pane" "$harness: $name"
     wait_shell "$pane"
     call send -b "$pane" "$command"
     call send-key -b "$pane" enter

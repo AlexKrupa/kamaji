@@ -1,4 +1,4 @@
-//! The daemon: one process for each machine, with one managed loop for each managed repo.
+//! The daemon: one process for each user, with one managed loop for each managed repo.
 
 pub mod store;
 
@@ -124,8 +124,8 @@ pub struct Memory {
     pub next_round: BTreeMap<String, i64>,
     /// The forge rounds in a row with no event and no move of the trunk, for each slug.
     quiet_rounds: HashMap<String, u32>,
-    /// The slugs with a backoff reset that the interval of the loop did not read yet. A wake-up alone is
-    /// lost between two interval steps.
+    /// The slugs with a backoff reset that the interval of the loop did not read yet. A wake-up
+    /// alone is lost between two interval steps.
     resets: HashSet<String>,
     managed: HashMap<PathBuf, ManagedTask>,
     /// The number of the connected waiter of each session.
@@ -156,8 +156,8 @@ impl Memory {
         }
     }
 
-    /// `pokes` keeps the poke for a loop that is not in an interval. A stored wake-up would stay after the
-    /// forge round that answers the poke, and give one more forge round.
+    /// `pokes` keeps the poke for a loop that is not in an interval. A stored wake-up would stay
+    /// after the forge round that answers the poke, and give one more forge round.
     pub fn poke(&mut self, key: &str, slug: &str) {
         self.pokes.insert(key.to_string(), slug.to_string());
         self.quiet_rounds.remove(slug);
@@ -301,7 +301,7 @@ impl Daemon {
         };
         let args = CheckArgs {
             repo: Some(target.repo.clone()),
-            fresh: false,
+            reset: false,
             review: target.role.uses_review_key(),
             prs: match target.role {
                 Role::Hub => Vec::new(),
@@ -381,8 +381,8 @@ impl Daemon {
         end
     }
 
-    /// Fetches the PR head of a push from elsewhere, so that the agent has its commits. It runs with
-    /// no lock, because a fetch can take minutes.
+    /// Fetches the PR head of a push from elsewhere, so that the agent has its commits. It runs
+    /// with no lock, because a fetch can take minutes.
     async fn mark_pushes(&self, target: &Target, mut events: Vec<Event>) -> Vec<Event> {
         for event in &mut events {
             let (EventKind::Pushed, Some(number), Some(Some(head))) =
@@ -834,8 +834,8 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
         }
         let round_end = Instant::now();
-        // A wake-up with no poke and no stop is a reset of the backoff: the interval continues with the
-        // new interval.
+        // A wake-up with no poke and no stop is a reset of the backoff: the interval continues with
+        // the new interval.
         let end = loop {
             daemon.lock().await.resets.remove(&slug);
             let left = daemon

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: worktree.sh <branch> [--repo PATH]
-# Opens a local git branch as a workspace of the multiplexer. If the branch has a
-# worktree, the script uses it. --repo: the repo (default: the current directory).
+# Opens a local git branch as a workspace of the multiplexer. If the branch has a worktree, the
+# script uses it. --repo: the repo (default: the current directory).
 # Emits one JSON line: path, workspace_id, root_pane_id. root_pane_id is the idle shell pane of a
 # workspace that this script opened. It is empty if the workspace was open.
 # Exit codes: 0 ok, 1 usage/other, 2 branch not found, 4 not in a multiplexer / missing dep

@@ -13,17 +13,6 @@ pub enum Role {
 }
 
 impl Role {
-    pub fn parse(text: &str) -> Option<Role> {
-        match text {
-            "hub" => Some(Role::Hub),
-            "author" => Some(Role::Author),
-            "review" => Some(Role::Review),
-            "bump" => Some(Role::Bump),
-            "debug" => Some(Role::Debug),
-            _ => None,
-        }
-    }
-
     /// A review or bump watch watches one PR, with the review key.
     pub fn uses_review_key(self) -> bool {
         match self {
@@ -49,9 +38,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_role_parses_from_its_name_and_serializes_to_it() {
+    fn each_role_serializes_to_its_name() {
         for role in [Role::Hub, Role::Author, Role::Review, Role::Bump, Role::Debug] {
-            assert_eq!(Role::parse(role.as_str()), Some(role));
             assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
         }
     }

@@ -45,9 +45,9 @@ One binary has three parts:
 Two types of client stay connected:
 
 - Waiter: `watchd wait` gets the events of all watches of one session. A `watchd watch` call is
-  short: it writes a watch for the key of its folder and role, with the session ID, and
-  exits. A watch selects events. The forge round checks the PRs of a managed repo with
-  no agent too. The project target has a check only with a hub agent (see "Targets").
+  short: it writes a watch for the key of its folder and role, with the session ID, and exits. A
+  watch selects events. The forge round checks the PRs of a managed repo with no agent too. The
+  project target has a check only with a hub agent (see "Targets").
 - Follower: `watchd follow` gets the sidebar state, then each new event log line, each sidebar
   change, and each new, changed, or removed view (`src/view.rs`). The herdr plugin `watch.sh` and
   the band of the Claude Code plugin are followers.
@@ -155,27 +155,27 @@ flowchart TB
 ```
 
 - Main loop: each tick (`WATCHD_TICK`, default 5 s), the loop checks the harness process of each
-  session. It ends the watches of a session that is away for the grace period, and the
-  watches with a gone worktree folder. It removes the gone repos, starts a managed loop for
-  each managed repo, and runs the local round. It restarts on a new binary. It stops after 10
-  minutes with no watch and no follower. The session rules:
+  session. It ends the watches of a session that is away for the grace period, and the watches with
+  a gone worktree folder. It removes the gone repos, starts a managed loop for each managed repo,
+  and runs the local round. It restarts on a new binary. It stops after 10 minutes with no watch and
+  no follower. The session rules:
   - Live: the harness process is alive.
   - Away: the harness process is gone. The loop sets `harness_gone_at`. The watches and the
     inbox stay. The events wait for the return of the session. A `wait` of a different session
     with the same harness PID also makes a live session away, for example after `/resume`.
   - Back: a `wait` of the session ID clears `harness_gone_at`, also with a new harness PID.
   - Ended: the session is away for the grace period (`WATCHD_GRACE_SECONDS`, default 1800 s). The
-    loop ends each watch of the session, and the pending items go to the hub. Then it
-    removes the session file.
+    loop ends each watch of the session, and the pending items go to the hub. Then it removes the
+    session file.
   - Worktree gone: the loop ends the watch with the error `the worktree is gone: PATH`. The next
     `wait` of the session gets the error.
 - Local round: for each managed repo, one `git worktree list` and one read of the shared refs
   (`refs/spice/data` and `origin/HEAD`). The key of a worktree is its HEAD, its branch, and the
   shared refs. When the key changes, the local round reads the git-spice stack
-  (`git-spice log short --json`). Then it runs the conflict test: `git merge-tree` of the top
-  branch and `origin/<trunk>`. The test does not use trunk or the branches of
-  merged or closed PRs. If a branch below the top has an ended PR, only the commits above that
-  branch count. When a PR ends, the next local round runs the test again.
+  (`git-spice log short --json`). Then it runs the conflict test: `git merge-tree` of the top branch
+  and `origin/<trunk>`. The test does not use trunk or the branches of merged or closed PRs. If a
+  branch below the top has an ended PR, only the commits above that branch count. When a PR ends,
+  the next local round runs the test again.
 - Managed loop: one forge round is the fetch of origin, the fast-forward of the main worktree, the
   PR lookup of new branches, and one check for each target, in parallel. A blocked fast-forward is
   one open `pull-blocked` item. With no `origin/HEAD`, or with no watch of the repo, the fetch and
@@ -193,8 +193,7 @@ flowchart TB
   target only.
 - PR lookup: for a branch with no git-spice PR, the loop asks GitLab for the open PR of the branch
   one time. A result is a review link.
-- Check: the forge gives one event set for each PR, with no role. Then the check does these
-  steps:
+- Check: the forge gives one event set for each PR, with no role. Then the check does these steps:
   - Local pushes: if the local branch or its reflog has the `new_head` of a `pushed` event, the
     event gets `local: true`. The reflog keeps a push that a later amend or restack took out of
     the branch.
@@ -206,24 +205,24 @@ flowchart TB
     files, an untracked file in the way, local commits, or another branch keep the branch, with
     one log line.
   - Filter: `src/core/filter.rs` keeps the event kinds of the role of the key, and drops the events
-    that fail a condition of the role. With an `events` list in the watch
-    (`watchd watch --events`), it keeps only these kinds, plus `merged` and `closed`.
+    that fail a condition of the role. With an `events` list in the watch (`watchd watch --events`),
+    it keeps only these kinds, plus `merged` and `closed`.
   - Status: the worktree state and the sidebar get the status list of the role, in its order.
     The values are `todo`, `trunk-failed`, `pipeline-failed`, `conflict`, `unaddressed`,
     `unaddressed-to-you`, `changes-requested`, `new-commits`, `mergeable`, and `draft`. All roles
     write `unaddressed` for a thread that waits for the user.
-  - Errors: after a permanent error, or after 5 other errors in a row, the check ends the watch
-    of its key. A network error does not count. Two cases make a network error: the
-    text matches a pattern in `src/interval.rs`, or `nc` cannot reach port 443 of the GitLab host.
-    For example, `glab auth status` fails with no network text during an outage.
-- Events: the events of a key with a watch go to its inbox, also while its session is
-  away. The events of a key with no watch go to the hub as pending items.
+  - Errors: after a permanent error, or after 5 other errors in a row, the check ends the watch of
+    its key. A network error does not count. Two cases make a network error: the text matches a
+    pattern in `src/interval.rs`, or `nc` cannot reach port 443 of the GitLab host. For example,
+    `glab auth status` fails with no network text during an outage.
+- Events: the events of a key with a watch go to its inbox, also while its session is away. The
+  events of a key with no watch go to the hub as pending items.
 - Ended PRs: the hub check gets the PRs of the items of the hub (`--item-pr`), and it saves the
   merge or close time of each ended PR from GitLab. The items of an ended PR, also the agent items,
   stay for 24 hours after the end, then the hub prune removes them. An ended PR with no items loses
   its rows at the next hub check.
-- Errors: the error text of an ended watch is `watchd: ROLE watch KEY: TEXT`, because a
-  session can have more than one watch. The next `wait` of the session gets it.
+- Errors: the error text of an ended watch is `watchd: ROLE watch KEY: TEXT`, because a session can
+  have more than one watch. The next `wait` of the session gets it.
 - Router: for the events that go to a live hub, `src/router/` selects an action for each event, and
   starts the review and bump agents. The hub check holds a review request for one check, and longer
   while the PR is a draft. The lock is free during the agent starts. An agent start runs
@@ -330,12 +329,13 @@ The folder `integrations/claude-code/` is a Claude Code plugin. It has all Claud
 | `watch-harness.md` | The harness file: how the agent starts the watch and reads the results |
 
 Claude Code installs this local plugin from the marketplace `agents` in `integrations/`
-(`integrations/.claude-plugin/marketplace.json`). A symlink to the plugin folder does not work: Claude
-Code does not load a hooks module whose real path is outside the marketplace folder. The installed
-plugin can be a copy in the plugin cache, for example `~/.claude/plugins/cache/agents/watchd/unknown/`. The copy
-keeps the old version of a changed file. The hooks run the live `wait.sh` and `context.sh`. A
-change of these scripts needs no step. After a change of `hooks.json` or of a different plugin
-file, run `~/.config/agents/integrations/claude-code/install.sh`. It installs a copy that differs from the
+(`integrations/.claude-plugin/marketplace.json`). A symlink to the plugin folder does not work:
+Claude Code does not load a hooks module whose real path is outside the marketplace folder. The
+installed plugin can be a copy in the plugin cache, for example
+`~/.claude/plugins/cache/agents/watchd/unknown/`. The copy keeps the old version of a changed file.
+The hooks run the live `wait.sh` and `context.sh`. A change of these scripts needs no step. After a
+change of `hooks.json` or of a different plugin file, run
+`~/.config/agents/integrations/claude-code/install.sh`. It installs a copy that differs from the
 folder again. The change takes effect at the next session start or after `/reload-plugins`.
 
 ## Development

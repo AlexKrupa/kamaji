@@ -391,8 +391,8 @@ impl Watchd {
         self.rounds("local round end", count);
     }
 
-    /// Only for a loop that runs a forge round each second: a loop with a long interval does not end a
-    /// forge round.
+    /// Only for a loop that runs a forge round each second: a loop with a long interval does not
+    /// end a forge round.
     pub fn managed_rounds(&self, count: usize) {
         self.rounds("round done:", count);
     }

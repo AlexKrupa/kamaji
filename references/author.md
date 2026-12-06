@@ -20,9 +20,9 @@ of the stack that has a PR. The check covers each of these PRs:
 
 1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
    take `change.url`.
-2. Run the host command "User of the session".
-3. For each URL, run the host command "Author of a PR" with the URL. Compare the name with the
-   user.
+2. Run the command "User of the session" of the forge file.
+3. For each URL, run the command "Author of a PR" of the forge file with the URL. Compare the name
+   with the user.
 
 If the author of one of these PRs is not the user, and that PR is not a bump PR, do not commit or
 push. A bump PR is a PR of a bot: an author whose username has `renovate` or `dependabot`. Put the
@@ -55,10 +55,11 @@ Needs you also shows the failures that wait for the user, and the fixes that wai
 
 ## Pipeline failures
 
-Run the host command for the logs of the failed jobs. Find the cause of each failed job.
+Run the command of the forge file for the logs of the failed jobs. Find the cause of each failed
+job.
 
 - The cause is outside the branch: a runner or system failure, the network, a cache, or a service
-  that is down. Retry the job with the host command. A retry needs no idle session.
+  that is down. Retry the job with the command of the forge file. A retry needs no idle session.
 - The cause is in the code of the branch. If these four things are true, do the fix with steps 1
   to 7 below and report it under Agent:
   - the session is idle

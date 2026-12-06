@@ -148,16 +148,16 @@ check "an operation reaches a block of another session than REX_SESSION" "0 " "$
 reset_mock
 status idle >"$mock/b1.program_status"
 echo '{"foreground":{"name":"claude","cwd":"/repo"}}' >"$mock/b1.process"
-out=$("$script" agent-kind b1 2>&1); code=$?
-check "agent-kind gives the name of the foreground program: exit 0" 0 "$code"
-check "agent-kind gives the name of the foreground program: output" "claude" "$out"
+out=$("$script" agent-harness b1 2>&1); code=$?
+check "agent-harness gives the name of the foreground program: exit 0" 0 "$code"
+check "agent-harness gives the name of the foreground program: output" "claude" "$out"
 
 reset_mock
 echo '{"records":[]}' >"$mock/b1.program_status"
 echo '{"foreground":{"name":"fish","cwd":"/repo"}}' >"$mock/b1.process"
-out=$("$script" agent-kind b1 2>&1); code=$?
-check "agent-kind with no program status is empty: exit 0" 0 "$code"
-check "agent-kind with no program status is empty: output" "" "$out"
+out=$("$script" agent-harness b1 2>&1); code=$?
+check "agent-harness with no program status is empty: exit 0" 0 "$code"
+check "agent-harness with no program status is empty: output" "" "$out"
 
 reset_mock
 err=$("$script" agent-session b1 2>&1 >/dev/null); code=$?

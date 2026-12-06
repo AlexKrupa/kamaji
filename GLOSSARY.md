@@ -4,8 +4,8 @@ The terms of `watchd`, its skills, and its integrations. Each concept has one na
 docs, the skills, and the integrations use only these names. The code name is in backticks where it
 differs from the term.
 
-Core terms do not name GitLab. GitLab is the only forge now. Only the GitLab forge code and the
-GitLab-specific files use GitLab words.
+Core terms do not use GitLab words. GitLab is the only forge now. Only the GitLab forge code and
+the GitLab-specific files use GitLab words.
 
 ## Program
 
@@ -34,7 +34,7 @@ GitLab-specific files use GitLab words.
 | --- | --- |
 | repo | A git repository: one main worktree and its linked worktrees |
 | main worktree | The first worktree of a repo (git term). It stays on trunk. The hub runs there. |
-| linked worktree | A worktree that `git worktree add` made. "Worktree" alone when the context excludes the main worktree. |
+| linked worktree | A worktree that `git worktree add` made. When the context excludes the main worktree, the short form is "worktree". |
 | trunk | The branch that `origin/HEAD` of the repo points to |
 | multiplexer | herdr or Rex. `bin/mux.sh` is its interface. |
 | workspace, tab, pane | Multiplexer parts. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
@@ -93,7 +93,7 @@ GitLab-specific files use GitLab words.
 | delivery | The daemon gives the inbox to the waiter. Then the harness wakes the agent. |
 | wake set | The event kinds that wake the agent of a role |
 | handled event | An event that the daemon or the router acted on with no agent. It becomes an Info row. |
-| pending item | An open point that waits for an action. Its owner is the daemon or the agent. |
+| pending item | An open point that waits for an action. The daemon or the agent must act on it. |
 | row | One line of a report or a view, in one section: Needs you, Agent, or Info |
 | report | The JSON of the actions of an agent, sent with `watchd report`. It gives the rows. |
 | view | The display data of one key: branches, rows, artifacts |
@@ -112,7 +112,7 @@ GitLab-specific files use GitLab words.
 | hub | The role of the agent in the main worktree. It watches the project target and the own target, and starts other agents. |
 | hub mode | `auto`: the router starts agents and retries jobs. `manual`: rows only. |
 | router | The daemon part that selects an action for each hub event |
-| route action | The router result for an `opened` PR: `review`, `bump`, or `none` |
+| route action | The route of an `opened` PR: `review`, `bump`, or `none` |
 | retry | The router starts a failed trunk job again after a runner failure, 2 times at most |
 | triage | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent |
 
@@ -125,7 +125,7 @@ GitLab-specific files use GitLab words.
 | `existing` | Opens a branch that exists, in its own worktree, workspace, and agent |
 | `stack` | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. |
 | `split` | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. |
-| handoff | The context that one agent gives the next agent. Two carriers: the handoff file of `/handoff`, and the handoff prompt of `/work`. Every handoff prompt has a summary. |
+| handoff | The context that one agent gives the next agent. It has two forms: the handoff file of `/handoff`, and the handoff prompt of `/work`. Every handoff prompt has a summary. |
 | refresh, park | `/handoff` refresh: a new agent continues the same work from the file. Park: write the file and stop. |
 
 ## Watch files
@@ -143,7 +143,6 @@ specific code. Elsewhere, use the term.
 
 | External word | Tool | Term |
 | --- | --- | --- |
-| session ID | Claude Code | The ID of a session |
 | merge request (MR) | GitLab | pull request (PR). Only the GitLab code and files keep MR. |
 | `iid` | GitLab | `number`. Only the GitLab code and files keep `iid`. |
 | session | Rex | workspace |

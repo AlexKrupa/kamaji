@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Usage: agent.sh kind
+# Usage: agent.sh harness
 #        agent.sh clear <title>
 #        agent.sh effort <level>
 #        agent.sh rename <title>
 #        agent.sh start-args <title> [--model <model>] [--effort <level>]
 #        agent.sh skill <name> [<args>...]
 # Prints the Claude Code text of one agent action. Writes nothing.
-# - kind: the harness name, as herdr reports it.
+# - harness: the harness name, as herdr reports it.
 # - clear, effort, rename: the slash command, one line.
 # - skill: the prompt that runs the skill with the arguments, one line.
 # - start-args: the claude arguments, one on each line: --name, <title>, then the given flags and
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 usage() {
-  echo "claude-code: usage: agent.sh kind | clear <title> | effort <level> | rename <title> |" \
+  echo "claude-code: usage: agent.sh harness | clear <title> | effort <level> | rename <title> |" \
     "start-args <title> [--model <model>] [--effort <level>] | skill <name> [<args>...]" >&2
   exit 2
 }
@@ -24,7 +24,7 @@ usage() {
 action=$1
 shift
 case $action in
-  kind)
+  harness)
     (($# == 0)) || usage
     echo claude
     ;;

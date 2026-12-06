@@ -263,7 +263,8 @@ fn subscribe_request_gets_the_error_text() {
     end(follow);
 }
 
-/// A `wait` of the session `id` with the harness process of the test session and `--inherit-watches`.
+/// A `wait` of the session `id` with the harness process of the test session and
+/// `--inherit-watches`.
 fn inherit_wait(w: &Watchd, id: &str) -> Command {
     let mut command = w.as_session(w.wait_command(), id, w.session_pid());
     command.arg("--inherit-watches");

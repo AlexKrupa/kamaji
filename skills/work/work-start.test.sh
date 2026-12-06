@@ -17,7 +17,7 @@ check() {
 # Fake herdr: answers the calls work-start.sh makes and logs each call. MOCK_START_FAIL is the
 # error text of a failed `agent start`. The first MOCK_START_BUSY calls of `agent start` fail with
 # agent_pane_busy. MOCK_WT_LIST is the output of `worktree list`. `agent get`
-# gives the harness MOCK_KIND (default fake) and the session id MOCK_SESSION (default sid-1). An
+# gives the harness MOCK_HARNESS (default fake) and the session id MOCK_SESSION (default sid-1). An
 # empty value gives null. MOCK_OPEN_WARNING is a stderr line of a `worktree open` that succeeds.
 mkdir -p "$tmp/bin" "$tmp/wt-path"
 cat >"$tmp/bin/herdr" <<'EOF'
@@ -52,10 +52,10 @@ case "$1 $2" in
       echo "agent sessions are not supported" >&2; exit 1
     fi
     : >"$MOCK_LOG.got"
-    kind=${MOCK_KIND-fake} session=${MOCK_SESSION-sid-1}
-    if [ -n "$kind" ]; then kind="\"$kind\""; else kind=null; fi
+    harness=${MOCK_HARNESS-fake} session=${MOCK_SESSION-sid-1}
+    if [ -n "$harness" ]; then harness="\"$harness\""; else harness=null; fi
     if [ -n "$session" ]; then session="{\"value\":\"$session\"}"; else session=null; fi
-    echo '{"result":{"agent":{"agent":'"$kind"',"agent_session":'"$session"'}}}' ;;
+    echo '{"result":{"agent":{"agent":'"$harness"',"agent_session":'"$session"'}}}' ;;
   *) echo "unexpected herdr call: $*" >&2; exit 2 ;;
 esac
 EOF
@@ -111,7 +111,7 @@ mkdir -p "$tmp/integrations/fake" "$tmp/two/plain"
 cat >"$tmp/integrations/fake/agent.sh" <<'EOF'
 #!/usr/bin/env bash
 case $1 in
-  kind) echo fake ;;
+  harness) echo fake ;;
   start-args)
     title=$2; shift 2
     for arg in "$@"; do
@@ -882,12 +882,12 @@ check "existing bad options: no herdr call" "" "$(side_calls)"
 
 # Agent lookup in the pane of this script. Each failure stops the script before the branch.
 fresh_repo
-MOCK_KIND=none run p ABC-0 'typo'
-check "unknown kind: exit 1" 1 "$code"
-check "unknown kind: message" "work-start: no integration for harness 'none'" "$err"
-check "unknown kind: no branch" no "$(has_branch ABC-0/typo)"
+MOCK_HARNESS=none run p ABC-0 'typo'
+check "unknown harness: exit 1" 1 "$code"
+check "unknown harness: message" "work-start: no integration for harness 'none'" "$err"
+check "unknown harness: no branch" no "$(has_branch ABC-0/typo)"
 fresh_repo
-MOCK_KIND= run p ABC-0 'typo'
+MOCK_HARNESS= run p ABC-0 'typo'
 check "no agent: exit 1" 1 "$code"
 check "no agent: message" "work-start: no agent in pane wL:p1" "$err"
 check "no agent: no branch" no "$(has_branch ABC-0/typo)"
@@ -899,7 +899,7 @@ check "stack no session id: handoff has the summary and no id" \
   $'- Previous session: "ABC-1/old"\n\nSummary of the previous session:\ns' \
   "$(wait_after_turn | tail -n4)"
 fresh_repo
-MOCK_KIND=plain NONO_CAP_FILE="$tmp/cap" AGENT_INTEGRATIONS="$tmp/two" run p ABC-0 'typo'
+MOCK_HARNESS=plain NONO_CAP_FILE="$tmp/cap" AGENT_INTEGRATIONS="$tmp/two" run p ABC-0 'typo'
 check "no sandbox start command: exit 1" 1 "$code"
 check "no sandbox start command: message" \
   "work-start: no sandbox start command in $tmp/two/plain" "$err"
@@ -910,41 +910,41 @@ check "bad agent flag: exit 1" 1 "$code"
 check "bad agent flag: adapter message" "work-start: fake: no start flag --dangerous" "$err"
 check "bad agent flag: no branch" no "$(has_branch ABC-0/typo)"
 
-# --kind: a caller outside an agent pane gives the harness. No lookup of the pane of this script.
+# --harness: a caller outside an agent pane gives the harness. No lookup of the pane of this script.
 fresh_repo
 push_branch ABC-5/review-me
-MOCK_KIND= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track --kind fake
-check "given kind: exit 0" 0 "$code"
-check "given kind: agent of that kind started" \
+MOCK_HARNESS= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track --harness fake
+check "given harness: exit 0" 0 "$code"
+check "given harness: agent of that harness started" \
   "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
-check "given kind: no pane lookup" "" \
+check "given harness: no pane lookup" "" \
   "$(grep -e '^herdr pane current' -e '^herdr agent get' "$MOCK_LOG")"
 fresh_repo
-MOCK_KIND=plain run p ABC-5 --branch ABC-5/review-me --kind none
-check "given unknown kind: exit 1" 1 "$code"
-check "given unknown kind: message" "work-start: no integration for harness 'none'" "$err"
+MOCK_HARNESS=plain run p ABC-5 --branch ABC-5/review-me --harness none
+check "given unknown harness: exit 1" 1 "$code"
+check "given unknown harness: message" "work-start: no integration for harness 'none'" "$err"
 fresh_repo
-run p ABC-0 'typo' --kind fake
-check "given kind in new mode: exit 1" 1 "$code"
-check "given kind in new mode: no branch" no "$(has_branch ABC-0/typo)"
+run p ABC-0 'typo' --harness fake
+check "given harness in new mode: exit 1" 1 "$code"
+check "given harness in new mode: no branch" no "$(has_branch ABC-0/typo)"
 
-# Existing mode with no --kind: the harness of the only integration. No lookup of the pane.
+# Existing mode with no --harness: the harness of the only integration. No lookup of the pane.
 fresh_repo
 push_branch ABC-5/review-me
-MOCK_KIND= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track
-check "existing with no kind and one adapter: that kind" \
+MOCK_HARNESS= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track
+check "existing with no harness and one adapter: that harness" \
   "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
-check "existing with no kind and one adapter: no pane lookup" "" \
+check "existing with no harness and one adapter: no pane lookup" "" \
   "$(grep -e '^herdr pane current' -e '^herdr agent get' "$MOCK_LOG")"
 fresh_repo
 push_branch ABC-5/review-me
 AGENT_INTEGRATIONS="$tmp/two" run p ABC-5 'Review me' --branch ABC-5/review-me --no-track
-check "existing with no kind and two adapters: exit 1" 1 "$code"
-check "existing with no kind and two adapters: message asks for --kind" \
-  "work-start: 2 integrations in $tmp/two: give the kind with --kind" "$err"
-check "existing with no kind and two adapters: no herdr call" "" "$(side_calls)"
+check "existing with no harness and two adapters: exit 1" 1 "$code"
+check "existing with no harness and two adapters: message asks for --harness" \
+  "work-start: 2 integrations in $tmp/two: give the harness with --harness" "$err"
+check "existing with no harness and two adapters: no herdr call" "" "$(side_calls)"
 
 # --skill: the adapter gives the first prompt, and stdin gives none.
 fresh_repo
@@ -953,7 +953,7 @@ run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track --skill revie
 check "existing with --skill: exit 0" 0 "$code"
 check "existing with --skill: the prompt is the adapter skill line" \
   "SKILL review-pr https://g/mr/5" "$(cat "$MOCK_PROMPT")"
-check "existing with --skill: no kind" "" "$(grep '^watchd' "$MOCK_LOG")"
+check "existing with --skill: no role" "" "$(grep '^watchd' "$MOCK_LOG")"
 fresh_repo
 run p ABC-0 'typo' --skill review-pr https://g/mr/5
 check "given skill in new mode: exit 1" 1 "$code"

@@ -421,7 +421,7 @@ pub async fn role(args: Vec<String>) -> i32 {
     if let Some(arg) = args.next() {
         return die(&format!("unexpected argument: {arg}"));
     }
-    let Some(role) = Role::parse(&role) else {
+    let Ok(role) = serde_json::from_value::<Role>(serde_json::Value::String(role.clone())) else {
         return die(&format!("unknown role: {role}"));
     };
     ask_ok(&current_client(), &Request::Role { role }).await

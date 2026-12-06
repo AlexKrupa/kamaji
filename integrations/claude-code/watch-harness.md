@@ -19,7 +19,7 @@ the turn starts the wait.
   of the work. Do not repeat the rows in the chat.
 - A `replaced` event: a different session watches the key now. Do not start the watch again.
 - A text with the prefix `watchd error:`: do the exit `1` action of `common.md`.
-- A rule tells you not to start the watch again, for example all PRs are merged: run the
-  unwatch command of the forge file, with `--session "$CLAUDE_CODE_SESSION_ID"` added.
+- A rule tells you not to start the watch again, for example all PRs are merged: run the unwatch
+  command of the forge file, with `--session "$CLAUDE_CODE_SESSION_ID"` added.
 - "stop watch": run the unwatch command of the forge file, with
   `--session "$CLAUDE_CODE_SESSION_ID"` added.

@@ -24,9 +24,9 @@
 #   not open. No prunable worktrees.
 # - worktree-open <repo> <path>: TSV workspace, root pane
 # - worktree-create <repo> <branch>: TSV path, workspace, root pane
-# - agent-kind <pane>: the harness, for example claude. Empty if the pane has no agent.
+# - agent-harness <pane>: the harness, for example claude. Empty if the pane has no agent.
 # - agent-session <pane>: the agent session id
-# - agent-start <pane> <name> <kind> -- <agent arguments>: exit 5 if the pane is busy, 6 if the
+# - agent-start <pane> <name> <harness> -- <agent arguments>: exit 5 if the pane is busy, 6 if the
 #   agent is not ready
 # - agent-wait <pane>: exit 0 when the agent is idle or done, 1 after 600 s
 # - agent-prompt <pane> <text>: submits <text>

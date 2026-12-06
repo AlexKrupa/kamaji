@@ -2,11 +2,11 @@
 # Sourced. Finds the integration of a multiplexer pane, or the only integration. Writes nothing.
 # - harness <pane>: prints the harness of the agent in <pane>. If the pane has no agent, prints an
 #   error and returns 1.
-# - agent_adapter <harness>: prints the path of the <integrations>/*/agent.sh whose `kind` output
+# - agent_adapter <harness>: prints the path of the <integrations>/*/agent.sh whose `harness` output
 #   is <harness>. <integrations> is $AGENT_INTEGRATIONS, else integrations/ of the core. If no
 #   adapter matches, prints an error and returns 1.
-# - agent_default_kind: prints the harness of the only <integrations>/*/agent.sh. With 0 or 2 or
-#   more adapters, prints an error that asks for --kind and returns 1.
+# - agent_default_harness: prints the harness of the only <integrations>/*/agent.sh. With 0 or 2 or
+#   more adapters, prints an error that asks for --harness and returns 1.
 # Errors go to stderr, with the name of the caller script.
 
 agent_lib_error() {
@@ -15,10 +15,10 @@ agent_lib_error() {
 }
 
 harness() {
-  local kind
-  kind=$("$(dirname "${BASH_SOURCE[0]}")/mux.sh" agent-kind "$1") || return 1
-  if [[ -n $kind ]]; then
-    printf '%s\n' "$kind"
+  local name
+  name=$("$(dirname "${BASH_SOURCE[0]}")/mux.sh" agent-harness "$1") || return 1
+  if [[ -n $name ]]; then
+    printf '%s\n' "$name"
   else
     agent_lib_error "no agent in pane $1"
     return 1
@@ -35,7 +35,7 @@ agent_adapter() {
   local integrations adapter
   integrations=$(agent_integrations)
   for adapter in "$integrations"/*/agent.sh; do
-    if [[ -x $adapter && $("$adapter" kind) == "$1" ]]; then
+    if [[ -x $adapter && $("$adapter" harness) == "$1" ]]; then
       printf '%s\n' "$adapter"
       return 0
     fi
@@ -44,16 +44,16 @@ agent_adapter() {
   return 1
 }
 
-agent_default_kind() {
+agent_default_harness() {
   local integrations adapter adapters=()
   integrations=$(agent_integrations)
   for adapter in "$integrations"/*/agent.sh; do
     if [[ -x $adapter ]]; then adapters+=("$adapter"); fi
   done
   if ((${#adapters[@]} == 1)); then
-    "${adapters[0]}" kind
+    "${adapters[0]}" harness
   else
-    agent_lib_error "${#adapters[@]} integrations in $integrations: give the kind with --kind"
+    agent_lib_error "${#adapters[@]} integrations in $integrations: give the harness with --harness"
     return 1
   fi
 }

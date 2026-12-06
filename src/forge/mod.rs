@@ -1,27 +1,28 @@
-//! Usage: watchd check [--repo PATH] [--fresh] [--review] [--pr NUMBER]... [--skip-pr NUMBER]...
+//! Usage: watchd check [--repo PATH] [--reset] [--review] [--pr NUMBER]... [--skip-pr NUMBER]...
 //!                     [--item-pr NUMBER]...
 //!        watchd check --lookup BRANCH [--repo PATH]
 //! One check of the forge. It prints one JSON line for each new event: kind, number, title,
 //! url, actor, detail, branch. With no state file, the check only saves the state. A value that the
 //! saved state does not have gives no event at its first check. Exception: for the author role, the
 //! first check of an open PR reports a failed pipeline and a conflict.
-//! --fresh: delete the state file before the check.
+//! --reset: delete the state file before the check.
 //! --skip-pr: hub role, a PR with a review watch.
 //! --item-pr: hub role, a PR with a pending item of the hub. The state saves the end time of a
 //! merged or closed PR.
 //! --lookup: print the open PR of BRANCH, with no check.
-//! WATCH_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the PR
-//! reads it. Two clones with the same directory name share one DIR.
+//! WATCHD_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the
+//! PR reads it. Two clones with the same directory name share one DIR.
 //!
 //! The hub role (no --pr) watches the project of the repo, for the hub. Events:
 //!   kind            when                                          except
-//!   todo            a new pending to-do item on a PR             on a PR of the user
+//!   todo            a new pending to-do item on a PR              on a PR of the user
 //!   opened          a new open PR, of the newest 100              a PR of the user
-//!   note            a new comment on a PR of a different         a comment of the user, a system
+//!   note            a new comment on a PR of a different          a comment of the user, a system
 //!                   person that the user commented on (14 days)   note
 //!   reaction        a new reaction on a comment of the user       a reaction of the user
-//!   trunk-failed    a new failed trunk pipeline                   a pipeline id below the saved id,
-//!                                                                 for example during a job retry
+//!   trunk-failed    a new failed trunk pipeline                   a pipeline id below the saved
+//!                                                                 id, for example during a job
+//!                                                                 retry
 //! A PR of --skip-pr gives only the review_requested to-do item and the opened event. The agent of
 //! the review watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
@@ -71,17 +72,16 @@
 //!                                                         resolved, the user has no reaction on
 //!                                                         it, and the user has no later note on
 //!                                                         the PR (at the last notes fetch)
-//!   trunk-failed:<branch>    trunk-failed                 the newest trunk pipeline
-//!                                                         failed
+//!   trunk-failed:<branch>    trunk-failed                 the newest trunk pipeline failed
 //!   thread:<discussion id>   comment (only if the thread  the open PR has the thread in
 //!                            is unaddressed), unaddressed unaddressed
-//!   pipeline:<number>           failed pipeline              the head pipeline of the open PR failed
-//!   conflict:<number>           conflict                     the merge status of the open PR is
+//!   pipeline:<number>        failed pipeline              the head pipeline of the open PR failed
+//!   conflict:<number>        conflict                     the merge status of the open PR is
 //!                                                         conflict or need_rebase
-//!   no-pipeline:<number>        no-pipeline                  the open PR has no usable pipeline for
+//!   no-pipeline:<number>     no-pipeline                  the open PR has no usable pipeline for
 //!                                                         its head
 //!
-//! An author watch has its own state for each worktree. A review watch has its own state for each PR.
+//! An author watch has its own state for each worktree, and a review watch for each PR.
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a
 //! GraphQL error, an unknown PR, unreadable comments, no glab authentication).
 
@@ -107,7 +107,7 @@ use crate::paths::StateDirs;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CheckArgs {
     pub repo: Option<PathBuf>,
-    pub fresh: bool,
+    pub reset: bool,
     pub review: bool,
     pub prs: Vec<u64>,
     pub skip_prs: Vec<u64>,
@@ -136,7 +136,7 @@ impl CheckArgs {
                     .push(pr_number(args.next()).ok_or("--item-pr needs a PR number")?),
                 "--review" => parsed.review = true,
                 "--lookup" => parsed.lookup = Some(args.next().ok_or("--lookup needs a branch")?),
-                "--fresh" => parsed.fresh = true,
+                "--reset" => parsed.reset = true,
                 _ => return Err(format!("unexpected argument: {arg}")),
             }
         }
@@ -345,7 +345,7 @@ pub async fn preflight(
             "glab is not authenticated, run: glab auth login".to_string(),
         ));
     }
-    if args.fresh {
+    if args.reset {
         let _ = std::fs::remove_file(&state);
     }
     let remote = tokio::task::block_in_place(|| remote_url(&repo))
@@ -546,7 +546,7 @@ async fn debug_check(args: CheckArgs, cache: Option<Arc<PrCache>>) -> Result<Vec
 }
 
 fn copy_state(ctx: &CheckContext) -> Result<(), ForgeError> {
-    if ctx.args.fresh {
+    if ctx.args.reset {
         return Ok(());
     }
     let name = ctx.state.file_name().expect("a state file name");
@@ -581,7 +581,7 @@ pub async fn main(args: Vec<String>) -> i32 {
             };
         }
         Ok(args) => {
-            let cache = std::env::var_os("WATCH_PR_CACHE").filter(|dir| !dir.is_empty());
+            let cache = std::env::var_os("WATCHD_PR_CACHE").filter(|dir| !dir.is_empty());
             let cache = cache.map(|dir| Arc::new(PrCache::new(PathBuf::from(dir))));
             debug_check(args, cache).await
         }

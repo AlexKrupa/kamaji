@@ -28,6 +28,7 @@ pub struct ReportInput {
 }
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Add {
     pub section: AddSection,
     pub number: Option<u64>,

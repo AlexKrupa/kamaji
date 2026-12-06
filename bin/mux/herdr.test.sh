@@ -97,8 +97,8 @@ operation worktree-create "herdr worktree create --cwd /repo --branch feat/x --n
   '{"result":{"worktree":{"path":"/wt/feat/x"},"workspace":{"workspace_id":"w2"},"root_pane":{"pane_id":"w2:p1"}}}' \
   -- worktree-create /repo feat/x
 
-operation agent-kind "herdr agent get w1:p1" "claude" \
-  '{"result":{"agent":{"agent":"claude"}}}' -- agent-kind w1:p1
+operation agent-harness "herdr agent get w1:p1" "claude" \
+  '{"result":{"agent":{"agent":"claude"}}}' -- agent-harness w1:p1
 
 operation agent-session "herdr agent get w1:p1" "c04f" \
   '{"result":{"agent":{"agent_session":{"value":"c04f"}}}}' -- agent-session w1:p1

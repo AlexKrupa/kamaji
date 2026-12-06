@@ -18,8 +18,8 @@ run() {
   err=$(cat "$tmp/err")
 }
 
-run kind
-check "kind: herdr kind" "0 claude" "$code $out"
+run harness
+check "harness: herdr agent name" "0 claude" "$code $out"
 
 run clear 'ABC-1/old'
 check "clear: slash command with the title" "0 /clear ABC-1/old" "$code $out"

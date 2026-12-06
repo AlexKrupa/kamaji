@@ -45,7 +45,7 @@ Read this file, the forge file, and the role file that the skill names. All file
 | Exit | Action                                                                                            |
 | ---- | ------------------------------------------------------------------------------------------------- |
 | `0`  | Handle the events and report, as the role file tells. The watch continues: do not start it again. |
-| `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the forge file.    |
+| `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the forge file.   |
 
 On exit `1`, if the stderr text has "Run `watchd watch` again", run the watch command of the
 role again, with no question.
@@ -72,8 +72,7 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bump.m
   repo. If the fetch fails, the commits can be missing.
 - A `resolved` event is a thread that the user started and a different user resolved.
 
-Each role gets only the kinds of its list. The lists are in
-`~/.config/agents/watchd/src/core/filter.rs`.
+Each role gets only the kinds of its list. The lists are in `~/.config/agents/watchd/src/core/filter.rs`.
 
 | Role         | Event kinds                       | Condition                                                                     |
 | ------------ | --------------------------------- | ----------------------------------------------------------------------------- |
@@ -114,8 +113,8 @@ Do not rewrite the full comment. The user edits it on the forge.
 
 ### Report
 
-Run the host command "Report" with the JSON of your actions. It prints nothing on success. The view
-of the watch shows the rows to the user. The JSON fields, all optional:
+Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
+success. The view of the watch shows the rows to the user. The JSON fields, all optional:
 
 - `cells`: your text for each row id, for example `{"2": "Valid. Fix: replace the field"}`. A
   pending item keeps its text for the next reports.

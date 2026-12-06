@@ -225,7 +225,7 @@ impl TestEnv {
             "HERDR_WORKSPACE_ID",
             "HERDR_PANE_ID",
             "HERDR_SOCKET_PATH",
-            "WATCH_PR_CACHE",
+            "WATCHD_PR_CACHE",
             "MOCK_FAIL",
             "MOCK_FAIL_MSG",
             "MOCK_FAIL_TIMES",

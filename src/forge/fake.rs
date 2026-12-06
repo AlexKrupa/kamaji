@@ -35,8 +35,8 @@ fn arguments(args: &CheckArgs) -> Vec<String> {
     if let Some(repo) = &args.repo {
         flags.extend(["--repo".to_string(), repo.display().to_string()]);
     }
-    if args.fresh {
-        flags.push("--fresh".to_string());
+    if args.reset {
+        flags.push("--reset".to_string());
     }
     if args.review {
         flags.push("--review".to_string());

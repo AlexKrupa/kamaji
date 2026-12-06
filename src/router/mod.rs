@@ -156,7 +156,8 @@ struct PrRound {
     start: Option<Decision>,
 }
 
-/// The branch name does not count, because a branch rule also matches the PRs of the bot configuration.
+/// The branch name does not count, because a branch rule also matches the PRs of the bot
+/// configuration.
 fn is_bot(author: &str) -> bool {
     let author = author.to_lowercase();
     author.contains("renovate") || author.contains("dependabot")

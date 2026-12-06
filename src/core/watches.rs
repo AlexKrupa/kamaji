@@ -27,7 +27,7 @@ pub fn default_max_interval_seconds() -> u64 {
     DEFAULT_MAX_INTERVAL_SECONDS
 }
 
-/// The session of the last watch owns the key.
+/// A key has one watch, of the session that watched the key last.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Watch {
     pub key: String,

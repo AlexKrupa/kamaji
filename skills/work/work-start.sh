@@ -6,7 +6,7 @@
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID]
 #          [--ticket-url URL] [--pr URL]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
-#          [--ticket-url URL] [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]
+#          [--ticket-url URL] [--harness HARNESS] [--skill SKILL URL] [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
 # <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
 # "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
@@ -15,26 +15,25 @@
 # "<ticket-id>: ", "<ticket-id> ") of the title go.
 # In new and stack mode, the agent in the multiplexer pane of this script gives the harness of the
 # new agent.
-# In existing mode, --kind KIND gives it, else the harness of the only integration. Existing
+# In existing mode, --harness HARNESS gives it, else the harness of the only integration. Existing
 # mode has no pane lookup. bin/agent-lib.sh finds the integration of that harness, and its adapter
 # gives the agent arguments. In existing mode, --skill SKILL URL gives the first prompt in place of
 # stdin: the adapter line that runs the skill SKILL on URL.
-# Mode "new" (main worktree): creates the branch from trunk (origin/HEAD)
-# after a fast-forward, or from the remote ref REF. Tracks it on trunk with
-# git-spice. Opens it as a new workspace, starts an agent there, and submits the
-# prompt. --split selects this mode in a linked worktree too. Then the prompt gets a handoff: the
-# current branch, the session id of the agent in the pane (left out if the multiplexer gives none),
-# and the summary on fd 3.
+# Mode "new" (main worktree): creates the branch from trunk (origin/HEAD) after a fast-forward, or
+# from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
+# agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
+# prompt gets a handoff: the current branch, the session id of the agent in the pane (left out if
+# the multiplexer gives none), and the summary on fd 3.
 # "tops" prints the top branches of the git-spice stack above the current branch, one on each
 # line. No output: no branch is above the current branch.
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
 # glab), the files in ~/.ai/<repo>/{specs,plans,reviews} with the ticket key of the current branch
-# (no search for the placeholder ID), and the summary on fd 3. Then starts
-# bin/after-turn.sh, which clears this agent session after the turn, renames it, and submits the
-# prompt. In a nono sandbox (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the
-# foreground. The agent runs the script as a background task there.
+# (no search for the placeholder ID), and the summary on fd 3. Then starts bin/after-turn.sh, which
+# clears this agent session after the turn, renames it, and submits the prompt. In a nono sandbox
+# (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the foreground. The agent runs
+# the script as a background task there.
 # Mode "existing" (--branch, from any worktree): fast-forwards the local branch NAME to origin, or
 # creates it from origin. Then the same as "new" mode. --no-track skips the git-spice tracking, for
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
@@ -104,7 +103,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
-reset_local="" no_track="" kind="" skill="" url="" ticket_url=""
+reset_local="" no_track="" harness="" skill="" url="" ticket_url=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -119,7 +118,7 @@ while (($#)); do
     --split) split=1; shift ;;
     --reset-local) reset_local=1; shift ;;
     --no-track) no_track=1; shift ;;
-    --kind) [[ $# -ge 2 ]] || die "--kind needs a kind"; kind=$2; shift 2 ;;
+    --harness) [[ $# -ge 2 ]] || die "--harness needs a harness"; harness=$2; shift 2 ;;
     --skill) [[ $# -ge 3 ]] || die "--skill needs a skill and a URL"; skill=$2; url=$3; shift 3 ;;
     --) shift; agent_args=("$@"); break ;;
     -*) die "unknown option: $1" ;;
@@ -134,7 +133,7 @@ done
 if [[ -n $existing ]]; then
   [[ -z $base$split ]] \
     || die "usage: work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]\
- [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]"
+ [--harness HARNESS] [--skill SKILL URL] [-- <agent flags>...]"
   branch=$existing
   # One positional argument is the title.
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
@@ -149,7 +148,7 @@ if [[ -n $existing ]]; then
 else
   # One positional argument is the slug text.
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
-  [[ -n $text && -z $reset_local$no_track$kind$skill ]] \
+  [[ -n $text && -z $reset_local$no_track$harness$skill ]] \
     || die "usage: work-start.sh [<ticket-id>] <slug-text> [--base REF] [-- <agent flags>...]"
   slug=$(short_slug "$text" 40)
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
@@ -165,15 +164,15 @@ if [[ -n ${NONO_CAP_FILE:-} ]] && ((${#agent_args[@]})); then
   start_effort=${agent_args[1]}
 fi
 
-if [[ -n $existing && -z $kind ]]; then kind=$(agent_default_kind) || exit 1; fi
+if [[ -n $existing && -z $harness ]]; then harness=$(agent_default_harness) || exit 1; fi
 pane=""
 handoff_needed=""
 if [[ -z $existing && ( -n $split || $(mode_of) == stack ) ]]; then handoff_needed=1; fi
-if [[ -z $kind || -n $handoff_needed ]]; then
+if [[ -z $harness || -n $handoff_needed ]]; then
   pane=$("$bin/mux.sh" pane-current) || die "cannot find the multiplexer pane of this session"
 fi
-[[ -n $kind ]] || kind=$(harness "$pane") || exit 1
-adapter=$(agent_adapter "$kind") || exit 1
+[[ -n $harness ]] || harness=$(harness "$pane") || exit 1
+adapter=$(agent_adapter "$harness") || exit 1
 session=""
 summary=""
 if [[ -n $handoff_needed ]]; then
@@ -224,7 +223,7 @@ if [[ -z $existing$split && $(mode_of) == stack ]]; then
     fi
     die "git-spice branch create failed: $out"
   fi
-  # The role of the worktree, for the herdr sidebar. Display only: an error does not stop the work.
+  # The role is for the herdr sidebar only: an error does not stop the work.
   "$watch_client" role author >/dev/null 2>&1 || true
 
   handoff="---
@@ -379,7 +378,7 @@ if [[ -n ${NONO_CAP_FILE:-} ]]; then
   # nono denies `herdr agent start` in the sandbox, and finds this mediated command by name on PATH.
   start=("$(basename "$starter")" "$name" "$pane" "$title" ${start_effort:+"$start_effort"})
 else
-  start=("$bin/mux.sh" agent-start "$pane" "$name" "$kind" -- "${start_args[@]}")
+  start=("$bin/mux.sh" agent-start "$pane" "$name" "$harness" -- "${start_args[@]}")
 fi
 # The shell of a new pane needs some time to show its prompt.
 started=""
