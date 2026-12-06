@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::config::{ConfigCache, user_file};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::status;
 use crate::core::items::{
@@ -46,6 +47,8 @@ fn unreadable() -> String {
 
 pub struct Store {
     pub dirs: StateDirs,
+    /// The config of each repo. An invalid file gives a log line.
+    pub config: ConfigCache,
     last_id: std::sync::Mutex<Option<u64>>,
 }
 
@@ -101,8 +104,13 @@ pub fn log(dirs: &StateDirs, slug: &str, key: &str, message: &str) {
 
 impl Store {
     pub fn new(dirs: StateDirs) -> Store {
+        let log_dirs = dirs.clone();
+        let config = ConfigCache::new(user_file(), move |error| {
+            log(&log_dirs, "", "", &format!("config: {error}"));
+        });
         Store {
             dirs,
+            config,
             last_id: std::sync::Mutex::new(None),
         }
     }
@@ -1337,11 +1345,9 @@ impl Store {
             .unwrap_or_default()
     }
 
-    fn ticket_url(repo: &Path) -> Option<String> {
-        git(repo, &["config", "watchd.ticketUrl"])
-            .ok()
-            .map(|url| url.trim().to_string())
-            .filter(|url| !url.is_empty())
+    /// The template of the ticket URL, with the variable `id`.
+    fn ticket_url(&self, repo: &Path) -> Option<String> {
+        self.config.get(repo).ticket.url
     }
 
     fn worktree_view(&self, key: &str, worktree: &WorktreeState) -> View {
@@ -1351,7 +1357,7 @@ impl Store {
             &self.forge_state(key),
             &self.rows(key),
             &draft_titles(&worktree.artifacts),
-            Self::ticket_url(&worktree.repo).as_deref(),
+            self.ticket_url(&worktree.repo).as_deref(),
         )
     }
 
@@ -1649,6 +1655,50 @@ mod tests {
         assert_eq!((views["app"].main, views["app"].session.as_deref()), (true, Some("s1")));
         assert_eq!((main.main, main.session.as_deref()), (true, None));
         assert_eq!((linked.main, linked.session.as_deref()), (false, None));
+    }
+
+    #[test]
+    fn ticket_url_comes_from_config() {
+        let base = std::env::temp_dir().join(format!("watchd-store-{}-ticket", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("repo")).unwrap();
+        let repo = base.join("repo").canonicalize().unwrap();
+        git(&repo, &["init", "-q"]).unwrap();
+        std::fs::write(repo.join(".watchd.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
+        let store = Store::new(StateDirs::from_base(&base));
+        store.ensure_dirs().unwrap();
+        let hub = Watch {
+            key: "app".to_string(),
+            slug: "app".to_string(),
+            repo: repo.clone(),
+            role: Role::Hub,
+            prs: Vec::new(),
+            max_interval_seconds: 600,
+            session: "s1".to_string(),
+            ended_prs: Vec::new(),
+            events: Vec::new(),
+            hub_mode: HubMode::Auto,
+        };
+        save(&store.dirs.watch("app"), &hub).unwrap();
+        let worktree = WorktreeState::new(
+            repo.clone(),
+            repo.clone(),
+            Some("ABC-1-x".to_string()),
+            String::new(),
+            &[],
+        );
+        store.write_worktree(&worktree);
+
+        let view = &store.views()[&author_key("app", &repo)];
+
+        let tickets: Vec<&str> = view
+            .artifacts
+            .iter()
+            .chain(view.branches.iter().flat_map(|branch| &branch.artifacts))
+            .filter(|artifact| artifact.kind == "ticket")
+            .map(|artifact| artifact.target.as_str())
+            .collect();
+        assert_eq!(tickets, ["https://t/ABC-1"]);
     }
 
     #[test]

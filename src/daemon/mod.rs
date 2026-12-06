@@ -14,7 +14,6 @@ use tokio::sync::{Mutex, MutexGuard, Notify, RwLock};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::{Store, first_line};
-use crate::config::{ConfigCache, user_file};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
 use crate::core::role::Role;
@@ -91,7 +90,6 @@ pub struct Daemon {
     test_interval: Option<Duration>,
     pub forge: Box<dyn Forge>,
     workspaces: Box<dyn Workspaces>,
-    config: ConfigCache,
     /// The interval between two status reads of a retried job.
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
@@ -200,10 +198,6 @@ impl Memory {
 
 impl Daemon {
     pub fn new(store: Store, forge: Box<dyn Forge>, workspaces: Box<dyn Workspaces>) -> Daemon {
-        let log_dirs = store.dirs.clone();
-        let config = ConfigCache::new(user_file(), move |error| {
-            store::log(&log_dirs, "", "", &format!("config: {error}"));
-        });
         Daemon {
             dirs: store.dirs.clone(),
             memory: Mutex::new(Memory::new(store)),
@@ -219,7 +213,6 @@ impl Daemon {
             test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
             forge,
             workspaces,
-            config,
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
@@ -453,7 +446,7 @@ impl Daemon {
                     ..router::read_facts(&reviews, events)
                 };
                 let decisions = router::decide(events, &facts);
-                let config = block_in_place(|| self.config.get(&target.repo));
+                let config = block_in_place(|| memory.store.config.get(&target.repo));
                 Some((decisions, config))
             }
             Some(_) | None => None,

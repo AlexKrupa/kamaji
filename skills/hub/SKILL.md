@@ -39,7 +39,8 @@ If the word is a different word, tell the user the two modes and stop.
 
 - Do no code work in this session, unless the user asks for it.
 - If a hub task needs edits, for example a test, tell the user to start it with `/work` and the
-  placeholder id. The work then happens in a short-lived worktree.
+  placeholder id (`watchd config get ticket.placeholder`). The work then happens in a short-lived
+  worktree.
 - Do not send prompts or keys to the worktree agents. The user talks to each agent in its pane.
 
 ## Status

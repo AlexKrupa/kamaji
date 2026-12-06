@@ -116,6 +116,14 @@ the GitLab-specific files use GitLab words.
 | retry | The router starts a failed trunk job again after a runner failure, 2 times at most |
 | triage | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent |
 
+## Tickets
+
+| Term | Definition |
+| --- | --- |
+| tracker | The system that keeps the tickets of a repo, for example Jira or Linear |
+| ticket | One work item in the tracker |
+| ticket id | The id of a ticket, for example `ABC-123` |
+
 ## `/work` and handoff
 
 | Term | Definition |

@@ -18,7 +18,7 @@ allowed-tools:
 Starts work on one ticket, or work with no ticket. The agent that does the work gets the user's
 message and reads the ticket itself, if there is one.
 
-Input: the skill arguments are the user's message, in free text. It can contain a ticket key, a
+Input: the skill arguments are the user's message, in free text. It can contain a ticket id, a
 tracker URL, a branch, a PR, a base, a model, an effort, option words, skill names, and the
 prompt, in any order. The prompt can have more than one line. The new agent gets the whole message
 word for word, with the skill names first. An option word in the prose of the prompt can count as
@@ -63,20 +63,18 @@ let's analyze the case from this conversation
    - Else, there is no existing branch.
    - If the branch is the current branch (`git branch --show-current`), there is no existing
      branch. The URL or name in the message is context for the new work.
-2. Ticket id:
-   - An issue key of the repo's tracker in the message, as a key or in a tracker URL, for example
-     `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The project instructions tell the
-     tracker and its key format. If the message has more than one key, ask the user which key is
-     the ticket.
-   - Else, in existing mode: if the branch name starts with an issue key, that key is the ticket
+2. Ticket id. In the repo, run `watchd config get ticket.placeholder` and
+   `watchd config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
+   second prints the URL template of a ticket, with `{id}` in place of the ticket id, for example
+   `https://<site>.atlassian.net/browse/{id}`. Each prints nothing if the repo has no value.
+   - A ticket id of the repo's tracker in the message, as an id or in a tracker URL, for example
+     `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The URL template gives the
+     tracker site, and a tracker URL in the message also gives the ticket and its site. If the
+     message has more than one ticket id, ask the user which id is the ticket.
+   - Else, in existing mode: if the branch name starts with a ticket id, that id is the ticket
      id.
-   - Else, use the placeholder id from the repo's agent instruction file (`CLAUDE.md` or
-     `AGENTS.md`), for example `ABC-0`.
+   - Else, use the placeholder id.
    - Else, there is no ticket id. Do not ask the user for one. The branch has no ticket prefix.
-   - Ticket URL, for a real ticket id only: the tracker URL of the ticket, with `{key}` in place
-     of the ticket id, for example `https://<site>.atlassian.net/browse/{key}`. Take it from the
-     tracker URL in the message, else build it from the tracker site in the project
-     instructions. If neither gives a tracker site, there is no ticket URL. Do not ask the user.
 3. Mode: if the message has the word `split`, it is split mode. If step 1 found a branch, it is
    existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
@@ -155,10 +153,8 @@ let's analyze the case from this conversation
    ```
 
    If the user named a base, add `--base <ref>` before `--`. In new, split, and stack mode,
-   if the repo's agent instruction file has a placeholder id, add `--placeholder <id>` before
-   `--`. In all modes, if step 2 found a ticket URL, add `--ticket-url '<URL>'`, before `--` if
-   the command has it. With no ticket id, leave out the ticket id: the slug text is the first
-   argument.
+   if step 2 found a placeholder id, add `--placeholder <id>` before `--`. With no ticket id,
+   leave out the ticket id: the slug text is the first argument.
    Split mode: the new mode command with `--split` before `--`, and the summary on fd 3 as in
    stack mode. Stack mode: the same command with the ticket id, the slug text, and the options
    from step 6, and no `--base` and no `--` part. The summary goes on fd 3 in a second quoted

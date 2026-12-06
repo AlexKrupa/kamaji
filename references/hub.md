@@ -113,9 +113,9 @@ result below is its cell, or an `agent` row with `number` null if it comes after
 
 ### Debug workspace
 
-1. Find the placeholder id in the repo's agent instruction file (`CLAUDE.md` or `AGENTS.md`). If
-   there is none, start no agent. The result is `No placeholder id in the agent instructions, no
-   debug agent`.
+1. Get the placeholder id with `watchd config get ticket.placeholder` in the repo. If it prints
+   nothing, start no agent. The result is `No placeholder id in the watchd config, no debug
+   agent`.
 2. Run this command, with the triage lines of all jobs:
 
    ```sh

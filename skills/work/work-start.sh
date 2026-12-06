@@ -2,11 +2,10 @@
 # Usage: work-start.sh mode
 #        work-start.sh tops
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
-#          [--ticket-url URL] [--split] [-- <agent flags>...]
-#        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID]
-#          [--ticket-url URL] [--pr URL]
+#          [--split] [-- <agent flags>...]
+#        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID] [--pr URL]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
-#          [--ticket-url URL] [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]
+#          [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
 # <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
 # "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
@@ -29,7 +28,7 @@
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
-# glab), the files in ~/.ai/<repo>/{specs,plans,reviews} with the ticket key of the current branch
+# glab), the files in ~/.ai/<repo>/{specs,plans,reviews} with the ticket id of the current branch
 # (no search for the placeholder ID), and the summary on fd 3. Then starts bin/after-turn.sh, which
 # clears this agent session after the turn, renames it, and submits the prompt. In a nono sandbox
 # (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the foreground. The agent runs
@@ -39,9 +38,6 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
-# --ticket-url URL: the ticket URL of the tracker, with `{key}` in place of the ticket id. If git
-# has no `watchd.ticketUrl` value for the repo, the script sets it in the local config of the repo,
-# which all its worktrees share. watchd makes the ticket link of a branch from it.
 # New and stack mode, and existing mode with no --skill, set the role `author` of the worktree with
 # `watchd role`. With --skill, the skill sets the role.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
@@ -103,7 +99,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
-reset_local="" no_track="" harness="" skill="" skill_args="" ticket_url=""
+reset_local="" no_track="" harness="" skill="" skill_args=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -112,9 +108,6 @@ while (($#)); do
     --onto) [[ $# -ge 2 ]] || die "--onto needs a branch"; onto=$2; shift 2 ;;
     --pr) [[ $# -ge 2 ]] || die "--pr needs a URL"; pr=$2; shift 2 ;;
     --placeholder) [[ $# -ge 2 ]] || die "--placeholder needs an id"; placeholder=$2; shift 2 ;;
-    --ticket-url)
-      [[ $# -ge 2 && $2 == *'{key}'* ]] || die "--ticket-url needs a URL with {key}"
-      ticket_url=$2; shift 2 ;;
     --split) split=1; shift ;;
     --reset-local) reset_local=1; shift ;;
     --no-track) no_track=1; shift ;;
@@ -204,9 +197,6 @@ fi
 
 if [[ -z $existing ]]; then
   if git show-ref --verify --quiet "refs/heads/$branch"; then die "branch exists: $branch"; fi
-fi
-if [[ -n $ticket_url ]] && ! git config --get watchd.ticketUrl >/dev/null; then
-  git config --local watchd.ticketUrl "$ticket_url"
 fi
 
 if [[ -z $existing$split && $(mode_of) == stack ]]; then

@@ -106,7 +106,15 @@ notify = true       # One notification "Review agent started" in place of the ev
 skill = "bump"
 args = "{url}"
 notify = true
+
+# No defaults
+[ticket]
+url = "https://acme.atlassian.net/browse/{id}"  # The ticket link of a branch. Variable: {id}
+placeholder = "ABC-0"                           # The ticket id of work with no ticket yet
 ```
+
+- The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
+  skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
 
 - The daemon reads the files at each hub round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
@@ -406,3 +414,6 @@ path for the old format.
   `wait` of each session with a deleted watch gets an error that tells the agent to run
   `watchd watch` again. The old watch folder `subs/` of format 4 counts as unreadable. A forge state
   file of a different version goes away at its next read, and the next check is a first check.
+- Ticket config: `migrate-ticket-config.sh` moves the git config key `watchd.ticketUrl` of each
+  managed repo to `ticket.url` of its project file, and lists the agent instruction files with a
+  placeholder id for a move by hand. Run it one time on each computer.

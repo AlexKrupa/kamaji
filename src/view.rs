@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::fill;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
 use crate::forge::event::EventKind;
 use crate::forge::state::{PrState, PrsState};
@@ -192,7 +193,7 @@ pub fn compose(
         let ticket = ticket_url.zip(name.and_then(ticket_key));
         branch
             .artifacts
-            .extend(ticket.map(|(url, key)| artifact("ticket", &url.replace("{key}", &key))));
+            .extend(ticket.and_then(|(url, id)| Some(artifact("ticket", &fill(url, &[("id", &id)]).ok()?))));
         match ended {
             Some(ended) => {
                 branch.pr_status = vec![ended.state.clone()];
@@ -590,7 +591,7 @@ mod tests {
         };
         let forge = forge(410, open_pr(Some((7, "running"))));
 
-        let view = compose("app", &worktree, &forge, &[], &no_drafts(), Some("https://t/{key}"));
+        let view = compose("app", &worktree, &forge, &[], &no_drafts(), Some("https://t/{id}"));
 
         assert_eq!(view.heading.as_deref(), Some("APP-1 · stack of 2"));
         assert_eq!(
@@ -642,7 +643,7 @@ mod tests {
             &PrsState::default(),
             &rows,
             &no_drafts(),
-            Some("https://t/{key}"),
+            Some("https://t/{id}"),
         );
 
         assert_eq!(view.heading.as_deref(), Some("Stack of 2"));
@@ -677,7 +678,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            Some("https://t/{key}"),
+            Some("https://t/{id}"),
         );
 
         assert_eq!(view.heading.as_deref(), Some("APP-1 · stack of 2"));
@@ -745,7 +746,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            Some("https://t/{key}"),
+            Some("https://t/{id}"),
         );
 
         assert_eq!(view.heading.as_deref(), Some("Stack of 2"));

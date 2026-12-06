@@ -1056,10 +1056,10 @@ from a design spec that the user approved.
   kind and a target.
 - W27.2 (spec) watchd adds the PR, and the pipeline of an open PR while it runs and after it
   fails. A passed pipeline has no artifact.
-- W27.3 (spec) watchd adds a ticket for the ticket key of each branch name: the first match of
-  `[A-Z][A-Z0-9]+-[0-9]+`. The URL comes from the git config `watchd.ticketUrl` of the repo, a URL
-  with `{key}`. With no value, there is no ticket artifact, and the heading still shows the key.
-  Each build of the views reads the value again.
+- W27.3 (spec) watchd adds a ticket for the ticket id of each branch name: the first match of
+  `[A-Z][A-Z0-9]+-[0-9]+`. The URL comes from `ticket.url` of the config of the repo, a URL with
+  `{id}`. With no value, there is no ticket artifact, and the heading still shows the id. Each
+  build of the views uses the config of the repo, which the daemon reads again after a change.
 - W27.4 (spec) `watchd artifact <kind> <target> [--branch <name> | --common]` records an artifact
   for the worktree of the current folder. Its branch is the checked-out branch, the `--branch`
   value, or none with `--common`. The same kind and target again replaces the old entry. A
@@ -1073,9 +1073,11 @@ from a design spec that the user approved.
 - W27.8 (spec) The mod records a `Write` of a file under `~/.ai/<repo>/<folder>/`: `specs` spec,
   `plans` plan, `reviews` review, `handoffs` handoff, `prs` PR draft, and `tickets` ticket draft. A
   `Read` records only a handoff. A failed call does not block the tool call.
-- W27.9 (spec) `work-start.sh --ticket-url <URL with {key}>` sets `watchd.ticketUrl` in the local
-  config of the repo if git has no value. `/work` builds the URL from the tracker URL in the message
-  or from the tracker site in the project instructions.
+- W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with `watchd
+  config get ticket.placeholder` and `watchd config get ticket.url`, not from the agent instruction
+  file. With no placeholder, there is no ticket id. A tracker URL in the message still gives the
+  ticket and its site. `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each managed repo to
+  the project file, one time on each computer.
 - W27.10 (spec) If the last record of a `PR draft` artifact is newer than the last change of the
   PR title or description, a branch with a PR shows the draft. Else the draft hides. The forge
   state of a PR has the time of that change, and the time of the first check for a new PR.
