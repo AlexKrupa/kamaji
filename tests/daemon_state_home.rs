@@ -14,7 +14,7 @@ fn set_state_home(w: &Watchd, folder: &Path) {
 fn assert_fails_and_starts_none(w: &Watchd, other: &Path, run: &Run) {
     assert_ne!(run.code, 0, "{}", run.out);
     let text = format!(
-        "no watchd daemon in {}, run: daemon/sample/sample start",
+        "no watchd daemon in {}, run: watchd/sample/sample start",
         other.display()
     );
     assert!(run.err.contains(&text), "{}", run.err);
@@ -28,7 +28,7 @@ fn client_with_state_home_and_no_daemon_fails_and_starts_none() {
     let other = w.env.dir.join("other");
     set_state_home(&w, &other);
 
-    let run = w.client(&["kind", "mine"]);
+    let run = w.client(&["role", "author"]);
 
     assert_fails_and_starts_none(&w, &other, &run);
 }
@@ -60,7 +60,7 @@ fn client_with_state_home_uses_that_daemon() {
     assert!(wait_for(10, || other.join("watchd/daemon.sock").exists()));
     set_state_home(&w, &other);
 
-    let run = w.client(&["kind", "mine"]);
+    let run = w.client(&["role", "author"]);
 
     let repos = other.join("watchd/repos.json");
     let has_repo = wait_for(5, || {

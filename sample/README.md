@@ -8,25 +8,25 @@ not change it.
 ## How it works
 
 - `sample start` builds `watchd` with the `test-support` feature and copies it to
-  `~/.local/share/watchd-sample/bin/watchd`. The test daemon uses the fake engine
-  (`src/engine/fake.rs`), the fake workspaces, and the fake `bin/git-spice`. Its state is in
+  `~/.local/share/watchd-sample/bin/watchd`. The test daemon uses the fake forge
+  (`src/forge/fake.rs`), the fake workspaces, and the fake `bin/git-spice`. Its state is in
   `~/.local/state/watchd-sample`.
 - The sample repo is `~/.local/share/watchd-sample/repo`, with the bare repo `origin.git` as
   `origin`. Its git configuration key `watchd.stateHome` sends all clients in the repo and its
   worktrees to the test daemon.
-- A second `watch.sh` watcher shows the sample workspaces in the herdr sidebar.
-- An agent session is `agent-loop` in the root pane of the worktree workspace: one
+- A second `watch.sh` follower shows the sample workspaces in the herdr sidebar.
+- An agent session is `agent-loop` in the root pane of the workspace: one
   `watchd watch --session`, then `watchd wait --session` again and again.
 - The test daemon ends the record of an away session after 3 seconds (`WATCHD_GRACE_SECONDS`).
 - `SAMPLE_ROOT` and `SAMPLE_STATE` change the two base folders.
 
-Requirements: herdr, cargo, jq, and bash 5. The script is `~/.config/agents/daemon/sample/sample`.
+Requirements: herdr, cargo, jq, and bash 5. The script is `~/.config/agents/watchd/sample/sample`.
 
 ## Commands
 
 ```sh
-sample start                 # build the test-support binary, start the test daemon and its herdr watcher
-sample stop                  # stop the agent sessions, the watcher, and the test daemon
+sample start                 # build the test-support binary, start the test daemon and its herdr follower
+sample stop                  # stop the agent sessions, the follower, and the test daemon
 sample run <scenario> [<n>]  # reset, then apply the steps of the scenario up to step n (default 1)
 sample next                  # apply the next step
 sample back                  # replay from the reset to the step before
@@ -53,7 +53,7 @@ Each step is a folder `scenarios/<scenario>/NN-<step>/`:
 | `branch` | `branch-open`, `branch-watching`, `branch-events`, `branch-merged`, `worktree-removed` |
 | `stack` | `stack-open`, `stack-conflict`, `stack-bottom-merged`, `stack-no-agent` |
 | `review` | `review-open`, `review-update` |
-| `errors` | `own-mr`, `check-error`, `hub-retry` |
+| `errors` | `own-pr`, `check-error`, `hub-retry` |
 | `daemon` | `restart`, `old-format` |
 
 `sample check` compares no sidebar. You do that by eye with `expect.md`. The tests are

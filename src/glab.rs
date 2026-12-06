@@ -5,7 +5,7 @@ use std::process::{Output, Stdio};
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-use crate::nap::is_network_error;
+use crate::interval::is_network_error;
 
 static LIMIT: Semaphore = Semaphore::const_new(8);
 
@@ -134,7 +134,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn permission_for_maps_the_paths_of_the_bash_engine() {
+    fn permission_for_maps_the_paths_of_the_forge_checks() {
         assert_eq!(permission_for("todos?project_id=1"), "Todo (user boundary)");
         assert_eq!(
             permission_for("projects/a/merge_requests/5/discussions?per_page=100"),

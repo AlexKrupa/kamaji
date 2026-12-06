@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# The notifications, the sidebar values, and the worktree order of the watch daemon `watchd`. This
+# The notifications, the sidebar values, and the worktree order of the daemon `watchd`. This
 # file is transport only: it reads the lines of `watchd follow` and makes the herdr calls. The
 # decisions are in sidebar.jq, order.jq, and the notify.jq that the Rex watch pane also uses. The
 # jq files are pure.
 #
 # Usage: watch.sh sweep     one pass: the lines after the last id, then exit
 #        watch.sh watch     follow the daemon, and connect again when it closes the socket
-#        watch.sh ensure    start a detached watcher unless one runs
+#        watch.sh ensure    start a detached follower unless one runs
 #        watch.sh startup   forget the written tokens, then ensure
 #
-# `watchd follow` sends the sidebar state first: the agent records with their live state, the needs
-# of each agent, and the state of each worktree by path. Then one line for each new event log line
-# and each sidebar change. Each event log line has an id.
-# State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-watch/:
+# `watchd follow` sends the sidebar state first: the watches with their live state, the status
+# values of each agent, and the state of each worktree by path. Then one line for each new event log
+# line and each sidebar change. Each event log line has an id.
+# State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-watchd/:
 #   reader         the id of the last event log line read
-#   pending.json   the opened events that wait for the router result of the hub
+#   pending.json   the opened events that wait for the route action of the hub
 #   tokens.json    the tokens written to each workspace
 # The notification rules ~/.config/agents/bin/watch/notify.jq have their configuration in
-# notify.json in the same folder: notify_opened, the router results of an opened event that give a
+# notify.json in the same folder: notify_opened, the route actions of an opened event that give a
 # notification.
 
 set -u
 
 root=${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")" && pwd)}
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
-state_dir=$state_home/herdr-watch
+state_dir=$state_home/herdr-watchd
 notify_dir=$HOME/.config/agents/bin/watch
 config=${WATCH_NOTIFY_CONFIG:-$notify_dir/notify.json}
 watchd=${WATCHD:-$HOME/.local/bin/watchd}
@@ -37,7 +37,7 @@ last_id() {
   [[ $id =~ ^[0-9]+$ ]] && echo "$id"
 }
 
-# in: the new log lines. out: {groups, pending}. A group is the events of one MR in one round,
+# in: the new log lines. out: {groups, pending}. A group is the events of one PR in one forge round,
 # one stopped line, or an opened event with its route line. An opened event waits up to 10
 # minutes for its route line.
 GROUPS_PROGRAM='
@@ -46,12 +46,12 @@ GROUPS_PROGRAM='
   | [$new[].value | select(.type == "route")] as $routes
   | [($old + [$new[].value | select(.type == "event" and .event.kind == "opened")])[]
       | . as $o
-      | {line: $o, route: ([$routes[] | select(.key == $o.key and .iid == $o.event.iid)][0])}]
+      | {line: $o, route: ([$routes[] | select(.key == $o.key and .number == $o.event.number)][0])}]
     as $opened
   | {groups: (
         ([$new[] | select(.value.type == "stopped") | {index: .key, lines: [.value]}]
           + ([$new[] | select(.value.type == "event" and .value.event.kind != "opened")]
-            | group_by([.value.round, .value.event.iid])
+            | group_by([.value.round, .value.event.number])
             | map({index: .[0].key, lines: map(.value)}))
           | sort_by(.index) | map(.lines))
         + [$opened[] | select(.route) | [.line, .route]]),
@@ -72,9 +72,9 @@ notify() { # notify <log line>...
   done
 }
 
-# An empty value clears the token.
-NO_TOKENS='{"watch_kind": "", "watch_stage": "", "watch_needs": "", "watch_stack": "",
-  "watch_conflict": ""}'
+# An empty value clears the token. A follower before `watch_role` wrote `watch_kind`.
+NO_TOKENS='{"watch_role": "", "watch_stage": "", "watch_status": "", "watch_stack": "",
+  "watch_conflict": "", "watch_kind": ""}'
 
 meta() { # meta <workspace id> <tokens json>
   local id=$1 arg args=()
@@ -99,7 +99,7 @@ FOLDERS_PROGRAM='
           | [$s.panes[]? | select(.pane_id == $pane)][0].cwd))}]
   | map(select(.value)) | from_entries'
 
-# Writes the tokens that changed since the last write, for the workspaces that herdr has. A watcher
+# Writes the tokens that changed since the last write, for the workspaces that herdr has. A follower
 # of another daemon writes the other workspaces, so this one writes only the workspaces of its
 # daemon and of its own cache.
 sidebar() { # sidebar <sidebar line>
@@ -109,7 +109,7 @@ sidebar() { # sidebar <sidebar line>
   [ -n "$ids" ] || return 0
   folders=$(jq -c "$FOLDERS_PROGRAM" <<<"$snapshot" 2>/dev/null) || folders='{}'
   desired=$(jq -c --argjson folders "$folders" '{worktrees, folders: $folders,
-      subs: [.engine_needs as $needs | .subs[] | . + {needs: ($needs[.key] // [])}]}' <<<"$1" \
+      watches: [.forge_status as $status | .watches[] | . + {forge_status: ($status[.key] // [])}]}' <<<"$1" \
     | jq -c -f "$root/sidebar.jq") || return 0
   changes=$(jq -r --argjson ids "$ids" --argjson none "$NO_TOKENS" \
     --slurpfile cache "$state_dir/tokens.json" '
@@ -203,7 +203,7 @@ watch() {
   done
 }
 
-# The watcher holds the lock while it lives, so a second `ensure` fails at once.
+# The follower holds the lock while it lives, so a second `ensure` fails at once.
 ensure() {
   nohup lockf -s -k -t 0 "$state_dir/watch.lock" "$root/watch.sh" watch >/dev/null 2>&1 &
 }
@@ -212,7 +212,7 @@ case ${1:-} in
   sweep) sweep ;;
   watch) watch ;;
   ensure) ensure ;;
-  # A new herdr server has no tokens. A watcher from before it keeps its cache, so the next
+  # A new herdr server has no tokens. A follower from before it keeps its cache, so the next
   # sweep must write all values again.
   startup) echo '{}' >"$state_dir/tokens.json"; ensure ;;
   *) printf 'usage: %s sweep|watch|ensure|startup\n' "${0##*/}" >&2; exit 2 ;;

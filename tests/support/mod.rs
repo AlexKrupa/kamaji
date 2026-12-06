@@ -48,15 +48,15 @@ case "$2" in
   projects/7/merge_requests\?state=opened\&*) f=opened ;;
   projects/7/merge_requests\?*) f=commented ;;
   projects/*/merge_requests/*/notes/*/award_emoji\?*) f=award_note_$(echo "$2" | cut -d/ -f6) ;;
-  projects/*/merge_requests/*/award_emoji\?*) f=award_mr_$iid ;;
+  projects/*/merge_requests/*/award_emoji\?*) f=award_pr_$iid ;;
   projects/group%2Fsub%2Fapp/merge_requests\?source_branch=*) f=lookup ;;
   projects/group%2Fsub%2Fapp/merge_requests/*/discussions\?*) f=discussions_$iid ;;
-  projects/group%2Fsub%2Fapp/merge_requests/*) f=mr_$iid ;;
+  projects/group%2Fsub%2Fapp/merge_requests/*) f=pr_$iid ;;
   projects/7/merge_requests/*/approvals) f=approvals_$iid ;;
   projects/7/merge_requests/*/notes\?*) f=notes_$iid ;;
   projects/*/pipelines/*/jobs\?*) f=jobs_$(echo "$2" | cut -d/ -f4) ;;
   projects/7/pipelines\?*) f=pipelines ;;
-  projects/7/merge_requests/*) f=mr_$iid ;;
+  projects/7/merge_requests/*) f=pr_$iid ;;
   *) echo "unexpected glab api path: $2" >&2; exit 2 ;;
 esac
 if [ -f "$MOCK_DIR/$f.json" ]; then
@@ -65,7 +65,7 @@ if [ -f "$MOCK_DIR/$f.json" ]; then
   exit
 fi
 case "$f" in
-  mr_*) echo '{}' ;;
+  pr_*) echo '{}' ;;
   approvals_*) echo '{"approved_by": []}' ;;
   *) echo '[]' ;;
 esac
@@ -117,7 +117,7 @@ impl TestEnv {
         let dir = std::env::temp_dir().join(format!("watchd-test-{}-{number}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // The engine sees the worktree top that git gives: the path with no symlinks.
+        // The forge sees the worktree top that git gives: the path with no symlinks.
         let dir = dir.canonicalize().unwrap();
         for name in ["bin", "mock", "state"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
@@ -136,7 +136,7 @@ impl TestEnv {
             repo: dir.join("app"),
             mock: dir.join("mock"),
             dir,
-            env: vec![("WATCHD_ENGINE_SAVE".to_string(), "1".to_string())],
+            env: vec![("WATCHD_FORGE_SAVE".to_string(), "1".to_string())],
         };
         env.git_repo(&env.repo, "https://gitlab.example.com/group/sub/app.git");
         env.fixture("user", r#"{"id": 1, "username": "me"}"#);
@@ -225,7 +225,7 @@ impl TestEnv {
             "HERDR_WORKSPACE_ID",
             "HERDR_PANE_ID",
             "HERDR_SOCKET_PATH",
-            "WATCH_MR_CACHE",
+            "WATCH_PR_CACHE",
             "MOCK_FAIL",
             "MOCK_FAIL_MSG",
             "MOCK_FAIL_TIMES",
@@ -239,19 +239,19 @@ impl TestEnv {
         command
     }
 
-    pub fn run_engine(&self, args: &[&str]) -> Output {
-        self.command().arg("engine").args(args).output().unwrap()
+    pub fn run_check(&self, args: &[&str]) -> Output {
+        self.command().arg("check").args(args).output().unwrap()
     }
 
     pub fn run(&self, args: &[&str]) -> Run {
-        Run::of(self.run_engine(args))
+        Run::of(self.run_check(args))
     }
 
     pub fn run_in(&self, folder: &Path, args: &[&str]) -> Run {
         Run::of(
             self.command()
                 .current_dir(folder)
-                .arg("engine")
+                .arg("check")
                 .args(args)
                 .output()
                 .unwrap(),
@@ -278,12 +278,12 @@ impl TestEnv {
         hash12(&self.repo)
     }
 
-    pub fn engine_state(&self, key: &str) -> PathBuf {
-        self.state.join(format!("watch-gitlab/{key}.json"))
+    pub fn forge_state(&self, key: &str) -> PathBuf {
+        self.state.join(format!("watchd/forge/{key}.json"))
     }
 
-    pub fn write_engine_state(&self, key: &str, json: &str) {
-        let path = self.engine_state(key);
+    pub fn write_forge_state(&self, key: &str, json: &str) {
+        let path = self.forge_state(key);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, format!("{json}\n")).unwrap();
     }

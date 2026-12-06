@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::paths::home;
 
 pub trait Workspaces: Send + Sync {
-    /// Starts an agent on the existing branch, in its own worktree workspace.
+    /// Starts an agent on the existing branch, in its own workspace.
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError>;
 
     /// The branch of each agent in the linked worktrees of the repo.
@@ -179,7 +179,7 @@ mod tests {
             title: "Add foo".to_string(),
             branch: "ABC-1/foo".to_string(),
             skill: "review-pr".to_string(),
-            url: "https://g/mr/5".to_string(),
+            url: "https://g/pr/5".to_string(),
         };
         let busy = scripts("busy", 5, "work-start: ABC-1/foo is open in workspace w1 already");
         let failed = scripts("failed", 1, "work-start: not a git repo: /x");
@@ -201,7 +201,7 @@ mod tests {
         );
         assert_eq!(
             args.unwrap(),
-            "Add foo --branch ABC-1/foo --no-track --skill review-pr https://g/mr/5\n"
+            "Add foo --branch ABC-1/foo --no-track --skill review-pr https://g/pr/5\n"
         );
     }
 

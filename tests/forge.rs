@@ -10,25 +10,25 @@ fn u(text: &str) -> String {
     text.replace("$url", URL).replace("$pipelines", PIPELINES)
 }
 
-fn mr(iid: u64, title: &str, state: &str, updated_at: &str, author: &str, branch: &str) -> Value {
+fn pr(iid: u64, title: &str, state: &str, updated_at: &str, author: &str, branch: &str) -> Value {
     json!({"iid": iid, "title": title, "state": state, "updated_at": updated_at, "source_branch": branch,
         "web_url": format!("{URL}/{iid}"), "author": {"username": author}})
 }
 
 fn gql(env: &TestEnv, iid: u64, change: impl FnOnce(&mut Value)) {
-    let mut mr = json!({"iid": iid.to_string(), "title": "Add foo", "webUrl": format!("{URL}/{iid}"),
+    let mut pr = json!({"iid": iid.to_string(), "title": "Add foo", "webUrl": format!("{URL}/{iid}"),
         "sourceBranch": "ABC-1/foo", "state": "opened", "draft": false, "author": {"username": "me"},
         "mergeUser": null, "headPipeline": null, "approvedBy": {"nodes": []},
         "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false});
-    change(&mut mr);
-    let response = json!({"data": {"currentUser": {"username": "me"}, "project": {"mergeRequest": mr}}});
+    change(&mut pr);
+    let response = json!({"data": {"currentUser": {"username": "me"}, "project": {"mergeRequest": pr}}});
     env.fixture(&format!("gql_{iid}"), &response.to_string());
 }
 
 fn plain(_: &mut Value) {}
 
 fn pipeline(id: u64, status: &str) -> impl FnOnce(&mut Value) {
-    move |mr| mr["headPipeline"] = json!({"id": format!("gid://gitlab/Ci::Pipeline/{id}"), "status": status})
+    move |pr| pr["headPipeline"] = json!({"id": format!("gid://gitlab/Ci::Pipeline/{id}"), "status": status})
 }
 
 fn discussions(env: &TestEnv, iid: u64, threads: &[Value]) {
@@ -71,7 +71,7 @@ fn system_note(id: u64, author: &str, body: &str) -> Value {
 
 fn refs(env: &TestEnv, base: &str, head: &str) {
     env.fixture(
-        "mr_5",
+        "pr_5",
         &json!({"diff_refs": {"base_sha": base, "head_sha": head}}).to_string(),
     );
 }
@@ -91,16 +91,16 @@ fn failed_pipeline(id: u64, status: &str) -> String {
     json!([{"id": id, "status": status, "web_url": format!("{PIPELINES}/{id}")}]).to_string()
 }
 
-/// The fields are in the order of the engine output.
+/// The fields are in the order of the forge output.
 struct Line(Vec<(&'static str, Value)>);
 
 impl Line {
-    fn sev(kind: &str, iid: u64, actor: &str, detail: &str) -> Line {
+    fn sev(kind: &str, number: u64, actor: &str, detail: &str) -> Line {
         Line(vec![
             ("kind", json!(kind)),
-            ("iid", json!(iid)),
+            ("number", json!(number)),
             ("title", json!("Add foo")),
-            ("url", json!(format!("{URL}/{iid}"))),
+            ("url", json!(format!("{URL}/{number}"))),
             ("actor", json!(actor)),
             ("detail", json!(detail)),
             ("branch", json!("ABC-1/foo")),
@@ -161,7 +161,7 @@ fn pushed(head: &str, old_base: &str, old_head: &str, new_base: &str) -> Line {
         .add("new_head", json!(head))
 }
 
-const EMPTY_HUB: &str = r#"{"version": 4, "todos": []}"#;
+const EMPTY_HUB: &str = r#"{"version": 5, "todos": []}"#;
 
 fn author_key(env: &TestEnv) -> String {
     format!("app-{}", env.worktree_hash())
@@ -176,7 +176,7 @@ fn hub_basics() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let mut env = TestEnv::new();
         let mut c = Checks::default();
-        let state = env.engine_state("app");
+        let state = env.forge_state("app");
 
         let run = env.run(&[]);
         c.check("first check: exit 0", 0, run.code);
@@ -187,16 +187,16 @@ fn hub_basics() -> &'static Checks {
             "target": {"iid": 5, "title": "Add foo", "source_branch": "ABC-1/foo"},
             "target_url": format!("{URL}/5")}]).to_string());
         c.check("new to-do item",
-            u(r#"{"kind":"todo","iid":5,"title":"Add foo","url":"$url/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false}"#),
+            u(r#"{"kind":"todo","number":5,"title":"Add foo","url":"$url/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false}"#),
             env.run(&[]).out);
         c.check("same to-do item: release event",
-            u(r#"{"kind":"todo","iid":5,"title":"Add foo","url":"$url/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false,"waited":true}"#),
+            u(r#"{"kind":"todo","number":5,"title":"Add foo","url":"$url/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false,"waited":true}"#),
             env.run(&[]).out);
         c.check("released to-do item: no events", "", env.run(&[]).out);
         env.fixture("todos", &json!([{"id": 12, "action_name": "assigned", "author": {"username": "me"},
             "target": {"iid": 6, "title": "Add baz", "source_branch": "ABC-3/baz", "author": {"username": "me"}},
             "target_url": format!("{URL}/6")}]).to_string());
-        c.check("assigned to own MR: no events", "", env.run(&[]).out);
+        c.check("assigned to own PR: no events", "", env.run(&[]).out);
 
         env.set_env("MOCK_FAIL", "todos*");
         env.set_env("MOCK_FAIL_MSG", "glab: 403 Forbidden (HTTP 403)");
@@ -237,29 +237,29 @@ fn hub_notes() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        env.write_engine_state("app", EMPTY_HUB);
+        env.write_forge_state("app", EMPTY_HUB);
         env.fixture("events", &json!([
             {"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}},
             {"project_id": 8, "note": {"noteable_type": "MergeRequest", "noteable_iid": 4}},
             {"project_id": 7, "note": {"noteable_type": "Issue", "noteable_iid": 3}}]).to_string());
-        env.fixture("commented", &json!([mr(9, "Fix bar", "merged", "t1", "bob", "ABC-2/bar")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t1", "bob", "ABC-2/bar")]).to_string());
         env.fixture("notes_9", &json!([{"id": 100, "system": false, "body": "old", "author": {"username": "bob"}}]).to_string());
-        c.check("state with no mrs: no events for old notes", "", env.run(&[]).out);
+        c.check("state with no prs: no events for old notes", "", env.run(&[]).out);
         let commented = env.calls_with("api projects/7/merge_requests?state");
-        c.check("commented MRs: only MRs of this project",
+        c.check("commented PRs: only PRs of this project",
             "api projects/7/merge_requests?state=all&iids[]=9&per_page=100",
             commented.lines().last().unwrap_or_default());
 
-        env.fixture("commented", &json!([mr(9, "Fix bar", "merged", "t2", "bob", "ABC-2/bar")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t2", "bob", "ABC-2/bar")]).to_string());
         env.fixture("notes_9", &json!([
             {"id": 102, "system": true, "body": "added 1 commit", "author": {"username": "anna"}},
             {"id": 101, "system": false, "body": "Please\nrename this", "author": {"username": "anna"}},
             {"id": 100, "system": false, "body": "old", "author": {"username": "bob"}}]).to_string());
         c.check("new note from a different user",
-            u(r#"{"kind":"note","iid":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"note:101"}"#),
+            u(r#"{"kind":"note","number":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"note:101"}"#),
             env.run(&[]).out);
 
-        env.fixture("commented", &json!([mr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar")]).to_string());
         env.fixture("notes_9", &json!([{"id": 104, "system": false, "body": "x".repeat(300),
             "author": {"username": "anna"}}]).to_string());
         let out = env.run(&[]).out;
@@ -275,19 +275,19 @@ fn hub_notes() -> &'static Checks {
         env.fixture("events", &json!([
             {"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}},
             {"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 5}}]).to_string());
-        env.fixture("commented", &json!([mr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar"),
-            mr(5, "Add foo", "opened", "t1", "me", "ABC-1/foo")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar"),
+            pr(5, "Add foo", "opened", "t1", "me", "ABC-1/foo")]).to_string());
         env.run(&[]);
-        env.fixture("commented", &json!([mr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar"),
-            mr(5, "Add foo", "opened", "t2", "me", "ABC-1/foo")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar"),
+            pr(5, "Add foo", "opened", "t2", "me", "ABC-1/foo")]).to_string());
         env.fixture("notes_5", &json!([{"id": 105, "system": false, "body": "Why?", "author": {"username": "anna"}}]).to_string());
         let run = env.run(&[]);
-        c.check("note on an own MR: no events", "", run.out);
+        c.check("note on an own PR: no events", "", run.out);
 
         env.fixture("todos", &json!([{"id": 13, "action_name": "mentioned", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Add foo", "source_branch": "ABC-1/foo", "author": {"username": "me"}},
             "target_url": format!("{URL}/5")}]).to_string());
-        c.check("to-do item on an own MR: no events", "", env.run(&[]).out);
+        c.check("to-do item on an own PR: no events", "", env.run(&[]).out);
         c
     })
 }
@@ -297,7 +297,7 @@ fn hub_event_pages() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        env.write_engine_state("app", EMPTY_HUB);
+        env.write_forge_state("app", EMPTY_HUB);
         let events: Vec<Value> = (1..=100)
             .map(|iid| json!({"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": iid}}))
             .collect();
@@ -319,7 +319,7 @@ fn hub_event_pages() -> &'static Checks {
             .rsplit_once("state=all&")
             .map_or(last.clone(), |(_, rest)| rest.to_string());
         c.check(
-            "commented MRs: all event pages, one call for each 100 MRs",
+            "commented PRs: all event pages, one call for each 100 PRs",
             "2 iids[]=101&per_page=100",
             format!("{} {last}", calls.len()),
         );
@@ -332,9 +332,9 @@ fn hub_reactions() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        env.write_engine_state("app", EMPTY_HUB);
+        env.write_forge_state("app", EMPTY_HUB);
         env.fixture("events", r#"[{"project_id": 7, "note": {"id": 200, "noteable_type": "MergeRequest", "noteable_iid": 9}}]"#);
-        env.fixture("commented", &json!([mr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")]).to_string());
         env.fixture("award_note_201", r#"[{"name": "eyes", "user": {"username": "anna"}}]"#);
         env.run(&[]);
         env.fixture("award_note_200", r#"[{"name": "tada", "user": {"username": "anna"}},
@@ -343,37 +343,37 @@ fn hub_reactions() -> &'static Checks {
         let out = env.run(&[]).out;
         c.check("hub: reactions from REST, not GraphQL", "", env.calls_with("api graphql"));
         c.check("hub: reaction on an own comment, not own reactions or reactions on other comments",
-            u(r#"{"kind":"reaction","iid":9,"title":"Fix bar","url":"$url/9#note_200","actor":"anna","detail":":tada: on your comment","branch":"ABC-2/bar"}"#),
+            u(r#"{"kind":"reaction","number":9,"title":"Fix bar","url":"$url/9#note_200","actor":"anna","detail":":tada: on your comment","branch":"ABC-2/bar"}"#),
             out);
         c.check("hub: same reaction: no events", "", env.run(&[]).out);
         c
     })
 }
 
-fn default_pipeline() -> &'static Checks {
+fn trunk_pipeline() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        let state = env.engine_state("app");
-        env.write_engine_state("app", EMPTY_HUB);
+        let state = env.forge_state("app");
+        env.write_forge_state("app", EMPTY_HUB);
         env.fixture("pipelines", &failed_pipeline(70, "failed"));
         env.clear_calls();
         let out = env.run(&[]).out;
-        c.check("default branch pipeline: ref and scope", "api projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=1",
+        c.check("trunk pipeline: ref and scope", "api projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=1",
             env.calls_with("api projects/7/pipelines"));
-        c.check("state with no default pipeline: no events", "", out);
+        c.check("state with no trunk pipeline: no events", "", out);
         env.fixture("pipelines", &failed_pipeline(71, "failed"));
-        c.check("default branch pipeline failed",
-            u(r#"{"kind":"default-failed","iid":null,"title":null,"url":"$pipelines/71","actor":"","detail":"pipeline 71 failed","branch":"dev/x","previous":"failed","item":"main-failed:dev/x","jobs":[],"failed":[]}"#),
+        c.check("trunk pipeline failed",
+            u(r#"{"kind":"trunk-failed","number":null,"title":null,"url":"$pipelines/71","actor":"","detail":"pipeline 71 failed","branch":"dev/x","previous":"failed","item":"trunk-failed:dev/x","jobs":[],"failed":[]}"#),
             env.run(&[]).out);
-        c.check("same default branch pipeline: no events", "", env.run(&[]).out);
+        c.check("same trunk pipeline: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(72, "success"));
-        c.check("default branch pipeline passed: no events", "", env.run(&[]).out);
+        c.check("trunk pipeline passed: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(69, "failed"));
         c.check("older pipeline during a retry: no events", "", env.run(&[]).out);
         c.check("older pipeline during a retry: state keeps 72", r#"{"id":72,"status":"success"}"#,
-            field(&state, "default_pipeline"));
+            field(&state, "trunk_pipeline"));
         env.fixture("pipelines", &failed_pipeline(72, "failed"));
         c.check("retried pipeline failed again: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(73, "failed"));
@@ -382,14 +382,14 @@ fn default_pipeline() -> &'static Checks {
         env.run(&[]);
         env.fixture("pipelines", &failed_pipeline(75, "failed"));
         c.check("failure after a pass: previous success", "success", each(&env.run(&[]).out, "previous"));
-        env.write_engine_state("app", r#"{"version": 4, "todos": [], "mrs": {}, "default_pipeline": null}"#);
+        env.write_forge_state("app", r#"{"version": 5, "todos": [], "prs": {}, "trunk_pipeline": null}"#);
         c.check("saved null pipeline: event with previous null", "null", each(&env.run(&[]).out, "previous"));
         env.fixture("pipelines", &failed_pipeline(88123, "failed"));
         env.fixture("jobs_88123", r#"[{"id": 501, "name": "unit-tests", "failure_reason": "script_failure"}]"#);
         let out = env.run(&[]).out;
-        c.check("default-failed: jobs", r#"["unit-tests"]"#, each(&out, "jobs"));
+        c.check("trunk-failed: jobs", r#"["unit-tests"]"#, each(&out, "jobs"));
         c.check(
-            "default-failed: failed jobs with id and reason",
+            "trunk-failed: failed jobs with id and reason",
             r#"[{"failure_reason":"script_failure","id":501,"name":"unit-tests"}]"#,
             each(&out, "failed"),
         );
@@ -397,45 +397,45 @@ fn default_pipeline() -> &'static Checks {
     })
 }
 
-fn opened_mrs() -> &'static Checks {
+fn opened_prs() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        env.write_engine_state("app", EMPTY_HUB);
-        let foo_bump = mr(20, "Update dependency foo to v2", "opened", "t1", "renovate-bot", "renovate/foo-2.x");
+        env.write_forge_state("app", EMPTY_HUB);
+        let foo_bump = pr(20, "Update dependency foo to v2", "opened", "t1", "renovate-bot", "renovate/foo-2.x");
         env.fixture("opened", &json!([foo_bump]).to_string());
         env.clear_calls();
         let out = env.run(&[]).out;
-        c.check("open MRs: newest first",
+        c.check("open PRs: newest first",
             "api projects/7/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100",
             env.calls_with("api projects/7/merge_requests?state=opened"));
-        c.check("state with no open MRs: no events for open MRs", "", out);
-        env.fixture("opened", &json!([mr(22, "Add qux", "opened", "t1", "me", "ABC-4/qux"),
-            mr(21, "Update dependency bar to v3", "opened", "t1", "renovate-bot", "renovate/bar-3.x"), foo_bump]).to_string());
-        c.check("new MR of a different user, not own MRs",
-            u(r#"{"kind":"opened","iid":21,"title":"Update dependency bar to v3","url":"$url/21","actor":"renovate-bot","detail":"opened","branch":"renovate/bar-3.x","author":"renovate-bot"}"#),
+        c.check("state with no open PRs: no events for open PRs", "", out);
+        env.fixture("opened", &json!([pr(22, "Add qux", "opened", "t1", "me", "ABC-4/qux"),
+            pr(21, "Update dependency bar to v3", "opened", "t1", "renovate-bot", "renovate/bar-3.x"), foo_bump]).to_string());
+        c.check("new PR of a different user, not own PRs",
+            u(r#"{"kind":"opened","number":21,"title":"Update dependency bar to v3","url":"$url/21","actor":"renovate-bot","detail":"opened","branch":"renovate/bar-3.x","author":"renovate-bot"}"#),
             env.run(&[]).out);
-        c.check("same open MRs: no events", "", env.run(&[]).out);
+        c.check("same open PRs: no events", "", env.run(&[]).out);
         c
     })
 }
 
-fn skip_mr() -> &'static Checks {
+fn skip_pr() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        env.write_engine_state("app", EMPTY_HUB);
-        env.fixture("commented", &json!([mr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")]).to_string());
+        env.write_forge_state("app", EMPTY_HUB);
+        env.fixture("commented", &json!([pr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")]).to_string());
         env.fixture("events", r#"[{"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}}]"#);
         env.run(&[]);
         env.fixture("todos", &json!([todo_9(21, "mentioned"), todo_9(22, "review_requested")]).to_string());
-        env.fixture("commented", &json!([mr(9, "Fix bar", "opened", "t2", "bob", "ABC-2/bar")]).to_string());
+        env.fixture("commented", &json!([pr(9, "Fix bar", "opened", "t2", "bob", "ABC-2/bar")]).to_string());
         env.fixture("notes_9", r#"[{"id": 301, "system": false, "body": "Odd", "author": {"username": "anna"}}]"#);
-        c.check("--skip-mr: only the review request and opened",
-            u(r#"{"kind":"todo","iid":9,"title":"Fix bar","url":"$url/9","actor":"anna","detail":"review_requested","branch":"ABC-2/bar","item":"todo:22","author":"bob","draft":false}"#),
-            env.run(&["--skip-mr", "9"]).out);
+        c.check("--skip-pr: only the review request and opened",
+            u(r#"{"kind":"todo","number":9,"title":"Fix bar","url":"$url/9","actor":"anna","detail":"review_requested","branch":"ABC-2/bar","item":"todo:22","author":"bob","draft":false}"#),
+            env.run(&["--skip-pr", "9"]).out);
         c
     })
 }
@@ -445,24 +445,24 @@ fn author_basics() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let mut env = TestEnv::new();
         let mut c = Checks::default();
-        let sstate = env.engine_state(&author_key(&env));
+        let sstate = env.forge_state(&author_key(&env));
         let iid_calls = |env: &TestEnv| env.calls().lines().filter(|line| line.ends_with(" iid=5")).count();
 
         gql(&env, 5, plain);
         env.clear_calls();
-        let run = env.run(&["--mr", "5"]);
+        let run = env.run(&["--pr", "5"]);
         c.check("author: first check: exit 0", 0, run.code);
         c.check("author: first check: no events", "", run.out);
         c.check("author: own state file", "yes", yes_no(&sstate));
         let cache = env.dir.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
         env.clear_calls();
-        env.set_env("WATCH_MR_CACHE", cache.to_str().unwrap());
-        env.run(&["--mr", "5"]);
-        env.run(&["--fresh", "--mr", "5"]);
-        c.check("MR cache: second fetch reads the cache", 1, iid_calls(&env));
+        env.set_env("WATCH_PR_CACHE", cache.to_str().unwrap());
+        env.run(&["--pr", "5"]);
+        env.run(&["--fresh", "--pr", "5"]);
+        c.check("PR cache: second fetch reads the cache", 1, iid_calls(&env));
         c.check(
-            "MR cache: file written",
+            "PR cache: file written",
             "yes",
             yes_no(&cache.join("group%2Fsub%2Fapp-5.json")),
         );
@@ -470,18 +470,18 @@ fn author_basics() -> &'static Checks {
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(
             other.join("5.json"),
-            r#"{"note": "MR 5 of a different project with the same repo directory name"}"#,
+            r#"{"note": "PR 5 of a different project with the same repo directory name"}"#,
         )
         .unwrap();
         env.clear_calls();
-        env.set_env("WATCH_MR_CACHE", other.to_str().unwrap());
-        env.run(&["--fresh", "--mr", "5"]);
+        env.set_env("WATCH_PR_CACHE", other.to_str().unwrap());
+        env.run(&["--fresh", "--pr", "5"]);
         c.check(
-            "MR cache: the MR of a different project is not read",
+            "PR cache: the PR of a different project is not read",
             1,
             iid_calls(&env),
         );
-        env.remove_env("WATCH_MR_CACHE");
+        env.remove_env("WATCH_PR_CACHE");
 
         gql(&env, 5, pipeline(50, "FAILED"));
         c.check(
@@ -490,16 +490,16 @@ fn author_basics() -> &'static Checks {
                 .item("pipeline:5")
                 .add("jobs", json!([]))
                 .add("failed", json!([])),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
-        c.check("author: same pipeline: no events", "", env.run(&["--mr", "5"]).out);
+        c.check("author: same pipeline: no events", "", env.run(&["--pr", "5"]).out);
         gql(&env, 5, pipeline(51, "RUNNING"));
-        c.check("author: running pipeline: no events", "", env.run(&["--mr", "5"]).out);
+        c.check("author: running pipeline: no events", "", env.run(&["--pr", "5"]).out);
         gql(&env, 5, pipeline(51, "SUCCESS"));
         c.check(
-            "author: pipeline passed, iid with !",
+            "author: pipeline passed, number with !",
             Line::sev("pipeline", 5, "", "pipeline 51 passed"),
-            env.run(&["--mr", "!5"]).out,
+            env.run(&["--pr", "!5"]).out,
         );
         gql(&env, 5, pipeline(4567, "FAILED"));
         env.fixture(
@@ -509,55 +509,55 @@ fn author_basics() -> &'static Checks {
         c.check(
             "pipeline failed: jobs",
             r#"["ktlint","unit-tests"]"#,
-            each(&env.run(&["--mr", "5"]).out, "jobs"),
+            each(&env.run(&["--pr", "5"]).out, "jobs"),
         );
         gql(&env, 5, pipeline(4568, "SUCCESS"));
         c.check(
             "pipeline passed: no jobs",
             "null",
-            each(&env.run(&["--mr", "5"]).out, "jobs"),
+            each(&env.run(&["--pr", "5"]).out, "jobs"),
         );
 
-        gql(&env, 5, |mr| mr["approvedBy"]["nodes"] = json!([{"username": "anna"}]));
+        gql(&env, 5, |pr| pr["approvedBy"]["nodes"] = json!([{"username": "anna"}]));
         c.check(
             "author: approved",
             Line::sev("approved", 5, "anna", "approved"),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         gql(&env, 5, plain);
         c.check(
             "author: unapproved",
             Line::sev("unapproved", 5, "anna", "approval removed"),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
-        gql(&env, 5, |mr| mr["approvedBy"]["nodes"] = json!([{"username": "me"}]));
-        c.check("author: own approval: no events", "", env.run(&["--mr", "5"]).out);
+        gql(&env, 5, |pr| pr["approvedBy"]["nodes"] = json!([{"username": "me"}]));
+        c.check("author: own approval: no events", "", env.run(&["--pr", "5"]).out);
         gql(&env, 5, plain);
         c.check(
             "author: own approval removed: no events",
             "",
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
 
-        gql(&env, 5, |mr| {
-            mr["conflicts"] = json!(true);
-            mr["detailedMergeStatus"] = json!("CONFLICT");
+        gql(&env, 5, |pr| {
+            pr["conflicts"] = json!(true);
+            pr["detailedMergeStatus"] = json!("CONFLICT");
         });
         c.check(
             "author: conflict",
             Line::sev("conflict", 5, "", "merge conflict").item("conflict:5"),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
-        gql(&env, 5, |mr| mr["detailedMergeStatus"] = json!("CHECKING"));
-        c.check("author: transient status: no events", "", env.run(&["--mr", "5"]).out);
+        gql(&env, 5, |pr| pr["detailedMergeStatus"] = json!("CHECKING"));
+        c.check("author: transient status: no events", "", env.run(&["--pr", "5"]).out);
         c.check(
             "author: transient status: old conflict value stays",
             "true",
-            raw(&read_json(&sstate)["mrs"]["5"]["conflicts"]),
+            raw(&read_json(&sstate)["prs"]["5"]["conflicts"]),
         );
-        gql(&env, 5, |mr| {
-            mr["detailedMergeStatus"] = json!("MERGEABLE");
-            mr["mergeable"] = json!(true);
+        gql(&env, 5, |pr| {
+            pr["detailedMergeStatus"] = json!("MERGEABLE");
+            pr["mergeable"] = json!(true);
         });
         discussions(
             &env,
@@ -567,7 +567,7 @@ fn author_basics() -> &'static Checks {
                 thread("", vec![note(98, "anna", "Another nit", None)]),
             ],
         );
-        let out = env.run(&["--mr", "5"]).out;
+        let out = env.run(&["--pr", "5"]).out;
         c.check(
             "author: mergeable with open threads",
             Line::sev("mergeable", 5, "", "2 open threads"),
@@ -577,13 +577,13 @@ fn author_basics() -> &'static Checks {
                 .join("\n"),
         );
         gql(&env, 5, plain);
-        env.run(&["--mr", "5"]);
-        gql(&env, 5, |mr| {
-            mr["detailedMergeStatus"] = json!("MERGEABLE");
-            mr["mergeable"] = json!(true);
+        env.run(&["--pr", "5"]);
+        gql(&env, 5, |pr| {
+            pr["detailedMergeStatus"] = json!("MERGEABLE");
+            pr["mergeable"] = json!(true);
         });
         discussions(&env, 5, &[thread("", vec![note(99, "anna", "Nit", None)])]);
-        let out = env.run(&["--mr", "5"]).out;
+        let out = env.run(&["--pr", "5"]).out;
         c.check(
             "author: mergeable with one open thread",
             Line::sev("mergeable", 5, "", "1 open thread"),
@@ -605,9 +605,9 @@ fn author_comments() -> &'static Checks {
         gql(&env, 5, plain);
         discussions(&env, 5, &[thread("", vec![note(100, "anna", "old", None)])]);
         c.check(
-            "author: old comments of a new MR: no events",
+            "author: old comments of a new PR: no events",
             "",
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         discussions(&env, 5, &[thread("", vec![note(100, "anna", "old", None), why()])]);
         c.check(
@@ -622,7 +622,7 @@ fn author_comments() -> &'static Checks {
                     .item("thread:d100")
                     .you_commented(false),
             ]),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         discussions(
             &env,
@@ -639,7 +639,7 @@ fn author_comments() -> &'static Checks {
         c.check(
             "author: own reply",
             Line::sev("own-comment", 5, "me", "Because Y.").note(102),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         discussions(
             &env,
@@ -665,7 +665,7 @@ fn author_comments() -> &'static Checks {
                     .item("thread:d104")
                     .you_commented(false),
             ]),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         let reacted: std::collections::BTreeSet<String> = env
             .calls()
@@ -690,32 +690,32 @@ fn author_reactions() -> &'static Checks {
         let mut c = Checks::default();
         gql(&env, 5, plain);
         discussions(&env, 5, &[thread("", vec![note(110, "me", "See this", Some(pos()))])]);
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         env.fixture(
-            "award_mr_5",
+            "award_pr_5",
             r#"[{"name": "thumbsup", "user": {"username": "bob"}},
             {"name": "eyes", "user": {"username": "me"}}]"#,
         );
         env.fixture("award_note_110", r#"[{"name": "tada", "user": {"username": "anna"}}]"#);
         c.check(
-            "author: reactions on the MR and on an own comment, not own reactions",
+            "author: reactions on the PR and on an own comment, not own reactions",
             lines(&[
-                Line::sev("reaction", 5, "bob", ":thumbsup: on the MR"),
+                Line::sev("reaction", 5, "bob", ":thumbsup: on the PR"),
                 Line::sev("reaction", 5, "anna", ":tada: on your comment")
                     .note(110)
                     .at("app/Foo.kt", 42),
             ]),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
-        c.check("author: same reactions: no events", "", env.run(&["--mr", "5"]).out);
-        gql(&env, 5, |mr| {
-            mr["state"] = json!("merged");
-            mr["mergeUser"] = json!({"username": "anna"});
+        c.check("author: same reactions: no events", "", env.run(&["--pr", "5"]).out);
+        gql(&env, 5, |pr| {
+            pr["state"] = json!("merged");
+            pr["mergeUser"] = json!({"username": "anna"});
         });
         c.check(
             "author: merged",
             Line::sev("merged", 5, "anna", "merged"),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         c
     })
@@ -723,23 +723,23 @@ fn author_reactions() -> &'static Checks {
 
 fn after_change(env: &TestEnv, change: impl FnOnce(&mut Value), threads: Option<&[Value]>) -> String {
     gql(env, 5, plain);
-    env.run(&["--mr", "5"]);
+    env.run(&["--pr", "5"]);
     gql(env, 5, change);
     if let Some(threads) = threads {
         discussions(env, 5, threads);
     }
-    env.run(&["--mr", "5"]).out
+    env.run(&["--pr", "5"]).out
 }
 
 fn author_ends() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let mut c = Checks::default();
-        let closed = |mr: &mut Value| mr["state"] = json!("closed");
+        let closed = |pr: &mut Value| pr["state"] = json!("closed");
         let merged_by = |user: &'static str| {
-            move |mr: &mut Value| {
-                mr["state"] = json!("merged");
-                mr["mergeUser"] = json!({"username": user});
+            move |pr: &mut Value| {
+                pr["state"] = json!("merged");
+                pr["mergeUser"] = json!({"username": user});
             }
         };
         c.check(
@@ -770,7 +770,7 @@ fn author_draft() -> &'static Checks {
         c.check(
             "author: marked as draft",
             Line::sev("draft", 5, "anna", "marked as draft"),
-            after_change(&env, |mr| mr["draft"] = json!(true), Some(std::slice::from_ref(&draft))),
+            after_change(&env, |pr| pr["draft"] = json!(true), Some(std::slice::from_ref(&draft))),
         );
         gql(&env, 5, plain);
         discussions(
@@ -778,14 +778,14 @@ fn author_draft() -> &'static Checks {
             5,
             &[draft, system_note(123, "me", "marked this merge request as **ready**")],
         );
-        c.check("author: own ready: no events", "", env.run(&["--mr", "5"]).out);
-        env.run(&["--mr", "5"]);
-        gql(&env, 5, |mr| mr["draft"] = json!(true));
+        c.check("author: own ready: no events", "", env.run(&["--pr", "5"]).out);
+        env.run(&["--pr", "5"]);
+        gql(&env, 5, |pr| pr["draft"] = json!(true));
         discussions(&env, 5, &[]);
         c.check(
             "author: draft with no system note",
             Line::sev("draft", 5, "", "marked as draft"),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         c
     })
@@ -797,10 +797,10 @@ fn author_title() -> &'static Checks {
         let env = TestEnv::new();
         let mut c = Checks::default();
         gql(&env, 5, plain);
-        env.fixture("mr_5", r#"{"description": "Old text", "labels": ["wip", "app"]}"#);
-        env.run(&["--mr", "5"]);
-        gql(&env, 5, |mr| mr["title"] = json!("Add foo and bar"));
-        env.fixture("mr_5", r#"{"description": "New text", "labels": ["app", "bug"]}"#);
+        env.fixture("pr_5", r#"{"description": "Old text", "labels": ["wip", "app"]}"#);
+        env.run(&["--pr", "5"]);
+        gql(&env, 5, |pr| pr["title"] = json!("Add foo and bar"));
+        env.fixture("pr_5", r#"{"description": "New text", "labels": ["app", "bug"]}"#);
         discussions(
             &env,
             5,
@@ -818,10 +818,10 @@ fn author_title() -> &'static Checks {
                 Line::sev("description", 5, "anna", "description changed").set("title", title.clone()),
                 Line::sev("labels", 5, "bob", "+bug, -wip").set("title", title),
             ]),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         gql(&env, 5, plain);
-        env.fixture("mr_5", r#"{"description": "Own text", "labels": []}"#);
+        env.fixture("pr_5", r#"{"description": "Own text", "labels": []}"#);
         discussions(
             &env,
             5,
@@ -834,7 +834,7 @@ fn author_title() -> &'static Checks {
         c.check(
             "author: own title, description, and label changes: no events",
             "",
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         c
     })
@@ -848,22 +848,22 @@ fn author_pages() -> &'static Checks {
         let env = TestEnv::new();
         gql(&env, 5, plain);
         gql(&env, 6, plain);
-        env.run(&["--mr", "5", "--mr", "6"]);
-        gql(&env, 5, |mr| mr["approvedBy"]["nodes"] = json!([{"username": "anna"}]));
-        gql(&env, 6, |mr| mr["approvedBy"]["nodes"] = json!([{"username": "bob"}]));
+        env.run(&["--pr", "5", "--pr", "6"]);
+        gql(&env, 5, |pr| pr["approvedBy"]["nodes"] = json!([{"username": "anna"}]));
+        gql(&env, 6, |pr| pr["approvedBy"]["nodes"] = json!([{"username": "bob"}]));
         c.check(
-            "author: two MRs in the order of the options",
+            "author: two PRs in the order of the options",
             lines(&[
                 Line::sev("approved", 6, "bob", "approved"),
                 Line::sev("approved", 5, "anna", "approved"),
             ]),
-            env.run(&["--mr", "6", "--mr", "5"]).out,
+            env.run(&["--pr", "6", "--pr", "5"]).out,
         );
 
         let env = TestEnv::new();
         gql(&env, 5, plain);
         discussions(&env, 5, &[thread("", vec![note(120, "anna", "old", None)])]);
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         env.fixture(
             "discussions_5_p2",
             &json!([thread("", vec![note(121, "bob", "On page 2", None)])]).to_string(),
@@ -883,7 +883,7 @@ fn author_pages() -> &'static Checks {
                     .item("thread:d121")
                     .you_commented(false),
             ]),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         c
     })
@@ -895,35 +895,35 @@ fn author_errors() -> &'static Checks {
         let mut env = TestEnv::new();
         let mut c = Checks::default();
         gql(&env, 5, plain);
-        env.fixture("mr_5", r#"{"user_notes_count": 2}"#);
+        env.fixture("pr_5", r#"{"user_notes_count": 2}"#);
         discussions(&env, 5, &[system_note(125, "anna", "added 1 commit")]);
-        let run = env.run(&["--mr", "5"]);
+        let run = env.run(&["--pr", "5"]);
         c.check("author: comments that the token cannot read: exit 5", 5, run.code);
         c.check("author: comments that the token cannot read: message",
-            "watchd: MR !5 has 2 comment(s), but projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100 gave none. The token needs the Read permission for Work Item (group or project boundary).",
+            "watchd: PR !5 has 2 comment(s), but projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100 gave none. The token needs the Read permission for Work Item (group or project boundary).",
             run.err);
-        env.fixture("mr_5", "{}");
+        env.fixture("pr_5", "{}");
         env.set_env("MOCK_FAIL", "*/discussions*");
         env.set_env("MOCK_FAIL_MSG", "glab: 403 Forbidden (HTTP 403)");
         c.check("author: HTTP 403 on discussions: message",
             "watchd: HTTP 403 on projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100. The token needs the Read permission for Work Item (group or project boundary).",
-            env.run(&["--mr", "5"]).err);
+            env.run(&["--pr", "5"]).err);
         env.remove_env("MOCK_FAIL");
         env.remove_env("MOCK_FAIL_MSG");
 
-        let run = env.run(&["--mr", "7"]);
-        c.check("author: unknown MR: exit 5", 5, run.code);
-        c.check("author: unknown MR: message", "watchd: MR !7 not found in group/sub/app", run.err);
+        let run = env.run(&["--pr", "7"]);
+        c.check("author: unknown PR: exit 5", 5, run.code);
+        c.check("author: unknown PR: message", "watchd: PR !7 not found in group/sub/app", run.err);
         env.fixture("gql_5", r#"{"errors": [{"message": "Field 'awardEmoji' does not exist"}]}"#);
-        let run = env.run(&["--mr", "5"]);
+        let run = env.run(&["--pr", "5"]);
         c.check("author: GraphQL error: exit 5", 5, run.code);
         c.check("author: GraphQL error: message", "watchd: graphql: Field 'awardEmoji' does not exist", run.err);
         env.fixture("gql_5", r#"{"errors": [{"message": "Internal server error"}]}"#);
-        c.check("author: GraphQL server error: exit 4", 4, env.run(&["--mr", "5"]).code);
-        c.check("author: bad MR: message", "watchd: --mr needs an MR number", env.run(&["--mr", "x"]).err);
-        c.check("review: no --mr: message", "watchd: --review needs exactly one --mr", env.run(&["--review"]).err);
-        c.check("review: two --mr: message", "watchd: --review needs exactly one --mr",
-            env.run(&["--review", "--mr", "5", "--mr", "6"]).err);
+        c.check("author: GraphQL server error: exit 4", 4, env.run(&["--pr", "5"]).code);
+        c.check("author: bad PR: message", "watchd: --pr needs a PR number", env.run(&["--pr", "x"]).err);
+        c.check("review: no --pr: message", "watchd: --review needs exactly one --pr", env.run(&["--review"]).err);
+        c.check("review: two --pr: message", "watchd: --review needs exactly one --pr",
+            env.run(&["--review", "--pr", "5", "--pr", "6"]).err);
         c
     })
 }
@@ -933,18 +933,18 @@ fn review_pushes() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
         let mut c = Checks::default();
-        let review = ["--review", "--mr", "5"];
+        let review = ["--review", "--pr", "5"];
         gql(&env, 5, plain);
         c.check("review: first check: no events", "", env.run(&review).out);
         c.check(
             "review: own state file",
             "yes",
-            yes_no(&env.engine_state(&review_key(&env))),
+            yes_no(&env.forge_state(&review_key(&env))),
         );
         c.check(
             "review: no author state file",
             "no",
-            yes_no(&env.engine_state(&author_key(&env))),
+            yes_no(&env.forge_state(&author_key(&env))),
         );
         refs(&env, "b1", "h1");
         c.check(
@@ -961,7 +961,7 @@ fn review_pushes() -> &'static Checks {
             env.run(&review).out,
         );
         refs(&env, "b2", "h4");
-        let run = env.run(&["--review", "--fresh", "--mr", "5"]);
+        let run = env.run(&["--review", "--fresh", "--pr", "5"]);
         c.check(
             "review: --fresh: old state not used, exit 0 and no events",
             "0 ",
@@ -984,12 +984,12 @@ fn author_push() -> &'static Checks {
         let mut c = Checks::default();
         gql(&env, 5, plain);
         refs(&env, "b1", "h1");
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         refs(&env, "b1", "h2");
         c.check(
             "author: push: pushed",
             pushed("h2", "b1", "h1", "b1"),
-            env.run(&["--mr", "5"]).out,
+            env.run(&["--pr", "5"]).out,
         );
         c
     })
@@ -999,7 +999,7 @@ fn review_threads() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let mut c = Checks::default();
-        let review = ["--review", "--mr", "5"];
+        let review = ["--review", "--pr", "5"];
 
         let env = TestEnv::new();
         gql(&env, 5, plain);
@@ -1068,25 +1068,25 @@ fn review_threads() -> &'static Checks {
     })
 }
 
-fn author_needs(change: impl FnOnce(&TestEnv), iids: &[&str]) -> String {
+fn author_status(change: impl FnOnce(&TestEnv), numbers: &[&str]) -> String {
     let env = TestEnv::new();
     change(&env);
     let mut args = Vec::new();
-    for iid in iids {
-        args.extend(["--mr", iid]);
+    for number in numbers {
+        args.extend(["--pr", number]);
     }
     env.run(&args);
-    field(&env.engine_state(&author_key(&env)), "needs")
+    field(&env.forge_state(&author_key(&env)), "status")
 }
 
-fn needs() -> &'static Checks {
+fn status() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let mut c = Checks::default();
         c.check(
-            "author needs: failed pipeline and an open thread",
-            r#"["failed","reply"]"#,
-            author_needs(
+            "author status: failed pipeline and an open thread",
+            r#"["pipeline-failed","unaddressed"]"#,
+            author_status(
                 |env| {
                     gql(env, 5, pipeline(60, "FAILED"));
                     discussions(env, 5, &[thread("", vec![note(150, "anna", "Nit", None)])]);
@@ -1096,52 +1096,52 @@ fn needs() -> &'static Checks {
         );
 
         let env = TestEnv::new();
-        let sstate = env.engine_state(&author_key(&env));
-        gql(&env, 5, |mr| {
-            mr["detailedMergeStatus"] = json!("MERGEABLE");
-            mr["mergeable"] = json!(true);
+        let sstate = env.forge_state(&author_key(&env));
+        gql(&env, 5, |pr| {
+            pr["detailedMergeStatus"] = json!("MERGEABLE");
+            pr["mergeable"] = json!(true);
         });
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         c.check(
-            "author needs: mergeable MR is ready",
-            r#"["ready"]"#,
-            field(&sstate, "needs"),
+            "author status: a mergeable PR",
+            r#"["mergeable"]"#,
+            field(&sstate, "status"),
         );
-        gql(&env, 5, |mr| mr["detailedMergeStatus"] = json!("CHECKING"));
-        env.run(&["--mr", "5"]);
+        gql(&env, 5, |pr| pr["detailedMergeStatus"] = json!("CHECKING"));
+        env.run(&["--pr", "5"]);
         c.check(
-            "author needs: a transient merge status keeps ready",
-            r#"["ready"]"#,
-            field(&sstate, "needs"),
+            "author status: a transient merge status keeps mergeable",
+            r#"["mergeable"]"#,
+            field(&sstate, "status"),
         );
 
         c.check(
-            "author needs: need_rebase is a conflict",
+            "author status: need_rebase is a conflict",
             r#"["conflict"]"#,
-            author_needs(
-                |env| gql(env, 5, |mr| mr["detailedMergeStatus"] = json!("NEED_REBASE")),
+            author_status(
+                |env| gql(env, 5, |pr| pr["detailedMergeStatus"] = json!("NEED_REBASE")),
                 &["5"],
             ),
         );
         c.check(
-            "author needs: worst over two MRs",
-            r#"["failed","draft"]"#,
-            author_needs(
+            "author status: worst over two PRs",
+            r#"["pipeline-failed","draft"]"#,
+            author_status(
                 |env| {
                     gql(env, 5, pipeline(61, "FAILED"));
-                    gql(env, 6, |mr| mr["draft"] = json!(true));
+                    gql(env, 6, |pr| pr["draft"] = json!(true));
                 },
                 &["5", "6"],
             ),
         );
         c.check(
-            "author needs: a merged MR needs nothing",
+            "author status: a merged PR has no status",
             "[]",
-            author_needs(
+            author_status(
                 |env| {
-                    gql(env, 5, |mr| {
-                        mr["state"] = json!("merged");
-                        mr["draft"] = json!(true);
+                    gql(env, 5, |pr| {
+                        pr["state"] = json!("merged");
+                        pr["draft"] = json!(true);
                     })
                 },
                 &["5"],
@@ -1149,33 +1149,33 @@ fn needs() -> &'static Checks {
         );
 
         let env = TestEnv::new();
-        let rstate = env.engine_state(&review_key(&env));
-        let review = ["--review", "--mr", "5"];
+        let rstate = env.forge_state(&review_key(&env));
+        let review = ["--review", "--pr", "5"];
         gql(&env, 5, plain);
         refs(&env, "b1", "h1");
         env.run(&review);
         refs(&env, "b1", "h2");
         env.run(&review);
         c.check(
-            "review needs: a push after the first check gives commits",
-            r#"["commits"]"#,
-            field(&rstate, "needs"),
+            "review status: a push after the first check gives new-commits",
+            r#"["new-commits"]"#,
+            field(&rstate, "status"),
         );
         discussions(&env, 5, &[thread("", vec![note(160, "me", "Looks good now", None)])]);
         env.run(&review);
         c.check(
-            "review needs: a comment of the user after the push clears commits",
+            "review status: a comment of the user after the push clears new-commits",
             "[]",
-            field(&rstate, "needs"),
+            field(&rstate, "status"),
         );
         refs(&env, "b1", "h3");
         env.run(&review);
-        gql(&env, 5, |mr| mr["approvedBy"]["nodes"] = json!([{"username": "me"}]));
+        gql(&env, 5, |pr| pr["approvedBy"]["nodes"] = json!([{"username": "me"}]));
         env.run(&review);
         c.check(
-            "review needs: an approval of the user after the push clears commits",
+            "review status: an approval of the user after the push clears new-commits",
             "[]",
-            field(&rstate, "needs"),
+            field(&rstate, "status"),
         );
 
         let env = TestEnv::new();
@@ -1183,15 +1183,15 @@ fn needs() -> &'static Checks {
         env.fixture("pipelines", &failed_pipeline(80, "failed"));
         env.run(&[]);
         c.check(
-            "hub needs: pending to-do and failed default pipeline",
-            r#"["todo","main-failed"]"#,
-            field(&env.engine_state("app"), "needs"),
+            "hub status: pending to-do and failed trunk pipeline",
+            r#"["todo","trunk-failed"]"#,
+            field(&env.forge_state("app"), "status"),
         );
 
         c.check(
-            "author needs: nothing",
+            "author status: nothing",
             "[]",
-            author_needs(|env| gql(env, 5, plain), &["5"]),
+            author_status(|env| gql(env, 5, plain), &["5"]),
         );
         c
     })
@@ -1203,8 +1203,8 @@ fn present() -> &'static Checks {
         let mut c = Checks::default();
 
         let env = TestEnv::new();
-        let state = env.engine_state("app");
-        env.write_engine_state("app", EMPTY_HUB);
+        let state = env.forge_state("app");
+        env.write_forge_state("app", EMPTY_HUB);
         env.fixture("todos", &json!([todo_9(41, "mentioned")]).to_string());
         c.check("todo: item key", "todo:41", each(&env.run(&[]).out, "item"));
         c.check("todo: present", r#"["todo:41"]"#, field(&state, "present"));
@@ -1213,8 +1213,8 @@ fn present() -> &'static Checks {
         c.check("todo done: not present", "[]", field(&state, "present"));
 
         let env = TestEnv::new();
-        let state = env.engine_state("app");
-        env.write_engine_state("app", EMPTY_HUB);
+        let state = env.forge_state("app");
+        env.write_forge_state("app", EMPTY_HUB);
         env.fixture(
             "events",
             r#"[{"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}}]"#,
@@ -1222,7 +1222,7 @@ fn present() -> &'static Checks {
         let notes = |updated_at: &str, notes: Value| {
             env.fixture(
                 "commented",
-                &json!([mr(9, "Fix bar", "opened", updated_at, "bob", "ABC-2/bar")]).to_string(),
+                &json!([pr(9, "Fix bar", "opened", updated_at, "bob", "ABC-2/bar")]).to_string(),
             );
             env.fixture("notes_9", &notes.to_string());
             env.run(&[]).out
@@ -1248,37 +1248,37 @@ fn present() -> &'static Checks {
         c.check("resolved: note not present", "[]", field(&state, "present"));
 
         let env = TestEnv::new();
-        let state = env.engine_state("app");
-        env.write_engine_state("app", EMPTY_HUB);
+        let state = env.forge_state("app");
+        env.write_forge_state("app", EMPTY_HUB);
         env.fixture("pipelines", &failed_pipeline(90, "failed"));
         env.run(&[]);
         env.fixture("pipelines", &failed_pipeline(91, "failed"));
         c.check(
-            "default-failed: item key",
-            "main-failed:dev/x",
+            "trunk-failed: item key",
+            "trunk-failed:dev/x",
             each(&env.run(&[]).out, "item"),
         );
         c.check(
-            "default-failed: present",
-            r#"["main-failed:dev/x"]"#,
+            "trunk-failed: present",
+            r#"["trunk-failed:dev/x"]"#,
             field(&state, "present"),
         );
         env.fixture("pipelines", &failed_pipeline(92, "success"));
         env.run(&[]);
-        c.check("default passed: not present", "[]", field(&state, "present"));
+        c.check("trunk passed: not present", "[]", field(&state, "present"));
 
         let env = TestEnv::new();
-        let sstate = env.engine_state(&author_key(&env));
+        let sstate = env.forge_state(&author_key(&env));
         let old = || note(600, "anna", "old", None);
         let why = || note(601, "anna", "Why?", None);
         gql(&env, 5, plain);
         discussions(&env, 5, &[thread("", vec![old()])]);
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         discussions(&env, 5, &[thread("", vec![old(), why()])]);
         c.check(
             "comment and unaddressed: one item key",
             "thread:d600 thread:d600",
-            each(&env.run(&["--mr", "5"]).out, "item"),
+            each(&env.run(&["--pr", "5"]).out, "item"),
         );
         c.check(
             "unaddressed thread: present",
@@ -1290,23 +1290,23 @@ fn present() -> &'static Checks {
             5,
             &[thread("", vec![old(), why(), note(602, "me", "Because.", None)])],
         );
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         c.check("answered thread: not present", "[]", field(&sstate, "present"));
 
         let env = TestEnv::new();
-        let sstate = env.engine_state(&author_key(&env));
+        let sstate = env.forge_state(&author_key(&env));
         gql(&env, 5, pipeline(62, "FAILED"));
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         c.check(
             "pipeline failed: present",
             r#"["pipeline:5"]"#,
             field(&sstate, "present"),
         );
-        gql(&env, 5, |mr| {
-            mr["conflicts"] = json!(true);
-            mr["detailedMergeStatus"] = json!("CONFLICT");
+        gql(&env, 5, |pr| {
+            pr["conflicts"] = json!(true);
+            pr["detailedMergeStatus"] = json!("CONFLICT");
         });
-        env.run(&["--mr", "5"]);
+        env.run(&["--pr", "5"]);
         c.check("conflict: present", r#"["conflict:5"]"#, field(&sstate, "present"));
         c
     })
@@ -1325,8 +1325,8 @@ fn arguments() -> &'static Checks {
         );
 
         gql(&env, 5, plain);
-        env.run(&["--mr", "5"]);
-        let run = env.run(&["--mr", "5", "--deadline", "1"]);
+        env.run(&["--pr", "5"]);
+        let run = env.run(&["--pr", "5", "--deadline", "1"]);
         c.check(
             "author: --deadline is unknown",
             "1 watchd: unexpected argument: --deadline",
@@ -1375,8 +1375,8 @@ fn released_to_do_item_no_events() {
 }
 
 #[test]
-fn assigned_to_own_mr_no_events() {
-    hub_basics().assert("assigned to own MR: no events");
+fn assigned_to_own_pr_no_events() {
+    hub_basics().assert("assigned to own PR: no events");
 }
 
 #[test]
@@ -1425,13 +1425,13 @@ fn scp_style_ssh_remote_same_project() {
 }
 
 #[test]
-fn state_with_no_mrs_no_events_for_old_notes() {
-    hub_notes().assert("state with no mrs: no events for old notes");
+fn state_with_no_prs_no_events_for_old_notes() {
+    hub_notes().assert("state with no prs: no events for old notes");
 }
 
 #[test]
-fn commented_mrs_only_mrs_of_this_project() {
-    hub_notes().assert("commented MRs: only MRs of this project");
+fn commented_prs_only_prs_of_this_project() {
+    hub_notes().assert("commented PRs: only PRs of this project");
 }
 
 #[test]
@@ -1455,18 +1455,18 @@ fn same_updated_at_no_notes_call() {
 }
 
 #[test]
-fn note_on_an_own_mr_no_events() {
-    hub_notes().assert("note on an own MR: no events");
+fn note_on_an_own_pr_no_events() {
+    hub_notes().assert("note on an own PR: no events");
 }
 
 #[test]
-fn to_do_item_on_an_own_mr_no_events() {
-    hub_notes().assert("to-do item on an own MR: no events");
+fn to_do_item_on_an_own_pr_no_events() {
+    hub_notes().assert("to-do item on an own PR: no events");
 }
 
 #[test]
-fn commented_mrs_all_event_pages_one_call_for_each_100_mrs() {
-    hub_event_pages().assert("commented MRs: all event pages, one call for each 100 MRs");
+fn commented_prs_all_event_pages_one_call_for_each_100_prs() {
+    hub_event_pages().assert("commented PRs: all event pages, one call for each 100 PRs");
 }
 
 #[test]
@@ -1485,93 +1485,93 @@ fn hub_same_reaction_no_events() {
 }
 
 #[test]
-fn default_branch_pipeline_ref_and_scope() {
-    default_pipeline().assert("default branch pipeline: ref and scope");
+fn trunk_pipeline_ref_and_scope() {
+    trunk_pipeline().assert("trunk pipeline: ref and scope");
 }
 
 #[test]
-fn state_with_no_default_pipeline_no_events() {
-    default_pipeline().assert("state with no default pipeline: no events");
+fn state_with_no_trunk_pipeline_no_events() {
+    trunk_pipeline().assert("state with no trunk pipeline: no events");
 }
 
 #[test]
-fn default_branch_pipeline_failed() {
-    default_pipeline().assert("default branch pipeline failed");
+fn trunk_pipeline_failed() {
+    trunk_pipeline().assert("trunk pipeline failed");
 }
 
 #[test]
-fn same_default_branch_pipeline_no_events() {
-    default_pipeline().assert("same default branch pipeline: no events");
+fn same_trunk_pipeline_no_events() {
+    trunk_pipeline().assert("same trunk pipeline: no events");
 }
 
 #[test]
-fn default_branch_pipeline_passed_no_events() {
-    default_pipeline().assert("default branch pipeline passed: no events");
+fn trunk_pipeline_passed_no_events() {
+    trunk_pipeline().assert("trunk pipeline passed: no events");
 }
 
 #[test]
 fn older_pipeline_during_a_retry_no_events() {
-    default_pipeline().assert("older pipeline during a retry: no events");
+    trunk_pipeline().assert("older pipeline during a retry: no events");
 }
 
 #[test]
 fn older_pipeline_during_a_retry_state_keeps_72() {
-    default_pipeline().assert("older pipeline during a retry: state keeps 72");
+    trunk_pipeline().assert("older pipeline during a retry: state keeps 72");
 }
 
 #[test]
 fn retried_pipeline_failed_again_no_events() {
-    default_pipeline().assert("retried pipeline failed again: no events");
+    trunk_pipeline().assert("retried pipeline failed again: no events");
 }
 
 #[test]
 fn failure_after_a_failure_previous_failed() {
-    default_pipeline().assert("failure after a failure: previous failed");
+    trunk_pipeline().assert("failure after a failure: previous failed");
 }
 
 #[test]
 fn failure_after_a_pass_previous_success() {
-    default_pipeline().assert("failure after a pass: previous success");
+    trunk_pipeline().assert("failure after a pass: previous success");
 }
 
 #[test]
 fn saved_null_pipeline_event_with_previous_null() {
-    default_pipeline().assert("saved null pipeline: event with previous null");
+    trunk_pipeline().assert("saved null pipeline: event with previous null");
 }
 
 #[test]
-fn default_failed_jobs() {
-    default_pipeline().assert("default-failed: jobs");
+fn trunk_failed_jobs() {
+    trunk_pipeline().assert("trunk-failed: jobs");
 }
 
 #[test]
-fn default_failed_has_the_failed_jobs_with_id_and_reason() {
-    default_pipeline().assert("default-failed: failed jobs with id and reason");
+fn trunk_failed_has_the_failed_jobs_with_id_and_reason() {
+    trunk_pipeline().assert("trunk-failed: failed jobs with id and reason");
 }
 
 #[test]
-fn open_mrs_newest_first() {
-    opened_mrs().assert("open MRs: newest first");
+fn open_prs_newest_first() {
+    opened_prs().assert("open PRs: newest first");
 }
 
 #[test]
-fn state_with_no_open_mrs_no_events_for_open_mrs() {
-    opened_mrs().assert("state with no open MRs: no events for open MRs");
+fn state_with_no_open_prs_no_events_for_open_prs() {
+    opened_prs().assert("state with no open PRs: no events for open PRs");
 }
 
 #[test]
-fn new_mr_of_a_different_user_not_own_mrs() {
-    opened_mrs().assert("new MR of a different user, not own MRs");
+fn new_pr_of_a_different_user_not_own_prs() {
+    opened_prs().assert("new PR of a different user, not own PRs");
 }
 
 #[test]
-fn same_open_mrs_no_events() {
-    opened_mrs().assert("same open MRs: no events");
+fn same_open_prs_no_events() {
+    opened_prs().assert("same open PRs: no events");
 }
 
 #[test]
-fn skip_mr_only_the_review_request_and_opened() {
-    skip_mr().assert("--skip-mr: only the review request and opened");
+fn skip_pr_only_the_review_request_and_opened() {
+    skip_pr().assert("--skip-pr: only the review request and opened");
 }
 
 #[test]
@@ -1590,18 +1590,18 @@ fn author_own_state_file() {
 }
 
 #[test]
-fn mr_cache_second_fetch_reads_the_cache() {
-    author_basics().assert("MR cache: second fetch reads the cache");
+fn pr_cache_second_fetch_reads_the_cache() {
+    author_basics().assert("PR cache: second fetch reads the cache");
 }
 
 #[test]
-fn mr_cache_file_written() {
-    author_basics().assert("MR cache: file written");
+fn pr_cache_file_written() {
+    author_basics().assert("PR cache: file written");
 }
 
 #[test]
-fn mr_cache_the_mr_of_a_different_project_is_not_read() {
-    author_basics().assert("MR cache: the MR of a different project is not read");
+fn pr_cache_the_pr_of_a_different_project_is_not_read() {
+    author_basics().assert("PR cache: the PR of a different project is not read");
 }
 
 #[test]
@@ -1620,8 +1620,8 @@ fn author_running_pipeline_no_events() {
 }
 
 #[test]
-fn author_pipeline_passed_iid_with() {
-    author_basics().assert("author: pipeline passed, iid with !");
+fn author_pipeline_passed_number_with() {
+    author_basics().assert("author: pipeline passed, number with !");
 }
 
 #[test]
@@ -1680,8 +1680,8 @@ fn author_mergeable_with_one_open_thread() {
 }
 
 #[test]
-fn author_old_comments_of_a_new_mr_no_events() {
-    author_comments().assert("author: old comments of a new MR: no events");
+fn author_old_comments_of_a_new_pr_no_events() {
+    author_comments().assert("author: old comments of a new PR: no events");
 }
 
 #[test]
@@ -1705,8 +1705,8 @@ fn author_one_reaction_call_for_each_comment_none_for_a_system_note() {
 }
 
 #[test]
-fn author_reactions_on_the_mr_and_on_an_own_comment_not_own_reactions() {
-    author_reactions().assert("author: reactions on the MR and on an own comment, not own reactions");
+fn author_reactions_on_the_pr_and_on_an_own_comment_not_own_reactions() {
+    author_reactions().assert("author: reactions on the PR and on an own comment, not own reactions");
 }
 
 #[test]
@@ -1760,8 +1760,8 @@ fn author_own_title_description_and_label_changes_no_events() {
 }
 
 #[test]
-fn author_two_mrs_in_the_order_of_the_options() {
-    author_pages().assert("author: two MRs in the order of the options");
+fn author_two_prs_in_the_order_of_the_options() {
+    author_pages().assert("author: two PRs in the order of the options");
 }
 
 #[test]
@@ -1785,13 +1785,13 @@ fn author_http_403_on_discussions_message() {
 }
 
 #[test]
-fn author_unknown_mr_exit_5() {
-    author_errors().assert("author: unknown MR: exit 5");
+fn author_unknown_pr_exit_5() {
+    author_errors().assert("author: unknown PR: exit 5");
 }
 
 #[test]
-fn author_unknown_mr_message() {
-    author_errors().assert("author: unknown MR: message");
+fn author_unknown_pr_message() {
+    author_errors().assert("author: unknown PR: message");
 }
 
 #[test]
@@ -1810,18 +1810,18 @@ fn author_graphql_server_error_exit_4() {
 }
 
 #[test]
-fn author_bad_mr_message() {
-    author_errors().assert("author: bad MR: message");
+fn author_bad_pr_message() {
+    author_errors().assert("author: bad PR: message");
 }
 
 #[test]
-fn review_no_mr_message() {
-    author_errors().assert("review: no --mr: message");
+fn review_no_pr_message() {
+    author_errors().assert("review: no --pr: message");
 }
 
 #[test]
-fn review_two_mr_message() {
-    author_errors().assert("review: two --mr: message");
+fn review_two_pr_message() {
+    author_errors().assert("review: two --pr: message");
 }
 
 #[test]
@@ -1890,58 +1890,58 @@ fn review_unaddressed_has_you_commented_for_threads_with_a_note_from_the_user() 
 }
 
 #[test]
-fn author_needs_failed_pipeline_and_an_open_thread() {
-    needs().assert("author needs: failed pipeline and an open thread");
+fn author_status_failed_pipeline_and_an_open_thread() {
+    status().assert("author status: failed pipeline and an open thread");
 }
 
 #[test]
-fn author_needs_mergeable_mr_is_ready() {
-    needs().assert("author needs: mergeable MR is ready");
+fn author_status_a_mergeable_pr() {
+    status().assert("author status: a mergeable PR");
 }
 
 #[test]
-fn author_needs_a_transient_merge_status_keeps_ready() {
-    needs().assert("author needs: a transient merge status keeps ready");
+fn author_status_a_transient_merge_status_keeps_mergeable() {
+    status().assert("author status: a transient merge status keeps mergeable");
 }
 
 #[test]
-fn author_needs_need_rebase_is_a_conflict() {
-    needs().assert("author needs: need_rebase is a conflict");
+fn author_status_need_rebase_is_a_conflict() {
+    status().assert("author status: need_rebase is a conflict");
 }
 
 #[test]
-fn author_needs_worst_over_two_mrs() {
-    needs().assert("author needs: worst over two MRs");
+fn author_status_worst_over_two_prs() {
+    status().assert("author status: worst over two PRs");
 }
 
 #[test]
-fn author_needs_a_merged_mr_needs_nothing() {
-    needs().assert("author needs: a merged MR needs nothing");
+fn author_status_a_merged_pr_has_no_status() {
+    status().assert("author status: a merged PR has no status");
 }
 
 #[test]
-fn review_needs_a_push_after_the_first_check_gives_commits() {
-    needs().assert("review needs: a push after the first check gives commits");
+fn review_status_a_push_after_the_first_check_gives_new_commits() {
+    status().assert("review status: a push after the first check gives new-commits");
 }
 
 #[test]
-fn review_needs_a_comment_of_the_user_after_the_push_clears_commits() {
-    needs().assert("review needs: a comment of the user after the push clears commits");
+fn review_status_a_comment_of_the_user_after_the_push_clears_new_commits() {
+    status().assert("review status: a comment of the user after the push clears new-commits");
 }
 
 #[test]
-fn review_needs_an_approval_of_the_user_after_the_push_clears_commits() {
-    needs().assert("review needs: an approval of the user after the push clears commits");
+fn review_status_an_approval_of_the_user_after_the_push_clears_new_commits() {
+    status().assert("review status: an approval of the user after the push clears new-commits");
 }
 
 #[test]
-fn hub_needs_pending_to_do_and_failed_default_pipeline() {
-    needs().assert("hub needs: pending to-do and failed default pipeline");
+fn hub_status_pending_to_do_and_failed_trunk_pipeline() {
+    status().assert("hub status: pending to-do and failed trunk pipeline");
 }
 
 #[test]
-fn author_needs_nothing() {
-    needs().assert("author needs: nothing");
+fn author_status_nothing() {
+    status().assert("author status: nothing");
 }
 
 #[test]
@@ -1980,18 +1980,18 @@ fn resolved_note_not_present() {
 }
 
 #[test]
-fn default_failed_item_key() {
-    present().assert("default-failed: item key");
+fn trunk_failed_item_key() {
+    present().assert("trunk-failed: item key");
 }
 
 #[test]
-fn default_failed_present() {
-    present().assert("default-failed: present");
+fn trunk_failed_present() {
+    present().assert("trunk-failed: present");
 }
 
 #[test]
-fn default_passed_not_present() {
-    present().assert("default passed: not present");
+fn trunk_passed_not_present() {
+    present().assert("trunk passed: not present");
 }
 
 #[test]
@@ -2040,13 +2040,13 @@ fn unexpected_argument_message() {
 }
 
 #[test]
-fn hub_check_saves_the_own_open_mrs() {
+fn hub_check_saves_the_own_open_prs() {
     let env = TestEnv::new();
     env.fixture(
         "own",
         &json!([
-            mr(12, "Add foo", "opened", "t1", "me", "ABC-1/foo"),
-            mr(14, "Fix bar", "opened", "t2", "me", "ABC-2/bar")
+            pr(12, "Add foo", "opened", "t1", "me", "ABC-1/foo"),
+            pr(14, "Fix bar", "opened", "t2", "me", "ABC-2/bar")
         ])
         .to_string(),
     );
@@ -2055,17 +2055,17 @@ fn hub_check_saves_the_own_open_mrs() {
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(
-        read_json(&env.engine_state("app"))["own_mrs"],
-        json!([{"iid": 12}, {"iid": 14}])
+        read_json(&env.forge_state("app"))["own_prs"],
+        json!([{"number": 12}, {"number": 14}])
     );
 }
 
 #[test]
-fn lookup_finds_the_mr_of_a_branch() {
+fn lookup_finds_the_pr_of_a_branch() {
     let env = TestEnv::new();
     env.fixture(
         "lookup",
-        &json!([mr(20, "Fix bar", "opened", "t1", "anna", "ABC-3/bar")]).to_string(),
+        &json!([pr(20, "Fix bar", "opened", "t1", "anna", "ABC-3/bar")]).to_string(),
     );
 
     let run = env.run(&["--lookup", "ABC-3/bar"]);
@@ -2076,7 +2076,7 @@ fn lookup_finds_the_mr_of_a_branch() {
 }
 
 #[test]
-fn lookup_of_a_branch_with_no_mr_is_none() {
+fn lookup_of_a_branch_with_no_pr_is_none() {
     let env = TestEnv::new();
 
     let run = env.run(&["--lookup", "ABC-3/bar"]);
@@ -2085,22 +2085,22 @@ fn lookup_of_a_branch_with_no_mr_is_none() {
 }
 
 #[test]
-fn engine_debug_run_does_not_change_the_state() {
+fn forge_debug_run_does_not_change_the_state() {
     let mut env = TestEnv::new();
-    env.remove_env("WATCHD_ENGINE_SAVE");
+    env.remove_env("WATCHD_FORGE_SAVE");
     let key = author_key(&env);
-    env.write_engine_state(
+    env.write_forge_state(
         &key,
-        r#"{"version": 4, "mrs": {"5": {"state": "opened", "pipeline": {"id": 50, "status": "success"}}}}"#,
+        r#"{"version": 5, "prs": {"5": {"state": "opened", "pipeline": {"id": 50, "status": "success"}}}}"#,
     );
-    let saved = std::fs::read(env.engine_state(&key)).unwrap();
+    let saved = std::fs::read(env.forge_state(&key)).unwrap();
     gql(&env, 5, pipeline(51, "SUCCESS"));
     let event = Line::sev("pipeline", 5, "", "pipeline 51 passed").to_string();
 
-    let first = env.run(&["--mr", "5"]);
-    let again = env.run(&["--mr", "5"]);
+    let first = env.run(&["--pr", "5"]);
+    let again = env.run(&["--pr", "5"]);
 
     assert_eq!((first.code, first.out.as_str()), (0, event.as_str()), "{}", first.err);
     assert_eq!((again.code, again.out.as_str()), (0, event.as_str()), "{}", again.err);
-    assert_eq!(std::fs::read(env.engine_state(&key)).unwrap(), saved);
+    assert_eq!(std::fs::read(env.forge_state(&key)).unwrap(), saved);
 }

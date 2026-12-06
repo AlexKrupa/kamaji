@@ -13,8 +13,8 @@ fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
-fn iev(kind: &str, iid: u64, item: &str) -> String {
-    json!({"kind": kind, "iid": iid, "title": "Add foo", "url": "u", "actor": "anna", "detail": "d", "branch": "b",
+fn iev(kind: &str, number: u64, item: &str) -> String {
+    json!({"kind": kind, "number": number, "title": "Add foo", "url": "u", "actor": "anna", "detail": "d", "branch": "b",
         "item": item})
     .to_string()
 }
@@ -24,8 +24,8 @@ fn item_keys(items: &Value) -> String {
     Value::from(items.iter().map(|item| item["item"].clone()).collect::<Vec<_>>()).to_string()
 }
 
-fn owner_gone_at(w: &Watchd, id: &str) -> Value {
-    w.state()["sessions"][id]["owner_gone_at"].clone()
+fn harness_gone_at(w: &Watchd, id: &str) -> Value {
+    w.state()["sessions"][id]["harness_gone_at"].clone()
 }
 
 /// A shell that starts the command in the background and exits at once.
@@ -73,7 +73,7 @@ fn leftover_error() -> &'static Checks {
         );
         let run = w.wait();
         c.check(
-            "the error of an ended record goes to the next wait of its session",
+            "the error of an ended watch goes to the next wait of its session",
             "1 watchd: hub watch app: HTTP 403 on todos",
             format!("{} {}", run.code, run.err),
         );
@@ -89,12 +89,12 @@ fn review_skip() -> &'static Checks {
         let review = format!("{}-review-5", w.author_key());
         let repo = format!("--repo {}", w.env.repo.display());
         w.events(&review, &[ev("comment", 5)]);
-        w.watch(&["--review", "--mr", "5"]);
+        w.watch(&["--review", "--pr", "5"]);
         w.watch(&[]);
-        let skip = format!("{repo} --skip-mr 5");
+        let skip = format!("{repo} --skip-pr 5");
         wait_for(10, || arg_line_ends(&w, &skip));
         c.check(
-            "review: hub gets --skip-mr for the reviewed MR",
+            "review: hub gets --skip-pr for the reviewed PR",
             "yes",
             yes_no(arg_line_ends(&w, &skip)),
         );
@@ -109,18 +109,18 @@ fn all_merged() -> &'static Checks {
         let mut c = Checks::default();
         let author = w.author_key();
         w.events(&author, &[ev("pipeline", 5)]);
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         w.events(&author, &[ev("merged", 5)]);
-        wait_for(5, || !w.has_sub(&author));
-        c.check("all MRs merged: subscription ends", "yes", w.sub_gone(&author));
+        wait_for(5, || !w.has_watch(&author));
+        c.check("all PRs merged: watch ends", "yes", w.watch_gone(&author));
         c.check(
-            "all MRs merged: inbox waits for the client",
+            "all PRs merged: inbox waits for the client",
             norm(&ev("merged", 5)),
             w.inbox_of(&author),
         );
         let run = w.wait();
         c.check(
-            "all MRs merged: the client takes the inbox",
+            "all PRs merged: the client takes the inbox",
             format!("0 {}", ev("merged", 5)),
             format!("{} {}", run.code, norow(&run.out)),
         );
@@ -139,7 +139,7 @@ fn watch_again() -> &'static Checks {
         let started = Instant::now();
         let run = w.watch_wait(&[]);
         c.check(
-            "watch of a key with a record: one round now",
+            "watch of a key with a watch: one round now",
             format!("0 {} yes", ev("todo", 6)),
             format!(
                 "{} {} {}",
@@ -152,29 +152,29 @@ fn watch_again() -> &'static Checks {
     })
 }
 
-fn author_mrs() -> &'static Checks {
+fn author_prs() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let w = Watchd::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        w.watch(&["--mr", "5"]);
-        w.watch(&["--mr", "5", "--mr", "6"]);
+        w.watch(&["--pr", "5"]);
+        w.watch(&["--pr", "5", "--pr", "6"]);
         c.check(
-            "author: a new MR list refreshes the subscription",
+            "author: a new PR list refreshes the watch",
             "[5,6]",
-            w.sub_of(&author)["mrs"].to_string(),
+            w.watch_of(&author)["prs"].to_string(),
         );
         w.watch(&[]);
         wait_for(10, || w.rounds_of("app") >= 2);
         let repo = format!("--repo {}", w.env.repo.display());
         c.check(
-            "author: hub does not skip an author MR",
+            "author: hub does not skip an author PR",
             "yes no",
             format!(
                 "{} {}",
                 yes_no(arg_line_ends(&w, &repo)),
-                yes_no(w.args().contains("--skip-mr"))
+                yes_no(w.args().contains("--skip-pr"))
             ),
         );
         c
@@ -187,43 +187,43 @@ fn leftover_error_does_not_go_to_a_new_session() {
 }
 
 #[test]
-fn the_error_of_an_ended_record_goes_to_the_next_wait_of_its_session() {
-    leftover_error().assert("the error of an ended record goes to the next wait of its session");
+fn the_error_of_an_ended_watch_goes_to_the_next_wait_of_its_session() {
+    leftover_error().assert("the error of an ended watch goes to the next wait of its session");
 }
 
 #[test]
-fn review_hub_gets_skip_mr_for_the_reviewed_mr() {
-    review_skip().assert("review: hub gets --skip-mr for the reviewed MR");
+fn review_hub_gets_skip_pr_for_the_reviewed_pr() {
+    review_skip().assert("review: hub gets --skip-pr for the reviewed PR");
 }
 
 #[test]
-fn all_mrs_merged_subscription_ends() {
-    all_merged().assert("all MRs merged: subscription ends");
+fn all_prs_merged_watch_ends() {
+    all_merged().assert("all PRs merged: watch ends");
 }
 
 #[test]
-fn all_mrs_merged_inbox_waits_for_the_client() {
-    all_merged().assert("all MRs merged: inbox waits for the client");
+fn all_prs_merged_inbox_waits_for_the_client() {
+    all_merged().assert("all PRs merged: inbox waits for the client");
 }
 
 #[test]
-fn all_mrs_merged_the_client_takes_the_inbox() {
-    all_merged().assert("all MRs merged: the client takes the inbox");
+fn all_prs_merged_the_client_takes_the_inbox() {
+    all_merged().assert("all PRs merged: the client takes the inbox");
 }
 
 #[test]
-fn watch_of_a_key_with_a_record_one_round_now() {
-    watch_again().assert("watch of a key with a record: one round now");
+fn watch_of_a_key_with_a_watch_one_round_now() {
+    watch_again().assert("watch of a key with a watch: one round now");
 }
 
 #[test]
-fn author_a_new_mr_list_refreshes_the_subscription() {
-    author_mrs().assert("author: a new MR list refreshes the subscription");
+fn author_a_new_pr_list_refreshes_the_watch() {
+    author_prs().assert("author: a new PR list refreshes the watch");
 }
 
 #[test]
-fn author_hub_does_not_skip_an_author_mr() {
-    author_mrs().assert("author: hub does not skip an author MR");
+fn author_hub_does_not_skip_an_author_pr() {
+    author_prs().assert("author: hub does not skip an author PR");
 }
 
 #[test]
@@ -246,14 +246,14 @@ fn a_newer_waiter_replaces_the_older_one() {
 }
 
 #[test]
-fn the_owner_ends_the_waiter_exits_0() {
+fn the_harness_process_ends_the_waiter_exits_0() {
     let w = Watchd::new();
     assert_eq!(w.watch(&[]).code, 0);
-    let owner = session();
-    let waiter = w.start(w.as_session(w.wait_command(), &w.session_id(), owner.id()));
+    let harness = session();
+    let waiter = w.start(w.as_session(w.wait_command(), &w.session_id(), harness.id()));
     let connected = wait_for(10, || w.waiting(&w.session_id()));
 
-    end(owner);
+    end(harness);
     let run = waiter.wait(5).expect("the waiter exits in 5 seconds");
 
     assert!(connected, "{}", w.state());
@@ -261,16 +261,16 @@ fn the_owner_ends_the_waiter_exits_0() {
 }
 
 #[test]
-fn the_owner_ends_the_events_stay_in_the_inbox() {
+fn the_harness_process_ends_the_events_stay_in_the_inbox() {
     let w = Watchd::new();
     assert_eq!(w.watch(&[]).code, 0);
-    let owner = session();
-    let mut command = w.as_session(w.wait_command(), &w.session_id(), owner.id());
+    let harness = session();
+    let mut command = w.as_session(w.wait_command(), &w.session_id(), harness.id());
     command.env("WATCH_CLIENT_TICK", "5");
     let waiter = w.start(command);
     let connected = wait_for(10, || w.waiting(&w.session_id()));
 
-    end(owner);
+    end(harness);
     w.events("app", &[ev("todo", 5)]);
     let run = waiter.wait(10).expect("the waiter exits at its tick");
 
@@ -302,18 +302,18 @@ fn the_parent_of_the_waiter_ends_the_waiter_continues() {
 }
 
 #[test]
-fn the_owner_comes_back_in_the_grace_period_the_inbox_stays() {
+fn the_harness_process_comes_back_in_the_grace_period_the_inbox_stays() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_GRACE_SECONDS", "15");
     let id = w.session_id();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
-    assert_eq!(w.watch(&["--mr", "5"]).code, 0);
+    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let first = session();
     let waiter = w.start(w.as_session(w.wait_command(), &id, first.id()));
     wait_for(10, || w.waiting(&id));
     end(first);
-    let away = wait_for(5, || !owner_gone_at(&w, &id).is_null());
+    let away = wait_for(5, || !harness_gone_at(&w, &id).is_null());
     let exited = waiter.wait(5).map(|run| run.code);
 
     w.events(&author, &[iev("comment", 5, "thread:d1")]);
@@ -332,25 +332,25 @@ fn the_owner_comes_back_in_the_grace_period_the_inbox_stays() {
         "{}",
         run.err
     );
-    assert!(w.has_sub(&author), "{}", w.log());
-    assert_eq!(owner_gone_at(&w, &id), Value::Null);
+    assert!(w.has_watch(&author), "{}", w.log());
+    assert_eq!(harness_gone_at(&w, &id), Value::Null);
     end(second);
 }
 
 #[test]
-fn no_waiter_comes_back_the_records_end_after_the_grace_period() {
+fn no_waiter_comes_back_the_watches_end_after_the_grace_period() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_GRACE_SECONDS", "2");
     let id = w.session_id();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
     w.events(&author, &[iev("comment", 5, "thread:d1")]);
-    assert_eq!(w.watch(&["--mr", "5"]).code, 0);
-    let owner = session();
-    let run = w.run(w.as_session(w.wait_command(), &id, owner.id()));
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    let harness = session();
+    let run = w.run(w.as_session(w.wait_command(), &id, harness.id()));
 
-    end(owner);
-    let ended = wait_for(10, || !w.has_sub(&author));
+    end(harness);
+    let ended = wait_for(10, || !w.has_watch(&author));
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert!(ended, "{}", w.log());
@@ -364,7 +364,7 @@ fn a_watch_with_no_waiter_ends_after_the_grace_period() {
     w.env.set_env("WATCHD_GRACE_SECONDS", "2");
     assert_eq!(w.watch(&[]).code, 0);
 
-    let ended = wait_for(10, || !w.has_sub("app"));
+    let ended = wait_for(10, || !w.has_watch("app"));
 
     assert!(ended, "{}", w.log());
 }
@@ -379,10 +379,14 @@ fn the_worktree_is_gone_the_next_wait_gives_the_error() {
     let mut command = w.watch_command(&[]);
     command.current_dir(&wt);
     assert_eq!(w.run(command).code, 0);
-    let key = w.state()["subs"].as_object().unwrap().keys().next().unwrap().clone();
+    let key = w.state()["watches"].as_object().unwrap().keys().next().unwrap().clone();
 
     std::fs::remove_dir_all(&wt).unwrap();
-    let ended = wait_for(10, || w.state()["subs"].as_object().is_some_and(|subs| subs.is_empty()));
+    let ended = wait_for(10, || {
+        w.state()["watches"]
+            .as_object()
+            .is_some_and(|watches| watches.is_empty())
+    });
     let run = w.wait();
 
     assert!(ended, "{}", w.log());
@@ -396,13 +400,13 @@ fn the_worktree_is_gone_the_next_wait_gives_the_error() {
 }
 
 #[test]
-fn unsubscribe_of_a_different_live_session_exit_1() {
+fn unwatch_of_a_different_live_session_exit_1() {
     let w = Watchd::new();
     w.events("app", &[ev("todo", 5)]);
     assert_eq!(w.watch_wait(&[]).code, 0);
     let mut command = w.command();
     command.args([
-        "unsubscribe",
+        "unwatch",
         "--session",
         "session-other",
         "--repo",
@@ -413,21 +417,18 @@ fn unsubscribe_of_a_different_live_session_exit_1() {
 
     assert_eq!(
         (run.code, run.err),
-        (
-            1,
-            format!("watchd: the subscription app is of session {}", w.session_id())
-        )
+        (1, format!("watchd: the watch app is of session {}", w.session_id()))
     );
-    assert!(w.has_sub("app"));
+    assert!(w.has_watch("app"));
 }
 
 #[test]
-fn unsubscribe_of_an_away_session_exit_0() {
+fn unwatch_of_an_away_session_exit_0() {
     let w = Watchd::new();
     assert_eq!(w.watch(&[]).code, 0);
     let mut command = w.command();
     command.args([
-        "unsubscribe",
+        "unwatch",
         "--session",
         "session-other",
         "--repo",
@@ -437,7 +438,7 @@ fn unsubscribe_of_an_away_session_exit_0() {
     let run = w.run(command);
 
     assert_eq!((run.code, run.err.as_str()), (0, ""));
-    assert!(!w.has_sub("app"));
+    assert!(!w.has_watch("app"));
 }
 
 #[test]
@@ -456,7 +457,7 @@ fn watches_prints_the_watches_of_the_session_only() {
     let w = Watchd::new();
     let repo = w.env.repo.to_str().unwrap();
     assert_eq!(w.watch(&[]).code, 0);
-    assert_eq!(w.watch(&["--review", "--mr", "5"]).code, 0);
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
     let mut other = w.command();
     other.args([
         "watch",
@@ -465,7 +466,7 @@ fn watches_prints_the_watches_of_the_session_only() {
         "--repo",
         repo,
         "--review",
-        "--mr",
+        "--pr",
         "6",
     ]);
     assert_eq!(w.run(other).code, 0);

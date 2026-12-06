@@ -20,7 +20,7 @@ fn raw_request(w: &Watchd, request: &Value) -> Value {
 }
 
 #[test]
-fn watch_exits_0_at_once_and_writes_the_record_with_the_session() {
+fn watch_exits_0_at_once_and_writes_the_watch_with_the_session() {
     let w = Watchd::with_real_wait();
     let started = Instant::now();
 
@@ -28,46 +28,77 @@ fn watch_exits_0_at_once_and_writes_the_record_with_the_session() {
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert!(started.elapsed().as_secs() <= 10, "{:?}", started.elapsed());
-    let sub = w.sub_of("app");
-    assert_eq!(sub["session"], json!(w.session_id()), "{sub}");
-    assert!(sub.get("session_pid").is_none(), "{sub}");
+    let watch = w.watch_of("app");
+    assert_eq!(watch["session"], json!(w.session_id()), "{watch}");
+    assert!(watch.get("session_pid").is_none(), "{watch}");
 }
 
 #[test]
-fn watch_fresh_deletes_the_engine_state() {
+fn watch_reset_deletes_the_forge_state() {
     let w = Watchd::new();
-    w.env.write_engine_state("app", r#"{"version": 4, "todos": []}"#);
+    w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
     w.fake("app", "sleep", "5");
 
-    let run = w.watch(&["--fresh"]);
+    let run = w.watch(&["--reset"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
-    assert!(!w.env.engine_state("app").exists());
+    assert!(!w.env.forge_state("app").exists());
 }
 
 #[test]
-fn wait_gives_the_events_of_all_keys_of_the_session_with_key_and_mode() {
+fn review_watch_in_a_debug_worktree_or_a_worktree_with_no_role_has_the_review_role() {
+    let w = Watchd::new();
+    let review = format!("{}-review-5", w.author_key());
+    w.fake(&review, "sleep", "5");
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
+    let no_role = w.watch_of(&review)["role"].clone();
+    assert_eq!(w.client_in(&w.env.repo, &["role", "debug"]).code, 0);
+
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
+
+    assert_eq!(no_role, "review");
+    assert_eq!(w.watch_of(&review)["role"], "review", "{}", w.state()["watches"]);
+}
+
+#[test]
+fn watch_with_no_review_in_a_debug_worktree_has_the_author_role() {
+    let w = Watchd::new();
+    w.fake(&w.author_key(), "sleep", "5");
+    assert_eq!(w.client_in(&w.env.repo, &["role", "debug"]).code, 0);
+
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+
+    assert_eq!(
+        w.watch_of(&w.author_key())["role"],
+        "author",
+        "{}",
+        w.state()["watches"]
+    );
+}
+
+#[test]
+fn wait_gives_the_events_of_all_keys_of_the_session_with_key_and_role() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
     w.events("app", &[ev("todo", 6)]);
     w.events(&review, &[ev("comment", 5)]);
     assert_eq!(w.watch(&[]).code, 0);
-    assert_eq!(w.watch(&["--review", "--mr", "5"]).code, 0);
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
     let filled = wait_for(10, || !w.inbox_of("app").is_empty() && !w.inbox_of(&review).is_empty());
-    let mode = w.state()["subs"][&review]["mode"].clone();
+    let role = w.state()["watches"][&review]["role"].clone();
 
     let run = w.wait();
 
     assert!(filled, "{}", w.state()["inbox"]);
-    assert_eq!(mode, json!("review"));
+    assert_eq!(role, json!("review"));
     let lines: Vec<&str> = run.out.lines().collect();
     assert_eq!((run.code, lines.len()), (0, 2), "{}\n{}", run.out, run.err);
     assert!(
-        lines[0].starts_with(r#"{"key":"app","mode":"hub","kind":"todo""#),
+        lines[0].starts_with(r#"{"key":"app","role":"hub","kind":"todo""#),
         "{}",
         lines[0]
     );
-    let prefix = format!(r#"{{"key":"{review}","mode":"review","kind":"comment""#);
+    let prefix = format!(r#"{{"key":"{review}","role":"review","kind":"comment""#);
     assert!(lines[1].starts_with(&prefix), "{}", lines[1]);
 }
 
@@ -84,7 +115,7 @@ fn wait_with_no_watch_exits_0_with_no_output_and_starts_no_daemon() {
 }
 
 #[test]
-fn wait_of_a_session_with_no_watch_writes_no_session_record() {
+fn wait_of_a_session_with_no_watch_writes_no_session_file() {
     let w = Watchd::new();
     assert_eq!(w.watch(&[]).code, 0);
 
@@ -119,7 +150,7 @@ fn wait_after_an_error_with_events_in_the_inbox_gives_the_error_then_the_events(
     let filled = wait_for(10, || !w.inbox_of("app").is_empty());
     w.fake("app", "err", "watchd: HTTP 403 on todos\n");
     w.fake("app", "exit", "5\n");
-    let ended = wait_for(10, || !w.has_sub("app"));
+    let ended = wait_for(10, || !w.has_watch("app"));
 
     let first = w.wait();
     let second = w.wait();
@@ -133,12 +164,12 @@ fn wait_after_an_error_with_events_in_the_inbox_gives_the_error_then_the_events(
 }
 
 #[test]
-fn wait_after_all_mrs_merged_gives_the_merged_events() {
+fn wait_after_all_prs_merged_gives_the_merged_events() {
     let w = Watchd::new();
     let author = w.author_key();
     w.events(&author, &[ev("merged", 5)]);
-    assert_eq!(w.watch(&["--mr", "5"]).code, 0);
-    let ended = wait_for(10, || !w.has_sub(&author));
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    let ended = wait_for(10, || !w.has_watch(&author));
 
     let first = w.wait();
     let second = w.wait();
@@ -177,12 +208,12 @@ fn the_daemon_answers_a_request_with_a_bad_session_id_with_the_error() {
     let w = Watchd::new();
     let follow = w.follower(&w.env.dir);
     let requests = [
-        json!({"type": "wait", "session": "../x", "owner_pid": w.session_pid()}),
+        json!({"type": "wait", "session": "../x", "harness_pid": w.session_pid()}),
         json!({
-            "type": "watch", "key": "app", "slug": "app", "repo": w.env.repo, "mode": "hub", "mrs": [],
-            "interval": 1, "session": "../x", "fresh": false,
+            "type": "watch", "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub", "prs": [],
+            "interval": 1, "session": "../x", "reset": false,
         }),
-        json!({"type": "unsubscribe", "key": "app", "slug": "app", "mode": "hub", "session": ""}),
+        json!({"type": "unwatch", "key": "app", "slug": "app", "role": "hub", "session": ""}),
     ];
 
     let answers: Vec<Value> = requests.iter().map(|request| raw_request(&w, request)).collect();
@@ -190,7 +221,26 @@ fn the_daemon_answers_a_request_with_a_bad_session_id_with_the_error() {
     let error = json!({"type": "error", "text": "watchd: --session needs an ID\n"});
     assert_eq!(answers, [error.clone(), error.clone(), error]);
     assert!(!w.watchd.join("x.json").exists());
-    assert!(!w.has_sub("app"));
+    assert!(!w.has_watch("app"));
+    end(follow);
+}
+
+#[test]
+fn watch_request_with_the_role_debug_gets_an_error_and_saves_no_watch() {
+    let w = Watchd::new();
+    let follow = w.follower(&w.env.dir);
+    let request = json!({
+        "type": "watch", "key": "app", "slug": "app", "repo": w.env.repo, "role": "debug", "prs": [],
+        "session": w.session_id(), "reset": false,
+    });
+
+    let answer = raw_request(&w, &request);
+
+    assert_eq!(
+        answer,
+        json!({"type": "error", "text": "a watch has no role debug: app"})
+    );
+    assert!(!w.has_watch("app"));
     end(follow);
 }
 
@@ -200,7 +250,7 @@ fn subscribe_request_gets_the_error_text() {
     let follow = w.follower(&w.env.dir);
     let line = json!({
         "type": "subscribe", "key": "app", "slug": "app", "repo": w.env.repo, "mode": "hub",
-        "mrs": [], "interval": 1, "session_pid": w.session_pid(), "client_pid": std::process::id(),
+        "prs": [], "interval": 1, "session_pid": w.session_pid(), "client_pid": std::process::id(),
         "herdr_workspace": "w1", "once": false, "fresh": false, "again": false, "poke_token": "t",
     });
 
@@ -213,24 +263,24 @@ fn subscribe_request_gets_the_error_text() {
     end(follow);
 }
 
-/// A `wait` of the session `id` with the owner of the test session and `--rename-owner-session`.
-fn rename_wait(w: &Watchd, id: &str) -> Command {
+/// A `wait` of the session `id` with the harness process of the test session and `--inherit-watches`.
+fn inherit_wait(w: &Watchd, id: &str) -> Command {
     let mut command = w.as_session(w.wait_command(), id, w.session_pid());
-    command.arg("--rename-owner-session");
+    command.arg("--inherit-watches");
     command
 }
 
 #[test]
-fn a_wait_with_a_new_id_and_the_same_owner_takes_the_watches_of_the_old_id() {
+fn a_wait_with_a_new_id_and_the_same_harness_process_takes_the_watches_of_the_old_id() {
     let w = Watchd::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
     let first = w.start(w.wait_command());
     let connected = wait_for(10, || w.waiting(&old));
 
-    let second = w.start(rename_wait(&w, "cleared"));
+    let second = w.start(inherit_wait(&w, "cleared"));
     let first = first.wait(10).expect("the waiter of the old ID exits");
-    let taken = wait_for(10, || w.sub_of("app")["session"] == json!("cleared"));
+    let taken = wait_for(10, || w.watch_of("app")["session"] == json!("cleared"));
     w.events("app", &[ev("todo", 5)]);
     let second = second.wait(10).expect("the waiter of the new ID exits");
 
@@ -246,7 +296,7 @@ fn a_wait_with_a_new_id_and_the_same_owner_takes_the_watches_of_the_old_id() {
 }
 
 #[test]
-fn a_wait_with_a_new_id_and_the_same_owner_and_no_rename_flag_makes_the_old_id_away() {
+fn a_wait_with_a_new_id_and_the_same_harness_process_and_no_inherit_flag_makes_the_old_id_away() {
     let w = Watchd::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
@@ -261,13 +311,17 @@ fn a_wait_with_a_new_id_and_the_same_owner_and_no_rename_flag_makes_the_old_id_a
     assert!(connected, "{}", w.state());
     assert_eq!((other.code, other.out.as_str(), other.err.as_str()), (0, "", ""));
     assert_eq!((first.code, first.out.as_str(), first.err.as_str()), (0, "", ""));
-    assert_eq!(w.sub_of("app")["session"], json!(old));
-    assert!(!w.state()["sessions"][&old]["owner_gone_at"].is_null(), "{}", w.state());
+    assert_eq!(w.watch_of("app")["session"], json!(old));
+    assert!(
+        !w.state()["sessions"][&old]["harness_gone_at"].is_null(),
+        "{}",
+        w.state()
+    );
     assert!(queued, "{}", w.state());
 }
 
 #[test]
-fn a_rename_wait_after_a_resume_takes_the_resumed_id_and_not_the_old_id() {
+fn an_inherit_wait_after_a_resume_takes_the_resumed_id_and_not_the_old_id() {
     let w = Watchd::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
@@ -276,11 +330,11 @@ fn a_rename_wait_after_a_resume_takes_the_resumed_id_and_not_the_old_id() {
     let resumed = w.run(w.as_session(w.wait_command(), "resumed", w.session_pid()));
     let first = first.wait(10).expect("the waiter of the old ID exits");
 
-    let run = w.run(rename_wait(&w, "cleared"));
+    let run = w.run(inherit_wait(&w, "cleared"));
 
     assert!(connected, "{}", w.state());
     assert_eq!((resumed.code, first.code, run.code, run.err.as_str()), (0, 0, 0, ""));
-    assert_eq!(w.sub_of("app")["session"], json!(old));
+    assert_eq!(w.watch_of("app")["session"], json!(old));
     let sessions = w.state()["sessions"].clone();
     assert!(
         sessions[&old].is_object() && !sessions["resumed"].is_object() && !sessions["cleared"].is_object(),
@@ -289,23 +343,24 @@ fn a_rename_wait_after_a_resume_takes_the_resumed_id_and_not_the_old_id() {
 }
 
 #[test]
-fn a_rename_wait_takes_no_watch_of_an_away_session_with_the_same_owner_pid() {
+fn an_inherit_wait_takes_no_watch_of_an_away_session_with_the_same_harness_pid() {
     let w = Watchd::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
     let record = w.watchd.join(format!("sessions/{old}.json"));
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
-    let away = json!({"version": 4, "owner_pid": w.session_pid(), "owner_gone_at": now, "replaced": [], "ended": []});
+    let away =
+        json!({"version": 5, "harness_pid": w.session_pid(), "harness_gone_at": now, "replaced": [], "ended": []});
     let temp = record.with_extension("tmp");
     std::fs::write(&temp, away.to_string()).unwrap();
     std::fs::rename(&temp, &record).unwrap();
 
-    let run = w.run(rename_wait(&w, "cleared"));
+    let run = w.run(inherit_wait(&w, "cleared"));
 
     assert_eq!((run.code, run.out.as_str(), run.err.as_str()), (0, "", ""));
-    assert_eq!(w.sub_of("app")["session"], json!(old));
+    assert_eq!(w.watch_of("app")["session"], json!(old));
     let sessions = w.state()["sessions"].clone();
-    assert_eq!(sessions[&old]["owner_gone_at"], json!(now), "{sessions}");
+    assert_eq!(sessions[&old]["harness_gone_at"], json!(now), "{sessions}");
 }
 
 #[test]
@@ -320,7 +375,7 @@ fn a_second_session_takes_the_key_and_the_first_gets_one_replaced_event() {
     assert_eq!(second.code, 0, "{}", second.err);
     assert_eq!(
         (first.code, first.out.as_str()),
-        (0, r#"{"kind":"replaced","key":"app","mode":"hub"}"#),
+        (0, r#"{"kind":"replaced","key":"app","role":"hub"}"#),
         "{}",
         first.err
     );
@@ -342,7 +397,7 @@ fn a_session_that_takes_its_key_back_gets_no_replaced_event() {
     assert_eq!((first.code, norow(&first.out)), (0, ev("todo", 5)), "{}", first.err);
     assert_eq!(
         (other.code, other.out.as_str()),
-        (0, r#"{"kind":"replaced","key":"app","mode":"hub"}"#),
+        (0, r#"{"kind":"replaced","key":"app","role":"hub"}"#),
         "{}",
         other.err
     );
@@ -354,34 +409,34 @@ fn watch_with_events_gets_only_those_kinds() {
     let review = format!("{}-review-5", w.author_key());
     w.events(&review, &[ev("comment", 5), ev("pushed", 5)]);
 
-    let run = w.watch_wait(&["--review", "--mr", "5", "--events", "pushed"]);
+    let run = w.watch_wait(&["--review", "--pr", "5", "--events", "pushed"]);
 
     assert_eq!((run.code, norow(&run.out)), (0, ev("pushed", 5)), "{}", run.err);
     assert_eq!(w.inbox_of("app"), "");
 }
 
 #[test]
-fn watch_with_a_kind_outside_the_mode_exits_1_with_no_record() {
+fn watch_with_a_kind_outside_the_role_exits_1_with_no_watch() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
 
-    let run = w.watch(&["--review", "--mr", "5", "--events", "todo"]);
+    let run = w.watch(&["--review", "--pr", "5", "--events", "todo"]);
 
     assert_eq!(run.code, 1);
-    let prefix = "watchd: --events todo: not a kind of review mode. Kinds: ";
+    let prefix = "watchd: --events todo: not a kind of the review role. Kinds: ";
     assert!(run.err.starts_with(prefix), "{}", run.err);
-    assert!(!w.watchd.join(format!("subs/{review}.json")).exists());
+    assert!(!w.watchd.join(format!("watches/{review}.json")).exists());
 }
 
 #[test]
-fn record_without_events_field_gets_the_mode_list() {
+fn watch_without_events_field_gets_the_role_list() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
-    assert_eq!(w.watch(&["--review", "--mr", "5"]).code, 0);
-    let path = w.watchd.join(format!("subs/{review}.json"));
-    let mut record = support::read_json(&path);
-    record.as_object_mut().unwrap().remove("events");
-    std::fs::write(&path, record.to_string()).unwrap();
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
+    let path = w.watchd.join(format!("watches/{review}.json"));
+    let mut watch = support::read_json(&path);
+    watch.as_object_mut().unwrap().remove("events");
+    std::fs::write(&path, watch.to_string()).unwrap();
     w.events(&review, &[ev("comment", 5)]);
 
     let run = w.wait();

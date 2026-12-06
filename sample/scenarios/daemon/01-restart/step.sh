@@ -7,4 +7,4 @@ before=$(starts)
 "$sample_dir/sample" start >/dev/null
 restarted() { [ "$(starts)" -gt "$before" ]; }
 wait_until "a new daemon start line with PID $pid" restarted
-wait_until "the agent record of the branch is live again" agent_live branch
+wait_until "the watch of the branch is live again" agent_live branch

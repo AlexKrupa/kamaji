@@ -1,41 +1,41 @@
-//! The side effects of the router actions: the agent starts and the router result lines.
+//! The side effects of the router actions: the agent starts and the route lines.
 
 use std::path::Path;
 
 use super::retry::Retry;
 use super::{Action, Decision, Routing, routing};
 use crate::core::eventlog::{LogLine, RouteAction, route_line};
-use crate::core::items::RoutedEvent;
+use crate::core::items::RowEvent;
 use crate::daemon::store;
-use crate::engine::event::EventKind;
+use crate::forge::event::EventKind;
 use crate::paths::StateDirs;
 use crate::platform::now_seconds;
 use crate::report::{Add, AddSection};
 use crate::workspaces::{AgentStart, StartError, Workspaces};
 
 pub struct ExecuteContext<'a> {
-    /// The folder of the target, for the hub the main checkout.
+    /// The folder of the target, for the hub the main worktree.
     pub repo: &'a Path,
     /// The hub key.
     pub key: &'a str,
     pub workspaces: &'a dyn Workspaces,
     pub dirs: &'a StateDirs,
-    /// Starts the task of a retry, which runs after the round.
+    /// Starts the task of a retry, which runs after the forge round.
     pub spawn_retry: &'a (dyn Fn(Retry) + Sync),
 }
 
-/// The caller writes the returned router result lines under the state lock.
+/// The caller writes the returned route lines under the state lock.
 pub async fn execute(
     decisions: Vec<Decision>,
-    events: &[RoutedEvent],
+    events: &[RowEvent],
     ctx: &ExecuteContext<'_>,
 ) -> (Routing, Vec<LogLine>) {
     let mut routing = routing(&decisions);
     let started: Vec<u64> = decisions
         .iter()
         .filter_map(|decision| match &decision.action {
-            Action::StartReview { iid, .. } | Action::StartBump { iid, .. } => Some(*iid),
-            Action::RetryJob { .. } | Action::ReportOnly { .. } | Action::Dismiss | Action::AskModel => None,
+            Action::StartReview { number, .. } | Action::StartBump { number, .. } => Some(*number),
+            Action::RetryJob { .. } | Action::ReportOnly { .. } | Action::Dismiss | Action::AskAgent => None,
         })
         .collect();
     let now = now_seconds();
@@ -44,12 +44,12 @@ pub async fn execute(
         let row = decision.row;
         match decision.action {
             Action::StartReview {
-                iid,
+                number,
                 title,
                 branch,
                 url,
             } => {
-                lines.push(LogLine::Route(route_line(now, ctx.key, iid, RouteAction::Review)));
+                lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::Review)));
                 let start = AgentStart {
                     title,
                     branch,
@@ -59,12 +59,12 @@ pub async fn execute(
                 start_agent(ctx, &mut routing, row, &start, "Review agent started");
             }
             Action::StartBump {
-                iid,
+                number,
                 title,
                 branch,
                 url,
             } => {
-                lines.push(LogLine::Route(route_line(now, ctx.key, iid, RouteAction::Bump)));
+                lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::Bump)));
                 let start = AgentStart {
                     title,
                     branch,
@@ -79,10 +79,10 @@ pub async fn execute(
                 let opened = events
                     .iter()
                     .find(|routed| routed.row == row && routed.event.kind == EventKind::Opened)
-                    .and_then(|routed| routed.event.iid)
-                    .filter(|iid| !started.contains(iid));
-                if let Some(iid) = opened {
-                    lines.push(LogLine::Route(route_line(now, ctx.key, iid, RouteAction::None)));
+                    .and_then(|routed| routed.event.number)
+                    .filter(|number| !started.contains(number));
+                if let Some(number) = opened {
+                    lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::None)));
                 }
             }
             Action::RetryJob {
@@ -96,7 +96,7 @@ pub async fn execute(
                 pipeline,
                 url,
             }),
-            Action::ReportOnly { .. } | Action::AskModel => {}
+            Action::ReportOnly { .. } | Action::AskAgent => {}
         }
     }
     (routing, lines)
@@ -135,7 +135,7 @@ fn stale_agents(ctx: &ExecuteContext<'_>, routing: &mut Routing, branch: &str) {
     {
         routing.input.add.push(Add {
             section: AddSection::Agent,
-            iid: None,
+            number: None,
             what: Some(format!("The bump agent of {old} is stale")),
             result: None,
             url: None,
@@ -171,7 +171,7 @@ mod tests {
 
     use super::*;
     use crate::daemon::store::Store;
-    use crate::engine::event::Event;
+    use crate::forge::event::Event;
     use crate::workspaces::FakeWorkspaces;
 
     struct Setup {
@@ -189,7 +189,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&base);
             let store = Store::new(StateDirs {
                 watchd: base.join("watchd"),
-                engine: base.join("watch-gitlab"),
+                forge: base.join("watchd/forge"),
             });
             store.ensure_dirs().unwrap();
             let fake = base.join("fake");
@@ -225,7 +225,7 @@ mod tests {
         lines
             .iter()
             .map(|line| serde_json::to_value(line).unwrap())
-            .map(|line| format!("{} {}", line["iid"], line["action"].as_str().unwrap_or_default()))
+            .map(|line| format!("{} {}", line["number"], line["action"].as_str().unwrap_or_default()))
             .collect()
     }
 
@@ -233,17 +233,17 @@ mod tests {
         Decision {
             row,
             action: Action::StartReview {
-                iid: 5,
+                number: 5,
                 title: "Add foo".to_string(),
                 branch: "ABC-1/foo".to_string(),
-                url: "https://g/mr/5".to_string(),
+                url: "https://g/pr/5".to_string(),
             },
         }
     }
 
-    fn opened(row: u64, iid: u64) -> RoutedEvent {
-        RoutedEvent {
-            event: Event::new(EventKind::Opened, Some(iid), Some("T"), "u", "bob", "opened", "b"),
+    fn opened(row: u64, number: u64) -> RowEvent {
+        RowEvent {
+            event: Event::new(EventKind::Opened, Some(number), Some("T"), "u", "bob", "opened", "b"),
             row,
         }
     }
@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(routing.handled, [3]);
         assert_eq!(routing.input.cells["3"], "Review agent started");
         assert_eq!(routing.input.agent, [json!(3)]);
-        assert_eq!(setup.calls(), "start_agent ABC-1/foo review-pr https://g/mr/5\n");
+        assert_eq!(setup.calls(), "start_agent ABC-1/foo review-pr https://g/pr/5\n");
         assert_eq!(route_actions(&lines), ["5 review"]);
         assert!(!setup.store.dirs.events().exists());
     }
@@ -291,7 +291,7 @@ mod tests {
         let retry = Decision {
             row: 3,
             action: Action::RetryJob {
-                job: crate::engine::event::FailedJob {
+                job: crate::forge::event::FailedJob {
                     id: 11,
                     name: "build".to_string(),
                     failure_reason: Some("api_failure".to_string()),
@@ -327,10 +327,10 @@ mod tests {
         let bump = Decision {
             row: 4,
             action: Action::StartBump {
-                iid: 7,
+                number: 7,
                 title: "Update foo to v2".to_string(),
                 branch: "renovate/foo-2.x".to_string(),
-                url: "https://g/mr/7".to_string(),
+                url: "https://g/pr/7".to_string(),
             },
         };
 
@@ -340,14 +340,14 @@ mod tests {
         assert_eq!(
             added,
             [
-                json!({"section": "agent", "iid": null, "what": "The bump agent of renovate/foo-1.x is stale",
+                json!({"section": "agent", "number": null, "what": "The bump agent of renovate/foo-1.x is stale",
                     "result": null, "url": null})
             ]
         );
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn dismissed_opened_mr_with_no_start_writes_the_none_line() {
+    async fn dismissed_opened_pr_with_no_start_writes_the_none_line() {
         let setup = Setup::new("dismissed", "ok");
         let decisions = vec![
             Decision {

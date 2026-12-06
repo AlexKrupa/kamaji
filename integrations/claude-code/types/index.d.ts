@@ -1,11 +1,11 @@
-/** A view line of `watchd follow`, as `daemon/src/view.rs` writes it. */
+/** A view line of `watchd follow`, as `watchd/src/view.rs` writes it. */
 export type View = {
   key: string
   path: string
   hub: boolean
-  /** The path is the main checkout of the repo. */
+  /** The path is the main worktree of the repo. */
   main: boolean
-  /** The session of the agent record of `key`, or `null` with no record. */
+  /** The session of the watch of `key`, or `null` with no watch. */
   session: string | null
   heading: string | null
   artifacts: Artifact[]
@@ -15,8 +15,8 @@ export type View = {
 export type Branch = {
   name: string | null
   title: string
-  iid: number | null
-  status: string[]
+  number: number | null
+  pr_status: string[]
   rows: ViewRow[]
   artifacts: Artifact[]
 }

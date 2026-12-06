@@ -5,5 +5,5 @@ commit "$SAMPLE_ROOT/repo-stack" b.txt "Add part B"
 spice "$SAMPLE_ROOT/repo-stack" '{"name": "main", "ups": [{"name": "feature-a"}]}
 {"name": "feature-a", "down": {"name": "main"}, "ups": [{"name": "feature-b"}], "change": {"id": "!3"}}
 {"name": "feature-b", "current": true, "down": {"name": "feature-a"}, "change": {"id": "!4"}}'
-(cd "$SAMPLE_ROOT/repo-stack" && "$watchd" kind mine)
+(cd "$SAMPLE_ROOT/repo-stack" && "$watchd" role author)
 agent start stack

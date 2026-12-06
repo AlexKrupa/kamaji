@@ -9,12 +9,12 @@ use tokio::net::UnixStream;
 
 use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
-use crate::core::subs::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, Mode};
-use crate::core::worktrees::Kind;
+use crate::core::role::Role;
+use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode};
 use crate::daemon::store::Store;
-use crate::engine::event::EventKind;
-use crate::engine::mr_number;
-use crate::key::{KeyMode, digits, repo_slug, watch_key, worktree_top};
+use crate::forge::event::EventKind;
+use crate::forge::pr_number;
+use crate::key::{digits, repo_slug, watch_key, worktree_top};
 use crate::local::{git, repo_of, shared_refs};
 use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
@@ -31,11 +31,11 @@ struct WatchArgs {
     repo: Option<PathBuf>,
     max_interval_seconds: u64,
     session: Option<String>,
-    fresh: bool,
+    reset: bool,
     review: bool,
-    mrs: Vec<u64>,
+    prs: Vec<u64>,
     manual: bool,
-    /// Unchecked, because the mode comes from the target.
+    /// Unchecked, because the role comes from the target.
     events: Vec<String>,
 }
 
@@ -58,17 +58,15 @@ impl WatchArgs {
                         .and_then(|minutes| minutes.checked_mul(60))
                         .ok_or("--max-interval needs minutes")?;
                 }
-                // The fixed wait of older watch commands, which sessions still run.
+                // The fixed interval of older watch commands, which sessions still run.
                 "--interval" => {
                     args.next();
                 }
                 "--session" => parsed.session = Some(session_id(args.next())?),
-                "--fresh" => parsed.fresh = true,
+                "--reset" => parsed.reset = true,
                 "--review" => parsed.review = true,
                 "--manual" => parsed.manual = true,
-                "--mr" => parsed
-                    .mrs
-                    .push(mr_number(args.next()).ok_or("--mr needs an MR number")?),
+                "--pr" => parsed.prs.push(pr_number(args.next()).ok_or("--pr needs a PR number")?),
                 "--events" => {
                     let names = args.next().unwrap_or_default();
                     parsed.events = names
@@ -83,8 +81,8 @@ impl WatchArgs {
                 _ => return Err(format!("unexpected argument: {arg}")),
             }
         }
-        if parsed.review && parsed.mrs.len() != 1 {
-            return Err("--review needs exactly one --mr".to_string());
+        if parsed.review && parsed.prs.len() != 1 {
+            return Err("--review needs exactly one --pr".to_string());
         }
         Ok(parsed)
     }
@@ -97,21 +95,21 @@ fn kind_name(kind: EventKind) -> String {
         .unwrap_or_default()
 }
 
-fn hub_mode_of(manual: bool, mode: Mode) -> Result<HubMode, String> {
-    match (manual, mode) {
+fn hub_mode_of(manual: bool, role: Role) -> Result<HubMode, String> {
+    match (manual, role) {
         (false, _) => Ok(HubMode::Auto),
-        (true, Mode::Hub) => Ok(HubMode::Manual),
-        (true, Mode::Author | Mode::Review) => {
-            Err(format!("--manual applies only to the hub mode, not {}", mode.as_str()))
+        (true, Role::Hub) => Ok(HubMode::Manual),
+        (true, Role::Author | Role::Review | Role::Bump | Role::Debug) => {
+            Err(format!("--manual applies only to a hub watch, not {}", role.as_str()))
         }
     }
 }
 
-fn chosen_kinds(names: &[String], mode: Mode) -> Result<Vec<EventKind>, String> {
-    if mode == Mode::Hub && !names.is_empty() {
+fn chosen_kinds(names: &[String], role: Role) -> Result<Vec<EventKind>, String> {
+    if role == Role::Hub && !names.is_empty() {
         return Err("--events: a hub watch has no event kinds".to_string());
     }
-    let allowed = kinds(mode);
+    let allowed = kinds(role);
     names
         .iter()
         .map(|name| {
@@ -121,8 +119,8 @@ fn chosen_kinds(names: &[String], mode: Mode) -> Result<Vec<EventKind>, String> 
                 .ok_or_else(|| {
                     let list: Vec<String> = allowed.iter().copied().map(kind_name).collect();
                     format!(
-                        "--events {name}: not a kind of {} mode. Kinds: {}",
-                        mode.as_str(),
+                        "--events {name}: not a kind of the {} role. Kinds: {}",
+                        role.as_str(),
                         list.join(", ")
                     )
                 })
@@ -134,10 +132,10 @@ struct Target {
     top: PathBuf,
     slug: String,
     key: String,
-    mode: Mode,
+    role: Role,
 }
 
-/// A linked worktree, or the main checkout on a branch that is not the default branch.
+/// A linked worktree, or the main worktree on a branch that is not trunk.
 fn is_author_worktree(top: &Path) -> bool {
     let main = repo_of(top);
     if main.is_some() && main != top.canonicalize().ok() {
@@ -145,8 +143,8 @@ fn is_author_worktree(top: &Path) -> bool {
     }
     let branch = git(top, &["symbolic-ref", "--short", "-q", "HEAD"]).ok();
     let branch = branch.as_deref().map(str::trim_end);
-    let default = shared_refs(top).default_branch;
-    branch.is_some() && default.is_some() && branch != default.as_deref()
+    let trunk = shared_refs(top).trunk;
+    branch.is_some() && trunk.is_some() && branch != trunk.as_deref()
 }
 
 fn target(args: &WatchArgs) -> Result<Target, String> {
@@ -166,20 +164,22 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
     }
     let top = worktree_top(&repo)?;
     let slug = repo_slug(&repo)?;
-    // An author watch with no `--mr` waits for the events of all MRs of the worktree.
-    let mode = match (args.review, args.mrs.is_empty()) {
-        (true, _) => Mode::Review,
-        (false, false) => Mode::Author,
-        (false, true) if is_author_worktree(&top) => Mode::Author,
-        (false, true) => Mode::Hub,
+    // An author watch with no `--pr` waits for the events of all PRs of the worktree.
+    let role = match (args.review, args.prs.is_empty()) {
+        (true, _) if worktree_role(&top) == Some(Role::Bump) => Role::Bump,
+        (true, _) => Role::Review,
+        (false, false) => Role::Author,
+        (false, true) if is_author_worktree(&top) => Role::Author,
+        (false, true) => Role::Hub,
     };
-    let key_mode = match mode {
-        Mode::Hub => KeyMode::Hub,
-        Mode::Author => KeyMode::Author,
-        Mode::Review => KeyMode::Review { iid: args.mrs[0] },
-    };
-    let key = watch_key(&top, &key_mode)?;
-    Ok(Target { top, slug, key, mode })
+    let key = watch_key(&top, role, args.prs.first().copied())?;
+    Ok(Target { top, slug, key, role })
+}
+
+/// The role that `watchd role` or an earlier watch gave the worktree.
+fn worktree_role(top: &Path) -> Option<Role> {
+    let top = top.canonicalize().ok()?;
+    Store::new(StateDirs::for_client(&top).dirs).worktree(&top)?.role
 }
 
 fn current_client() -> ClientDirs {
@@ -194,7 +194,7 @@ async fn connect(client: &ClientDirs, start: bool) -> Result<UnixStream, String>
     if !client.start {
         let base = dirs.watchd.parent().unwrap_or(&dirs.watchd);
         return Err(format!(
-            "no watchd daemon in {}, run: daemon/sample/sample start",
+            "no watchd daemon in {}, run: watchd/sample/sample start",
             base.display()
         ));
     }
@@ -252,11 +252,11 @@ pub async fn watch(args: Vec<String>) -> i32 {
         Ok(target) => target,
         Err(message) => return die(&message),
     };
-    let hub_mode = match hub_mode_of(args.manual, target.mode) {
+    let hub_mode = match hub_mode_of(args.manual, target.role) {
         Ok(hub_mode) => hub_mode,
         Err(message) => return die(&message),
     };
-    let events = match chosen_kinds(&args.events, target.mode) {
+    let events = match chosen_kinds(&args.events, target.role) {
         Ok(events) => events,
         Err(message) => return die(&message),
     };
@@ -265,11 +265,11 @@ pub async fn watch(args: Vec<String>) -> i32 {
         key: target.key,
         slug: target.slug,
         repo: target.top,
-        mode: target.mode,
-        mrs: args.mrs,
+        role: target.role,
+        prs: args.prs,
         max_interval_seconds: args.max_interval_seconds,
         session,
-        fresh: args.fresh,
+        reset: args.reset,
         events,
         hub_mode,
     });
@@ -278,8 +278,8 @@ pub async fn watch(args: Vec<String>) -> i32 {
 
 pub async fn wait(args: Vec<String>) -> i32 {
     let mut session = None;
-    let mut owner_pid = None;
-    let mut rename_owner_session = false;
+    let mut harness_pid = None;
+    let mut inherit_watches = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -287,23 +287,23 @@ pub async fn wait(args: Vec<String>) -> i32 {
                 Ok(id) => session = Some(id),
                 Err(message) => return die(&message),
             },
-            "--owner-pid" => match args
+            "--harness-pid" => match args
                 .next()
                 .filter(|value| digits(value))
                 .and_then(|value| value.parse().ok())
             {
-                Some(pid) => owner_pid = Some(pid),
-                None => return die("--owner-pid needs a PID"),
+                Some(pid) => harness_pid = Some(pid),
+                None => return die("--harness-pid needs a PID"),
             },
-            "--rename-owner-session" => rename_owner_session = true,
+            "--inherit-watches" => inherit_watches = true,
             _ => return die(&format!("unexpected argument: {arg}")),
         }
     }
     let Some(session) = session else {
         return die("wait needs --session");
     };
-    let Some(owner_pid) = owner_pid else {
-        return die("wait needs --owner-pid");
+    let Some(harness_pid) = harness_pid else {
+        return die("wait needs --harness-pid");
     };
     let tick = std::env::var("WATCH_CLIENT_TICK")
         .ok()
@@ -311,15 +311,15 @@ pub async fn wait(args: Vec<String>) -> i32 {
         .map_or(Duration::from_secs(3), Duration::from_secs);
     let client = current_client();
     // No session record means no watch, and a stopped daemon has no watch of any session.
-    let start = rename_owner_session || client.dirs.session(&session).exists();
+    let start = inherit_watches || client.dirs.session(&session).exists();
     let request = envelope(Request::Wait {
         session,
-        owner_pid,
-        rename_owner_session,
+        harness_pid,
+        inherit_watches,
     });
     loop {
-        // A gone owner reads no events: they stay in the inbox for the next waiter.
-        if !process_alive(owner_pid) {
+        // A gone harness process reads no events: they stay in the inbox for the next waiter.
+        if !process_alive(harness_pid) {
             return 0;
         }
         let stream = match connect(&client, start).await {
@@ -340,7 +340,7 @@ pub async fn wait(args: Vec<String>) -> i32 {
                     biased;
                     received = &mut receiving => break received,
                     _ = ticks.tick() => {
-                        if !process_alive(owner_pid) {
+                        if !process_alive(harness_pid) {
                             return 0;
                         }
                     }
@@ -360,7 +360,7 @@ fn deliver(response: Response) -> i32 {
         Response::Events { events, replaced } => {
             let replaced = replaced.iter().map(|key| {
                 let name = serde_json::to_string(&key.key).expect("a key serializes");
-                format!(r#"{{"kind":"replaced","key":{name},"mode":"{}"}}"#, key.mode.as_str())
+                format!(r#"{{"kind":"replaced","key":{name},"role":"{}"}}"#, key.role.as_str())
             });
             let events = events
                 .iter()
@@ -382,23 +382,23 @@ fn deliver(response: Response) -> i32 {
     }
 }
 
-pub async fn unsubscribe(args: Vec<String>) -> i32 {
+pub async fn unwatch(args: Vec<String>) -> i32 {
     let args = match WatchArgs::parse(args) {
         Ok(args) => args,
         Err(message) => return die(&message),
     };
     let Some(session) = args.session.clone() else {
-        return die("unsubscribe needs --session");
+        return die("unwatch needs --session");
     };
     let target = match target(&args) {
         Ok(target) => target,
         Err(message) => return die(&message),
     };
     let client = StateDirs::for_client(&target.top);
-    let request = Request::Unsubscribe {
+    let request = Request::Unwatch {
         key: target.key,
         slug: target.slug,
-        mode: target.mode,
+        role: target.role,
         session,
     };
     ask_ok(&client, &request).await
@@ -413,18 +413,18 @@ async fn ask_ok(client: &ClientDirs, request: &Request) -> i32 {
     }
 }
 
-pub async fn kind(args: Vec<String>) -> i32 {
+pub async fn role(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
-    let Some(kind) = args.next() else {
-        return die("kind needs a kind");
+    let Some(role) = args.next() else {
+        return die("role needs a role");
     };
     if let Some(arg) = args.next() {
         return die(&format!("unexpected argument: {arg}"));
     }
-    let Some(kind) = Kind::parse(&kind) else {
-        return die(&format!("unknown kind: {kind}"));
+    let Some(role) = Role::parse(&role) else {
+        return die(&format!("unknown role: {role}"));
     };
-    ask_ok(&current_client(), &Request::Kind { kind }).await
+    ask_ok(&current_client(), &Request::Role { role }).await
 }
 
 pub async fn artifact(args: Vec<String>) -> i32 {
@@ -453,7 +453,7 @@ pub async fn artifact(args: Vec<String>) -> i32 {
 
 pub async fn route(args: Vec<String>) -> i32 {
     let mut repo = None;
-    let mut iid = None;
+    let mut number = None;
     let mut action = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -462,15 +462,15 @@ pub async fn route(args: Vec<String>) -> i32 {
                 Some(path) => repo = Some(PathBuf::from(path)),
                 None => return die("--repo needs a path"),
             },
-            "--iid" => match mr_number(args.next()) {
-                Some(number) => iid = Some(number),
-                None => return die("--iid needs an MR number"),
+            "--pr" => match pr_number(args.next()) {
+                Some(parsed) => number = Some(parsed),
+                None => return die("--pr needs a PR number"),
             },
             "--action" => match args.next() {
                 Some(value) => action = Some(value),
                 None => return die("--action needs an action"),
             },
-            // The host file gives the flags of the watch command.
+            // The forge file gives the flags of the watch command.
             "--session" => {
                 if let Err(message) = session_id(args.next()) {
                     return die(&message);
@@ -479,8 +479,8 @@ pub async fn route(args: Vec<String>) -> i32 {
             _ => return die(&format!("unexpected argument: {arg}")),
         }
     }
-    let Some(iid) = iid else {
-        return die("route needs --iid");
+    let Some(number) = number else {
+        return die("route needs --pr");
     };
     let action_text = action.unwrap_or_default();
     let Some(action) = RouteAction::parse(&action_text) else {
@@ -496,7 +496,7 @@ pub async fn route(args: Vec<String>) -> i32 {
     let client = StateDirs::for_client(&target.top);
     let request = Request::Route {
         key: target.key,
-        iid,
+        number,
         action,
     };
     ask_ok(&client, &request).await
@@ -553,8 +553,8 @@ pub async fn report(args: Vec<String>) -> i32 {
     };
     let request = Request::Report {
         key: target.key,
-        mode: target.mode,
-        mrs: args.mrs.clone(),
+        role: target.role,
+        prs: args.prs.clone(),
         input,
     };
     match ask(&StateDirs::for_client(&target.top), &request, true).await {
@@ -578,7 +578,7 @@ pub async fn status() -> i32 {
         _ => StatusReport {
             pid: None,
             repos: Vec::new(),
-            subs: Store::new(client.dirs).sub_status(),
+            watches: Store::new(client.dirs).watch_status(),
         },
     };
     match report.pid {
@@ -586,25 +586,25 @@ pub async fn status() -> i32 {
         None => println!("no daemon"),
     }
     for repo in &report.repos {
-        let (hour, minute, second) = local_time(repo.last_poll);
-        println!("{} last poll {hour:02}:{minute:02}:{second:02}", repo.slug);
+        let (hour, minute, second) = local_time(repo.last_round);
+        println!("{} last round {hour:02}:{minute:02}:{second:02}", repo.slug);
     }
-    for status in &report.subs {
-        let sub = &status.sub;
-        let mrs: Vec<String> = sub.mrs.iter().map(u64::to_string).collect();
-        let mrs = if mrs.is_empty() { "-".to_string() } else { mrs.join(",") };
+    for status in &report.watches {
+        let watch = &status.watch;
+        let prs: Vec<String> = watch.prs.iter().map(u64::to_string).collect();
+        let prs = if prs.is_empty() { "-".to_string() } else { prs.join(",") };
         let live = if status.live { "live" } else { "away" };
         println!(
-            "{}\t{}\t{mrs}\t{live}\t{}",
-            sub.key,
-            sub.mode.as_str(),
+            "{}\t{}\t{prs}\t{live}\t{}",
+            watch.key,
+            watch.role.as_str(),
             status.inbox_lines
         );
     }
     0
 }
 
-/// Reads the state files, so that a hook starts no daemon: mode, repo, and MRs, tab separated.
+/// Reads the state files, so that a hook starts no daemon: role, repo, and PRs, tab separated.
 pub fn watches(args: Vec<String>) -> i32 {
     let mut session = None;
     let mut args = args.into_iter();
@@ -620,11 +620,11 @@ pub fn watches(args: Vec<String>) -> i32 {
     let Some(session) = session else {
         return die("watches needs --session");
     };
-    for sub in Store::new(current_client().dirs).subs() {
-        if sub.session == session {
-            let mrs: Vec<String> = sub.mrs.iter().map(u64::to_string).collect();
-            let mrs = if mrs.is_empty() { "-".to_string() } else { mrs.join(",") };
-            println!("{}\t{}\t{mrs}", sub.mode.as_str(), sub.repo.display());
+    for watch in Store::new(current_client().dirs).watches() {
+        if watch.session == session {
+            let prs: Vec<String> = watch.prs.iter().map(u64::to_string).collect();
+            let prs = if prs.is_empty() { "-".to_string() } else { prs.join(",") };
+            println!("{}\t{}\t{prs}", watch.role.as_str(), watch.repo.display());
         }
     }
     0
@@ -645,7 +645,7 @@ pub async fn debug_state() -> i32 {
 }
 
 pub async fn follow(after: Option<u64>) -> i32 {
-    // A follower has no repo. The sample watcher selects its daemon with `XDG_STATE_HOME`.
+    // A follower has no repo. The sample follower selects its daemon with `XDG_STATE_HOME`.
     let client = ClientDirs {
         dirs: StateDirs::from_env(),
         start: true,
@@ -680,11 +680,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mr_flag_takes_one_bang_prefix() {
-        let parse = |value: &str| WatchArgs::parse(vec!["--mr".into(), value.into()]).map(|args| args.mrs);
+    fn pr_flag_takes_one_bang_prefix() {
+        let parse = |value: &str| WatchArgs::parse(vec!["--pr".into(), value.into()]).map(|args| args.prs);
 
         assert_eq!(parse("!5"), Ok(vec![5]));
-        assert_eq!(parse("!!5"), Err("--mr needs an MR number".to_string()));
+        assert_eq!(parse("!!5"), Err("--pr needs a PR number".to_string()));
     }
 
     #[test]
@@ -703,12 +703,12 @@ mod tests {
 
     fn parse_events(flags: &[&str]) -> Result<Vec<EventKind>, String> {
         let args = WatchArgs::parse(flags.iter().map(|flag| flag.to_string()).collect())?;
-        chosen_kinds(&args.events, Mode::Review)
+        chosen_kinds(&args.events, Role::Review)
     }
 
     #[test]
     fn events_parses_kinds() {
-        let chosen = parse_events(&["--review", "--mr", "5", "--events", "pushed,comment"]);
+        let chosen = parse_events(&["--review", "--pr", "5", "--events", "pushed,comment"]);
 
         assert_eq!(chosen, Ok(vec![EventKind::Pushed, EventKind::Comment]));
     }
@@ -716,23 +716,26 @@ mod tests {
     #[test]
     fn events_needs_kinds() {
         let needs = Err("--events needs kinds".to_string());
-        assert_eq!(parse_events(&["--review", "--mr", "5", "--events"]), needs);
-        assert_eq!(parse_events(&["--review", "--mr", "5", "--events", ""]), needs);
+        assert_eq!(parse_events(&["--review", "--pr", "5", "--events"]), needs);
+        assert_eq!(parse_events(&["--review", "--pr", "5", "--events", ""]), needs);
     }
 
     #[test]
-    fn events_rejects_a_kind_outside_the_mode() {
-        let names: Vec<String> = kinds(Mode::Review).iter().copied().map(kind_name).collect();
+    fn events_rejects_a_kind_outside_the_role() {
+        let names: Vec<String> = kinds(Role::Review).iter().copied().map(kind_name).collect();
 
-        let chosen = parse_events(&["--review", "--mr", "5", "--events", "todo"]);
+        let chosen = parse_events(&["--review", "--pr", "5", "--events", "todo"]);
 
-        let expected = format!("--events todo: not a kind of review mode. Kinds: {}", names.join(", "));
+        let expected = format!(
+            "--events todo: not a kind of the review role. Kinds: {}",
+            names.join(", ")
+        );
         assert_eq!(chosen, Err(expected));
     }
 
     #[test]
     fn events_on_a_hub_watch_has_its_own_error() {
-        let chosen = chosen_kinds(&["todo".to_string()], Mode::Hub);
+        let chosen = chosen_kinds(&["todo".to_string()], Role::Hub);
 
         assert_eq!(chosen, Err("--events: a hub watch has no event kinds".to_string()));
     }
@@ -740,12 +743,12 @@ mod tests {
     #[test]
     fn manual_on_an_author_watch_has_its_own_error() {
         assert_eq!(
-            hub_mode_of(true, Mode::Author),
-            Err("--manual applies only to the hub mode, not author".to_string())
+            hub_mode_of(true, Role::Author),
+            Err("--manual applies only to a hub watch, not author".to_string())
         );
         assert_eq!(
-            hub_mode_of(true, Mode::Review),
-            Err("--manual applies only to the hub mode, not review".to_string())
+            hub_mode_of(true, Role::Review),
+            Err("--manual applies only to a hub watch, not review".to_string())
         );
     }
 
@@ -758,17 +761,17 @@ mod tests {
 
         assert!(manual.manual);
         assert_eq!(
-            (manual.repo, manual.review, manual.mrs, manual.session),
-            (plain.repo, plain.review, plain.mrs, plain.session)
+            (manual.repo, manual.review, manual.prs, manual.session),
+            (plain.repo, plain.review, plain.prs, plain.session)
         );
-        assert_eq!(hub_mode_of(true, Mode::Hub), Ok(HubMode::Manual));
-        assert_eq!(hub_mode_of(false, Mode::Hub), Ok(HubMode::Auto));
+        assert_eq!(hub_mode_of(true, Role::Hub), Ok(HubMode::Manual));
+        assert_eq!(hub_mode_of(false, Role::Hub), Ok(HubMode::Auto));
     }
 
     #[test]
     fn watch_flags_with_session_parse_for_report() {
-        let args = WatchArgs::parse(["--session", "s", "--mr", "5"].map(String::from).to_vec());
+        let args = WatchArgs::parse(["--session", "s", "--pr", "5"].map(String::from).to_vec());
 
-        assert_eq!(args.map(|args| args.mrs), Ok(vec![5]));
+        assert_eq!(args.map(|args| args.prs), Ok(vec![5]));
     }
 }

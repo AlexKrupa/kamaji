@@ -15,7 +15,7 @@ cd "$worktree" || exit 1
 echo "agent loop in $worktree: watchd watch --session $$ $*"
 "$watchd" watch --session "$$" "$@" || { echo "watchd watch: exit $?, the agent loop stops"; exit 1; }
 while true; do
-  events=$("$watchd" wait --session "$$" --owner-pid "$$")
+  events=$("$watchd" wait --session "$$" --harness-pid "$$")
   code=$?
   [ -z "$events" ] || echo "$events"
   if [ "$code" != 0 ]; then

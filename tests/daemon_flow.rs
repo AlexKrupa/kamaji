@@ -23,18 +23,18 @@ fn hub_client() -> &'static Checks {
             format!("{} {}", run.code, norow(&run.out)),
         );
         c.check("no daemon: client starts it", "yes", yes_no(is_daemon(w.daemon_pid())));
-        let sub = w.sub_of("app");
+        let watch = w.watch_of("app");
         c.check(
-            "subscription: record",
+            "watch: file",
             format!("app app hub [] 600 {}", w.session_id()),
             format!(
                 "{} {} {} {} {} {}",
-                sub["key"].as_str().unwrap_or_default(),
-                sub["slug"].as_str().unwrap_or_default(),
-                sub["mode"].as_str().unwrap_or_default(),
-                sub["mrs"],
-                sub["max_interval_seconds"],
-                sub["session"].as_str().unwrap_or_default()
+                watch["key"].as_str().unwrap_or_default(),
+                watch["slug"].as_str().unwrap_or_default(),
+                watch["role"].as_str().unwrap_or_default(),
+                watch["prs"],
+                watch["max_interval_seconds"],
+                watch["session"].as_str().unwrap_or_default()
             ),
         );
 
@@ -54,8 +54,8 @@ fn hub_client() -> &'static Checks {
             format!("daemon {}", w.daemon_pid().unwrap_or(0)),
             status.lines().next().unwrap_or_default(),
         );
-        let poll = status.lines().any(|line| {
-            line.strip_prefix("app last poll ").is_some_and(|time| {
+        let round = status.lines().any(|line| {
+            line.strip_prefix("app last round ").is_some_and(|time| {
                 time.len() == 8
                     && time.bytes().enumerate().all(|(index, byte)| match index {
                         2 | 5 => byte == b':',
@@ -63,9 +63,9 @@ fn hub_client() -> &'static Checks {
                     })
             })
         });
-        c.check("status: repo loop", "yes", yes_no(poll));
+        c.check("status: repo loop", "yes", yes_no(round));
         c.check(
-            "status lists the subscription",
+            "status lists the watch",
             "app\thub\t-\tlive\t0",
             status
                 .lines()
@@ -75,8 +75,8 @@ fn hub_client() -> &'static Checks {
         );
 
         let repo = w.env.repo.to_str().unwrap().to_string();
-        c.check("unsubscribe: exit 0", 0, w.unsubscribe(&["--repo", &repo]).code);
-        c.check("unsubscribe removes the subscription", "yes", w.sub_gone("app"));
+        c.check("unwatch: exit 0", 0, w.unwatch(&["--repo", &repo]).code);
+        c.check("unwatch removes the watch", "yes", w.watch_gone("app"));
         c
     })
 }
@@ -93,17 +93,17 @@ fn errors() -> &'static Checks {
         );
         w.events(&w.author_key(), &[ev("pushed", 5)]);
         let other = "session-other";
-        let owner = session();
+        let harness = session();
         let one = w.start(w.watch_command(&[]));
-        let two = w.start(w.as_session(w.watch_command(&["--mr", "5"]), other, owner.id()));
+        let two = w.start(w.as_session(w.watch_command(&["--pr", "5"]), other, harness.id()));
         one.wait(20);
         two.wait(20);
         let one = w.start(w.wait_command());
-        let two = w.start(w.as_session(w.wait_command(), other, owner.id()));
-        // A hub check with no hub record keeps no events: the event comes after the record.
+        let two = w.start(w.as_session(w.wait_command(), other, harness.id()));
+        // A hub check with no hub watch keeps no events: the event comes after the watch.
         w.events("app", &[ev("todo", 5)]);
         let (one, two) = (one.wait(20).unwrap(), two.wait(20).unwrap());
-        end(owner);
+        end(harness);
         let combined = |run: &support::Run| norow(&[run.out.as_str(), run.err.as_str()].concat());
         c.check(
             "two clients at once: both get events",
@@ -131,7 +131,7 @@ fn errors() -> &'static Checks {
             format!("0 {}", ev("todo", 7)),
             format!("{} {}", run.code, norow(&run.out)),
         );
-        c.check("network error: subscription stays", "no", w.sub_gone("app"));
+        c.check("network error: watch stays", "no", w.watch_gone("app"));
         c.check(
             "network error: logged, not counted",
             "1 0",
@@ -146,7 +146,7 @@ fn errors() -> &'static Checks {
             "1 watchd: hub watch app: HTTP 403 on todos",
             format!("{} {}", run.code, run.err),
         );
-        c.check("HTTP 403: no subscription", "yes", w.sub_gone("app"));
+        c.check("HTTP 403: no watch", "yes", w.watch_gone("app"));
 
         w.events("app", &[ev("todo", 9)]);
         w.watch_wait(&[]);
@@ -154,9 +154,9 @@ fn errors() -> &'static Checks {
         wait_for(5, || w.has_error("app"));
         let run = w.wait();
         c.check(
-            "HTTP 403 with no client: next client exit 1, no subscription",
+            "HTTP 403 with no client: next client exit 1, no watch",
             "1 watchd: hub watch app: HTTP 403 on todos yes",
-            format!("{} {} {}", run.code, run.err, w.sub_gone("app")),
+            format!("{} {} {}", run.code, run.err, w.watch_gone("app")),
         );
 
         w.fake("app", "exit", "1\n1\n1\n1\n1\n");
@@ -188,7 +188,7 @@ fn idle_stop() -> &'static Checks {
         command.env("WATCHD_IDLE_SECONDS", "2");
         w.run(command);
         let pid = w.daemon_pid().unwrap_or(0);
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap()]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap()]);
         wait_for(6, || !alive(pid));
         c.check(
             "idle stop: daemon gone",
@@ -242,8 +242,8 @@ fn no_daemon_client_starts_it() {
 }
 
 #[test]
-fn subscription_record() {
-    hub_client().assert("subscription: record");
+fn watch_file() {
+    hub_client().assert("watch: file");
 }
 
 #[test]
@@ -262,18 +262,18 @@ fn status_repo_loop() {
 }
 
 #[test]
-fn status_lists_the_subscription() {
-    hub_client().assert("status lists the subscription");
+fn status_lists_the_watch() {
+    hub_client().assert("status lists the watch");
 }
 
 #[test]
-fn unsubscribe_exit_0() {
-    hub_client().assert("unsubscribe: exit 0");
+fn unwatch_exit_0() {
+    hub_client().assert("unwatch: exit 0");
 }
 
 #[test]
-fn unsubscribe_removes_the_subscription() {
-    hub_client().assert("unsubscribe removes the subscription");
+fn unwatch_removes_the_watch() {
+    hub_client().assert("unwatch removes the watch");
 }
 
 #[test]
@@ -302,8 +302,8 @@ fn network_error_no_client_error_event_comes() {
 }
 
 #[test]
-fn network_error_subscription_stays() {
-    errors().assert("network error: subscription stays");
+fn network_error_watch_stays() {
+    errors().assert("network error: watch stays");
 }
 
 #[test]
@@ -317,13 +317,13 @@ fn http_403_client_exit_1_with_the_text() {
 }
 
 #[test]
-fn http_403_no_subscription() {
-    errors().assert("HTTP 403: no subscription");
+fn http_403_no_watch() {
+    errors().assert("HTTP 403: no watch");
 }
 
 #[test]
-fn http_403_with_no_client_next_client_exit_1_no_subscription() {
-    errors().assert("HTTP 403 with no client: next client exit 1, no subscription");
+fn http_403_with_no_client_next_client_exit_1_no_watch() {
+    errors().assert("HTTP 403 with no client: next client exit 1, no watch");
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn six_network_errors_then_a_success_give_the_event() {
     let run = w.watch_wait(&[]);
 
     assert_eq!((run.code, norow(&run.out)), (0, ev("todo", 7)), "{}", run.err);
-    assert!(w.has_sub("app"), "{}", w.log());
+    assert!(w.has_watch("app"), "{}", w.log());
     assert_eq!(
         (w.log_count("network error"), w.log_count("error 1 of 5")),
         (6, 0),
@@ -369,7 +369,7 @@ fn permanent_error_with_the_host_unreachable_is_a_network_error() {
 
     assert_eq!(watch.code, 0, "{}", watch.err);
     assert!(wait_for(10, || w.log_count("network error") == 1), "{}", w.log());
-    assert!(w.has_sub("app"), "{}", w.log());
+    assert!(w.has_watch("app"), "{}", w.log());
     assert_eq!(w.log_count("permanent error"), 0, "{}", w.log());
 }
 
@@ -383,10 +383,10 @@ fn the_process_group_of_the_client_gets_sigterm_the_daemon_stays() {
     process_group().assert("the process group of the client gets SIGTERM: the daemon stays");
 }
 
-const PULL_BLOCKED: &str = r#"{"kind":"pull-blocked","iid":null,"title":null,"url":"","actor":"","detail":"changes in tracked files","branch":"main","item":"pull:main"}"#;
-const DEFAULT_FAILED: &str = r#"{"kind":"default-failed","iid":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"main-failed:main"}"#;
+const PULL_BLOCKED: &str = r#"{"kind":"pull-blocked","number":null,"title":null,"url":"","actor":"","detail":"changes in tracked files","branch":"main","item":"pull:main"}"#;
+const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main"}"#;
 
-/// A hub record with no waiting client.
+/// A hub watch with no waiting client.
 fn live_hub(w: &Watchd) {
     w.events("app", &[ev("todo", 5)]);
     assert_eq!(w.watch_wait(&[]).code, 0);
@@ -418,11 +418,11 @@ fn mixed_round_gives_the_model_only_its_events() {
     let hub = w.start(w.wait_command());
     wait_for(5, || w.waiting(&w.session_id()));
 
-    w.events("app", &[PULL_BLOCKED.to_string(), DEFAULT_FAILED.to_string()]);
+    w.events("app", &[PULL_BLOCKED.to_string(), TRUNK_FAILED.to_string()]);
     let run = hub.wait(10).expect("the hub client gets the events");
     let report = w.report("{}", &["--print"]);
 
-    assert_eq!(support::each(&run.out, "kind"), "default-failed");
+    assert_eq!(support::each(&run.out, "kind"), "trunk-failed");
     assert!(
         report.out.contains("Pull blocked: changes in tracked files"),
         "{}",
@@ -467,7 +467,7 @@ fn a_daemon_with_no_state_folder_gives_a_client_error_with_the_folder() {
 fn the_stderr_of_the_daemon_goes_to_its_log() {
     let w = Watchd::new();
     // A file in the place of a folder of the state: the daemon writes the error to stderr.
-    w.write_state("subs", "");
+    w.write_state("watches", "");
     let mut command = w.command();
     command.arg("daemon");
 

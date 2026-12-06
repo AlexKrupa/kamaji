@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use super::{Routing, is_runner_failure};
 use crate::core::worktrees::Target;
-use crate::daemon::{Daemon, NAP_STEP};
-use crate::engine::event::{Event, EventKind, FailedJob};
-use crate::engine::{EngineError, JobStatus, remote_url, split_remote};
-use crate::nap::{NapEnd, nap};
+use crate::daemon::{Daemon, INTERVAL_STEP};
+use crate::forge::event::{Event, EventKind, FailedJob};
+use crate::forge::{ForgeError, JobStatus, remote_url, split_remote};
+use crate::interval::{IntervalEnd, elapse};
 use crate::platform::{full_wake, now_seconds, online};
 use crate::report::{Add, AddSection, ReportInput};
 
@@ -20,7 +20,7 @@ pub struct Retry {
     pub url: String,
 }
 
-/// A failure for another reason goes to the hub model as a `default-failed` event with only that job.
+/// A failure for another reason goes to the hub agent as a `trunk-failed` event with only that job.
 pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
     let Retry {
         mut job,
@@ -36,7 +36,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             let text = format!("{branch}: job {name} failed 3 times (runner failure), stopped");
             return add_row(&daemon, &target, text, &url).await;
         }
-        let new = match daemon.engine.retry_job(target.repo.clone(), job.id).await {
+        let new = match daemon.forge.retry_job(target.repo.clone(), job.id).await {
             Ok(new) => new,
             Err(error) => {
                 return add_row(
@@ -90,7 +90,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
                 .await;
             }
             "failed" if is_runner_failure(&failed) => job = failed,
-            "failed" => return ask_model(&daemon, &target, failed, &branch, pipeline, &url).await,
+            "failed" => return ask_agent(&daemon, &target, failed, &branch, pipeline, &url).await,
             other => {
                 return add_row(
                     &daemon,
@@ -116,9 +116,9 @@ async fn wait(daemon: &Daemon, target: &Target, job_id: u64) -> WaitEnd {
     let host = remote.as_deref().and_then(split_remote).map(|(host, _)| host);
     let mut waited = Duration::ZERO;
     loop {
-        let end = nap(daemon.retry_interval, NAP_STEP, now_seconds, |step| async move {
+        let end = elapse(daemon.retry_interval, INTERVAL_STEP, now_seconds, |step| async move {
             tokio::time::sleep(step).await;
-            // A stop ends the nap: the stop of the daemon waits for this task.
+            // A stop ends the interval: the stop of the daemon waits for this task.
             (daemon.stopping(), full_wake().await)
         })
         .await;
@@ -126,25 +126,25 @@ async fn wait(daemon: &Daemon, target: &Target, job_id: u64) -> WaitEnd {
             return WaitEnd::Stopped;
         }
         // Sleep time does not count.
-        if end == NapEnd::Asleep {
+        if end == IntervalEnd::Asleep {
             if !daemon.wait_network(&target.repo, host).await {
                 return WaitEnd::Stopped;
             }
             continue;
         }
-        match daemon.engine.job(target.repo.clone(), job_id).await {
+        match daemon.forge.job(target.repo.clone(), job_id).await {
             Ok(status) => match status.status.as_str() {
                 "success" | "failed" | "canceled" | "skipped" => return WaitEnd::Finished(status),
                 _ => {}
             },
             // A network outage does not count, but an error with the network up does, as for HTTP 502.
-            Err(EngineError::Network(_)) if !online(host).await => {
+            Err(ForgeError::Network(_)) if !online(host).await => {
                 if !daemon.wait_network(&target.repo, host).await {
                     return WaitEnd::Stopped;
                 }
                 continue;
             }
-            Err(EngineError::Network(_)) => {}
+            Err(ForgeError::Network(_)) => {}
             Err(error) => return WaitEnd::Failed(error.message().trim_end().to_string()),
         }
         waited += daemon.retry_interval;
@@ -158,7 +158,7 @@ async fn add_row(daemon: &Daemon, target: &Target, text: String, url: &str) {
     let input = ReportInput {
         add: vec![Add {
             section: AddSection::Agent,
-            iid: None,
+            number: None,
             what: Some(text),
             result: None,
             url: Some(url.to_string()),
@@ -171,13 +171,13 @@ async fn add_row(daemon: &Daemon, target: &Target, text: String, url: &str) {
     daemon.changed.notify_waiters();
 }
 
-async fn ask_model(daemon: &Daemon, target: &Target, job: FailedJob, branch: &str, pipeline: u64, url: &str) {
+async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &str, pipeline: u64, url: &str) {
     let event = Event {
-        item: Some(format!("main-failed:{branch}")),
+        item: Some(format!("trunk-failed:{branch}")),
         jobs: Some(vec![job.name.clone()]),
         failed: Some(vec![job]),
         ..Event::new(
-            EventKind::DefaultFailed,
+            EventKind::TrunkFailed,
             None,
             None,
             url,
@@ -199,9 +199,10 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::core::subs::{Agent, HubMode, Mode};
+    use crate::core::role::Role;
+    use crate::core::watches::{HubMode, Watch};
     use crate::daemon::store::Store;
-    use crate::engine::fake::FakeEngine;
+    use crate::forge::fake::FakeForge;
     use crate::paths::StateDirs;
     use crate::workspaces::FakeWorkspaces;
 
@@ -216,16 +217,16 @@ mod tests {
             let _ = std::fs::remove_dir_all(&base);
             let store = Store::new(StateDirs {
                 watchd: base.join("watchd"),
-                engine: base.join("watch-gitlab"),
+                forge: base.join("watchd/forge"),
             });
             store.ensure_dirs().unwrap();
             let fake = base.join("fake");
             std::fs::create_dir_all(&fake).unwrap();
             let mut daemon = Daemon::new(
                 store,
-                Box::new(FakeEngine {
+                Box::new(FakeForge {
                     dir: fake.clone(),
-                    engine_dir: base.join("watch-gitlab"),
+                    forge_dir: base.join("watchd/forge"),
                 }),
                 Box::new(FakeWorkspaces { dir: fake }),
             );
@@ -256,9 +257,9 @@ mod tests {
             Target {
                 key: "app".to_string(),
                 slug: "app".to_string(),
-                mode: Mode::Hub,
+                role: Role::Hub,
                 repo: self.base.clone(),
-                mrs: Vec::new(),
+                prs: Vec::new(),
             }
         }
 
@@ -348,17 +349,17 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn other_failure_goes_to_the_model_with_only_that_job() {
+    async fn other_failure_goes_to_the_agent_with_only_that_job() {
         let setup = Setup::new("other", Duration::from_secs(3600));
-        setup.daemon.lock().await.store.write_sub(&Agent {
+        setup.daemon.lock().await.store.write_watch(&Watch {
             key: "app".to_string(),
             slug: "app".to_string(),
             repo: setup.base.clone(),
-            mode: Mode::Hub,
-            mrs: Vec::new(),
+            role: Role::Hub,
+            prs: Vec::new(),
             max_interval_seconds: 600,
             session: "s".to_string(),
-            ended_mrs: Vec::new(),
+            ended_prs: Vec::new(),
             events: Vec::new(),
             hub_mode: HubMode::Auto,
         });
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(
             (event.kind, event.jobs.clone(), event.url.as_str()),
             (
-                crate::engine::event::EventKind::DefaultFailed,
+                crate::forge::event::EventKind::TrunkFailed,
                 Some(vec!["build".to_string()]),
                 "https://g/-/pipelines/7"
             )

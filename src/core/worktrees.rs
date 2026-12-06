@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::subs::{Agent, Mode};
-use crate::engine::state::{Need, OwnMr};
+use crate::core::role::Role;
+use crate::core::watches::Watch;
+use crate::forge::state::{OwnPr, WorktreeStatus};
 use crate::key::review_key;
 use crate::view::StoredArtifact;
 
@@ -17,7 +18,7 @@ pub struct Repos {
 }
 
 /// `key` is the git state at the last read of git-spice. `stack` has the branches above the trunk.
-/// `ended` has the merged or closed MRs, and `ended_branches` has their source branches.
+/// `ended` has the merged or closed PRs, and `ended_branches` has their source branches.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorktreeState {
     pub path: PathBuf,
@@ -25,10 +26,10 @@ pub struct WorktreeState {
     pub branch: Option<String>,
     pub key: String,
     pub stack: Vec<String>,
-    pub mrs: Vec<u64>,
-    /// The MR of each branch of `stack` that has one.
+    pub prs: Vec<u64>,
+    /// The PR of each branch of `stack` that has one.
     #[serde(default)]
-    pub branch_mrs: BTreeMap<String, u64>,
+    pub branch_prs: BTreeMap<String, u64>,
     #[serde(default)]
     pub conflict: Vec<String>,
     #[serde(default)]
@@ -37,58 +38,35 @@ pub struct WorktreeState {
     pub ended_branches: Vec<String>,
     #[serde(default)]
     pub lookup_branch: Option<String>,
-    /// From `watchd kind` or the first agent.
+    /// From `watchd role` or the first agent.
     #[serde(default)]
-    pub kind: Option<Kind>,
+    pub role: Option<Role>,
     /// The end of the last agent.
     #[serde(default)]
     pub stage: Option<Stage>,
-    /// The needs-you values of the last check of each author or review key, for the sidebar with no
+    /// The status values of the last check of each author or review key, for the sidebar with no
     /// live agent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub needs: BTreeMap<String, Vec<Need>>,
+    pub status: BTreeMap<String, Vec<WorktreeStatus>>,
     /// The files and URLs of the work that clients recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<StoredArtifact>,
-    /// The ended MRs of the stack, in end order. They stay while the stack has a branch that did
+    /// The ended PRs of the stack, in end order. They stay while the stack has a branch that did
     /// not end.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ended_records: Vec<EndedRecord>,
+    pub ended_watches: Vec<EndedWatch>,
 }
 
-/// A merged or closed MR. The view takes the branch, title, and URL from here: the engine drops
-/// the state of an ended MR, and `git-spice repo sync` deletes its branch.
+/// A merged or closed PR. The view takes the branch, title, and URL from here: the forge drops
+/// the state of an ended PR, and `git-spice repo sync` deletes its branch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EndedRecord {
+pub struct EndedWatch {
     pub branch: String,
-    pub iid: u64,
+    pub number: u64,
     pub title: Option<String>,
     pub url: String,
     /// `merged` or `closed`.
     pub state: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Mine,
-    Review,
-    Bump,
-    Debug,
-    Hub,
-}
-
-impl Kind {
-    pub fn parse(text: &str) -> Option<Kind> {
-        match text {
-            "mine" => Some(Kind::Mine),
-            "review" => Some(Kind::Review),
-            "bump" => Some(Kind::Bump),
-            "debug" => Some(Kind::Debug),
-            "hub" => Some(Kind::Hub),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,21 +76,21 @@ pub enum Stage {
     Stopped,
 }
 
-/// `repo` is the folder of the check: the main checkout for the hub and the own MRs, else the
+/// `repo` is the folder of the check: the main worktree for the hub and the own PRs, else the
 /// worktree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub key: String,
     pub slug: String,
-    pub mode: Mode,
+    pub role: Role,
     pub repo: PathBuf,
-    pub mrs: Vec<u64>,
+    pub prs: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReviewLink {
     pub worktree: PathBuf,
-    pub iid: u64,
+    pub number: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -120,85 +98,91 @@ pub struct Reviews {
     pub reviews: Vec<ReviewLink>,
 }
 
-pub fn lookup_branch<'a>(state: &'a WorktreeState, default: Option<&str>, reviews: &[ReviewLink]) -> Option<&'a str> {
+pub fn lookup_branch<'a>(state: &'a WorktreeState, trunk: Option<&str>, reviews: &[ReviewLink]) -> Option<&'a str> {
     let branch = state.branch.as_deref()?;
     let linked = reviews.iter().any(|link| link.worktree == state.path);
     let done = state.lookup_branch.as_deref() == Some(branch);
-    match state.mrs.is_empty() && !linked && !done && default != Some(branch) {
+    match state.prs.is_empty() && !linked && !done && trunk != Some(branch) {
         true => Some(branch),
         false => None,
     }
 }
 
-/// An MR of an author or own target is in no other target.
+/// A PR of an author or own target is in no other target.
 pub fn targets(
     repo: &Path,
     slug: &str,
     worktrees: &[WorktreeState],
-    own_mrs: &[OwnMr],
+    own_prs: &[OwnPr],
     reviews: &[ReviewLink],
-    agents: &[Agent],
+    watches: &[Watch],
     key_of: &dyn Fn(&Path) -> String,
 ) -> Vec<Target> {
-    let target = |key: String, mode: Mode, folder: &Path, mrs: Vec<u64>| Target {
+    let target = |key: String, role: Role, folder: &Path, prs: Vec<u64>| Target {
         key,
         slug: slug.to_string(),
-        mode,
+        role,
         repo: folder.to_path_buf(),
-        mrs,
+        prs,
     };
-    let hub = agents.iter().any(|agent| agent.mode == Mode::Hub);
+    let hub = watches.iter().any(|watch| watch.role == Role::Hub);
     let mut list = match hub {
-        true => vec![target(slug.to_string(), Mode::Hub, repo, Vec::new())],
+        true => vec![target(slug.to_string(), Role::Hub, repo, Vec::new())],
         false => Vec::new(),
     };
     let mut taken: Vec<u64> = Vec::new();
-    let agent_reviews = agents
+    let watch_reviews = watches
         .iter()
-        .filter(|agent| agent.mode == Mode::Review)
-        .filter_map(|agent| Some((agent.repo.clone(), *agent.mrs.first()?)));
-    let links = reviews.iter().map(|link| (link.worktree.clone(), link.iid));
-    // Two worktrees can review the same MR: the MR cache gives it one fetch in a round.
-    for (worktree, iid) in links.chain(agent_reviews) {
-        let key = review_key(&key_of(&worktree), iid);
+        .filter(|watch| watch.role.uses_review_key())
+        .filter_map(|watch| Some((watch.repo.clone(), *watch.prs.first()?)));
+    let links = reviews.iter().map(|link| (link.worktree.clone(), link.number));
+    // Two worktrees can review the same PR: the PR cache gives it one fetch in a forge round.
+    for (worktree, number) in links.chain(watch_reviews) {
+        let key = review_key(&key_of(&worktree), number);
         if list.iter().any(|known| known.key == key) {
             continue;
         }
-        taken.push(iid);
-        list.push(target(key, Mode::Review, &worktree, vec![iid]));
+        // The watch of the key gives the wake set. A link with no watch has no agent to wake.
+        let role = watches
+            .iter()
+            .find(|watch| watch.key == key)
+            .map_or(Role::Review, |watch| watch.role);
+        taken.push(number);
+        list.push(target(key, role, &worktree, vec![number]));
     }
-    let open =
-        |mrs: &[u64], ended: &[u64]| -> Vec<u64> { mrs.iter().copied().filter(|iid| !ended.contains(iid)).collect() };
+    let open = |prs: &[u64], ended: &[u64]| -> Vec<u64> {
+        prs.iter().copied().filter(|number| !ended.contains(number)).collect()
+    };
     let mut authors: Vec<(String, PathBuf, Vec<u64>)> = worktrees
         .iter()
-        .map(|state| (key_of(&state.path), state.path.clone(), open(&state.mrs, &state.ended)))
+        .map(|state| (key_of(&state.path), state.path.clone(), open(&state.prs, &state.ended)))
         .collect();
-    for agent in agents.iter().filter(|agent| agent.mode == Mode::Author) {
-        let mrs = open(&agent.mrs, &agent.ended_mrs);
-        match authors.iter_mut().find(|(key, ..)| *key == agent.key) {
-            Some((.., known)) => known.extend(mrs),
-            None => authors.push((agent.key.clone(), agent.repo.clone(), mrs)),
+    for watch in watches.iter().filter(|watch| watch.role == Role::Author) {
+        let prs = open(&watch.prs, &watch.ended_prs);
+        match authors.iter_mut().find(|(key, ..)| *key == watch.key) {
+            Some((.., known)) => known.extend(prs),
+            None => authors.push((watch.key.clone(), watch.repo.clone(), prs)),
         }
     }
-    for (key, folder, mrs) in authors {
+    for (key, folder, prs) in authors {
         let mut left: Vec<u64> = Vec::new();
-        for iid in mrs {
-            if !taken.contains(&iid) {
-                taken.push(iid);
-                left.push(iid);
+        for number in prs {
+            if !taken.contains(&number) {
+                taken.push(number);
+                left.push(number);
             }
         }
         if !left.is_empty() {
-            list.push(target(key, Mode::Author, &folder, left));
+            list.push(target(key, Role::Author, &folder, left));
         }
     }
-    let own: Vec<u64> = own_mrs
+    let own: Vec<u64> = own_prs
         .iter()
-        .map(|mr| mr.iid)
-        .filter(|iid| !taken.contains(iid))
+        .map(|pr| pr.number)
+        .filter(|number| !taken.contains(number))
         .collect();
     if hub && !own.is_empty() {
-        list.push(target(format!("{slug}-own"), Mode::Author, repo, own));
+        list.push(target(format!("{slug}-own"), Role::Author, repo, own));
     }
     list
 }
@@ -218,26 +202,26 @@ impl WorktreeState {
             branch,
             key,
             stack: stack.clone().map(|branch| branch.name.clone()).collect(),
-            mrs: stack.clone().filter_map(|branch| branch.mr).collect(),
-            branch_mrs: stack
-                .filter_map(|branch| Some((branch.name.clone(), branch.mr?)))
+            prs: stack.clone().filter_map(|branch| branch.pr).collect(),
+            branch_prs: stack
+                .filter_map(|branch| Some((branch.name.clone(), branch.pr?)))
                 .collect(),
             conflict: Vec::new(),
             ended: Vec::new(),
             ended_branches: Vec::new(),
             lookup_branch: None,
-            kind: None,
+            role: None,
             stage: None,
-            needs: BTreeMap::new(),
+            status: BTreeMap::new(),
             artifacts: Vec::new(),
-            ended_records: Vec::new(),
+            ended_watches: Vec::new(),
         }
     }
 
-    /// The local state of `key` is read. A state from before `branch_mrs` has MRs and no
-    /// `branch_mrs`, and it is read again.
+    /// The local state of `key` is read. A state from before `branch_prs` has PRs and no
+    /// `branch_prs`, and it is read again.
     pub fn is_read_with(&self, key: &str) -> bool {
-        self.key == key && (self.mrs.is_empty() || !self.branch_mrs.is_empty())
+        self.key == key && (self.prs.is_empty() || !self.branch_prs.is_empty())
     }
 
     /// The other fields have other writers. `read.ended_branches` has the ended branches of the
@@ -245,30 +229,30 @@ impl WorktreeState {
     pub fn set_local(&mut self, read: WorktreeState) {
         self.repo = read.repo;
         self.branch = read.branch;
-        // An MR that ended during the git calls makes the next local round test again.
+        // A PR that ended during the git calls makes the next local round test again.
         self.key = match self.ended_branches == read.ended_branches {
             true => read.key,
             false => String::new(),
         };
         self.stack = read.stack;
-        self.mrs = read.mrs;
-        self.branch_mrs = read.branch_mrs;
+        self.prs = read.prs;
+        self.branch_prs = read.branch_prs;
         self.conflict = read.conflict;
         if stack_ended(self) {
-            self.ended_records.clear();
+            self.ended_watches.clear();
         }
     }
 }
 
 /// With no live watch, a new task starts, and the end stage of an earlier watch does not apply to it.
-pub fn set_kind(state: &mut WorktreeState, kind: Kind, live_watch: bool) {
-    state.kind = Some(kind);
+pub fn set_role(state: &mut WorktreeState, role: Role, live_watch: bool) {
+    state.role = Some(role);
     if !live_watch {
         state.stage = None;
     }
 }
 
-/// A branch with no MR keeps the stack open: a watch does not see it.
+/// A branch with no PR keeps the stack open: a watch does not see it.
 pub fn stack_ended(state: &WorktreeState) -> bool {
     state.stack.iter().all(|branch| state.ended_branches.contains(branch))
 }
@@ -280,7 +264,7 @@ pub struct SpiceBranch {
     pub current: bool,
     pub down: Option<String>,
     pub ups: Vec<String>,
-    pub mr: Option<u64>,
+    pub pr: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -312,7 +296,7 @@ pub fn parse_spice_log(text: &str) -> Vec<SpiceBranch> {
             current: line.current,
             down: line.down.map(|down| down.name),
             ups: line.ups.into_iter().map(|up| up.name).collect(),
-            mr: line.change.and_then(|change| change.id.strip_prefix('!')?.parse().ok()),
+            pr: line.change.and_then(|change| change.id.strip_prefix('!')?.parse().ok()),
         })
         .collect()
 }
@@ -353,7 +337,7 @@ pub fn top_branches(branches: &[SpiceBranch]) -> Vec<String> {
         .collect()
 }
 
-/// One conflict test: the commits of `tip` that are not in `base`, against the default branch.
+/// One conflict test: the commits of `tip` that are not in `base`, against the trunk.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConflictTest {
     pub base: Option<String>,
@@ -361,10 +345,10 @@ pub struct ConflictTest {
 }
 
 /// The top branch has the commits of all branches below it. The commits of an ended branch are
-/// in the default branch, or are not for it: they leave the test.
+/// in the trunk, or are not for it: they leave the test.
 pub fn conflict_tests(
     branch: Option<&str>,
-    default: &str,
+    trunk: &str,
     branches: &[SpiceBranch],
     ended: &[String],
 ) -> Vec<ConflictTest> {
@@ -372,7 +356,7 @@ pub fn conflict_tests(
     let stack: Vec<&SpiceBranch> = branches.iter().filter(|branch| branch.down.is_some()).collect();
     if stack.is_empty() {
         return branch
-            .filter(|name| *name != default && !is_ended(name))
+            .filter(|name| *name != trunk && !is_ended(name))
             .map(|tip| ConflictTest {
                 base: None,
                 tip: tip.to_string(),
@@ -404,28 +388,28 @@ pub fn conflict_tests(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::subs::{Agent, HubMode, Mode};
-    use crate::engine::state::OwnMr;
+    use crate::core::watches::{HubMode, Watch};
+    use crate::forge::state::OwnPr;
 
-    fn worktree(path: &str, mrs: &[u64], ended: &[u64]) -> WorktreeState {
+    fn worktree(path: &str, prs: &[u64], ended: &[u64]) -> WorktreeState {
         WorktreeState {
-            mrs: mrs.to_vec(),
+            prs: prs.to_vec(),
             ended: ended.to_vec(),
             ..WorktreeState::new(path.into(), "/r".into(), Some("b".into()), "k".into(), &[])
         }
     }
 
     #[test]
-    fn ended_records_stay_while_a_stack_branch_did_not_end() {
+    fn ended_watches_stay_while_a_stack_branch_did_not_end() {
         let read = |stack: &[&str]| WorktreeState {
             stack: stack.iter().map(|name| name.to_string()).collect(),
             ..worktree("/w", &[], &[])
         };
         let mut state = WorktreeState {
             ended_branches: vec!["a".into()],
-            ended_records: vec![EndedRecord {
+            ended_watches: vec![EndedWatch {
                 branch: "a".into(),
-                iid: 1,
+                number: 1,
                 title: None,
                 url: "u".into(),
                 state: "merged".into(),
@@ -434,92 +418,92 @@ mod tests {
         };
 
         state.set_local(read(&["a", "b"]));
-        let kept = state.ended_records.len();
+        let kept = state.ended_watches.len();
         state.set_local(read(&["a"]));
 
-        assert_eq!((kept, state.ended_records.len()), (1, 0));
+        assert_eq!((kept, state.ended_watches.len()), (1, 0));
     }
 
-    fn own(iids: &[u64]) -> Vec<OwnMr> {
-        iids.iter().map(|iid| OwnMr { iid: *iid }).collect()
+    fn own(numbers: &[u64]) -> Vec<OwnPr> {
+        numbers.iter().map(|number| OwnPr { number: *number }).collect()
     }
 
     fn key_of(path: &Path) -> String {
         format!("app-{}", path.display())
     }
 
-    fn summary(targets: &[Target]) -> Vec<(String, Mode, String, Vec<u64>)> {
+    fn summary(targets: &[Target]) -> Vec<(String, Role, String, Vec<u64>)> {
         targets
             .iter()
             .map(|target| {
                 let repo = target.repo.display().to_string();
-                (target.key.clone(), target.mode, repo, target.mrs.clone())
+                (target.key.clone(), target.role, repo, target.prs.clone())
             })
             .collect()
     }
 
-    fn row(key: &str, mode: Mode, repo: &str, mrs: &[u64]) -> (String, Mode, String, Vec<u64>) {
-        (key.to_string(), mode, repo.to_string(), mrs.to_vec())
+    fn row(key: &str, role: Role, repo: &str, prs: &[u64]) -> (String, Role, String, Vec<u64>) {
+        (key.to_string(), role, repo.to_string(), prs.to_vec())
     }
 
-    fn hub_agent() -> Agent {
-        agent("app", Mode::Hub, "/r", &[])
+    fn hub_watch() -> Watch {
+        watch("app", Role::Hub, "/r", &[])
     }
 
     #[test]
-    fn targets_have_no_hub_and_no_own_mrs_with_no_hub_agent() {
+    fn targets_have_no_hub_and_no_own_prs_with_no_hub_watch() {
         let worktrees = [worktree("/r/a", &[12], &[])];
-        let agents = [agent("app-/r/b", Mode::Author, "/r/b", &[13])];
+        let watches = [watch("app-/r/b", Role::Author, "/r/b", &[13])];
 
-        let targets = targets(Path::new("/r"), "app", &worktrees, &own(&[14]), &[], &agents, &key_of);
+        let targets = targets(Path::new("/r"), "app", &worktrees, &own(&[14]), &[], &watches, &key_of);
 
         assert_eq!(
             summary(&targets),
             [
-                row("app-/r/a", Mode::Author, "/r/a", &[12]),
-                row("app-/r/b", Mode::Author, "/r/b", &[13]),
+                row("app-/r/a", Role::Author, "/r/a", &[12]),
+                row("app-/r/b", Role::Author, "/r/b", &[13]),
             ]
         );
     }
 
     #[test]
-    fn targets_have_one_hub_and_one_author_per_worktree_with_mrs() {
+    fn targets_have_one_hub_and_one_author_per_worktree_with_prs() {
         let worktrees = [
             worktree("/r", &[], &[]),
             worktree("/r/a", &[12], &[]),
             worktree("/r/b", &[13, 14], &[]),
         ];
 
-        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &[hub_agent()], &key_of);
+        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &[hub_watch()], &key_of);
 
         assert_eq!(
             summary(&targets),
             [
-                row("app", Mode::Hub, "/r", &[]),
-                row("app-/r/a", Mode::Author, "/r/a", &[12]),
-                row("app-/r/b", Mode::Author, "/r/b", &[13, 14]),
+                row("app", Role::Hub, "/r", &[]),
+                row("app-/r/a", Role::Author, "/r/a", &[12]),
+                row("app-/r/b", Role::Author, "/r/b", &[13, 14]),
             ]
         );
         assert!(targets.iter().all(|target| target.slug == "app"));
     }
 
     #[test]
-    fn targets_skip_a_worktree_with_all_mrs_ended() {
+    fn targets_skip_a_worktree_with_all_prs_ended() {
         let worktrees = [worktree("/r/a", &[12], &[12]), worktree("/r/b", &[13, 14], &[13])];
 
-        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &[hub_agent()], &key_of);
+        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &[hub_watch()], &key_of);
 
         assert_eq!(
             summary(&targets),
             [
-                row("app", Mode::Hub, "/r", &[]),
-                row("app-/r/b", Mode::Author, "/r/b", &[14])
+                row("app", Role::Hub, "/r", &[]),
+                row("app-/r/b", Role::Author, "/r/b", &[14])
             ]
         );
     }
 
     #[test]
-    fn targets_put_own_mrs_without_worktree_in_the_own_key() {
+    fn targets_put_own_prs_without_worktree_in_the_own_key() {
         let worktrees = [worktree("/r/a", &[12], &[])];
 
         let targets = targets(
@@ -528,12 +512,12 @@ mod tests {
             &worktrees,
             &own(&[12, 14]),
             &[],
-            &[hub_agent()],
+            &[hub_watch()],
             &key_of,
         );
 
         assert_eq!(
-            targets.last().map(|target| (target.key.as_str(), target.mrs.clone())),
+            targets.last().map(|target| (target.key.as_str(), target.prs.clone())),
             Some(("app-own", vec![14]))
         );
         assert_eq!(
@@ -543,11 +527,11 @@ mod tests {
     }
 
     #[test]
-    fn targets_have_each_mr_one_time() {
+    fn targets_have_each_pr_one_time() {
         let worktrees = [worktree("/r/a", &[12, 20], &[])];
         let reviews = [ReviewLink {
             worktree: "/r/c".into(),
-            iid: 20,
+            number: 20,
         }];
 
         let targets = targets(
@@ -556,31 +540,31 @@ mod tests {
             &worktrees,
             &own(&[12, 20, 30]),
             &reviews,
-            &[hub_agent()],
+            &[hub_watch()],
             &key_of,
         );
 
         assert_eq!(
             summary(&targets),
             [
-                row("app", Mode::Hub, "/r", &[]),
-                row("app-/r/c-review-20", Mode::Review, "/r/c", &[20]),
-                row("app-/r/a", Mode::Author, "/r/a", &[12]),
-                row("app-own", Mode::Author, "/r", &[30]),
+                row("app", Role::Hub, "/r", &[]),
+                row("app-/r/c-review-20", Role::Review, "/r/c", &[20]),
+                row("app-/r/a", Role::Author, "/r/a", &[12]),
+                row("app-own", Role::Author, "/r", &[30]),
             ]
         );
     }
 
     #[test]
-    fn targets_have_a_review_of_the_same_mr_in_each_worktree() {
+    fn targets_have_a_review_of_the_same_pr_in_each_worktree() {
         let reviews = [
             ReviewLink {
                 worktree: "/r/c".into(),
-                iid: 20,
+                number: 20,
             },
             ReviewLink {
                 worktree: "/r/d".into(),
-                iid: 20,
+                number: 20,
             },
         ];
 
@@ -591,11 +575,11 @@ mod tests {
     }
 
     #[test]
-    fn lookup_branch_needs_a_branch_with_no_mr_no_link_and_no_lookup() {
+    fn lookup_branch_needs_a_branch_with_no_pr_no_link_and_no_lookup() {
         let plain = worktree("/r/a", &[], &[]);
         let link = [ReviewLink {
             worktree: "/r/a".into(),
-            iid: 20,
+            number: 20,
         }];
         let looked_up = WorktreeState {
             lookup_branch: Some("b".into()),
@@ -607,51 +591,76 @@ mod tests {
         };
 
         assert_eq!(lookup_branch(&plain, Some("main"), &[]), Some("b"));
-        assert_eq!(lookup_branch(&plain, Some("b"), &[]), None, "the default branch");
+        assert_eq!(lookup_branch(&plain, Some("b"), &[]), None, "the trunk");
         assert_eq!(
             lookup_branch(&worktree("/r/a", &[12], &[]), None, &[]),
             None,
-            "a git-spice MR"
+            "a git-spice PR"
         );
         assert_eq!(lookup_branch(&plain, None, &link), None, "a review link");
         assert_eq!(lookup_branch(&looked_up, None, &[]), None, "the same branch again");
         assert_eq!(lookup_branch(&detached, None, &[]), None, "no branch");
     }
 
-    fn agent(key: &str, mode: Mode, repo: &str, mrs: &[u64]) -> Agent {
-        Agent {
+    fn watch(key: &str, role: Role, repo: &str, prs: &[u64]) -> Watch {
+        Watch {
             key: key.to_string(),
             slug: "app".to_string(),
             repo: repo.into(),
-            mode,
-            mrs: mrs.to_vec(),
+            role,
+            prs: prs.to_vec(),
             max_interval_seconds: 600,
             session: "s".to_string(),
-            ended_mrs: vec![9],
+            ended_prs: vec![9],
             events: Vec::new(),
             hub_mode: HubMode::Auto,
         }
     }
 
     #[test]
-    fn targets_have_the_mrs_of_a_live_agent() {
+    fn targets_have_the_prs_of_a_live_agent() {
         let worktrees = [worktree("/r/a", &[12], &[])];
-        let agents = [
-            agent("app-/r/a", Mode::Author, "/r/a", &[12, 13, 9]),
-            agent("app-/r", Mode::Author, "/r", &[5]),
-            agent("app-/r/c-review-20", Mode::Review, "/r/c", &[20]),
-            agent("app", Mode::Hub, "/r", &[]),
+        let watches = [
+            watch("app-/r/a", Role::Author, "/r/a", &[12, 13, 9]),
+            watch("app-/r", Role::Author, "/r", &[5]),
+            watch("app-/r/c-review-20", Role::Review, "/r/c", &[20]),
+            watch("app", Role::Hub, "/r", &[]),
         ];
 
-        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &agents, &key_of);
+        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &watches, &key_of);
 
         assert_eq!(
             summary(&targets),
             [
-                row("app", Mode::Hub, "/r", &[]),
-                row("app-/r/c-review-20", Mode::Review, "/r/c", &[20]),
-                row("app-/r/a", Mode::Author, "/r/a", &[12, 13]),
-                row("app-/r", Mode::Author, "/r", &[5]),
+                row("app", Role::Hub, "/r", &[]),
+                row("app-/r/c-review-20", Role::Review, "/r/c", &[20]),
+                row("app-/r/a", Role::Author, "/r/a", &[12, 13]),
+                row("app-/r", Role::Author, "/r", &[5]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_review_link_with_a_bump_watch_gives_a_bump_target() {
+        let reviews = [
+            ReviewLink {
+                worktree: "/r/c".into(),
+                number: 20,
+            },
+            ReviewLink {
+                worktree: "/r/d".into(),
+                number: 21,
+            },
+        ];
+        let watches = [watch("app-/r/c-review-20", Role::Bump, "/r/c", &[20])];
+
+        let targets = targets(Path::new("/r"), "app", &[], &[], &reviews, &watches, &key_of);
+
+        assert_eq!(
+            summary(&targets),
+            [
+                row("app-/r/c-review-20", Role::Bump, "/r/c", &[20]),
+                row("app-/r/d-review-21", Role::Review, "/r/d", &[21]),
             ]
         );
     }
@@ -666,8 +675,8 @@ mod tests {
         let branches = parse_spice_log(STACK);
 
         assert_eq!(top_branches(&branches), ["b"]);
-        let mrs: Vec<Option<u64>> = branches.iter().map(|branch| branch.mr).collect();
-        assert_eq!(mrs, [None, Some(12), None]);
+        let prs: Vec<Option<u64>> = branches.iter().map(|branch| branch.pr).collect();
+        assert_eq!(prs, [None, Some(12), None]);
         assert_eq!(branches[1].ups, ["b"]);
     }
 
@@ -723,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn conflict_tests_skip_the_default_branch() {
+    fn conflict_tests_skip_the_trunk() {
         assert_eq!(conflict_tests(Some("main"), "main", &[], &[]), []);
     }
 
@@ -771,11 +780,11 @@ mod tests {
             &current_stack(&parse_spice_log(&trunk)),
         );
 
-        assert_eq!((state.stack, state.mrs), (Vec::<String>::new(), Vec::<u64>::new()));
+        assert_eq!((state.stack, state.prs), (Vec::<String>::new(), Vec::<u64>::new()));
     }
 
     #[test]
-    fn worktree_on_a_stack_has_the_mr_of_each_branch() {
+    fn worktree_on_a_stack_has_the_pr_of_each_branch() {
         let state = WorktreeState::new(
             "/r".into(),
             "/r".into(),
@@ -785,14 +794,14 @@ mod tests {
         );
 
         assert_eq!(
-            (state.stack, state.mrs),
+            (state.stack, state.prs),
             (vec!["a".to_string(), "b".to_string()], vec![12])
         );
-        assert_eq!(state.branch_mrs, BTreeMap::from([("a".to_string(), 12)]));
+        assert_eq!(state.branch_prs, BTreeMap::from([("a".to_string(), 12)]));
     }
 
     #[test]
-    fn state_with_mrs_and_no_branch_mrs_is_read_again() {
+    fn state_with_prs_and_no_branch_prs_is_read_again() {
         let read = WorktreeState::new(
             "/r".into(),
             "/r".into(),
@@ -801,7 +810,7 @@ mod tests {
             &current_stack(&parse_spice_log(STACK)),
         );
         let old = WorktreeState {
-            branch_mrs: BTreeMap::new(),
+            branch_prs: BTreeMap::new(),
             ..read.clone()
         };
 
@@ -820,15 +829,15 @@ mod tests {
     }
 
     #[test]
-    fn kind_without_live_subscription_clears_the_stage() {
+    fn role_without_live_watch_clears_the_stage() {
         let mut state = WorktreeState {
-            kind: Some(Kind::Mine),
+            role: Some(Role::Author),
             stage: Some(Stage::Done),
             ..WorktreeState::new("/r".into(), "/r".into(), None, String::new(), &[])
         };
-        set_kind(&mut state, Kind::Review, true);
-        assert_eq!((state.kind, state.stage), (Some(Kind::Review), Some(Stage::Done)));
-        set_kind(&mut state, Kind::Bump, false);
-        assert_eq!((state.kind, state.stage), (Some(Kind::Bump), None));
+        set_role(&mut state, Role::Review, true);
+        assert_eq!((state.role, state.stage), (Some(Role::Review), Some(Stage::Done)));
+        set_role(&mut state, Role::Bump, false);
+        assert_eq!((state.role, state.stage), (Some(Role::Bump), None));
     }
 }

@@ -16,8 +16,8 @@ pub const CLIENT_SECONDS: u64 = 15;
 
 static NEXT_OUTPUT: AtomicUsize = AtomicUsize::new(0);
 
-/// One test daemon at a time, because parallel daemons slow the 1-second rounds that the checks
-/// wait for.
+/// One test daemon at a time, because parallel daemons slow the 1-second forge rounds that the
+/// checks wait for.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 pub struct Watchd {
@@ -25,15 +25,17 @@ pub struct Watchd {
     pub session: Child,
     pub events: PathBuf,
     pub watchd: PathBuf,
-    fake_engine: bool,
+    fake_forge: bool,
     _serial: MutexGuard<'static, ()>,
 }
 
-pub fn ev(kind: &str, iid: u64) -> String {
-    format!(r#"{{"kind":"{kind}","iid":{iid},"title":"Add foo","url":"u","actor":"anna","detail":"d","branch":"b"}}"#)
+pub fn ev(kind: &str, number: u64) -> String {
+    format!(
+        r#"{{"kind":"{kind}","number":{number},"title":"Add foo","url":"u","actor":"anna","detail":"d","branch":"b"}}"#
+    )
 }
 
-/// The daemon adds `key` and `mode` as the first fields, and `row` as the last field.
+/// The daemon adds `key` and `role` as the first fields, and `row` as the last field.
 pub fn norow(text: &str) -> String {
     text.lines()
         .map(|line| {
@@ -83,7 +85,7 @@ pub fn sleep(seconds: u64) {
     std::thread::sleep(Duration::from_secs(seconds));
 }
 
-/// A stand-in owner process of a session.
+/// A stand-in harness process of a session.
 pub fn session() -> Child {
     Command::new("sleep").arg("600").spawn().unwrap()
 }
@@ -155,7 +157,7 @@ impl Watchd {
         // A failed test leaves the lock poisoned: the next test can still run.
         let serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut env = TestEnv::new();
-        // A short wait after each round, with no backoff.
+        // A short wait after each forge round, with no backoff.
         env.set_env("WATCHD_MANAGED_SECONDS", "1");
         let events = env.dir.join("events");
         std::fs::create_dir_all(&events).unwrap();
@@ -171,21 +173,21 @@ impl Watchd {
             events,
             watchd,
             env,
-            fake_engine: true,
+            fake_forge: true,
             _serial: serial,
         }
     }
 
-    /// The managed loops use the real waits: 120 s after a round.
+    /// The managed loops use the real waits: 120 s after a forge round.
     pub fn with_real_wait() -> Watchd {
         let mut watchd = Watchd::new();
         watchd.env.remove_env("WATCHD_MANAGED_SECONDS");
         watchd
     }
 
-    pub fn with_gitlab_engine() -> Watchd {
+    pub fn with_gitlab_forge() -> Watchd {
         let mut watchd = Watchd::new();
-        watchd.fake_engine = false;
+        watchd.fake_forge = false;
         watchd
     }
 
@@ -203,11 +205,11 @@ impl Watchd {
 
     pub fn command_of(&self, program: &Path) -> Command {
         let mut command = self.env.command_of(program);
-        for name in ["WATCHD_FAKE_ENGINE", "WATCHD_IDLE_SECONDS", "WATCHD_ENGINE_SAVE"] {
+        for name in ["WATCHD_FAKE_FORGE", "WATCHD_IDLE_SECONDS", "WATCHD_FORGE_SAVE"] {
             command.env_remove(name);
         }
-        if self.fake_engine {
-            command.env("WATCHD_FAKE_ENGINE", &self.events);
+        if self.fake_forge {
+            command.env("WATCHD_FAKE_FORGE", &self.events);
         }
         command
             .env("WATCHD_TICK", "0.2")
@@ -230,7 +232,7 @@ impl Watchd {
     pub fn wait_command(&self) -> Command {
         let mut command = self.command();
         let pid = self.session_pid().to_string();
-        command.args(["wait", "--session", &self.session_id(), "--owner-pid", &pid]);
+        command.args(["wait", "--session", &self.session_id(), "--harness-pid", &pid]);
         command
     }
 
@@ -245,7 +247,7 @@ impl Watchd {
         self.wait()
     }
 
-    /// The same command with the values of `--session` and `--owner-pid` of a different session.
+    /// The same command with the values of `--session` and `--harness-pid` of a different session.
     pub fn as_session(&self, command: Command, id: &str, pid: u32) -> Command {
         let mut changed = Command::new(command.get_program());
         let mut args = command.get_args();
@@ -256,7 +258,7 @@ impl Watchd {
                     args.next();
                     changed.arg(id);
                 }
-                Some("--owner-pid") => {
+                Some("--harness-pid") => {
                     args.next();
                     changed.arg(pid.to_string());
                 }
@@ -276,11 +278,9 @@ impl Watchd {
         changed
     }
 
-    pub fn unsubscribe(&self, args: &[&str]) -> Run {
+    pub fn unwatch(&self, args: &[&str]) -> Run {
         let mut command = self.command();
-        command
-            .args(["unsubscribe", "--session", &self.session_id()])
-            .args(args);
+        command.args(["unwatch", "--session", &self.session_id()]).args(args);
         self.run(command)
     }
 
@@ -374,7 +374,7 @@ impl Watchd {
     pub fn write_state(&self, path: &str, text: &str) {
         let file = self.watchd.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(self.watchd.join("format"), "4\n").unwrap();
+        std::fs::write(self.watchd.join("format"), "5\n").unwrap();
         std::fs::write(file, text).unwrap();
     }
 
@@ -386,12 +386,13 @@ impl Watchd {
         self.log().lines().filter(|line| line.contains(text)).count()
     }
 
-    /// A round that runs during the call counts. To see the effect of an action, ask for 2.
+    /// A local round that runs during the call counts. To see the effect of an action, ask for 2.
     pub fn local_rounds(&self, count: usize) {
         self.rounds("local round end", count);
     }
 
-    /// Only for a loop that polls each second: a loop with a long wait does not end a round.
+    /// Only for a loop that runs a forge round each second: a loop with a long interval does not end a
+    /// forge round.
     pub fn managed_rounds(&self, count: usize) {
         self.rounds("round done:", count);
     }
@@ -416,16 +417,16 @@ impl Watchd {
         serde_json::from_str(&run.out).unwrap_or(Value::Null)
     }
 
-    pub fn sub_of(&self, key: &str) -> Value {
-        self.state()["subs"][key].clone()
+    pub fn watch_of(&self, key: &str) -> Value {
+        self.state()["watches"][key].clone()
     }
 
-    pub fn has_sub(&self, key: &str) -> bool {
-        !self.sub_of(key).is_null()
+    pub fn has_watch(&self, key: &str) -> bool {
+        !self.watch_of(key).is_null()
     }
 
-    pub fn sub_gone(&self, key: &str) -> &'static str {
-        if self.has_sub(key) { "no" } else { "yes" }
+    pub fn watch_gone(&self, key: &str) -> &'static str {
+        if self.has_watch(key) { "no" } else { "yes" }
     }
 
     pub fn inbox_of(&self, key: &str) -> String {

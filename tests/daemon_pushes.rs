@@ -19,7 +19,7 @@ fn origin(w: &Watchd) -> (PathBuf, PathBuf) {
 }
 
 /// Returns the new head.
-fn push_mr_head(w: &Watchd, origin: &Path, folder: &Path) -> String {
+fn push_pr_head(w: &Watchd, origin: &Path, folder: &Path) -> String {
     let head = w.env.git(folder, &["rev-parse", "HEAD"]);
     w.env.git(
         folder,
@@ -40,7 +40,7 @@ fn pushed(head: &str) -> String {
 
 fn pushed_over(old_head: &str, new_head: &str) -> String {
     format!(
-        r#"{{"kind":"pushed","iid":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b","old_base":"b1","old_head":"{old_head}","new_base":"b1","new_head":"{new_head}"}}"#
+        r#"{{"kind":"pushed","number":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b","old_base":"b1","old_head":"{old_head}","new_base":"b1","new_head":"{new_head}"}}"#
     )
 }
 
@@ -66,10 +66,10 @@ fn push_from_elsewhere_reaches_the_author() {
     let w = Watchd::new();
     let (origin, pusher) = origin(&w);
     w.env.commit(&pusher, "from elsewhere");
-    let head = push_mr_head(&w, &origin, &pusher);
+    let head = push_pr_head(&w, &origin, &pusher);
     w.events(&w.author_key(), &[pushed(&head)]);
 
-    let run = w.watch_wait(&["--mr", "5"]);
+    let run = w.watch_wait(&["--pr", "5"]);
 
     let events = events(&run);
     assert_eq!(events.len(), 1, "{}", run.out);
@@ -86,12 +86,12 @@ fn own_push_reaches_no_author() {
     let key = w.author_key();
     w.events(&key, &[pushed(&head)]);
 
-    assert_eq!(w.watch(&["--mr", "5"]).code, 0);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let checked = wait_for(10, || w.rounds_of(&key) >= 2);
 
     assert!(checked, "{}", w.log());
     assert_eq!(w.inbox_of(&key), "");
-    assert_eq!(w.log_count("fetch of MR"), 0, "{}", w.log());
+    assert_eq!(w.log_count("fetch of PR"), 0, "{}", w.log());
 }
 
 #[test]
@@ -103,12 +103,12 @@ fn failed_fetch_still_delivers_pushed() {
     let review = format!("{}-review-5", w.author_key());
     w.events(&review, &[pushed(&head)]);
 
-    let run = w.watch_wait(&["--review", "--mr", "5"]);
+    let run = w.watch_wait(&["--review", "--pr", "5"]);
 
     let events = events(&run);
     assert_eq!(events.len(), 1, "{}", run.out);
     assert_eq!(events[0]["kind"], "pushed");
-    assert_eq!(w.log_count("fetch of MR 5:"), 1, "{}", w.log());
+    assert_eq!(w.log_count("fetch of PR 5:"), 1, "{}", w.log());
     assert_eq!(w.log_count(" of 5:"), 0, "{}", w.log());
 }
 
@@ -119,11 +119,11 @@ fn force_push_moves_the_review_branch() {
     let reviewed = w.env.git(&w.env.repo, &["rev-parse", "HEAD"]);
     w.env
         .git(&pusher, &["commit", "-q", "--amend", "--allow-empty", "-m", "amended"]);
-    let head = push_mr_head(&w, &origin, &pusher);
+    let head = push_pr_head(&w, &origin, &pusher);
     let review = format!("{}-review-5", w.author_key());
     w.events(&review, &[pushed_over(&reviewed, &head)]);
 
-    let run = w.watch_wait(&["--review", "--mr", "5"]);
+    let run = w.watch_wait(&["--review", "--pr", "5"]);
 
     let events = events(&run);
     assert_eq!(events.len(), 1, "{}", run.out);

@@ -1,52 +1,52 @@
-//! Usage: watchd engine [--repo PATH] [--fresh] [--review] [--mr IID]... [--skip-mr IID]...
-//!                     [--item-mr IID]...
-//!        watchd engine --lookup BRANCH [--repo PATH]
-//! One check of the watch daemon. It prints one JSON line for each new event: kind, iid, title,
+//! Usage: watchd check [--repo PATH] [--fresh] [--review] [--pr NUMBER]... [--skip-pr NUMBER]...
+//!                     [--item-pr NUMBER]...
+//!        watchd check --lookup BRANCH [--repo PATH]
+//! One check of the forge. It prints one JSON line for each new event: kind, number, title,
 //! url, actor, detail, branch. With no state file, the check only saves the state. A value that the
-//! saved state does not have gives no event at its first check. Exception: in author mode, the
-//! first check of an open MR reports a failed pipeline and a conflict.
+//! saved state does not have gives no event at its first check. Exception: for the author role, the
+//! first check of an open PR reports a failed pipeline and a conflict.
 //! --fresh: delete the state file before the check.
-//! --skip-mr: hub mode, an MR with a review watch.
-//! --item-mr: hub mode, an MR with a pending item of the hub. The state saves the end time of a
-//! merged or closed MR.
-//! --lookup: print the open MR of BRANCH, with no check.
-//! WATCH_MR_CACHE=DIR: a fetched MR goes to DIR/<project>-<iid>.json, and a later fetch of the MR
+//! --skip-pr: hub role, a PR with a review watch.
+//! --item-pr: hub role, a PR with a pending item of the hub. The state saves the end time of a
+//! merged or closed PR.
+//! --lookup: print the open PR of BRANCH, with no check.
+//! WATCH_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the PR
 //! reads it. Two clones with the same directory name share one DIR.
 //!
-//! Hub mode (no --mr) watches the project of the repo, for the hub. Events:
+//! The hub role (no --pr) watches the project of the repo, for the hub. Events:
 //!   kind            when                                          except
-//!   todo            a new pending to-do item on an MR             on an MR of the user
-//!   opened          a new open MR, of the newest 100              an MR of the user
-//!   note            a new comment on an MR of a different         a comment of the user, a system
+//!   todo            a new pending to-do item on a PR             on a PR of the user
+//!   opened          a new open PR, of the newest 100              a PR of the user
+//!   note            a new comment on a PR of a different         a comment of the user, a system
 //!                   person that the user commented on (14 days)   note
 //!   reaction        a new reaction on a comment of the user       a reaction of the user
-//!   default-failed  a new failed default-branch pipeline          a pipeline id below the saved id,
+//!   trunk-failed    a new failed trunk pipeline                   a pipeline id below the saved id,
 //!                                                                 for example during a job retry
-//! An MR of --skip-mr gives only the review_requested to-do item and the opened event. The agent of
+//! A PR of --skip-pr gives only the review_requested to-do item and the opened event. The agent of
 //! the review watch reports the other events.
-//! opened: actor is the MR author. todo and opened: author is the MR author, absent if GitLab does
-//! not give it. default-failed: iid and title are null, previous is the status of the saved
-//! default-branch pipeline or null, and jobs are the names of the failed jobs.
-//! A review_requested to-do item gives draft, the draft state of the MR. Later, the first check
-//! that sees the MR as not a draft gives a second todo event with waited: true.
+//! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
+//! not give it. trunk-failed: number and title are null, previous is the status of the saved
+//! trunk pipeline or null, and jobs are the names of the failed jobs.
+//! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
+//! that sees the PR as not a draft gives a second todo event with waited: true.
 //!
-//! Author mode (--mr, one for each MR, `!` prefix allowed) watches the MRs of a worktree.
-//! Review mode (--review and one --mr) watches one MR for its reviewer. The two modes give the same
-//! events. The daemon keeps the events of each mode: see `src/core/filter.rs`. Events:
+//! The author role (--pr, one for each PR, `!` prefix allowed) watches the PRs of a worktree.
+//! The review role (--review and one --pr) watches one PR for its reviewer. The two roles give the
+//! same events. The daemon keeps the events of each role: see `src/core/filter.rs`. Events:
 //!   kind                     when                                       except
 //!   pipeline                 the head pipeline failed or passed. A failed
 //!                            pipeline has jobs: the names of the failed jobs
 //!   comment                  a new comment                              a comment of the user
 //!   own-comment              a new comment of the user
-//!   reaction                 a new reaction, on the MR or a comment     a reaction of the user
+//!   reaction                 a new reaction, on the PR or a comment     a reaction of the user
 //!   approved, unapproved     an approval added or removed               the user
 //!   draft, ready             the draft state changed                    a change of the user
 //!   title                    the title changed (detail: new title)      a change of the user
 //!   description              the description changed                    a change of the user
 //!   labels                   the labels changed (detail: +new, -gone)   a change of the user
 //!   conflict                 a merge conflict started
-//!   mergeable                the MR became mergeable
-//!   merged, closed           the MR was merged or closed                none (the user: own true)
+//!   mergeable                the PR became mergeable
+//!   merged, closed           the PR was merged or closed                none (the user: own true)
 //!   unaddressed              after the other events: each open thread   a thread that the user
 //!                            whose last comment is not of the user and  answered last
 //!                            has no reaction of the user. you_commented:
@@ -55,7 +55,7 @@
 //!                            daemon adds local: true if the local branch or its
 //!                            reflog has new_head
 //!   resolved                 a different user resolved a thread that the user started
-//!   no-pipeline              the open MR has no usable pipeline for its head (new_head): no
+//!   no-pipeline              the open PR has no usable pipeline for its head (new_head): no
 //!                            pipeline of the head, or a manual, skipped, or canceled one while
 //!                            the merge status is ci_must_pass. Only if the head is the same as at
 //!                            the last check, and once for each head
@@ -67,31 +67,30 @@
 //! removes the other items.
 //!   item                     event                        present while
 //!   todo:<to-do id>          todo                         the to-do item is pending
-//!   note:<note id>           note                         the MR is open, the note is not
+//!   note:<note id>           note                         the PR is open, the note is not
 //!                                                         resolved, the user has no reaction on
 //!                                                         it, and the user has no later note on
-//!                                                         the MR (at the last notes fetch)
-//!   main-failed:<branch>     default-failed               the newest default-branch pipeline
+//!                                                         the PR (at the last notes fetch)
+//!   trunk-failed:<branch>    trunk-failed                 the newest trunk pipeline
 //!                                                         failed
-//!   thread:<discussion id>   comment (only if the thread  the open MR has the thread in
+//!   thread:<discussion id>   comment (only if the thread  the open PR has the thread in
 //!                            is unaddressed), unaddressed unaddressed
-//!   pipeline:<iid>           failed pipeline              the head pipeline of the open MR failed
-//!   conflict:<iid>           conflict                     the merge status of the open MR is
+//!   pipeline:<number>           failed pipeline              the head pipeline of the open PR failed
+//!   conflict:<number>           conflict                     the merge status of the open PR is
 //!                                                         conflict or need_rebase
-//!   no-pipeline:<iid>        no-pipeline                  the open MR has no usable pipeline for
+//!   no-pipeline:<number>        no-pipeline                  the open PR has no usable pipeline for
 //!                                                         its head
 //!
-//! An author watch has its own state for each worktree. A review watch has its own state for each MR.
+//! An author watch has its own state for each worktree. A review watch has its own state for each PR.
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a
-//! GraphQL error, an unknown MR, unreadable comments, no glab authentication).
+//! GraphQL error, an unknown PR, unreadable comments, no glab authentication).
 
 pub mod event;
 #[cfg(feature = "test-support")]
 pub mod fake;
 pub mod hub;
 pub mod lookup;
-pub mod mrs;
-pub mod router;
+pub mod prs;
 pub mod state;
 
 use std::path::{Path, PathBuf};
@@ -100,64 +99,63 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 
 use self::event::{Event, EventKind, FailedJob};
+use crate::core::role::Role;
 use crate::glab;
-use crate::key::{KeyMode, digits, watch_key};
+use crate::key::{digits, watch_key};
 use crate::paths::StateDirs;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct EngineArgs {
+pub struct CheckArgs {
     pub repo: Option<PathBuf>,
     pub fresh: bool,
     pub review: bool,
-    pub mrs: Vec<u64>,
-    pub skip_mrs: Vec<u64>,
-    pub item_mrs: Vec<u64>,
-    /// With no key, the repo and the mode give the key of the engine state.
+    pub prs: Vec<u64>,
+    pub skip_prs: Vec<u64>,
+    pub item_prs: Vec<u64>,
+    /// With no key, the repo and the role give the key of the forge state.
     pub key: Option<String>,
     pub lookup: Option<String>,
 }
 
-impl EngineArgs {
+impl CheckArgs {
     /// Callers compare the error texts.
-    pub fn parse(args: Vec<String>) -> Result<EngineArgs, String> {
-        let mut parsed = EngineArgs::default();
+    pub fn parse(args: Vec<String>) -> Result<CheckArgs, String> {
+        let mut parsed = CheckArgs::default();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--repo" => {
                     parsed.repo = Some(args.next().ok_or("--repo needs a path")?.into());
                 }
-                "--mr" => parsed
-                    .mrs
-                    .push(mr_number(args.next()).ok_or("--mr needs an MR number")?),
-                "--skip-mr" => parsed
-                    .skip_mrs
-                    .push(mr_number(args.next()).ok_or("--skip-mr needs an MR number")?),
-                "--item-mr" => parsed
-                    .item_mrs
-                    .push(mr_number(args.next()).ok_or("--item-mr needs an MR number")?),
+                "--pr" => parsed.prs.push(pr_number(args.next()).ok_or("--pr needs a PR number")?),
+                "--skip-pr" => parsed
+                    .skip_prs
+                    .push(pr_number(args.next()).ok_or("--skip-pr needs a PR number")?),
+                "--item-pr" => parsed
+                    .item_prs
+                    .push(pr_number(args.next()).ok_or("--item-pr needs a PR number")?),
                 "--review" => parsed.review = true,
                 "--lookup" => parsed.lookup = Some(args.next().ok_or("--lookup needs a branch")?),
                 "--fresh" => parsed.fresh = true,
                 _ => return Err(format!("unexpected argument: {arg}")),
             }
         }
-        if parsed.review && parsed.mrs.len() != 1 {
-            return Err("--review needs exactly one --mr".to_string());
+        if parsed.review && parsed.prs.len() != 1 {
+            return Err("--review needs exactly one --pr".to_string());
         }
         Ok(parsed)
     }
 
-    fn key_mode(&self) -> KeyMode {
-        match (self.review, self.mrs.first()) {
-            (true, Some(iid)) => KeyMode::Review { iid: *iid },
-            (_, Some(_)) => KeyMode::Author,
-            (_, None) => KeyMode::Hub,
+    fn role(&self) -> Role {
+        match (self.review, self.prs.is_empty()) {
+            (true, _) => Role::Review,
+            (false, false) => Role::Author,
+            (false, true) => Role::Hub,
         }
     }
 }
 
-pub fn mr_number(arg: Option<String>) -> Option<u64> {
+pub fn pr_number(arg: Option<String>) -> Option<u64> {
     let arg = arg?;
     let number = arg.strip_prefix('!').unwrap_or(&arg);
     match digits(number) {
@@ -167,53 +165,53 @@ pub fn mr_number(arg: Option<String>) -> Option<u64> {
 }
 
 #[derive(Debug)]
-pub enum EngineError {
+pub enum ForgeError {
     Permanent(String),
     Network(String),
     Other(String),
 }
 
-impl EngineError {
+impl ForgeError {
     pub fn exit_code(&self) -> i32 {
         match self {
-            EngineError::Permanent(_) => 5,
-            EngineError::Network(_) => 4,
-            EngineError::Other(_) => 1,
+            ForgeError::Permanent(_) => 5,
+            ForgeError::Network(_) => 4,
+            ForgeError::Other(_) => 1,
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
-            EngineError::Permanent(message) | EngineError::Network(message) | EngineError::Other(message) => message,
+            ForgeError::Permanent(message) | ForgeError::Network(message) | ForgeError::Other(message) => message,
         }
     }
 }
 
-impl From<glab::ApiError> for EngineError {
-    fn from(error: glab::ApiError) -> EngineError {
+impl From<glab::ApiError> for ForgeError {
+    fn from(error: glab::ApiError) -> ForgeError {
         match error {
-            glab::ApiError::Auth { .. } => EngineError::Permanent(error.to_string()),
-            glab::ApiError::Network(message) => EngineError::Network(message),
-            glab::ApiError::Other(message) => EngineError::Other(message),
+            glab::ApiError::Auth { .. } => ForgeError::Permanent(error.to_string()),
+            glab::ApiError::Network(message) => ForgeError::Network(message),
+            glab::ApiError::Other(message) => ForgeError::Other(message),
         }
     }
 }
 
 #[derive(Clone)]
 pub struct CheckContext {
-    pub args: EngineArgs,
+    pub args: CheckArgs,
     pub repo: PathBuf,
     pub state: PathBuf,
     pub project: String,
     pub project_ref: String,
-    pub cache: Option<Arc<MrCache>>,
+    pub cache: Option<Arc<PrCache>>,
 }
 
-pub type EngineFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Event>, EngineError>> + Send + 'a>>;
+pub type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Event>, ForgeError>> + Send + 'a>>;
 
-pub type LookupFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Option<u64>, EngineError>> + Send + 'a>>;
+pub type LookupFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Option<u64>, ForgeError>> + Send + 'a>>;
 
-pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus, EngineError>> + Send + 'a>>;
+pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus, ForgeError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct JobStatus {
@@ -223,8 +221,8 @@ pub struct JobStatus {
     pub failure_reason: Option<String>,
 }
 
-pub trait Engine: Send + Sync {
-    fn check(&self, args: EngineArgs, cache: Arc<MrCache>) -> EngineFuture<'_>;
+pub trait Forge: Send + Sync {
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_>;
 
     fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_>;
 
@@ -234,18 +232,18 @@ pub trait Engine: Send + Sync {
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 }
 
-fn project_ref_of(repo: &Path) -> Result<String, EngineError> {
+fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
     let remote = tokio::task::block_in_place(|| remote_url(repo))
-        .ok_or_else(|| EngineError::Other(format!("no git remote in {}", repo.display())))?;
+        .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
     Ok(uri_encode(&project_of_url(&remote)))
 }
 
-pub struct GitlabEngine {
+pub struct Gitlab {
     pub dirs: StateDirs,
 }
 
-impl Engine for GitlabEngine {
-    fn check(&self, args: EngineArgs, cache: Arc<MrCache>) -> EngineFuture<'_> {
+impl Forge for Gitlab {
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
         Box::pin(async move {
             let result = match preflight(args, &self.dirs, Some(cache)).await {
                 Ok(ctx) => run_check(&ctx).await,
@@ -254,16 +252,16 @@ impl Engine for GitlabEngine {
             result.map_err(|error| {
                 let text = format!("watchd: {}\n", error.message());
                 match error {
-                    EngineError::Permanent(_) => EngineError::Permanent(text),
-                    EngineError::Network(_) => EngineError::Network(text),
-                    EngineError::Other(_) => EngineError::Other(text),
+                    ForgeError::Permanent(_) => ForgeError::Permanent(text),
+                    ForgeError::Network(_) => ForgeError::Network(text),
+                    ForgeError::Other(_) => ForgeError::Other(text),
                 }
             })
         })
     }
 
     fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_> {
-        Box::pin(async move { lookup::lookup_mr(&repo, &branch).await })
+        Box::pin(async move { lookup::lookup_pr(&repo, &branch).await })
     }
 
     fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
@@ -289,15 +287,15 @@ impl Engine for GitlabEngine {
     }
 }
 
-/// The checks of one MR wait for each other, so that the MR has one fetch in a round.
-pub struct MrCache {
+/// The checks of one PR wait for each other, so that the PR has one fetch in a forge round.
+pub struct PrCache {
     pub dir: PathBuf,
     locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-impl MrCache {
-    pub fn new(dir: PathBuf) -> MrCache {
-        MrCache {
+impl PrCache {
+    pub fn new(dir: PathBuf) -> PrCache {
+        PrCache {
             dir,
             locks: std::sync::Mutex::default(),
         }
@@ -314,11 +312,11 @@ impl MrCache {
 
 /// The order of the checks selects the error of a setup with more than one problem.
 pub async fn preflight(
-    args: EngineArgs,
+    args: CheckArgs,
     dirs: &StateDirs,
-    cache: Option<Arc<MrCache>>,
-) -> Result<CheckContext, EngineError> {
-    let other = |message: String| EngineError::Other(message);
+    cache: Option<Arc<PrCache>>,
+) -> Result<CheckContext, ForgeError> {
+    let other = |message: String| ForgeError::Other(message);
     if !on_path("glab") {
         return Err(other("glab is not installed".to_string()));
     }
@@ -333,15 +331,17 @@ pub async fn preflight(
     }
     let key = match &args.key {
         Some(key) => key.clone(),
-        None => tokio::task::block_in_place(|| watch_key(&repo, &args.key_mode())).map_err(other)?,
+        None => {
+            tokio::task::block_in_place(|| watch_key(&repo, args.role(), args.prs.first().copied())).map_err(other)?
+        }
     };
-    let state = dirs.engine_state(&key);
-    std::fs::create_dir_all(&dirs.engine).map_err(|error| other(format!("{}: {error}", dirs.engine.display())))?;
+    let state = dirs.forge_state(&key);
+    std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;
     let authenticated = glab::run(&repo, &["auth", "status"])
         .await
         .is_ok_and(|out| out.status.success());
     if !authenticated {
-        return Err(EngineError::Permanent(
+        return Err(ForgeError::Permanent(
             "glab is not authenticated, run: glab auth login".to_string(),
         ));
     }
@@ -435,13 +435,13 @@ impl CheckContext {
     }
 }
 
-pub async fn api_json<T: DeserializeOwned>(call: Call) -> Result<T, EngineError> {
+pub async fn api_json<T: DeserializeOwned>(call: Call) -> Result<T, ForgeError> {
     let output = glab::api(&call.dir, &call.args).await?;
     serde_json::from_slice(&output).map_err(|error| bad_json(&call.args, error))
 }
 
 /// With `--paginate`, `glab` prints one array for each page.
-pub async fn api_pages<T: DeserializeOwned>(call: Call) -> Result<Vec<T>, EngineError> {
+pub async fn api_pages<T: DeserializeOwned>(call: Call) -> Result<Vec<T>, ForgeError> {
     let output = glab::api(&call.dir, &call.args).await?;
     let mut items = Vec::new();
     for page in serde_json::Deserializer::from_slice(&output).into_iter::<Vec<T>>() {
@@ -450,16 +450,16 @@ pub async fn api_pages<T: DeserializeOwned>(call: Call) -> Result<Vec<T>, Engine
     Ok(items)
 }
 
-fn bad_json(args: &[String], error: serde_json::Error) -> EngineError {
+fn bad_json(args: &[String], error: serde_json::Error) -> ForgeError {
     let path = args.first().map(String::as_str).unwrap_or_default();
-    EngineError::Other(format!("{path}: unexpected JSON: {error}"))
+    ForgeError::Other(format!("{path}: unexpected JSON: {error}"))
 }
 
 pub fn args(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| item.to_string()).collect()
 }
 
-pub fn all_ok<T>(results: Vec<Result<T, EngineError>>) -> Result<Vec<T>, EngineError> {
+pub fn all_ok<T>(results: Vec<Result<T, ForgeError>>) -> Result<Vec<T>, ForgeError> {
     results.into_iter().collect()
 }
 
@@ -471,11 +471,11 @@ struct Job {
 }
 
 /// Call this before the state is saved, so that a failed call gives the events again.
-pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> Result<Vec<Event>, EngineError> {
+pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> Result<Vec<Event>, ForgeError> {
     let mut calls = Vec::new();
     for (index, event) in events.iter().enumerate() {
         let failed = match event.kind {
-            EventKind::Pipeline | EventKind::DefaultFailed => failed_pipeline(&event.detail),
+            EventKind::Pipeline | EventKind::TrunkFailed => failed_pipeline(&event.detail),
             _ => None,
         };
         if let Some(id) = failed {
@@ -517,23 +517,23 @@ fn failed_pipeline(detail: &str) -> Option<&str> {
     }
 }
 
-pub async fn run_check(ctx: &CheckContext) -> Result<Vec<Event>, EngineError> {
-    match ctx.args.mrs.is_empty() {
+pub async fn run_check(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
+    match ctx.args.prs.is_empty() {
         true => hub::check_hub(ctx).await,
-        false => mrs::check_mrs(ctx).await,
+        false => prs::check_prs(ctx).await,
     }
 }
 
 /// The check runs on a copy of the state, so that a debug run takes no events from the daemon.
-async fn debug_check(args: EngineArgs, cache: Option<Arc<MrCache>>) -> Result<Vec<Event>, EngineError> {
-    // `WATCHD_ENGINE_SAVE`: the engine tests run several checks on one saved state.
+async fn debug_check(args: CheckArgs, cache: Option<Arc<PrCache>>) -> Result<Vec<Event>, ForgeError> {
+    // `WATCHD_FORGE_SAVE`: the forge tests run several checks on one saved state.
     #[cfg(feature = "test-support")]
-    if std::env::var_os("WATCHD_ENGINE_SAVE").is_some_and(|value| !value.is_empty()) {
+    if std::env::var_os("WATCHD_FORGE_SAVE").is_some_and(|value| !value.is_empty()) {
         let ctx = preflight(args, &StateDirs::from_env(), cache).await?;
         return run_check(&ctx).await;
     }
     // A process that ended before the cleanup can leave the folder of a reused PID.
-    let base = std::env::temp_dir().join(format!("watchd-engine-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("watchd-forge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let result = async {
         let ctx = preflight(args, &StateDirs::from_base(&base), cache).await?;
@@ -545,32 +545,32 @@ async fn debug_check(args: EngineArgs, cache: Option<Arc<MrCache>>) -> Result<Ve
     result
 }
 
-fn copy_state(ctx: &CheckContext) -> Result<(), EngineError> {
+fn copy_state(ctx: &CheckContext) -> Result<(), ForgeError> {
     if ctx.args.fresh {
         return Ok(());
     }
     let name = ctx.state.file_name().expect("a state file name");
-    let saved = StateDirs::from_env().engine.join(name);
+    let saved = StateDirs::from_env().forge.join(name);
     match std::fs::copy(&saved, &ctx.state) {
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(EngineError::Other(format!("{}: {error}", saved.display()))),
+        Err(error) => Err(ForgeError::Other(format!("{}: {error}", saved.display()))),
     }
 }
 
 pub async fn main(args: Vec<String>) -> i32 {
-    let result = match EngineArgs::parse(args) {
-        Ok(EngineArgs {
+    let result = match CheckArgs::parse(args) {
+        Ok(CheckArgs {
             lookup: Some(branch),
             repo,
             ..
         }) => {
             let current = std::env::current_dir().unwrap_or_default();
             let repo = repo.map_or(current.clone(), |repo| current.join(repo));
-            return match lookup::lookup_mr(&repo, &branch).await {
-                Ok(iid) => {
-                    if let Some(iid) = iid {
-                        println!("{iid}");
+            return match lookup::lookup_pr(&repo, &branch).await {
+                Ok(number) => {
+                    if let Some(number) = number {
+                        println!("{number}");
                     }
                     0
                 }
@@ -581,11 +581,11 @@ pub async fn main(args: Vec<String>) -> i32 {
             };
         }
         Ok(args) => {
-            let cache = std::env::var_os("WATCH_MR_CACHE").filter(|dir| !dir.is_empty());
-            let cache = cache.map(|dir| Arc::new(MrCache::new(PathBuf::from(dir))));
+            let cache = std::env::var_os("WATCH_PR_CACHE").filter(|dir| !dir.is_empty());
+            let cache = cache.map(|dir| Arc::new(PrCache::new(PathBuf::from(dir))));
             debug_check(args, cache).await
         }
-        Err(message) => Err(EngineError::Other(message)),
+        Err(message) => Err(ForgeError::Other(message)),
     };
     match result {
         Ok(events) => {
@@ -605,16 +605,16 @@ pub async fn main(args: Vec<String>) -> i32 {
 mod tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<EngineArgs, String> {
-        EngineArgs::parse(args.iter().map(|a| a.to_string()).collect())
+    fn parse(args: &[&str]) -> Result<CheckArgs, String> {
+        CheckArgs::parse(args.iter().map(|a| a.to_string()).collect())
     }
 
     #[test]
-    fn engine_args_reject_review_without_exactly_one_mr() {
-        assert_eq!(parse(&["--review"]).unwrap_err(), "--review needs exactly one --mr");
+    fn forge_args_reject_review_without_exactly_one_pr() {
+        assert_eq!(parse(&["--review"]).unwrap_err(), "--review needs exactly one --pr");
         assert_eq!(
-            parse(&["--review", "--mr", "5", "--mr", "6"]).unwrap_err(),
-            "--review needs exactly one --mr"
+            parse(&["--review", "--pr", "5", "--pr", "6"]).unwrap_err(),
+            "--review needs exactly one --pr"
         );
     }
 
@@ -661,8 +661,8 @@ mod tests {
     }
 
     #[test]
-    fn engine_args_strip_the_bang_prefix_of_mr() {
-        assert_eq!(parse(&["--mr", "!12"]).unwrap().mrs, vec![12]);
-        assert_eq!(parse(&["--mr", "x"]).unwrap_err(), "--mr needs an MR number");
+    fn forge_args_strip_the_bang_prefix_of_pr() {
+        assert_eq!(parse(&["--pr", "!12"]).unwrap().prs, vec![12]);
+        assert_eq!(parse(&["--pr", "x"]).unwrap_err(), "--pr needs a PR number");
     }
 }

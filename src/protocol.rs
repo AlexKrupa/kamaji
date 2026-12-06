@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::core::eventlog::RouteAction;
-use crate::core::items::{Items, RoutedEvent};
-use crate::core::subs::{Agent, HubMode, Mode, Session, SessionKey, default_max_interval_seconds};
-use crate::core::worktrees::Kind;
+use crate::core::items::{Items, RowEvent};
+use crate::core::role::Role;
+use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
 use crate::core::worktrees::WorktreeState;
-use crate::engine::event::EventKind;
+use crate::forge::event::EventKind;
 use crate::report::ReportInput;
 use crate::view::{ArtifactBranch, View};
 
@@ -32,32 +32,32 @@ pub enum Request {
     Watch(WatchRequest),
     Wait {
         session: String,
-        owner_pid: u32,
-        /// The live session of the same owner process gives its watches to this session.
+        harness_pid: u32,
+        /// The live session of the same harness process gives its watches to this session.
         #[serde(default)]
-        rename_owner_session: bool,
+        inherit_watches: bool,
     },
     /// The request of an older client. The daemon answers it with an error.
     Subscribe(serde_json::Value),
-    Unsubscribe {
+    Unwatch {
         key: String,
         slug: String,
-        mode: Mode,
+        role: Role,
         session: String,
     },
     Status,
-    Kind {
-        kind: Kind,
+    Role {
+        role: Role,
     },
     Route {
         key: String,
-        iid: u64,
+        number: u64,
         action: RouteAction,
     },
     Report {
         key: String,
-        mode: Mode,
-        mrs: Vec<u64>,
+        role: Role,
+        prs: Vec<u64>,
         input: ReportInput,
     },
     DebugState,
@@ -80,13 +80,13 @@ pub struct WatchRequest {
     pub key: String,
     pub slug: String,
     pub repo: PathBuf,
-    pub mode: Mode,
-    pub mrs: Vec<u64>,
+    pub role: Role,
+    pub prs: Vec<u64>,
     #[serde(default = "default_max_interval_seconds")]
     pub max_interval_seconds: u64,
     pub session: String,
-    pub fresh: bool,
-    /// Empty means all kinds of the mode.
+    pub reset: bool,
+    /// Empty means all kinds of the role.
     #[serde(default)]
     pub events: Vec<EventKind>,
     #[serde(default)]
@@ -97,9 +97,9 @@ pub struct WatchRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KeyedEvent {
     pub key: String,
-    pub mode: Mode,
+    pub role: Role,
     #[serde(flatten)]
-    pub routed: RoutedEvent,
+    pub routed: RowEvent,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -131,11 +131,11 @@ pub enum Response {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DebugState {
     pub pid: Option<u32>,
-    pub subs: BTreeMap<String, Agent>,
-    pub inbox: BTreeMap<String, Vec<RoutedEvent>>,
+    pub watches: BTreeMap<String, Watch>,
+    pub inbox: BTreeMap<String, Vec<RowEvent>>,
     pub errors: BTreeMap<String, String>,
     pub items: BTreeMap<String, Items>,
-    pub engine: BTreeMap<String, serde_json::Value>,
+    pub forge: BTreeMap<String, serde_json::Value>,
     pub worktrees: BTreeMap<String, WorktreeState>,
     pub sessions: BTreeMap<String, Session>,
     pub repos: Option<BTreeMap<String, RepoTimes>>,
@@ -147,26 +147,26 @@ pub struct DebugState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoTimes {
-    pub last_poll: i64,
+    pub last_round: i64,
     pub next_round: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StatusReport {
     pub pid: Option<u32>,
-    pub repos: Vec<RepoPoll>,
-    pub subs: Vec<SubStatus>,
+    pub repos: Vec<RepoRound>,
+    pub watches: Vec<WatchStatus>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RepoPoll {
+pub struct RepoRound {
     pub slug: String,
-    pub last_poll: i64,
+    pub last_round: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SubStatus {
-    pub sub: Agent,
+pub struct WatchStatus {
+    pub watch: Watch,
     pub live: bool,
     pub inbox_lines: usize,
 }

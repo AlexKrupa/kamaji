@@ -51,8 +51,8 @@ check "watches: runs watches --session <id>" "watches --session session-1" "$(ca
 check "watches: SessionStart output" SessionStart \
   "$(jq -r '.hookSpecificOutput.hookEventName' <<<"$stdout")"
 check "watches: the context has the watches" yes "$(has "$context" "$watches")"
-check "watches: the context has the runner file" yes \
-  "$(has "$context" "$here/watch-runner.md")"
+check "watches: the context has the harness file" yes \
+  "$(has "$context" "$here/watch-harness.md")"
 check "watches: the context has the error rule" yes "$(has "$context" 'watchd error:')"
 
 fresh

@@ -1,10 +1,10 @@
-//! The engine sends one event set for each MR, and this table gives the part of it for each mode.
+//! The forge sends one event set for each PR, and this table gives the part of it for each role.
+//! A watch never has the role `Debug`: it gets the author values.
 
-use crate::core::items::RoutedEvent;
-use crate::core::subs::Mode;
-use crate::core::worktrees::Kind;
-use crate::engine::event::{Event, EventKind};
-use crate::engine::state::Need;
+use crate::core::items::RowEvent;
+use crate::core::role::Role;
+use crate::forge::event::{Event, EventKind};
+use crate::forge::state::WorktreeStatus;
 
 const AUTHOR_KINDS: &[EventKind] = &[
     EventKind::Reaction,
@@ -48,34 +48,16 @@ const REVIEW_KINDS: &[EventKind] = &[
     EventKind::Resolved,
 ];
 
-const AUTHOR_NEEDS: &[Need] = &[
-    Need::Failed,
-    Need::Conflict,
-    Need::Reply,
-    Need::RequestedChanges,
-    Need::Ready,
-    Need::Draft,
+const AUTHOR_STATUS: &[WorktreeStatus] = &[
+    WorktreeStatus::PipelineFailed,
+    WorktreeStatus::Conflict,
+    WorktreeStatus::Unaddressed,
+    WorktreeStatus::ChangesRequested,
+    WorktreeStatus::Mergeable,
+    WorktreeStatus::Draft,
 ];
 
-const REVIEW_NEEDS: &[Need] = &[Need::ReplyToYou, Need::Commits];
-
-/// The role of a watch, which gives the events that wake its agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Author,
-    Review,
-    Bump,
-    Hub,
-}
-
-pub fn role(mode: Mode, kind: Option<Kind>) -> Role {
-    match (mode, kind) {
-        (Mode::Hub, _) => Role::Hub,
-        (Mode::Author, _) => Role::Author,
-        (Mode::Review, Some(Kind::Bump)) => Role::Bump,
-        (Mode::Review, _) => Role::Review,
-    }
-}
+const REVIEW_STATUS: &[WorktreeStatus] = &[WorktreeStatus::UnaddressedToYou, WorktreeStatus::NewCommits];
 
 /// The events with an action in the role file of the watch. The others are Info rows of the view.
 /// The hub router decides for the hub. Only a failed pipeline has jobs.
@@ -83,20 +65,32 @@ pub fn wakes(role: Role, event: &Event) -> bool {
     let failed = event.jobs.is_some();
     match event.kind {
         EventKind::Comment | EventKind::Pushed => true,
-        EventKind::OwnComment => matches!(role, Role::Author | Role::Review | Role::Hub),
+        EventKind::OwnComment => match role {
+            Role::Author | Role::Debug | Role::Review | Role::Hub => true,
+            Role::Bump => false,
+        },
         EventKind::Pipeline => match role {
-            Role::Author => failed,
+            Role::Author | Role::Debug => failed,
             Role::Bump | Role::Hub => true,
             Role::Review => false,
         },
-        EventKind::Conflict | EventKind::Merged => matches!(role, Role::Author | Role::Hub),
-        EventKind::NoPipeline => role == Role::Author,
-        EventKind::Resolved | EventKind::Description => matches!(role, Role::Review | Role::Hub),
+        EventKind::Conflict | EventKind::Merged => match role {
+            Role::Author | Role::Debug | Role::Hub => true,
+            Role::Review | Role::Bump => false,
+        },
+        EventKind::NoPipeline => match role {
+            Role::Author | Role::Debug => true,
+            Role::Review | Role::Bump | Role::Hub => false,
+        },
+        EventKind::Resolved | EventKind::Description => match role {
+            Role::Review | Role::Hub => true,
+            Role::Author | Role::Debug | Role::Bump => false,
+        },
         EventKind::Todo
         | EventKind::Opened
         | EventKind::Note
         | EventKind::Reaction
-        | EventKind::DefaultFailed
+        | EventKind::TrunkFailed
         | EventKind::Approved
         | EventKind::Unapproved
         | EventKind::Draft
@@ -112,7 +106,7 @@ pub fn wakes(role: Role, event: &Event) -> bool {
 
 /// The rows of `events` with no event that wakes the agent. A comment and the unaddressed line of
 /// its thread share a row.
-pub fn handled_rows(role: Role, events: &[RoutedEvent]) -> Vec<u64> {
+pub fn handled_rows(role: Role, events: &[RowEvent]) -> Vec<u64> {
     let waking: Vec<u64> = events
         .iter()
         .filter(|routed| wakes(role, &routed.event))
@@ -128,32 +122,32 @@ pub fn handled_rows(role: Role, events: &[RoutedEvent]) -> Vec<u64> {
     rows
 }
 
-pub fn kinds(mode: Mode) -> &'static [EventKind] {
-    match mode {
-        Mode::Hub => &[],
-        Mode::Author => AUTHOR_KINDS,
-        Mode::Review => REVIEW_KINDS,
+pub fn kinds(role: Role) -> &'static [EventKind] {
+    match role {
+        Role::Hub => &[],
+        Role::Author | Role::Debug => AUTHOR_KINDS,
+        Role::Review | Role::Bump => REVIEW_KINDS,
     }
 }
 
-fn holds(mode: Mode, event: &Event) -> bool {
-    match mode {
-        Mode::Hub => true,
-        Mode::Author => event.kind != EventKind::Pushed || event.local != Some(true),
-        Mode::Review => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
+fn holds(role: Role, event: &Event) -> bool {
+    match role {
+        Role::Hub => true,
+        Role::Author | Role::Debug => event.kind != EventKind::Pushed || event.local != Some(true),
+        Role::Review | Role::Bump => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
     }
 }
 
-/// An empty `chosen` means all kinds of the mode. `merged` and `closed` always pass, because they
+/// An empty `chosen` means all kinds of the role. `merged` and `closed` always pass, because they
 /// end the watch. The item of a dropped event does not open from a comment in the same thread.
-pub fn filter(mode: Mode, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event> {
-    let allowed = match mode {
-        Mode::Hub => return events,
-        Mode::Author | Mode::Review => kinds(mode),
+pub fn filter(role: Role, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event> {
+    let allowed = match role {
+        Role::Hub => return events,
+        Role::Author | Role::Debug | Role::Review | Role::Bump => kinds(role),
     };
     let dropped: Vec<String> = events
         .iter()
-        .filter(|event| !holds(mode, event))
+        .filter(|event| !holds(role, event))
         .filter_map(|event| event.item.clone())
         .collect();
     events
@@ -164,7 +158,7 @@ pub fn filter(mode: Mode, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event
                 || chosen.contains(&event.kind)
                 || matches!(event.kind, EventKind::Merged | EventKind::Closed)
         })
-        .filter(|event| holds(mode, event))
+        .filter(|event| holds(role, event))
         .map(
             |event| match event.item.as_ref().is_some_and(|item| dropped.contains(item)) {
                 true => Event { item: None, ..event },
@@ -174,28 +168,28 @@ pub fn filter(mode: Mode, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event
         .collect()
 }
 
-/// The worktree state has one reply value for all modes.
-pub fn needs(mode: Mode, present: &[Need]) -> Vec<Need> {
-    let order = match mode {
-        Mode::Hub => return present.to_vec(),
-        Mode::Author => AUTHOR_NEEDS,
-        Mode::Review => REVIEW_NEEDS,
+/// The worktree state has one unaddressed value for all roles.
+pub fn status(role: Role, present: &[WorktreeStatus]) -> Vec<WorktreeStatus> {
+    let order = match role {
+        Role::Hub => return present.to_vec(),
+        Role::Author | Role::Debug => AUTHOR_STATUS,
+        Role::Review | Role::Bump => REVIEW_STATUS,
     };
     order
         .iter()
         .copied()
         .filter(|need| present.contains(need))
         .map(|need| match need {
-            Need::ReplyToYou => Need::Reply,
-            Need::Todo
-            | Need::MainFailed
-            | Need::Failed
-            | Need::Conflict
-            | Need::Reply
-            | Need::RequestedChanges
-            | Need::Commits
-            | Need::Ready
-            | Need::Draft => need,
+            WorktreeStatus::UnaddressedToYou => WorktreeStatus::Unaddressed,
+            WorktreeStatus::Todo
+            | WorktreeStatus::TrunkFailed
+            | WorktreeStatus::PipelineFailed
+            | WorktreeStatus::Conflict
+            | WorktreeStatus::Unaddressed
+            | WorktreeStatus::ChangesRequested
+            | WorktreeStatus::NewCommits
+            | WorktreeStatus::Mergeable
+            | WorktreeStatus::Draft => need,
         })
         .collect()
 }
@@ -222,7 +216,7 @@ mod tests {
     #[test]
     fn author_drops_resolved() {
         let events = filter(
-            Mode::Author,
+            Role::Author,
             &[],
             vec![event(EventKind::Resolved), event(EventKind::Comment)],
         );
@@ -235,14 +229,14 @@ mod tests {
             local: Some(true),
             ..event(EventKind::Pushed)
         };
-        let events = filter(Mode::Author, &[], vec![local, event(EventKind::Pushed)]);
+        let events = filter(Role::Author, &[], vec![local, event(EventKind::Pushed)]);
         assert_eq!(events, vec![event(EventKind::Pushed)]);
     }
 
     #[test]
     fn review_keeps_pushed_and_resolved() {
         let events = filter(
-            Mode::Review,
+            Role::Review,
             &[],
             vec![event(EventKind::Pushed), event(EventKind::Resolved)],
         );
@@ -252,8 +246,8 @@ mod tests {
     #[test]
     fn review_drops_unaddressed_of_others() {
         let both = || vec![unaddressed(false), unaddressed(true)];
-        assert_eq!(filter(Mode::Review, &[], both()), vec![unaddressed(true)]);
-        assert_eq!(filter(Mode::Author, &[], both()), both());
+        assert_eq!(filter(Role::Review, &[], both()), vec![unaddressed(true)]);
+        assert_eq!(filter(Role::Author, &[], both()), both());
     }
 
     #[test]
@@ -269,7 +263,7 @@ mod tests {
             item(unaddressed(true), "d2"),
         ];
 
-        let kept = filter(Mode::Review, &[], events);
+        let kept = filter(Role::Review, &[], events);
 
         assert_eq!(
             kept,
@@ -282,9 +276,9 @@ mod tests {
     }
 
     #[test]
-    fn chosen_narrows_the_mode_list() {
+    fn chosen_narrows_the_role_list() {
         let events = filter(
-            Mode::Review,
+            Role::Review,
             &[EventKind::Pushed],
             vec![event(EventKind::Pushed), event(EventKind::Comment)],
         );
@@ -292,9 +286,9 @@ mod tests {
     }
 
     #[test]
-    fn chosen_keeps_the_end_of_the_mr() {
+    fn chosen_keeps_the_end_of_the_pr() {
         let events = filter(
-            Mode::Review,
+            Role::Review,
             &[EventKind::Pushed],
             vec![event(EventKind::Merged), event(EventKind::Closed)],
         );
@@ -302,19 +296,32 @@ mod tests {
     }
 
     #[test]
-    fn needs_follow_the_mode_order() {
-        let present = [Need::Draft, Need::ReplyToYou, Need::Reply, Need::Failed, Need::Commits];
+    fn status_follows_the_role_order() {
+        let present = [
+            WorktreeStatus::Draft,
+            WorktreeStatus::UnaddressedToYou,
+            WorktreeStatus::Unaddressed,
+            WorktreeStatus::PipelineFailed,
+            WorktreeStatus::NewCommits,
+        ];
         assert_eq!(
-            needs(Mode::Author, &present),
-            vec![Need::Failed, Need::Reply, Need::Draft]
+            status(Role::Author, &present),
+            vec![
+                WorktreeStatus::PipelineFailed,
+                WorktreeStatus::Unaddressed,
+                WorktreeStatus::Draft
+            ]
         );
-        assert_eq!(needs(Mode::Review, &present), vec![Need::Reply, Need::Commits]);
+        assert_eq!(
+            status(Role::Review, &present),
+            vec![WorktreeStatus::Unaddressed, WorktreeStatus::NewCommits]
+        );
     }
 
     #[test]
     fn hub_events_pass() {
         assert_eq!(
-            kinds_of(&filter(Mode::Hub, &[], vec![event(EventKind::Todo)])),
+            kinds_of(&filter(Role::Hub, &[], vec![event(EventKind::Todo)])),
             vec![EventKind::Todo]
         );
     }
@@ -327,11 +334,15 @@ mod tests {
     }
 
     #[test]
-    fn role_of_a_review_watch_of_a_bump_is_bump() {
-        assert_eq!(role(Mode::Review, Some(Kind::Bump)), Role::Bump);
-        assert_eq!(role(Mode::Review, Some(Kind::Review)), Role::Review);
-        assert_eq!(role(Mode::Author, None), Role::Author);
-        assert_eq!(role(Mode::Hub, Some(Kind::Hub)), Role::Hub);
+    fn bump_has_the_event_kinds_and_status_order_of_review() {
+        let present = [
+            WorktreeStatus::UnaddressedToYou,
+            WorktreeStatus::NewCommits,
+            WorktreeStatus::PipelineFailed,
+        ];
+
+        assert_eq!(kinds(Role::Bump), kinds(Role::Review));
+        assert_eq!(status(Role::Bump, &present), status(Role::Review, &present));
     }
 
     #[test]
@@ -346,8 +357,8 @@ mod tests {
     fn only_the_author_gets_and_wakes_for_a_missing_pipeline() {
         let missing = || vec![event(EventKind::NoPipeline)];
 
-        assert_eq!(filter(Mode::Author, &[], missing()), missing());
-        assert!(filter(Mode::Review, &[], missing()).is_empty());
+        assert_eq!(filter(Role::Author, &[], missing()), missing());
+        assert!(filter(Role::Review, &[], missing()).is_empty());
         assert!(wakes(Role::Author, &event(EventKind::NoPipeline)));
         assert!(!wakes(Role::Bump, &event(EventKind::NoPipeline)));
     }
@@ -371,8 +382,8 @@ mod tests {
         assert!(wakes(Role::Hub, &event(EventKind::Approved)));
     }
 
-    fn routed(row: u64, event: Event) -> RoutedEvent {
-        RoutedEvent { event, row }
+    fn routed(row: u64, event: Event) -> RowEvent {
+        RowEvent { event, row }
     }
 
     #[test]

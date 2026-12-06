@@ -22,7 +22,7 @@ const SECTION_COLORS: Record<ViewRow['section'], string> = {
 
 /**
  * The view of the folder: the view with the longest path that contains it. At the same path,
- * the hub view wins. A view of the main checkout is only for the session of its watch: a
+ * the hub view wins. A view of the main worktree is only for the session of its watch: a
  * different session there, for example a question with no `/hub`, gets no view.
  */
 function pick(views: Map<string, View>, folder: string, session: string): View | null {
@@ -160,7 +160,7 @@ const WRITTEN_KINDS: Record<string, string> = {
   plans: 'plan',
   reviews: 'review',
   handoffs: 'handoff',
-  prs: 'MR draft',
+  prs: 'PR draft',
   tickets: 'ticket draft',
 }
 
@@ -271,7 +271,7 @@ export const register: Register = on => {
       )
     }
     const branchBlock = (branch: Branch, index: number) => {
-      const meta = [...(branch.iid === null ? [] : [`!${branch.iid}`]), ...branch.status]
+      const meta = [...(branch.number === null ? [] : [`!${branch.number}`]), ...branch.pr_status]
       return (
         <Box key={`branch-${index}`} flexDirection="column">
           <Text wrap="wrap">

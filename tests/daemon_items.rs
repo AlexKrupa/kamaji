@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use support::daemon::{Watchd, ev, norm, wait_for};
 use support::{Checks, Run};
 
-const MR_URL: &str = "https://gitlab.example.com/app/-/merge_requests";
+const PR_URL: &str = "https://gitlab.example.com/app/-/merge_requests";
 const PL_URL: &str = "https://gitlab.example.com/app/-/pipelines";
 
 fn rows(out: &str) -> String {
@@ -16,8 +16,8 @@ fn rows(out: &str) -> String {
         .join(" ")
 }
 
-fn iev(kind: &str, iid: u64, item: &str) -> String {
-    json!({"kind": kind, "iid": iid, "title": "Add foo", "url": "u", "actor": "anna", "detail": "d", "branch": "b",
+fn iev(kind: &str, number: u64, item: &str) -> String {
+    json!({"kind": kind, "number": number, "title": "Add foo", "url": "u", "actor": "anna", "detail": "d", "branch": "b",
         "item": item})
     .to_string()
 }
@@ -78,7 +78,7 @@ fn hub_items() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Watchd::new();
         let mut c = Checks::default();
-        w.fake("app", "state", r#"{"version": 4, "present": ["todo:11"]}"#);
+        w.fake("app", "state", r#"{"version": 5, "present": ["todo:11"]}"#);
         w.events("app", &[iev("todo", 5, "todo:11")]);
         let out = w.watch_wait(&[]).out;
         c.check(
@@ -87,7 +87,7 @@ fn hub_items() -> &'static Checks {
             format!(
                 "{} {}",
                 rows(&out),
-                item_fields(&w.items_of("app"), &["n", "item", "owner", "iid"])
+                item_fields(&w.items_of("app"), &["n", "item", "owner", "number"])
             ),
         );
         w.events("app", &[iev("todo", 5, "todo:11")]);
@@ -107,20 +107,20 @@ fn hub_items() -> &'static Checks {
                 w.items_of("app")["items"].as_array().map_or(0, Vec::len)
             ),
         );
-        w.report(r#"{"add": [{"section": "needs", "iid": 5, "what": "w"}]}"#, &[]);
-        w.fake("app", "state", r#"{"version": 4, "present": []}"#);
+        w.report(r#"{"add": [{"section": "needs", "number": 5, "what": "w"}]}"#, &[]);
+        w.fake("app", "state", r#"{"version": 5, "present": []}"#);
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
         let items = || item_keys(&w.items_of("app"));
-        wait_for(5, || items() == r#"["model:3"]"#);
+        wait_for(5, || items() == r#"["agent:3"]"#);
         c.check(
             "not present: item removed",
             "no",
             if items().contains("todo") { "yes" } else { "no" },
         );
-        c.check("model item: stays with no cause in GitLab", r#"["model:3"]"#, items());
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap()]);
-        c.check("unsubscribe of the hub: items stay", r#"["model:3"]"#, items());
+        c.check("agent item: stays with no cause in GitLab", r#"["agent:3"]"#, items());
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap()]);
+        c.check("unwatch of the hub: items stay", r#"["agent:3"]"#, items());
         c
     })
 }
@@ -134,14 +134,14 @@ fn review_moves() -> &'static Checks {
         write_items(
             &w,
             "app",
-            r#"{"version": 4, "next": 4, "items": [{"n": 3, "item": "todo:11", "owner": "daemon", "iid": 5},
-            {"n": 2, "item": "todo:12", "owner": "daemon", "iid": 6}]}"#,
+            r#"{"version": 5, "next": 4, "items": [{"n": 3, "item": "todo:11", "owner": "daemon", "number": 5},
+            {"n": 2, "item": "todo:12", "owner": "daemon", "number": 6}]}"#,
         );
         w.env
-            .write_engine_state("app", r#"{"version": 4, "present": ["todo:11", "todo:12"]}"#);
-        w.fake(&review, "state", r#"{"version": 4, "present": []}"#);
+            .write_forge_state("app", r#"{"version": 5, "present": ["todo:11", "todo:12"]}"#);
+        w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
         w.events(&review, &[ev("comment", 5)]);
-        w.watch_wait(&["--review", "--mr", "5"]);
+        w.watch_wait(&["--review", "--pr", "5"]);
         c.check(
             "live review: hub item moves",
             r#"[[1,"todo:11"]] [[2,"todo:12"]]"#,
@@ -152,8 +152,8 @@ fn review_moves() -> &'static Checks {
             ),
         );
         w.events(&review, &[ev("merged", 5)]);
-        w.watch_wait(&["--review", "--mr", "5"]);
-        wait_for(5, || !w.has_sub(&review));
+        w.watch_wait(&["--review", "--pr", "5"]);
+        wait_for(5, || !w.has_watch(&review));
         c.check(
             "ended review: items go back to the hub",
             r#"[[2,"todo:12"],[4,"todo:11"]] yes"#,
@@ -167,7 +167,7 @@ fn review_moves() -> &'static Checks {
     })
 }
 
-fn review_unsubscribe() -> &'static Checks {
+fn review_unwatch() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let w = Watchd::new();
@@ -176,13 +176,13 @@ fn review_unsubscribe() -> &'static Checks {
         write_items(
             &w,
             "app",
-            r#"{"version": 4, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "iid": 5}]}"#,
+            r#"{"version": 5, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "number": 5}]}"#,
         );
         w.events(&review, &[ev("comment", 5)]);
-        w.watch_wait(&["--review", "--mr", "5"]);
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap(), "--review", "--mr", "5"]);
+        w.watch_wait(&["--review", "--pr", "5"]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--review", "--pr", "5"]);
         c.check(
-            "unsubscribe of a review: items go back to the hub",
+            "unwatch of a review: items go back to the hub",
             r#"[[2,"todo:11"]] yes"#,
             format!(
                 "{} {}",
@@ -200,22 +200,22 @@ fn author_rows() -> &'static Checks {
         let w = Watchd::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
+        w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
         w.events(
             &author,
             &[iev("comment", 5, "thread:d1"), iev("unaddressed", 5, "thread:d1")],
         );
-        let first = rows(&w.watch_wait(&["--mr", "5"]).out);
+        let first = rows(&w.watch_wait(&["--pr", "5"]).out);
         w.events(&author, &[ev("pushed", 5), iev("comment", 5, "thread:d1")]);
-        let second = w.watch_wait(&["--mr", "5"]);
+        let second = w.watch_wait(&["--pr", "5"]);
         c.check(
             "pending item keeps its row in a second delivery",
             "1 1 | 2 1",
             format!("{first} | {}", rows(&second.out)),
         );
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap(), "--mr", "5"]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
         c.check(
-            "unsubscribe of an author watch: items go to the hub",
+            "unwatch of an author watch: items go to the hub",
             r#"["thread:d1"] yes"#,
             format!("{} {}", item_keys(&w.items_of("app")), gone(&w.items_of(&author))),
         );
@@ -228,26 +228,26 @@ fn hub_report() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Watchd::new();
         let mut c = Checks::default();
-        w.fake("app", "state", r#"{"version": 4, "present": ["todo:11", "main-failed:develop"]}"#);
+        w.fake("app", "state", r#"{"version": 5, "present": ["todo:11", "trunk-failed:develop"]}"#);
         w.events("app", &[
-            json!({"kind": "todo", "iid": 5, "title": "Add foo", "url": format!("{MR_URL}/5"), "actor": "anna",
+            json!({"kind": "todo", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5"), "actor": "anna",
                 "detail": "review_requested", "branch": "b", "item": "todo:11"}).to_string(),
-            json!({"kind": "default-failed", "iid": null, "title": null, "url": format!("{PL_URL}/88123"), "actor": "",
+            json!({"kind": "trunk-failed", "number": null, "title": null, "url": format!("{PL_URL}/88123"), "actor": "",
                 "detail": "pipeline 88123 failed", "branch": "develop", "previous": "success",
-                "item": "main-failed:develop", "jobs": ["unit-tests"]}).to_string(),
-            json!({"kind": "reaction", "iid": 5, "title": "Add foo", "url": format!("{MR_URL}/5#note_7"), "actor": "bob",
+                "item": "trunk-failed:develop", "jobs": ["unit-tests"]}).to_string(),
+            json!({"kind": "reaction", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5#note_7"), "actor": "bob",
                 "detail": ":tada: on your comment", "branch": "b"}).to_string(),
         ]);
         w.watch_wait(&[]);
         let run = w.report(r#"{"cells": {"2": "Retried, 1 of 2"}, "agent": ["2"]}"#, &["--print"]);
         c.check("report: hub table", format!("0
-| #   | Section   | MR      | What happened                       | Proposal or result |
+| #   | Section   | PR      | What happened                       | Proposal or result |
 | --- | --------- | ------- | ----------------------------------- | ------------------ |
 | 1   | Needs you | Add foo | @anna requested your review         |                    |
 | 2   | Agent     | develop | Pipeline failed: unit-tests         | Retried, 1 of 2    |
 | 3   | Info      | Add foo | @bob reacted :tada: on your comment |                    |
 
-- Add foo (!5) {MR_URL}/5
+- Add foo (!5) {PR_URL}/5
 - develop {PL_URL}/88123"), with_body(&run));
         let items = || item_keys(&w.items_of("app"));
         c.check("report: agent removes the item", r#"["todo:11"]"#, items());
@@ -269,7 +269,7 @@ fn hub_report() -> &'static Checks {
         let out = w.report(r#"{"dismiss": ["3"]}"#, &["--print"]).out;
         c.check("report: dismiss of a row with no pending item hides it", "0 1",
             format!("{} {}", rows_of(&out, "| 3 ").len(), rows_of(&out, "| 1 ").len()));
-        let out = w.report(r#"{"add": [{"section": "needs", "iid": 5, "what": "Fix waits, session not idle",
+        let out = w.report(r#"{"add": [{"section": "needs", "number": 5, "what": "Fix waits, session not idle",
             "result": "Ask the agent"}]}"#, &["--print"]).out;
         let model: Vec<Value> = w.items_of("app")["items"]
             .as_array()
@@ -278,8 +278,8 @@ fn hub_report() -> &'static Checks {
             .iter()
             .map(|item| json!({"item": item["item"], "owner": item["owner"], "what": item["what"], "result": item["result"]}))
             .collect();
-        c.check("report: add needs opens a model item",
-            norm(r#"[{"item":"model:4","owner":"model","what":"Fix waits, session not idle","result":"Ask the agent"}]"#),
+        c.check("report: add needs opens an agent item",
+            norm(r#"[{"item":"agent:4","owner":"agent","what":"Fix waits, session not idle","result":"Ask the agent"}]"#),
             Value::from(model).to_string());
         let needs: Vec<String> = out
             .lines()
@@ -293,9 +293,9 @@ fn hub_report() -> &'static Checks {
                 }
             })
             .collect();
-        c.check("report: the model item is a Needs you row", "Needs you | Add foo | Fix waits, session not idle | Ask the agent",
+        c.check("report: the agent item is a Needs you row", "Needs you | Add foo | Fix waits, session not idle | Ask the agent",
             needs.join("\n"));
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap()]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap()]);
         c
     })
 }
@@ -316,13 +316,20 @@ fn empty_report() -> &'static Checks {
     })
 }
 
-fn work_event(kind: &str, iid: u64, actor: &str, detail: &str, item: Option<&str>, at: Option<(&str, u64)>) -> Value {
-    let title = if iid == 123 {
+fn work_event(
+    kind: &str,
+    number: u64,
+    actor: &str,
+    detail: &str,
+    item: Option<&str>,
+    at: Option<(&str, u64)>,
+) -> Value {
+    let title = if number == 123 {
         "Fix crash on rotation"
     } else {
         "Fix rotation test"
     };
-    let mut event = json!({"kind": kind, "iid": iid, "title": title, "url": format!("{MR_URL}/{iid}"), "actor": actor,
+    let mut event = json!({"kind": kind, "number": number, "title": title, "url": format!("{PR_URL}/{number}"), "actor": actor,
         "detail": detail, "branch": "b"});
     if let Some((path, line)) = at {
         event["path"] = json!(path);
@@ -348,11 +355,11 @@ fn work_report() -> &'static Checks {
         let w = Watchd::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        let mrs = ["--mr", "123", "--mr", "124"];
-        w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1", "thread:d2", "pipeline:123"]}"#);
+        let prs = ["--pr", "123", "--pr", "124"];
+        w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1", "thread:d2", "pipeline:123"]}"#);
         w.events(&author, &[work_event("comment", 124, "bob", "Is this flow cold?", Some("thread:d2"), None).to_string()]);
-        w.watch_wait(&mrs);
-        w.report(r#"{"cells": {"1": "Yes. Answer: it starts on the first collect."}}"#, &mrs);
+        w.watch_wait(&prs);
+        w.report(r#"{"cells": {"1": "Yes. Answer: it starts on the first collect."}}"#, &prs);
         let question = "Why not rememberSaveable here?";
         let mut pipeline = work_event("pipeline", 123, "", "pipeline 7 failed", Some("pipeline:123"), None);
         pipeline["jobs"] = json!(["ktlint"]);
@@ -362,13 +369,13 @@ fn work_report() -> &'static Checks {
             pipeline.to_string(),
             work_event("approved", 123, "carol", "approved", None, None).to_string(),
         ]);
-        w.watch_wait(&mrs);
+        w.watch_wait(&prs);
         let run = w.report(r#"{"cells": {"2": "Valid. Fix: replace the SavedStateHandle field",
-            "3": "Formatted and pushed"}, "agent": ["3"]}"#, &[&mrs[..], &["--print"]].concat());
+            "3": "Formatted and pushed"}, "agent": ["3"]}"#, &[&prs[..], &["--print"]].concat());
         let items = w.items_of(&author)["items"].as_array().cloned().unwrap_or_default();
         let since = items.iter().find(|item| item["n"] == 1).and_then(|item| item["since"].as_i64()).map_or(String::new(), local_time);
-        c.check("report: work table, 2 MRs", format!("0
-Fix crash on rotation (!123) {MR_URL}/123
+        c.check("report: work table, 2 PRs", format!("0
+Fix crash on rotation (!123) {PR_URL}/123
 
 | #   | Section   | What happened                                               | Proposal or result                             |
 | --- | --------- | ----------------------------------------------------------- | ---------------------------------------------- |
@@ -376,17 +383,17 @@ Fix crash on rotation (!123) {MR_URL}/123
 | 3   | Agent     | Pipeline failed: ktlint                                     | Formatted and pushed                           |
 | 4   | Info      | @carol approved                                             |                                                |
 
-Fix rotation test (!124) {MR_URL}/124
+Fix rotation test (!124) {PR_URL}/124
 
 | #   | Section   | What happened                           | Proposal or result                           |
 | --- | --------- | --------------------------------------- | -------------------------------------------- |
 | 1   | Needs you | Since {since}: @bob: \"Is this flow cold?\" | Yes. Answer: it starts on the first collect. |"), with_body(&run));
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap(), "--mr", "123", "--mr", "124"]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "123", "--pr", "124"]);
         c
     })
 }
 
-fn mr_with_no_rows() -> &'static Checks {
+fn pr_with_no_rows() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let w = Watchd::new();
@@ -395,13 +402,13 @@ fn mr_with_no_rows() -> &'static Checks {
         w.fake(
             &author,
             "state",
-            r#"{"version": 4, "mrs": {"5": {"title": "Add foo"}, "6": {"title": "Add bar"}}, "present": []}"#,
+            r#"{"version": 5, "prs": {"5": {"title": "Add foo"}, "6": {"title": "Add bar"}}, "present": []}"#,
         );
         w.events(&author, &[ev("pushed", 5)]);
-        w.watch_wait(&["--mr", "5", "--mr", "6"]);
-        let run = w.report("{}", &["--mr", "5", "--mr", "6", "--print"]);
+        w.watch_wait(&["--pr", "5", "--pr", "6"]);
+        let run = w.report("{}", &["--pr", "5", "--pr", "6", "--print"]);
         c.check(
-            "report: MR with no rows has no table",
+            "report: PR with no rows has no table",
             "0
 Add foo (!5) u
 
@@ -412,7 +419,7 @@ Add foo (!5) u
 Add bar (!6)",
             with_body(&run),
         );
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap(), "--mr", "5", "--mr", "6"]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5", "--pr", "6"]);
         c
     })
 }
@@ -425,21 +432,21 @@ fn hub_items_stay() -> &'static Checks {
         write_items(
             &w,
             "app",
-            r#"{"version": 4, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "iid": 5}]}"#,
+            r#"{"version": 5, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "number": 5}]}"#,
         );
         w.events(&w.author_key(), &[ev("approved", 5)]);
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         w.local_rounds(2);
         c.check(
-            "hub items with no hub record: no sweep log line, items stay",
+            "hub items with no hub watch: no sweep log line, items stay",
             "0 yes",
             format!(
                 "{} {}",
-                w.log_count(" app results of an ended subscription removed"),
+                w.log_count(" app results of an ended watch removed"),
                 if gone(&w.items_of("app")) == "no" { "yes" } else { "no" }
             ),
         );
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap(), "--mr", "5"]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
         c
     })
 }
@@ -450,15 +457,15 @@ fn old_thread_since() -> &'static Checks {
         let w = Watchd::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
+        w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
         w.events(
             &author,
             &[iev("comment", 5, "thread:d1"), iev("unaddressed", 5, "thread:d1")],
         );
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         w.events(&author, &[ev("pushed", 5), iev("unaddressed", 5, "thread:d1")]);
-        w.watch_wait(&["--mr", "5"]);
-        let out = w.report("{}", &["--mr", "5", "--print"]).out;
+        w.watch_wait(&["--pr", "5"]);
+        let out = w.report("{}", &["--pr", "5", "--print"]).out;
         let since = out
             .split("| Since ")
             .skip(1)
@@ -468,7 +475,7 @@ fn old_thread_since() -> &'static Checks {
             "yes",
             if since { "yes" } else { "no" },
         );
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap(), "--mr", "5"]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
         c
     })
 }
@@ -491,7 +498,7 @@ fn items_not_json() -> &'static Checks {
                 w.log_count("record removed")
             ),
         );
-        w.unsubscribe(&["--repo", w.env.repo.to_str().unwrap()]);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap()]);
         c
     })
 }
@@ -517,13 +524,13 @@ fn not_present_item_removed() {
 }
 
 #[test]
-fn model_item_stays_with_no_cause_in_gitlab() {
-    hub_items().assert("model item: stays with no cause in GitLab");
+fn agent_item_stays_with_no_cause_in_gitlab() {
+    hub_items().assert("agent item: stays with no cause in GitLab");
 }
 
 #[test]
-fn unsubscribe_of_the_hub_items_stay() {
-    hub_items().assert("unsubscribe of the hub: items stay");
+fn unwatch_of_the_hub_items_stay() {
+    hub_items().assert("unwatch of the hub: items stay");
 }
 
 #[test]
@@ -537,8 +544,8 @@ fn ended_review_items_go_back_to_the_hub() {
 }
 
 #[test]
-fn unsubscribe_of_a_review_items_go_back_to_the_hub() {
-    review_unsubscribe().assert("unsubscribe of a review: items go back to the hub");
+fn unwatch_of_a_review_items_go_back_to_the_hub() {
+    review_unwatch().assert("unwatch of a review: items go back to the hub");
 }
 
 #[test]
@@ -547,8 +554,8 @@ fn pending_item_keeps_its_row_in_a_second_delivery() {
 }
 
 #[test]
-fn unsubscribe_of_an_author_watch_items_go_to_the_hub() {
-    author_rows().assert("unsubscribe of an author watch: items go to the hub");
+fn unwatch_of_an_author_watch_items_go_to_the_hub() {
+    author_rows().assert("unwatch of an author watch: items go to the hub");
 }
 
 #[test]
@@ -588,12 +595,12 @@ fn report_dismiss_of_a_row_with_no_pending_item_hides_it() {
 
 #[test]
 fn report_add_needs_opens_a_model_item() {
-    hub_report().assert("report: add needs opens a model item");
+    hub_report().assert("report: add needs opens an agent item");
 }
 
 #[test]
 fn report_the_model_item_is_a_needs_you_row() {
-    hub_report().assert("report: the model item is a Needs you row");
+    hub_report().assert("report: the agent item is a Needs you row");
 }
 
 #[test]
@@ -602,18 +609,18 @@ fn report_no_events_no_items() {
 }
 
 #[test]
-fn report_work_table_2_mrs() {
-    work_report().assert("report: work table, 2 MRs");
+fn report_work_table_2_prs() {
+    work_report().assert("report: work table, 2 PRs");
 }
 
 #[test]
-fn report_mr_with_no_rows_has_no_table() {
-    mr_with_no_rows().assert("report: MR with no rows has no table");
+fn report_pr_with_no_rows_has_no_table() {
+    pr_with_no_rows().assert("report: PR with no rows has no table");
 }
 
 #[test]
-fn hub_items_with_no_hub_record_no_sweep_log_line_items_stay() {
-    hub_items_stay().assert("hub items with no hub record: no sweep log line, items stay");
+fn hub_items_with_no_hub_watch_no_sweep_log_line_items_stay() {
+    hub_items_stay().assert("hub items with no hub watch: no sweep log line, items stay");
 }
 
 #[test]

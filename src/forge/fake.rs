@@ -1,8 +1,8 @@
-//! The engine of the tests. For the key of a check, the files `<key>.*` of its folder give:
+//! The forge of the tests. For the key of a check, the files `<key>.*` of its folder give:
 //! - `.jsonl`: the event lines. The check takes them and empties the file.
 //! - `.exit`: one exit code for each line. The check takes the first line and fails with the text
 //!   of `.err`.
-//! - `.state`: the saved state of the engine.
+//! - `.state`: the saved state of the forge.
 //! - `.sleep`: the seconds to wait after the events are read. The file then goes away.
 //!
 //! Each check adds its arguments as one line to `args`.
@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::event::Event;
-use super::{Engine, EngineArgs, EngineError, EngineFuture, JobFuture, JobStatus, LookupFuture, MrCache};
+use super::{CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache};
 use crate::key::watch_key;
 
-pub struct FakeEngine {
+pub struct FakeForge {
     pub dir: PathBuf,
-    pub engine_dir: PathBuf,
+    pub forge_dir: PathBuf,
 }
 
 fn take_first_line(path: &Path) -> Option<String> {
@@ -30,7 +30,7 @@ fn take_first_line(path: &Path) -> Option<String> {
     Some(first).filter(|line| !line.is_empty())
 }
 
-fn arguments(args: &EngineArgs) -> Vec<String> {
+fn arguments(args: &CheckArgs) -> Vec<String> {
     let mut flags = Vec::new();
     if let Some(repo) = &args.repo {
         flags.extend(["--repo".to_string(), repo.display().to_string()]);
@@ -41,19 +41,19 @@ fn arguments(args: &EngineArgs) -> Vec<String> {
     if args.review {
         flags.push("--review".to_string());
     }
-    for mr in &args.mrs {
-        flags.extend(["--mr".to_string(), mr.to_string()]);
+    for pr in &args.prs {
+        flags.extend(["--pr".to_string(), pr.to_string()]);
     }
-    for mr in &args.skip_mrs {
-        flags.extend(["--skip-mr".to_string(), mr.to_string()]);
+    for pr in &args.skip_prs {
+        flags.extend(["--skip-pr".to_string(), pr.to_string()]);
     }
-    for mr in &args.item_mrs {
-        flags.extend(["--item-mr".to_string(), mr.to_string()]);
+    for pr in &args.item_prs {
+        flags.extend(["--item-pr".to_string(), pr.to_string()]);
     }
     flags
 }
 
-impl FakeEngine {
+impl FakeForge {
     fn log(&self, line: &str) {
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -64,18 +64,18 @@ impl FakeEngine {
         }
     }
 
-    fn job_of(&self, file: &str) -> Result<JobStatus, EngineError> {
+    fn job_of(&self, file: &str) -> Result<JobStatus, ForgeError> {
         let path = self.dir.join(file);
-        let text = std::fs::read_to_string(&path).map_err(|error| EngineError::Other(format!("{file}: {error}")))?;
+        let text = std::fs::read_to_string(&path).map_err(|error| ForgeError::Other(format!("{file}: {error}")))?;
         let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
         let first = lines.first().copied().unwrap_or_default();
         if lines.len() > 1 {
             let _ = std::fs::write(&path, lines[1..].join("\n"));
         }
-        serde_json::from_str(first).map_err(|error| EngineError::Other(format!("{file}: {error}")))
+        serde_json::from_str(first).map_err(|error| ForgeError::Other(format!("{file}: {error}")))
     }
 
-    async fn run(&self, args: EngineArgs) -> Result<Vec<Event>, EngineError> {
+    async fn run(&self, args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
         let line = arguments(&args).join(" ") + "\n";
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -87,19 +87,19 @@ impl FakeEngine {
         let repo = args.repo.clone().unwrap_or_else(|| PathBuf::from("."));
         let key = match &args.key {
             Some(key) => key.clone(),
-            None => watch_key(&repo, &args.key_mode()).map_err(EngineError::Other)?,
+            None => watch_key(&repo, args.role(), args.prs.first().copied()).map_err(ForgeError::Other)?,
         };
         let file = |suffix: &str| self.dir.join(format!("{key}.{suffix}"));
         if file("state").exists() {
-            let _ = std::fs::create_dir_all(&self.engine_dir);
-            let _ = std::fs::copy(file("state"), self.engine_dir.join(format!("{key}.json")));
+            let _ = std::fs::create_dir_all(&self.forge_dir);
+            let _ = std::fs::copy(file("state"), self.forge_dir.join(format!("{key}.json")));
         }
         if let Some(code) = take_first_line(&file("exit")) {
             let text = std::fs::read_to_string(file("err")).unwrap_or_default();
             return Err(match code.as_str() {
-                "4" => EngineError::Network(text),
-                "5" => EngineError::Permanent(text),
-                _ => EngineError::Other(text),
+                "4" => ForgeError::Network(text),
+                "5" => ForgeError::Permanent(text),
+                _ => ForgeError::Other(text),
             });
         }
         let text = std::fs::read_to_string(file("jsonl")).unwrap_or_default();
@@ -112,18 +112,18 @@ impl FakeEngine {
             .filter(|line| !line.trim().is_empty())
             .map(|line| {
                 serde_json::from_str(line)
-                    .map_err(|error| EngineError::Other(format!("bad engine line: {error}: {line}\n")))
+                    .map_err(|error| ForgeError::Other(format!("bad forge line: {error}: {line}\n")))
             })
             .collect()
     }
 }
 
-impl Engine for FakeEngine {
-    fn check(&self, args: EngineArgs, _cache: Arc<MrCache>) -> EngineFuture<'_> {
+impl Forge for FakeForge {
+    fn check(&self, args: CheckArgs, _cache: Arc<PrCache>) -> CheckFuture<'_> {
         Box::pin(self.run(args))
     }
 
-    /// The file `lookup-<branch>` gives the MR number. The call adds `lookup <branch>` to `args`.
+    /// The file `lookup-<branch>` gives the PR number. The call adds `lookup <branch>` to `args`.
     fn lookup(&self, _repo: PathBuf, branch: String) -> LookupFuture<'_> {
         Box::pin(async move {
             let log = std::fs::OpenOptions::new()
@@ -178,36 +178,36 @@ mod tests {
         (dir.canonicalize().unwrap(), repo.canonicalize().unwrap())
     }
 
-    fn hub(repo: &Path) -> EngineArgs {
-        EngineArgs {
+    fn hub(repo: &Path) -> CheckArgs {
+        CheckArgs {
             repo: Some(repo.to_path_buf()),
-            ..EngineArgs::default()
+            ..CheckArgs::default()
         }
     }
 
-    fn cache(dir: &Path) -> Arc<MrCache> {
-        Arc::new(MrCache::new(dir.join("cache")))
+    fn cache(dir: &Path) -> Arc<PrCache> {
+        Arc::new(PrCache::new(dir.join("cache")))
     }
 
     #[tokio::test]
-    async fn fake_engine_gives_the_events_of_its_file_once() {
+    async fn fake_forge_gives_the_events_of_its_file_once() {
         let (dir, repo) = scratch("events");
-        let engine = FakeEngine {
+        let forge = FakeForge {
             dir: dir.join("events"),
-            engine_dir: dir.join("engine"),
+            forge_dir: dir.join("forge"),
         };
-        let line = r#"{"kind":"todo","iid":5,"title":"Add foo","url":"u","actor":"anna","detail":"d","branch":"b"}"#;
+        let line = r#"{"kind":"todo","number":5,"title":"Add foo","url":"u","actor":"anna","detail":"d","branch":"b"}"#;
         std::fs::write(dir.join("events/app.jsonl"), format!("{line}\n")).unwrap();
         std::fs::write(dir.join("events/app.state"), "{\"todos\": []}\n").unwrap();
 
-        let first = engine.check(hub(&repo), cache(&dir)).await.unwrap();
-        let second = engine.check(hub(&repo), cache(&dir)).await.unwrap();
+        let first = forge.check(hub(&repo), cache(&dir)).await.unwrap();
+        let second = forge.check(hub(&repo), cache(&dir)).await.unwrap();
 
         assert_eq!(first.len(), 1);
         assert_eq!(serde_json::to_string(&first[0]).unwrap(), line);
         assert!(second.is_empty());
         assert_eq!(
-            std::fs::read_to_string(dir.join("engine/app.json")).unwrap(),
+            std::fs::read_to_string(dir.join("forge/app.json")).unwrap(),
             "{\"todos\": []}\n"
         );
         let logged = format!("--repo {}\n", repo.display());
@@ -218,21 +218,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fake_engine_fails_once_for_each_exit_line() {
+    async fn fake_forge_fails_once_for_each_exit_line() {
         let (dir, repo) = scratch("exit");
-        let engine = FakeEngine {
+        let forge = FakeForge {
             dir: dir.join("events"),
-            engine_dir: dir.join("engine"),
+            forge_dir: dir.join("forge"),
         };
         std::fs::write(dir.join("events/app.exit"), "5\n4\n").unwrap();
         std::fs::write(dir.join("events/app.err"), "watchd: HTTP 403\n").unwrap();
 
-        let first = engine.check(hub(&repo), cache(&dir)).await;
-        let second = engine.check(hub(&repo), cache(&dir)).await;
-        let third = engine.check(hub(&repo), cache(&dir)).await;
+        let first = forge.check(hub(&repo), cache(&dir)).await;
+        let second = forge.check(hub(&repo), cache(&dir)).await;
+        let third = forge.check(hub(&repo), cache(&dir)).await;
 
-        assert!(matches!(first, Err(EngineError::Permanent(text)) if text == "watchd: HTTP 403\n"));
-        assert!(matches!(second, Err(EngineError::Network(_))));
+        assert!(matches!(first, Err(ForgeError::Permanent(text)) if text == "watchd: HTTP 403\n"));
+        assert!(matches!(second, Err(ForgeError::Network(_))));
         assert!(matches!(third, Ok(events) if events.is_empty()));
     }
 }

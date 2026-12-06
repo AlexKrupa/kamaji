@@ -4,10 +4,10 @@ job 602 '{"id": 602, "name": "unit-tests", "status": "running", "failure_reason"
   '{"id": 602, "name": "unit-tests", "status": "failed", "failure_reason": "runner_system_failure"}'
 retry 602 '{"id": 603, "name": "unit-tests", "status": "pending", "failure_reason": null}'
 job 603 '{"id": 603, "name": "unit-tests", "status": "success", "failure_reason": null}'
-event hub '{"kind": "default-failed", "iid": null, "title": null,
+event hub '{"kind": "trunk-failed", "number": null, "title": null,
   "url": "https://gitlab.example.com/sample/repo/-/pipelines/92", "actor": "",
   "detail": "pipeline 92 failed", "branch": "main", "previous": "success",
-  "item": "main-failed:main", "jobs": ["unit-tests"],
+  "item": "trunk-failed:main", "jobs": ["unit-tests"],
   "failed": [{"id": 601, "name": "unit-tests", "failure_reason": "runner_system_failure"}]}'
 settle
 wait_until "the retried job passes" grep -q "passed after retry" "$SAMPLE_STATE/watchd/items/repo.rows"

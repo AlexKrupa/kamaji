@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks watch.sh with a fake watchd and the shared notification rules.
+# Checks watchd.sh with a fake watchd and the shared notification rules.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,18 +15,18 @@ check() {
 now=$(date +%s)
 line() { # line <kind> <actor> <detail>: one event line of the log
   jq -nc --arg k "$1" --arg a "$2" --arg d "$3" --argjson t "$now" '{time: $t, round: "r1",
-    type: "event", slug: "app", key: "app-x", mode: "author",
-    event: {kind: $k, iid: 5, title: "Add retry banner", url: "u", actor: $a, detail: $d,
+    type: "event", slug: "app", key: "app-x", role: "author",
+    event: {kind: $k, number: 5, title: "Add retry banner", url: "u", actor: $a, detail: $d,
       branch: "ABC-1/retry"}, sound: "request"}'
 }
 {
-  echo '{"type":"sidebar","last_id":0,"subs":[],"worktrees":{},"engine_needs":{}}'
+  echo '{"type":"sidebar","last_id":0,"watches":[],"worktrees":{},"forge_status":{}}'
   line comment bob 'Can we reuse?'
   line approved anna approved
   jq -nc --argjson t "$now" '{time: $t, round: "r2", type: "event", slug: "app", key: "app",
-    mode: "hub", event: {kind: "opened", iid: 61, title: "Update foo", url: "u",
+    role: "hub", event: {kind: "opened", number: 61, title: "Update foo", url: "u",
     actor: "renovate-bot", detail: "opened", branch: "renovate/foo"}, sound: "none"}'
-  jq -nc --argjson t "$now" '{time: $t, type: "route", slug: "app", key: "app", iid: 61,
+  jq -nc --argjson t "$now" '{time: $t, type: "route", slug: "app", key: "app", number: 61,
     action: "bump"}'
   echo '{"type":"stopped","title":"Hub","error":"auth failed"}'
 } | jq -c -s 'to_entries[] | if .value.type == "sidebar" then .value else .value + {id: .key} end' \
@@ -47,7 +47,7 @@ EOF
 chmod +x "$tmp/watchd"
 
 WATCHD=$tmp/watchd MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
-  MOCK_CALLS=$tmp/calls "$here/watch.sh" >"$tmp/out" 2>&1 &
+  MOCK_CALLS=$tmp/calls "$here/watchd.sh" >"$tmp/out" 2>&1 &
 pid=$!
 for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 5 ] && break; sleep 0.1; done
 

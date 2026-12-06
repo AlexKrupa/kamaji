@@ -1,13 +1,13 @@
-id = "local.watch"
+id = "local.watchd"
 name = "Watch"
 version = "0.1.0"
 min_herdr_version = "0.9.5"
-description = "Send the notifications of the watch daemon and write its sidebar values"
+description = "Send the notifications of the daemon and write its sidebar values"
 platforms = ["macos"]
 
 # herdr's docs call startup entries one-shot initialization, not supervised daemons, so
-# this spawns the watcher and exits. The events below try the watcher lock, which brings
-# the watcher back if it dies.
+# this spawns the follower and exits. The events below try the follower lock, which brings
+# the follower back if it dies.
 [[startup]]
 command = ["./watch.sh", "startup"]
 

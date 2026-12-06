@@ -18,12 +18,12 @@ fn fields(value: &Value, keys: &[&str]) -> String {
 
 fn work_of(w: &Watchd) -> Value {
     let state = w.worktree_state(&w.env.repo);
-    json!({"kind": state["kind"], "stage": state["stage"]})
+    json!({"role": state["role"], "stage": state["stage"]})
 }
 
-fn kind(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
+fn role(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
     let mut command = w.command();
-    command.current_dir(folder).arg("kind").args(args);
+    command.current_dir(folder).arg("role").args(args);
     let run = w.run(command);
     support::Run {
         out: [run.out, run.err].concat(),
@@ -34,15 +34,15 @@ fn kind(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
 
 fn write_work(w: &Watchd, work: Value) {
     let repo = &w.env.repo;
-    let repos = json!({"version": 4, "repos": [repo]});
+    let repos = json!({"version": 5, "repos": [repo]});
     w.write_state("repos.json", &repos.to_string());
-    let mut state = json!({"version": 4, "path": repo, "repo": repo, "branch": null, "key": "",
-        "stack": [], "mrs": []});
+    let mut state = json!({"version": 5, "path": repo, "repo": repo, "branch": null, "key": "",
+        "stack": [], "prs": []});
     state.as_object_mut().unwrap().extend(work.as_object().unwrap().clone());
     w.write_state(&format!("worktrees/{}.json", support::hash12(repo)), &state.to_string());
 }
 
-/// Branch `b` has the MR of the `ev` events, and branch `c` above it has no MR.
+/// Branch `b` has the PR of the `ev` events, and branch `c` above it has no PR.
 const STACK: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 {"name":"b","down":{"name":"main"},"ups":[{"name":"c"}],"change":{"id":"!5","url":"u"}}
 {"name":"c","current":true,"down":{"name":"b"}}
@@ -66,19 +66,19 @@ fn log_and_worktrees() -> &'static Checks {
         w.events("app", &[ev("reaction", 5)]);
         w.watch_wait(&[]);
         c.check("reaction: sound none", "none", support::raw(&w.log_last()["sound"]));
-        w.unsubscribe(&["--repo", &repo_of(&w)]);
+        w.unwatch(&["--repo", &repo_of(&w)]);
         herdr |= w.herdr_called();
         drop(w);
 
         let w = Watchd::with_real_wait();
         let author = w.author_key();
         w.events(&author, &[ev("pipeline", 5)]);
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         w.events(&author, &[ev("merged", 5)]);
-        w.watch(&["--mr", "5"]);
-        wait_for(5, || !w.has_sub(&author));
+        w.watch(&["--pr", "5"]);
+        wait_for(5, || !w.has_watch(&author));
         c.check(
-            "all MRs merged: worktree stage done",
+            "all PRs merged: worktree stage done",
             "done",
             support::raw(&work_of(&w)["stage"]),
         );
@@ -91,13 +91,13 @@ fn log_and_worktrees() -> &'static Checks {
         w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
         w.env.fake_spice(&w.env.repo, STACK);
         w.events(&author, &[ev("pipeline", 5)]);
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         assert!(wait_for(5, || w.worktree_state(&w.env.repo)["stack"] == json!(["b", "c"])));
         w.events(&author, &[ev("merged", 5)]);
-        w.watch(&["--mr", "5"]);
-        wait_for(5, || !w.has_sub(&author));
+        w.watch(&["--pr", "5"]);
+        wait_for(5, || !w.has_watch(&author));
         c.check(
-            "all MRs merged with an open branch above: no stage",
+            "all PRs merged with an open branch above: no stage",
             "null",
             support::raw(&work_of(&w)["stage"]),
         );
@@ -106,10 +106,10 @@ fn log_and_worktrees() -> &'static Checks {
 
         let w = Watchd::with_real_wait();
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
-        w.watch_wait(&["--mr", "5"]);
-        w.unsubscribe(&["--repo", &repo_of(&w), "--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
+        w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
         c.check(
-            "unsubscribe: worktree stage stopped",
+            "unwatch: worktree stage stopped",
             "stopped",
             support::raw(&work_of(&w)["stage"]),
         );
@@ -133,13 +133,13 @@ fn log_and_worktrees() -> &'static Checks {
         w.fake(
             &author,
             "state",
-            r#"{"version": 4, "mrs": {"5": {"title": "Add foo"}}, "needs": []}"#,
+            r#"{"version": 5, "prs": {"5": {"title": "Add foo"}}, "status": []}"#,
         );
         w.fake(&author, "exit", "5\n");
         w.fake(&author, "err", "watchd: HTTP 403 on graphql\n");
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         c.check(
-            "permanent error of an author watch: stopped line has the MR title",
+            "permanent error of an author watch: stopped line has the PR title",
             r#"["stopped","Add foo"]"#,
             fields(&w.log_last(), &["/type", "/title"]),
         );
@@ -147,47 +147,47 @@ fn log_and_worktrees() -> &'static Checks {
         drop(w);
 
         let w = Watchd::new();
-        let run = kind(&w, &w.env.dir, &["mine"]);
+        let run = role(&w, &w.env.dir, &["author"]);
         let worktrees = w.state()["worktrees"]
             .as_object()
             .map_or(String::new(), |map| map.keys().cloned().collect::<Vec<_>>().join(" "));
         c.check(
-            "kind outside a git repo does nothing",
+            "role outside a git repo does nothing",
             "0 ",
             format!("{} {worktrees}", run.code),
         );
-        let run = kind(&w, &w.env.repo, &["review"]);
+        let run = role(&w, &w.env.repo, &["review"]);
         c.check(
-            "kind: writes the worktree state",
-            format!("0 {}", norm(r#"{"kind":"review","stage":null}"#)),
+            "role: writes the worktree state",
+            format!("0 {}", norm(r#"{"role":"review","stage":null}"#)),
             format!("{} {}", run.code, work_of(&w)),
         );
-        let run = kind(&w, &w.env.repo, &["foo"]);
+        let run = role(&w, &w.env.repo, &["foo"]);
         c.check(
-            "unknown kind",
-            "1 watchd: unknown kind: foo",
+            "unknown role",
+            "1 watchd: unknown role: foo",
             format!("{} {}", run.code, run.out),
         );
         herdr |= w.herdr_called();
         drop(w);
 
         let w = Watchd::with_real_wait();
-        write_work(&w, json!({"kind": "mine", "stage": "done"}));
+        write_work(&w, json!({"role": "author", "stage": "done"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
-        w.watch_wait(&["--mr", "5"]);
-        let run = kind(&w, &w.env.repo, &["review"]);
+        w.watch_wait(&["--pr", "5"]);
+        let run = role(&w, &w.env.repo, &["review"]);
         c.check(
-            "kind during a live watch keeps the stage",
-            format!("0 {}", norm(r#"{"kind":"review","stage":"done"}"#)),
+            "role during a live watch keeps the stage",
+            format!("0 {}", norm(r#"{"role":"review","stage":"done"}"#)),
             format!("{} {}", run.code, work_of(&w)),
         );
-        w.unsubscribe(&["--repo", &repo_of(&w), "--mr", "5"]);
+        w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
         herdr |= w.herdr_called();
         drop(w);
 
         for (name, expected, review, args) in [
-            ("author", "mine", false, &["--mr", "5"][..]),
-            ("review", "review", true, &["--review", "--mr", "5"][..]),
+            ("author", "author", false, &["--pr", "5"][..]),
+            ("review", "review", true, &["--review", "--pr", "5"][..]),
             ("hub", "hub", false, &[][..]),
         ] {
             let w = Watchd::with_real_wait();
@@ -201,42 +201,42 @@ fn log_and_worktrees() -> &'static Checks {
             watch_args.extend(args);
             w.watch_wait(&watch_args);
             c.check(
-                &format!("subscribe with no kind sets the kind of the mode: {name}"),
+                &format!("watch with no role sets the role of the watch: {name}"),
                 expected,
-                support::raw(&work_of(&w)["kind"]),
+                support::raw(&work_of(&w)["role"]),
             );
             let repo = repo_of(&w);
-            let mut unsubscribe = vec!["--repo", repo.as_str()];
-            unsubscribe.extend(args);
-            w.unsubscribe(&unsubscribe);
+            let mut unwatch = vec!["--repo", repo.as_str()];
+            unwatch.extend(args);
+            w.unwatch(&unwatch);
             herdr |= w.herdr_called();
         }
 
         let w = Watchd::with_real_wait();
-        write_work(&w, json!({"kind": "bump"}));
+        write_work(&w, json!({"role": "bump"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
-        w.watch_wait(&["--mr", "5"]);
+        w.watch_wait(&["--pr", "5"]);
         c.check(
-            "subscribe keeps an existing kind",
+            "watch keeps an existing role",
             "bump",
-            support::raw(&work_of(&w)["kind"]),
+            support::raw(&work_of(&w)["role"]),
         );
-        w.unsubscribe(&["--repo", &repo_of(&w), "--mr", "5"]);
+        w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
         herdr |= w.herdr_called();
         drop(w);
 
         let w = Watchd::new();
-        let run = w.client(&["route", "--iid", "61", "--action", "bump"]);
+        let run = w.client(&["route", "--pr", "61", "--action", "bump"]);
         c.check(
             "route: log line",
             r#"0 ["route","app",61,"bump"]"#,
             format!(
                 "{} {}",
                 run.code,
-                fields(&w.log_last(), &["/type", "/key", "/iid", "/action"])
+                fields(&w.log_last(), &["/type", "/key", "/number", "/action"])
             ),
         );
-        let run = w.client(&["route", "--iid", "61", "--action", "merge"]);
+        let run = w.client(&["route", "--pr", "61", "--action", "merge"]);
         c.check(
             "route: unknown action",
             "1 watchd: unknown action: merge",
@@ -260,15 +260,15 @@ fn prune() -> &'static Checks {
             .as_secs();
         let lines = format!(
             "{}\n{}\n",
-            json!({"time": now - 8 * 86400, "type": "route", "iid": 1}),
-            json!({"time": now, "type": "route", "iid": 2})
+            json!({"time": now - 8 * 86400, "type": "route", "number": 1}),
+            json!({"time": now, "type": "route", "number": 2})
         );
         w.write_state("events.jsonl", &lines);
-        w.env.write_engine_state("old", r#"{"version": 4}"#);
-        w.env.write_engine_state("new", r#"{"version": 4}"#);
+        w.env.write_forge_state("old", r#"{"version": 5}"#);
+        w.env.write_forge_state("new", r#"{"version": 5}"#);
         let old = std::fs::File::options()
             .write(true)
-            .open(w.env.engine_state("old"))
+            .open(w.env.forge_state("old"))
             .unwrap();
         old.set_modified(SystemTime::now() - Duration::from_secs(8 * 86400))
             .unwrap();
@@ -279,12 +279,12 @@ fn prune() -> &'static Checks {
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .filter(|line| line["type"] == "route")
-            .map(|line| line["iid"].clone())
+            .map(|line| line["number"].clone())
             .collect();
         c.check("old log lines go away", "[2]", Value::from(routes).to_string());
-        let gone = |key: &str| if w.env.engine_state(key).exists() { "no" } else { "yes" };
+        let gone = |key: &str| if w.env.forge_state(key).exists() { "no" } else { "yes" };
         c.check(
-            "old engine state goes away",
+            "old forge state goes away",
             "yes no",
             format!("{} {}", gone("old"), gone("new")),
         );
@@ -357,7 +357,7 @@ fn follow() -> &'static Checks {
             .map(|line| {
                 json!([
                     line["event"]["kind"],
-                    line["event"]["iid"],
+                    line["event"]["number"],
                     line["id"].as_u64().is_some_and(|id| id > last)
                 ])
             })
@@ -409,18 +409,18 @@ fn reaction_sound_none() {
 }
 
 #[test]
-fn all_mrs_merged_worktree_stage_done() {
-    log_and_worktrees().assert("all MRs merged: worktree stage done");
+fn all_prs_merged_worktree_stage_done() {
+    log_and_worktrees().assert("all PRs merged: worktree stage done");
 }
 
 #[test]
-fn all_mrs_merged_with_an_open_branch_above_no_stage() {
-    log_and_worktrees().assert("all MRs merged with an open branch above: no stage");
+fn all_prs_merged_with_an_open_branch_above_no_stage() {
+    log_and_worktrees().assert("all PRs merged with an open branch above: no stage");
 }
 
 #[test]
-fn unsubscribe_worktree_stage_stopped() {
-    log_and_worktrees().assert("unsubscribe: worktree stage stopped");
+fn unwatch_worktree_stage_stopped() {
+    log_and_worktrees().assert("unwatch: worktree stage stopped");
 }
 
 #[test]
@@ -429,48 +429,48 @@ fn permanent_error_stopped_line() {
 }
 
 #[test]
-fn permanent_error_of_an_author_watch_stopped_line_has_the_mr_title() {
-    log_and_worktrees().assert("permanent error of an author watch: stopped line has the MR title");
+fn permanent_error_of_an_author_watch_stopped_line_has_the_pr_title() {
+    log_and_worktrees().assert("permanent error of an author watch: stopped line has the PR title");
 }
 
 #[test]
-fn kind_outside_a_git_repo_does_nothing() {
-    log_and_worktrees().assert("kind outside a git repo does nothing");
+fn role_outside_a_git_repo_does_nothing() {
+    log_and_worktrees().assert("role outside a git repo does nothing");
 }
 
 #[test]
-fn kind_writes_the_worktree_state() {
-    log_and_worktrees().assert("kind: writes the worktree state");
+fn role_writes_the_worktree_state() {
+    log_and_worktrees().assert("role: writes the worktree state");
 }
 
 #[test]
-fn unknown_kind() {
-    log_and_worktrees().assert("unknown kind");
+fn unknown_role() {
+    log_and_worktrees().assert("unknown role");
 }
 
 #[test]
-fn kind_during_a_live_watch_keeps_the_stage() {
-    log_and_worktrees().assert("kind during a live watch keeps the stage");
+fn role_during_a_live_watch_keeps_the_stage() {
+    log_and_worktrees().assert("role during a live watch keeps the stage");
 }
 
 #[test]
-fn subscribe_with_no_kind_sets_the_kind_of_the_mode_author() {
-    log_and_worktrees().assert("subscribe with no kind sets the kind of the mode: author");
+fn watch_with_no_role_sets_the_role_of_the_watch_author() {
+    log_and_worktrees().assert("watch with no role sets the role of the watch: author");
 }
 
 #[test]
-fn subscribe_with_no_kind_sets_the_kind_of_the_mode_review() {
-    log_and_worktrees().assert("subscribe with no kind sets the kind of the mode: review");
+fn watch_with_no_role_sets_the_role_of_the_watch_review() {
+    log_and_worktrees().assert("watch with no role sets the role of the watch: review");
 }
 
 #[test]
-fn subscribe_with_no_kind_sets_the_kind_of_the_mode_hub() {
-    log_and_worktrees().assert("subscribe with no kind sets the kind of the mode: hub");
+fn watch_with_no_role_sets_the_role_of_the_watch_hub() {
+    log_and_worktrees().assert("watch with no role sets the role of the watch: hub");
 }
 
 #[test]
-fn subscribe_keeps_an_existing_kind() {
-    log_and_worktrees().assert("subscribe keeps an existing kind");
+fn watch_keeps_an_existing_role() {
+    log_and_worktrees().assert("watch keeps an existing role");
 }
 
 #[test]
@@ -494,8 +494,8 @@ fn old_log_lines_go_away() {
 }
 
 #[test]
-fn old_engine_state_goes_away() {
-    prune().assert("old engine state goes away");
+fn old_forge_state_goes_away() {
+    prune().assert("old forge state goes away");
 }
 
 #[test]

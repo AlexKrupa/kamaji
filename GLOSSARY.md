@@ -1,0 +1,150 @@
+# Glossary
+
+The terms of `watchd`, its skills, and its integrations. Each concept has one name. The code, the
+docs, the skills, and the integrations use only these names. The code name is in backticks where it
+differs from the term.
+
+Core terms do not name GitLab. GitLab is the only forge now. Only the GitLab forge code and the
+GitLab-specific files use GitLab words.
+
+## Program
+
+| Term | Definition |
+| --- | --- |
+| `watchd` | The program. One binary with the daemon, the forge checks, and the client commands. |
+| daemon | The one long-running `watchd daemon` process for each user, or for each `watchd.stateHome`. It does all the work. |
+| client | A process of any other `watchd` command. It sends one request to the daemon. Code-only term. |
+| forge | The server that hosts the repo, its pull requests, and its CI. GitLab now. The daemon reads it through the `Forge` interface. |
+
+## Agents and sessions
+
+| Term | Definition |
+| --- | --- |
+| harness | The program that runs sessions, for example Claude Code |
+| integration | The folder that connects one harness to this setup (`integrations/<harness>/`) |
+| harness process | One running harness in a pane |
+| session | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
+| agent | A session with a role: hub, author, review, bump, or debug |
+| role | What an agent does: `hub`, `author`, `review`, `bump`, `debug`. A worktree keeps its role also with no agent. |
+| session states | live (the harness process runs), away (it is gone), back (a wait of the session came again), ended (away for the grace period) |
+
+## Places
+
+| Term | Definition |
+| --- | --- |
+| repo | A git repository: one main worktree and its linked worktrees |
+| main worktree | The first worktree of a repo (git term). It stays on trunk. The hub runs there. |
+| linked worktree | A worktree that `git worktree add` made. "Worktree" alone when the context excludes the main worktree. |
+| trunk | The branch that `origin/HEAD` of the repo points to |
+| multiplexer | herdr or Rex. `bin/mux.sh` is its interface. |
+| workspace, tab, pane | Multiplexer parts. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
+| work | The task of one branch, with a ticket or with no ticket. `/work` starts it. |
+
+## Forge
+
+| Term | Definition |
+| --- | --- |
+| project | The repo on the forge |
+| pull request (PR) | A request to merge a branch. `number` is its number in the project. |
+| pipeline, job | A CI run and one step of it |
+| to-do | A forge notification that asks the user to act, for example a mention or a review request |
+| review request | A to-do that asks the user to review a PR |
+| bump PR | A PR that updates a dependency |
+
+## Watch
+
+| Term | Definition |
+| --- | --- |
+| target | One thing that the daemon checks on the forge in each forge round |
+| project target | The project as a whole: to-dos, new PRs, trunk pipelines. Key: the repo slug. |
+| worktree target | The PRs of one linked worktree |
+| review target | One PR that a worktree reviews |
+| own target | The open PRs of the user with no worktree. Key: `<slug>-own`. |
+| key | The ID of a target and of its watch |
+| watch | A session that gets the events of one key (`Watch`, `watches/`). `watchd watch` starts it, `watchd unwatch` stops it. |
+| waiter | The `watchd wait` client of a session. It blocks until the session has events. |
+| follower | A `watchd follow` client: the herdr plugin, the band, the Rex pane |
+| replace | A watch of a second session for the same key takes the key. The first session gets a `replaced` event. |
+| inherit | After `/clear`, the new session gets the watches of the old session of the same harness process (`--inherit-watches`) |
+| end | A watch stops: all its PRs ended, its session ended, 5 errors, or its worktree is gone |
+| grace period | The time that a session can be away before its watches end |
+| review link | A worktree and the PR that it reviews |
+| PR lookup | The daemon asks the forge for the open PR of a branch that git-spice does not know |
+
+## Timing
+
+| Term | Definition |
+| --- | --- |
+| tick | One step of the main loop of the daemon (5 s) |
+| local round | One git pass over all managed repos at each tick. No network. |
+| forge round | One pass of one repo: fetch, fast-forward of the main worktree, PR lookup, one check for each target |
+| check | One forge call for one target. It gives events. |
+| interval | The pause between two forge rounds of a repo |
+| quiet round | A forge round with no event, no move of trunk, and no failed check |
+| poke | A request that starts a forge round now |
+| managed repo | A repo that the daemon checks (`repos.json`) |
+
+## Events and display
+
+| Term | Definition |
+| --- | --- |
+| event | One change on the forge that a check finds. Its kind is an event kind. |
+| inbox | The events of a key that no waiter took yet |
+| delivery | The daemon gives the inbox to the waiter. Then the harness wakes the agent. |
+| wake set | The event kinds that wake the agent of a role |
+| handled event | An event that the daemon or the router acted on with no agent. It becomes an Info row. |
+| pending item | An open point that waits for an action. Its owner is the daemon or the agent. |
+| row | One line of a report or a view, in one section: Needs you, Agent, or Info |
+| report | The JSON of the actions of an agent, sent with `watchd report`. It gives the rows. |
+| view | The display data of one key: branches, rows, artifacts |
+| worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`) |
+| PR status | The display text of one PR in the view (`pr_status`) |
+| sidebar | The herdr sidebar |
+| band | The Claude Code strip above the prompt that draws the view |
+| artifact | A file or URL of the work of a branch: ticket, PR, spec, plan, review, handoff, PR draft |
+| stage | The end state of a worktree: `done` or `stopped` |
+| event log | `events.jsonl`, with the line types `event`, `stopped`, and `route` |
+
+## Hub
+
+| Term | Definition |
+| --- | --- |
+| hub | The role of the agent in the main worktree. It watches the project target and the own target, and starts other agents. |
+| hub mode | `auto`: the router starts agents and retries jobs. `manual`: rows only. |
+| router | The daemon part that selects an action for each hub event |
+| route action | The router result for an `opened` PR: `review`, `bump`, or `none` |
+| retry | The router starts a failed trunk job again after a runner failure, 2 times at most |
+| triage | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent |
+
+## `/work` and handoff
+
+| Term | Definition |
+| --- | --- |
+| mode | Where the new work goes: `new`, `existing`, `stack`, `split` |
+| `new` | From the main worktree: a new branch from trunk, in a new linked worktree, workspace, and agent |
+| `existing` | Opens a branch that exists, in its own worktree, workspace, and agent |
+| `stack` | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. |
+| `split` | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. |
+| handoff | The context that one agent gives the next agent. Two carriers: the handoff file of `/handoff`, and the handoff prompt of `/work`. Every handoff prompt has a summary. |
+| refresh, park | `/handoff` refresh: a new agent continues the same work from the file. Park: write the file and stop. |
+
+## Watch files
+
+| Term | Definition |
+| --- | --- |
+| role file | `references/watch/<role>.md`: the events of a role and the action for each |
+| forge file | `references/watch/gitlab.md`: the commands of one forge |
+| harness file | `watchd/integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent |
+
+## Harness and forge words
+
+External tools have their own words. Use these words only when you quote the tool or write its
+specific code. Elsewhere, use the term.
+
+| External word | Tool | Term |
+| --- | --- | --- |
+| session ID | Claude Code | The ID of a session |
+| merge request (MR) | GitLab | pull request (PR). Only the GitLab code and files keep MR. |
+| `iid` | GitLab | `number`. Only the GitLab code and files keep `iid`. |
+| session | Rex | workspace |
+| block | Rex | pane |

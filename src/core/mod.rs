@@ -1,5 +1,6 @@
 pub mod eventlog;
 pub mod filter;
 pub mod items;
-pub mod subs;
+pub mod role;
+pub mod watches;
 pub mod worktrees;

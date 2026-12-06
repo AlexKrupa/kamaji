@@ -63,39 +63,39 @@ for scenario in branch stack review errors daemon; do
   [ "$code" = 0 ] || cat "$tmp/check.log"
 done
 
-# live_sub <role>: yes if the test daemon has an agent record of the role with a live session.
-live_sub() {
+# live_watch <role>: yes if the test daemon has a watch of the role with a live session.
+live_watch() {
   local key pid
   key=$(source "$here/lib.sh" && key_of "$1")
   pid=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/watchd" debug state \
-    | jq -r --arg key "$key" '.subs[$key].session // empty')
+    | jq -r --arg key "$key" '.watches[$key].session // empty')
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo yes; else echo no; fi
 }
 "$sample" run branch >/dev/null && "$sample" next >/dev/null
-check "branch-watching: a live agent record" yes "$(live_sub branch)"
+check "branch-watching: a live watch" yes "$(live_watch branch)"
 "$sample" run errors >/dev/null && "$sample" next >/dev/null
-check "check-error: no live agent record" no "$(live_sub branch)"
+check "check-error: no live watch" no "$(live_watch branch)"
 "$sample" run daemon >/dev/null && "$sample" next >/dev/null
 check "old format: the step runs" 0 "$?"
 state=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/watchd" debug state)
 check "old format: debug state: exit 0" 0 "$?"
 check "old format: the version 1 worktree state is dropped" no \
   "$(jq -r --arg path "$SAMPLE_ROOT/repo-branch" \
-    'if .worktrees[$path].kind == "mine" then "yes" else "no" end' <<<"$state")"
+    'if .worktrees[$path].role == "author" then "yes" else "no" end' <<<"$state")"
 
 mkdir -p "$tmp/scenarios/lost/01-lost"
-echo 'printf "{}\n" >"$SAMPLE_STATE/engine/nobody.jsonl"' >"$tmp/scenarios/lost/01-lost/step.sh"
+echo 'printf "{}\n" >"$SAMPLE_STATE/forge/nobody.jsonl"' >"$tmp/scenarios/lost/01-lost/step.sh"
 SAMPLE_SCENARIOS=$tmp/scenarios "$sample" run lost >/dev/null 2>"$tmp/err"
 check "events of a key with no target: exit 1" 1 "$?"
 check "events of a key with no target: names the key" yes \
   "$(has 'events not taken: nobody' <"$tmp/err")"
 
-# A fake watcher with the process tree of `watch.sh ensure`: lockf, its child shell, and a child of
+# A fake follower with the process tree of `watch.sh ensure`: lockf, its child shell, and a child of
 # that shell.
-mkdir -p "$SAMPLE_STATE/herdr-watch"
-lockf -s -k -t 0 "$SAMPLE_STATE/herdr-watch/watch.lock" bash -c 'sleep 4321 & wait' &
+mkdir -p "$SAMPLE_STATE/herdr-watchd"
+lockf -s -k -t 0 "$SAMPLE_STATE/herdr-watchd/watch.lock" bash -c 'sleep 4321 & wait' &
 for _ in $(seq 20); do pgrep -f 'sleep 4321' >/dev/null && break; sleep 0.1; done
 "$sample" stop >/dev/null 2>&1
-check "stop: no process of the watcher stays" '' "$(pgrep -f 'sleep 4321')"
+check "stop: no process of the follower stays" '' "$(pgrep -f 'sleep 4321')"
 
 exit "$fail"

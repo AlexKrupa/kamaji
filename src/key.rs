@@ -1,15 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::core::role::Role;
 use crate::local::git;
 use crate::paths::home;
 use crate::platform::shasum12;
-
-pub enum KeyMode {
-    Hub,
-    Author,
-    Review { iid: u64 },
-}
 
 pub fn repo_slug(repo: &Path) -> Result<String, String> {
     let script = home().join(".config/agents/bin/repo-slug.sh");
@@ -35,8 +30,8 @@ pub fn author_key(slug: &str, top: &Path) -> String {
     format!("{slug}-{}", shasum12(&top.to_string_lossy()))
 }
 
-pub fn review_key(author: &str, iid: u64) -> String {
-    format!("{author}-review-{iid}")
+pub fn review_key(author: &str, number: u64) -> String {
+    format!("{author}-review-{number}")
 }
 
 pub fn digits(text: &str) -> bool {
@@ -45,7 +40,7 @@ pub fn digits(text: &str) -> bool {
 
 pub fn is_worktree_key(key: &str) -> bool {
     let key = match key.rsplit_once("-review-") {
-        Some((front, iid)) if digits(iid) => front,
+        Some((front, number)) if digits(number) => front,
         _ => key,
     };
     key.len() > 13
@@ -55,12 +50,14 @@ pub fn is_worktree_key(key: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub fn watch_key(repo: &Path, mode: &KeyMode) -> Result<String, String> {
+/// `number` is the reviewed PR of a review or bump watch.
+pub fn watch_key(repo: &Path, role: Role, number: Option<u64>) -> Result<String, String> {
     let slug = repo_slug(repo)?;
-    match mode {
-        KeyMode::Hub => Ok(slug),
-        KeyMode::Author => Ok(author_key(&slug, &worktree_top(repo)?)),
-        KeyMode::Review { iid } => Ok(review_key(&author_key(&slug, &worktree_top(repo)?), *iid)),
+    match (role, number) {
+        (Role::Hub, _) => Ok(slug),
+        (Role::Author | Role::Debug, _) => Ok(author_key(&slug, &worktree_top(repo)?)),
+        (Role::Review | Role::Bump, Some(number)) => Ok(review_key(&author_key(&slug, &worktree_top(repo)?), number)),
+        (Role::Review | Role::Bump, None) => Err(format!("a {} watch needs a PR number", role.as_str())),
     }
 }
 
@@ -102,13 +99,17 @@ mod tests {
     }
 
     #[test]
-    fn watch_key_is_the_slug_then_the_worktree_hash_then_the_reviewed_mr() {
+    fn watch_key_is_the_slug_then_the_worktree_hash_then_the_reviewed_pr() {
         let repo = temp_repo("match");
         let author = format!("app-{}", hash(&repo));
-        assert_eq!(watch_key(&repo, &KeyMode::Hub).unwrap(), "app");
-        assert_eq!(watch_key(&repo, &KeyMode::Author).unwrap(), author);
+        assert_eq!(watch_key(&repo, Role::Hub, None).unwrap(), "app");
+        assert_eq!(watch_key(&repo, Role::Author, Some(5)).unwrap(), author);
         assert_eq!(
-            watch_key(&repo, &KeyMode::Review { iid: 5 }).unwrap(),
+            watch_key(&repo, Role::Review, Some(5)).unwrap(),
+            format!("{author}-review-5")
+        );
+        assert_eq!(
+            watch_key(&repo, Role::Bump, Some(5)).unwrap(),
             format!("{author}-review-5")
         );
         std::fs::remove_dir_all(repo.parent().unwrap()).unwrap();

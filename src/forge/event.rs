@@ -7,7 +7,7 @@ pub enum EventKind {
     Opened,
     Note,
     Reaction,
-    DefaultFailed,
+    TrunkFailed,
     Pipeline,
     Comment,
     OwnComment,
@@ -34,7 +34,7 @@ pub enum EventKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub kind: EventKind,
-    pub iid: Option<u64>,
+    pub number: Option<u64>,
     pub title: Option<String>,
     pub url: String,
     pub actor: String,
@@ -93,7 +93,7 @@ where
 impl Event {
     pub fn new(
         kind: EventKind,
-        iid: Option<u64>,
+        number: Option<u64>,
         title: Option<&str>,
         url: &str,
         actor: &str,
@@ -102,7 +102,7 @@ impl Event {
     ) -> Event {
         Event {
             kind,
-            iid,
+            number,
             title: title.map(str::to_string),
             url: url.to_string(),
             actor: actor.to_string(),
@@ -159,29 +159,21 @@ mod tests {
     }
 
     #[test]
-    fn default_failed_event_serializes_like_jq() {
+    fn trunk_failed_event_serializes_like_jq() {
         let event = Event {
             previous: Some(Some("success".to_string())),
-            item: Some("main-failed:main".to_string()),
-            ..Event::new(
-                EventKind::DefaultFailed,
-                None,
-                None,
-                "u",
-                "",
-                "pipeline 9 failed",
-                "main",
-            )
+            item: Some("trunk-failed:main".to_string()),
+            ..Event::new(EventKind::TrunkFailed, None, None, "u", "", "pipeline 9 failed", "main")
         };
         assert_eq!(
             serde_json::to_string(&event).unwrap(),
-            r#"{"kind":"default-failed","iid":null,"title":null,"url":"u","actor":"","detail":"pipeline 9 failed","branch":"main","previous":"success","item":"main-failed:main"}"#
+            r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u","actor":"","detail":"pipeline 9 failed","branch":"main","previous":"success","item":"trunk-failed:main"}"#
         );
     }
 
     #[test]
     fn event_with_null_fields_reads_back_the_same() {
-        let line = r#"{"kind":"pushed","iid":5,"title":"T","url":"u","actor":"","detail":"pushed h2","branch":"b","old_base":null,"old_head":"h1","new_base":"b1","new_head":"h2"}"#;
+        let line = r#"{"kind":"pushed","number":5,"title":"T","url":"u","actor":"","detail":"pushed h2","branch":"b","old_base":null,"old_head":"h1","new_base":"b1","new_head":"h2"}"#;
         let event: Event = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&event).unwrap(), line);
     }

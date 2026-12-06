@@ -4,23 +4,22 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::EngineError;
+use super::ForgeError;
 use super::event::present;
 use crate::persist::{self, Load};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Need {
+#[serde(rename_all = "kebab-case")]
+pub enum WorktreeStatus {
     Todo,
-    #[serde(rename = "main-failed")]
-    MainFailed,
-    Failed,
+    TrunkFailed,
+    PipelineFailed,
     Conflict,
-    Reply,
-    ReplyToYou,
-    RequestedChanges,
-    Commits,
-    Ready,
+    Unaddressed,
+    UnaddressedToYou,
+    ChangesRequested,
+    NewCommits,
+    Mergeable,
     Draft,
 }
 
@@ -30,7 +29,7 @@ pub struct PipelineState {
     pub status: String,
 }
 
-/// `opened` and `default_pipeline` keep absent and empty apart, because a field that the saved
+/// `opened` and `trunk_pipeline` keep absent and empty apart, because a field that the saved
 /// state does not have gives no event at its first check.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HubState {
@@ -39,34 +38,34 @@ pub struct HubState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<Vec<u64>>,
     #[serde(default)]
-    pub mrs: BTreeMap<String, HubMrState>,
+    pub prs: BTreeMap<String, HubPrState>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
-    pub default_pipeline: Option<Option<PipelineState>>,
+    pub trunk_pipeline: Option<Option<PipelineState>>,
     #[serde(default)]
-    pub needs: Vec<Need>,
+    pub status: Vec<WorktreeStatus>,
     #[serde(default)]
     pub present: Vec<String>,
-    /// The open MRs of the user, for the polling of an MR with no worktree.
+    /// The open PRs of the user, for the checks of a PR with no worktree.
     #[serde(default)]
-    pub own_mrs: Vec<OwnMr>,
+    pub own_prs: Vec<OwnPr>,
     /// The to-do ids of the review requests that wait for their release event.
     #[serde(default)]
     pub waiting: Vec<u64>,
-    /// The end time of each merged or closed MR of the check, as Unix time.
+    /// The end time of each merged or closed PR of the check, as Unix time.
     #[serde(default)]
     pub ended: BTreeMap<u64, i64>,
 }
 
-/// The pending items of a merged or closed MR stay for this time after the end of the MR.
+/// The pending items of a merged or closed PR stay for this time after the end of the PR.
 pub const ENDED_KEEP_SECONDS: i64 = 24 * 3600;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OwnMr {
-    pub iid: u64,
+pub struct OwnPr {
+    pub number: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct HubMrState {
+pub struct HubPrState {
     #[serde(default)]
     pub updated_at: Option<String>,
     #[serde(default)]
@@ -80,18 +79,18 @@ pub struct HubMrState {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct MrsState {
+pub struct PrsState {
     #[serde(default)]
-    pub mrs: BTreeMap<String, MrState>,
+    pub prs: BTreeMap<String, PrState>,
     #[serde(default)]
-    pub needs: Vec<Need>,
+    pub status: Vec<WorktreeStatus>,
     #[serde(default)]
     pub present: Vec<String>,
 }
 
 /// A `null` value gives no event for its change.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct MrState {
+pub struct PrState {
     pub state: Option<String>,
     pub draft: Option<bool>,
     pub pipeline: Option<PipelineState>,
@@ -122,8 +121,8 @@ pub struct MrState {
     pub no_pipeline_head: Option<String>,
 }
 
-pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, EngineError> {
-    match persist::load(path).map_err(|error| EngineError::Other(format!("{}: {error}", path.display())))? {
+pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, ForgeError> {
+    match persist::load(path).map_err(|error| ForgeError::Other(format!("{}: {error}", path.display())))? {
         None => Ok(None),
         Some(Load::Current(state)) => Ok(Some(state)),
         Some(Load::Dropped(reason)) => {
@@ -134,13 +133,32 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, EngineError> 
     }
 }
 
-pub fn save<T: Serialize>(path: &Path, state: &T) -> Result<(), EngineError> {
-    persist::save(path, state).map_err(|error| EngineError::Other(format!("{}: {error}", path.display())))
+pub fn save<T: Serialize>(path: &Path, state: &T) -> Result<(), ForgeError> {
+    persist::save(path, state).map_err(|error| ForgeError::Other(format!("{}: {error}", path.display())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_status_values_serialize_in_kebab_case() {
+        let values = [
+            (WorktreeStatus::Todo, "todo"),
+            (WorktreeStatus::TrunkFailed, "trunk-failed"),
+            (WorktreeStatus::PipelineFailed, "pipeline-failed"),
+            (WorktreeStatus::Conflict, "conflict"),
+            (WorktreeStatus::Unaddressed, "unaddressed"),
+            (WorktreeStatus::UnaddressedToYou, "unaddressed-to-you"),
+            (WorktreeStatus::ChangesRequested, "changes-requested"),
+            (WorktreeStatus::NewCommits, "new-commits"),
+            (WorktreeStatus::Mergeable, "mergeable"),
+            (WorktreeStatus::Draft, "draft"),
+        ];
+        for (status, text) in values {
+            assert_eq!(serde_json::to_string(&status).unwrap(), format!("\"{text}\""));
+        }
+    }
 
     #[test]
     fn state_of_an_unknown_format_is_removed_for_a_first_check() {

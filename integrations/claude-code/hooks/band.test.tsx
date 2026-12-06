@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 
 import type { View } from '../types'
 
-const MR = 'https://g/a/b/-/merge_requests/410'
+const PR = 'https://g/a/b/-/merge_requests/410'
 const SESSION = 's1'
 
 const BAND = {
@@ -34,17 +34,17 @@ function stack(): View {
       {
         name: 'a/APP-1-x',
         title: 'Extract repo',
-        iid: 410,
-        status: ['ready to merge'],
+        number: 410,
+        pr_status: ['ready to merge'],
         rows: [
           { id: 2, section: 'NeedsYou', kind: 'comment', what: '@bob: "Why?"', result: 'Reply', url: null },
         ],
         artifacts: [
-          { kind: 'MR', target: MR },
+          { kind: 'PR', target: PR },
           { kind: 'pipeline', target: 'https://g/a/b/-/pipelines/7' },
         ],
       },
-      { name: 'a/APP-1-y', title: 'a/APP-1-y', iid: null, status: [], rows: [], artifacts: [] },
+      { name: 'a/APP-1-y', title: 'a/APP-1-y', number: null, pr_status: [], rows: [], artifacts: [] },
     ],
   }
 }
@@ -97,7 +97,7 @@ test('draws_a_stack_view', async ($, on) => {
     const ui = await $.ui.mount({ ...BAND, surface })
     const all = (await texts(ui)).join('\n')
 
-    for (const part of ['APP-1 · stack of 2', 'Extract repo · !410 · ready to merge', '● comment', '→ Reply', '↗ MR', MR]) {
+    for (const part of ['APP-1 · stack of 2', 'Extract repo · !410 · ready to merge', '● comment', '→ Reply', '↗ PR', PR]) {
       expect(all).toContain(part)
     }
     await ui.unmount()
@@ -111,10 +111,10 @@ test('aligns_kinds_with_a_gap_of_3', async ($, on) => {
   await clock.settle()
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  const label = (await texts(ui)).find(text => text.startsWith('↗ MR'))
+  const label = (await texts(ui)).find(text => text.startsWith('↗ PR'))
 
   // The border and the padding take the first 2 columns, the arrow and its space the next 2.
-  expect(label).toBe('↗ ' + 'MR'.padEnd(8 + 3))
+  expect(label).toBe('↗ ' + 'PR'.padEnd(8 + 3))
   await ui.unmount()
 })
 
@@ -146,7 +146,7 @@ test('wraps_a_long_target', async ($, on) => {
   const clock = mock.clock(on)
   const url = 'https://g/' + 'x'.repeat(190)
   const view = stack()
-  view.branches = view.branches.map(branch => ({ ...branch, artifacts: [{ kind: 'MR', target: url }] }))
+  view.branches = view.branches.map(branch => ({ ...branch, artifacts: [{ kind: 'PR', target: url }] }))
   follow(on, [line(view)])
   await start($, '/r-wt')
   await clock.settle()
@@ -176,10 +176,10 @@ test('starts_follow_again_after_the_end', async ($, on) => {
 test('picks_the_view_of_the_session_folder', async ($, on) => {
   const clock = mock.clock(on)
   const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: SESSION, heading: null }
-  hub.branches = [{ ...stack().branches[0]!, title: 'Hub MR' }]
+  hub.branches = [{ ...stack().branches[0]!, title: 'Hub PR' }]
   const worktree: View = { ...stack(), key: 'app-wt', path: '/r-wt' }
   const root: View = { ...stack(), key: 'app-root', path: '/r', main: true }
-  root.branches = [{ ...stack().branches[0]!, title: 'Root MR' }]
+  root.branches = [{ ...stack().branches[0]!, title: 'Root PR' }]
   follow(on, [line(hub) + line(worktree) + line(root), line(hub) + line(worktree) + line(root)])
 
   await start($, '/r-wt/src')
@@ -191,11 +191,11 @@ test('picks_the_view_of_the_session_folder', async ($, on) => {
   await start($, '/r')
   await clock.advance(2000)
   const inRoot = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await texts(inRoot)).join('\n')).toContain('Hub MR')
+  expect((await texts(inRoot)).join('\n')).toContain('Hub PR')
   await inRoot.unmount()
 })
 
-test('hides_a_main_checkout_view_of_a_different_session', async ($, on) => {
+test('hides_a_main_worktree_view_of_a_different_session', async ($, on) => {
   const clock = mock.clock(on)
   const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: 's2', heading: null }
   const root: View = { ...stack(), key: 'app-root', path: '/r', main: true }
@@ -303,7 +303,7 @@ test('a_failed_call_does_not_block_the_tool', async ($, on) => {
 
   const result = await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/prs/p.md`, content: '# P' })
 
-  expect(calls).toEqual([['watchd', 'artifact', 'MR draft', `${HOME}/.ai/app/prs/p.md`]])
+  expect(calls).toEqual([['watchd', 'artifact', 'PR draft', `${HOME}/.ai/app/prs/p.md`]])
   expect(result.deny).toBeUndefined()
   expect(result.isError ?? false).toBe(false)
 })
@@ -366,7 +366,7 @@ test('puts_a_target_that_does_not_fit_under_its_label', async ($, on) => {
   const view = stack()
   view.branches = view.branches.map(branch => ({
     ...branch,
-    artifacts: [{ kind: 'MR', target: 'https://g/' + 'x'.repeat(40) }],
+    artifacts: [{ kind: 'PR', target: 'https://g/' + 'x'.repeat(40) }],
   }))
   follow(on, [line(view)])
   await start($, '/r-wt')

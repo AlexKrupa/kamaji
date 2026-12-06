@@ -42,11 +42,11 @@ run FAKE_CODE=0
 check "exit 0, no output: exit 0" 0 "$code"
 check "exit 0, no output: no stderr" "" "$stderr"
 check "exit 0, no output: no stdout" "" "$stdout"
-check "empty input: wait --session <id> --owner-pid <pid>, no rename flag" \
-  "wait --session session-1 --owner-pid 4242" "$(cat "$FAKE_LOG")"
+check "empty input: wait --session <id> --harness-pid <pid>, no inherit flag" \
+  "wait --session session-1 --harness-pid 4242" "$(cat "$FAKE_LOG")"
 
 fresh
-events=$'{"kind":"comment","key":"k","mode":"author"}\n{"kind":"merged","key":"k","mode":"author"}'
+events=$'{"kind":"comment","key":"k","role":"author"}\n{"kind":"merged","key":"k","role":"author"}'
 run FAKE_CODE=0 FAKE_OUT="$events"
 check "exit 0, event lines: exit 2" 2 "$code"
 check "exit 0, event lines: the lines on stderr" "$events" "$stderr"
@@ -76,7 +76,7 @@ check "exit 1, then exit 0, then the same text: exit 2" 2 "$code"
 check "exit 1, then exit 0, then the same text: error row" "watchd error: token expired" "$stderr"
 
 fresh
-upgrade="the state format changed. The watch of this session ended. Run the watch command again."
+upgrade='the state format changed. The watch of this session ended. Run `watchd watch` again.'
 run FAKE_CODE=1 FAKE_ERR="watchd: $upgrade"
 run FAKE_CODE=1 FAKE_ERR="watchd: $upgrade"
 check "two upgrade errors in a row: the second one wakes Claude" 2 "$code"
@@ -94,30 +94,30 @@ run FAKE_CODE=1
 check "exit 1, no text: exit 2" 2 "$code"
 check "exit 1, no text: error row with the code" "watchd error: exit code 1, no message" "$stderr"
 
-args="wait --session session-1 --owner-pid 4242"
+args="wait --session session-1 --harness-pid 4242"
 for source in startup resume compact fork; do
   fresh
   printf '{"session_id":"session-1","hook_event_name":"SessionStart","source":"%s"}' "$source" >"$tmp/stdin"
   run FAKE_CODE=0
-  check "SessionStart source $source: no rename flag" "$args" "$(cat "$FAKE_LOG")"
+  check "SessionStart source $source: no inherit flag" "$args" "$(cat "$FAKE_LOG")"
 done
 
 fresh
 printf '{"session_id":"session-1","hook_event_name":"SessionStart","source":"clear"}' >"$tmp/stdin"
 run FAKE_CODE=0
-check "SessionStart source clear: the rename flag" "$args --rename-owner-session" "$(cat "$FAKE_LOG")"
+check "SessionStart source clear: the inherit flag" "$args --inherit-watches" "$(cat "$FAKE_LOG")"
 
 fresh
 printf '{"session_id":"session-1","hook_event_name":"Stop","stop_hook_active":false}' >"$tmp/stdin"
 run FAKE_CODE=0
-check "Stop input: no rename flag" "$args" "$(cat "$FAKE_LOG")"
+check "Stop input: no inherit flag" "$args" "$(cat "$FAKE_LOG")"
 
 fresh
 printf 'not json' >"$tmp/stdin"
 run FAKE_CODE=0
 check "input that is not JSON: exit 0" 0 "$code"
 check "input that is not JSON: no stderr" "" "$stderr"
-check "input that is not JSON: no rename flag" "$args" "$(cat "$FAKE_LOG")"
+check "input that is not JSON: no inherit flag" "$args" "$(cat "$FAKE_LOG")"
 
 fresh
 mkdir -p "$tmp/home/.local/bin"

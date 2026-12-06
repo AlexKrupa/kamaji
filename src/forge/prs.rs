@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::event::{Event, EventKind, short};
-use super::state::{self, MrState, MrsState, Need, PipelineState};
-use super::{CheckContext, EngineError, add_jobs, all_ok, api_json, api_pages};
+use super::state::{self, PipelineState, PrState, PrsState, WorktreeStatus};
+use super::{CheckContext, ForgeError, add_jobs, all_ok, api_json, api_pages};
 use crate::glab::{self, Task, permission_for};
-use crate::nap::is_network_error;
+use crate::interval::is_network_error;
 use crate::platform::now_seconds;
 
 const MR_QUERY: &str = "query($path: ID!, $iid: String!) {
@@ -30,7 +30,7 @@ pub struct Nodes<T> {
     pub nodes: Vec<T>,
 }
 
-/// Also the format of an MR cache file. With a fine-grained token, GraphQL gives no discussions,
+/// Also the format of a PR cache file. With a fine-grained token, GraphQL gives no discussions,
 /// diff refs, or reactions, and no error, thus they come from REST.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,7 +190,7 @@ struct RestPosition {
     new_line: Option<u64>,
 }
 
-pub async fn fetch_mr(ctx: &CheckContext, iid: u64) -> Result<MrData, EngineError> {
+pub async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let name = format!("{}-{iid}.json", ctx.project_ref);
     let _fetch = match &ctx.cache {
         Some(cache) => Some(cache.lock(&name).await),
@@ -200,20 +200,20 @@ pub async fn fetch_mr(ctx: &CheckContext, iid: u64) -> Result<MrData, EngineErro
     if let Some(file) = &cached
         && let Ok(text) = std::fs::read_to_string(file)
     {
-        return serde_json::from_str(&text).map_err(|error| EngineError::Other(format!("{}: {error}", file.display())));
+        return serde_json::from_str(&text).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())));
     }
     let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
     let query = format!("query={MR_QUERY}");
     let path = format!("path={}", ctx.project);
     let iid_field = format!("iid={iid}");
     let graphql_args = ["api", "graphql", "-f", &query, "-f", &path, "-f", &iid_field];
-    let (graphql, rest, discussions, mr_emoji) = tokio::join!(
+    let (graphql, rest, discussions, pr_emoji) = tokio::join!(
         glab::run(&ctx.repo, &graphql_args),
         api_json::<RestMr>(ctx.call(&[&mr_path])),
         api_pages::<RestDiscussion>(ctx.call(&[&format!("{mr_path}/discussions?per_page=100"), "--paginate"])),
         api_pages::<GqlEmoji>(ctx.call(&[&format!("{mr_path}/award_emoji?per_page=100")])),
     );
-    let (me, base) = graphql_mr(graphql, ctx, iid)?;
+    let (me, base) = graphql_pr(graphql, ctx, iid)?;
     let (rest, discussions) = (rest?, discussions?);
     let count = rest.user_notes_count.unwrap_or(0);
     let all_system = discussions
@@ -221,13 +221,13 @@ pub async fn fetch_mr(ctx: &CheckContext, iid: u64) -> Result<MrData, EngineErro
         .flat_map(|d| &d.notes)
         .all(|note| note.system == Some(true));
     if count > 0 && all_system {
-        return Err(EngineError::Permanent(format!(
-            "MR !{iid} has {count} comment(s), but {mr_path}/discussions?per_page=100 gave none. \
+        return Err(ForgeError::Permanent(format!(
+            "PR !{iid} has {count} comment(s), but {mr_path}/discussions?per_page=100 gave none. \
              The token needs the Read permission for {}.",
             permission_for(&format!("{mr_path}/discussions"))
         )));
     }
-    let mr_emoji = mr_emoji?;
+    let pr_emoji = pr_emoji?;
     let comment_ids: Vec<u64> = discussions
         .iter()
         .flat_map(|discussion| &discussion.notes)
@@ -257,7 +257,7 @@ pub async fn fetch_mr(ctx: &CheckContext, iid: u64) -> Result<MrData, EngineErro
                     base_sha: refs.base_sha,
                     head_sha: refs.head_sha,
                 }),
-                award_emoji: Nodes { nodes: mr_emoji },
+                award_emoji: Nodes { nodes: pr_emoji },
                 discussions: Nodes {
                     nodes: discussions
                         .into_iter()
@@ -268,21 +268,21 @@ pub async fn fetch_mr(ctx: &CheckContext, iid: u64) -> Result<MrData, EngineErro
         },
     };
     if let Some(file) = &cached {
-        let mut text = serde_json::to_string(&data).expect("an MR serializes");
+        let mut text = serde_json::to_string(&data).expect("a PR serializes");
         text.push('\n');
-        std::fs::write(file, text).map_err(|error| EngineError::Other(format!("{}: {error}", file.display())))?;
+        std::fs::write(file, text).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())))?;
     }
     Ok(data)
 }
 
 /// On a GraphQL error, `glab` exits 1 with the body on stdout. A new try gives the same error, but not for a
 /// server fault.
-fn graphql_mr(
+fn graphql_pr(
     output: std::io::Result<std::process::Output>,
     ctx: &CheckContext,
     iid: u64,
-) -> Result<(String, GqlMrBase), EngineError> {
-    let output = output.map_err(|error| EngineError::Other(format!("graphql: {error}")))?;
+) -> Result<(String, GqlMrBase), ForgeError> {
+    let output = output.map_err(|error| ForgeError::Other(format!("graphql: {error}")))?;
     let responses: Vec<GqlResponse> = serde_json::Deserializer::from_slice(&output.stdout)
         .into_iter::<GqlResponse>()
         .collect::<Result<_, _>>()
@@ -302,8 +302,8 @@ fn graphql_mr(
             .collect();
         let message = format!("graphql: {}", messages.join("; "));
         return Err(match is_network_error(&String::from_utf8_lossy(&output.stderr)) {
-            true => EngineError::Network(message),
-            false => EngineError::Permanent(message),
+            true => ForgeError::Network(message),
+            false => ForgeError::Permanent(message),
         });
     }
     if !output.status.success() {
@@ -314,15 +314,12 @@ fn graphql_mr(
         .as_ref()
         .and_then(|data| data.current_user.as_ref())
         .map(|user| user.username.clone());
-    let mr = data
+    let pr = data
         .and_then(|data| data.project)
         .and_then(|project| project.merge_request);
-    match mr {
-        Some(mr) => Ok((me.unwrap_or_default(), mr)),
-        None => Err(EngineError::Permanent(format!(
-            "MR !{iid} not found in {}",
-            ctx.project
-        ))),
+    match pr {
+        Some(pr) => Ok((me.unwrap_or_default(), pr)),
+        None => Err(ForgeError::Permanent(format!("PR !{iid} not found in {}", ctx.project))),
     }
 }
 
@@ -381,7 +378,7 @@ pub struct NormReaction {
     pub key: String,
     pub name: String,
     pub user: String,
-    /// The author of the comment, or `None` for a reaction on the MR.
+    /// The author of the comment, or `None` for a reaction on the PR.
     pub on: Option<String>,
     pub url: Option<String>,
     pub position: Option<Position>,
@@ -403,8 +400,8 @@ pub struct Unaddressed {
 }
 
 #[derive(Clone, Debug)]
-pub struct NormMr {
-    pub iid: u64,
+pub struct NormPr {
+    pub number: u64,
     pub title: String,
     pub url: String,
     pub branch: String,
@@ -477,8 +474,8 @@ impl Action {
     }
 }
 
-fn actor(mr: &GqlMr, action: Action) -> String {
-    mr.discussions
+fn actor(pr: &GqlMr, action: Action) -> String {
+    pr.discussions
         .nodes
         .iter()
         .flat_map(|discussion| &discussion.notes.nodes)
@@ -488,9 +485,9 @@ fn actor(mr: &GqlMr, action: Action) -> String {
         .unwrap_or_default()
 }
 
-pub fn normalize(data: &MrData, me: &str) -> NormMr {
-    let mr = &data.project.merge_request;
-    let discussions: Vec<(&GqlDiscussion, Vec<NormNote>)> = mr
+pub fn normalize(data: &MrData, me: &str) -> NormPr {
+    let pr = &data.project.merge_request;
+    let discussions: Vec<(&GqlDiscussion, Vec<NormNote>)> = pr
         .discussions
         .nodes
         .iter()
@@ -513,14 +510,14 @@ pub fn normalize(data: &MrData, me: &str) -> NormMr {
         })
         .collect();
     let open = |discussion: &GqlDiscussion| discussion.resolvable && !discussion.resolved;
-    let mut labels = mr.labels.clone();
+    let mut labels = pr.labels.clone();
     labels.sort();
-    let mut reactions: Vec<NormReaction> = mr
+    let mut reactions: Vec<NormReaction> = pr
         .award_emoji
         .nodes
         .iter()
         .map(|emoji| NormReaction {
-            key: format!("mr:{}:{}", emoji.name, emoji.user.username),
+            key: format!("pr:{}:{}", emoji.name, emoji.user.username),
             name: emoji.name.clone(),
             user: emoji.user.username.clone(),
             on: None,
@@ -528,7 +525,7 @@ pub fn normalize(data: &MrData, me: &str) -> NormMr {
             position: None,
         })
         .collect();
-    for discussion in &mr.discussions.nodes {
+    for discussion in &pr.discussions.nodes {
         for note in discussion.notes.nodes.iter().filter(|note| !note.system) {
             reactions.extend(note.award_emoji.nodes.iter().map(|emoji| NormReaction {
                 key: format!("{}:{}:{}", num(&note.id), emoji.name, emoji.user.username),
@@ -540,29 +537,29 @@ pub fn normalize(data: &MrData, me: &str) -> NormMr {
             }));
         }
     }
-    NormMr {
-        iid: mr.base.iid.parse().unwrap_or(0),
-        title: mr.base.title.clone(),
-        url: mr.base.web_url.clone(),
-        branch: mr.base.source_branch.clone(),
-        target_branch: mr.base.target_branch.clone(),
-        state: mr.base.state.clone(),
-        merge_user: mr
+    NormPr {
+        number: pr.base.iid.parse().unwrap_or(0),
+        title: pr.base.title.clone(),
+        url: pr.base.web_url.clone(),
+        branch: pr.base.source_branch.clone(),
+        target_branch: pr.base.target_branch.clone(),
+        state: pr.base.state.clone(),
+        merge_user: pr
             .base
             .merge_user
             .as_ref()
             .map(|user| user.username.clone())
             .unwrap_or_default(),
-        draft: mr.base.draft,
-        draft_user: actor(mr, Action::Draft),
-        close_user: actor(mr, Action::Close),
-        description: mr.description.clone(),
+        draft: pr.base.draft,
+        draft_user: actor(pr, Action::Draft),
+        close_user: actor(pr, Action::Close),
+        description: pr.description.clone(),
         labels,
-        title_user: actor(mr, Action::Title),
-        description_user: actor(mr, Action::Description),
-        labels_user: actor(mr, Action::Labels),
-        base: mr.diff_refs.as_ref().and_then(|refs| refs.base_sha.clone()),
-        head: mr.diff_refs.as_ref().and_then(|refs| refs.head_sha.clone()),
+        title_user: actor(pr, Action::Title),
+        description_user: actor(pr, Action::Description),
+        labels_user: actor(pr, Action::Labels),
+        base: pr.diff_refs.as_ref().and_then(|refs| refs.base_sha.clone()),
+        head: pr.diff_refs.as_ref().and_then(|refs| refs.head_sha.clone()),
         resolved_mine: discussions
             .iter()
             .filter(|(discussion, _)| discussion.resolvable && discussion.resolved)
@@ -579,26 +576,26 @@ pub fn normalize(data: &MrData, me: &str) -> NormMr {
                 })
             })
             .collect(),
-        pipeline: mr.base.head_pipeline.as_ref().map(|pipeline| PipelineState {
+        pipeline: pr.base.head_pipeline.as_ref().map(|pipeline| PipelineState {
             id: num(&pipeline.id),
             status: pipeline.status.to_lowercase(),
         }),
         // A merged results pipeline runs on a temporary merge commit, not on the head.
-        pipeline_of_head: mr.base.head_pipeline.as_ref().is_some_and(|pipeline| {
+        pipeline_of_head: pr.base.head_pipeline.as_ref().is_some_and(|pipeline| {
             matches!(pipeline.event_type.as_deref(), Some("MERGED_RESULT" | "MERGE_TRAIN"))
                 || pipeline.sha.is_some()
-                    && pipeline.sha == mr.diff_refs.as_ref().and_then(|refs| refs.head_sha.clone())
+                    && pipeline.sha == pr.diff_refs.as_ref().and_then(|refs| refs.head_sha.clone())
         }),
-        approved_by: mr
+        approved_by: pr
             .base
             .approved_by
             .nodes
             .iter()
             .map(|user| user.username.clone())
             .collect(),
-        merge_status: mr.base.detailed_merge_status.clone().unwrap_or_default().to_lowercase(),
-        conflicts: mr.base.conflicts,
-        mergeable: mr.base.mergeable,
+        merge_status: pr.base.detailed_merge_status.clone().unwrap_or_default().to_lowercase(),
+        conflicts: pr.base.conflicts,
+        mergeable: pr.base.mergeable,
         notes: discussions.iter().flat_map(|(_, notes)| notes.clone()).collect(),
         reactions,
         open_threads: discussions.iter().filter(|(discussion, _)| open(discussion)).count(),
@@ -644,15 +641,15 @@ fn at(event: Event, position: &Option<Position>) -> Event {
     }
 }
 
-fn event(kind: EventKind, mr: &NormMr, actor: &str, detail: &str, url: Option<&str>) -> Event {
+fn event(kind: EventKind, pr: &NormPr, actor: &str, detail: &str, url: Option<&str>) -> Event {
     Event::new(
         kind,
-        Some(mr.iid),
-        Some(&mr.title),
-        url.unwrap_or(&mr.url),
+        Some(pr.number),
+        Some(&pr.title),
+        url.unwrap_or(&pr.url),
         actor,
         detail,
-        &mr.branch,
+        &pr.branch,
     )
 }
 
@@ -669,57 +666,57 @@ fn minus(left: &[String], right: &[String]) -> Vec<String> {
 
 /// A manual, skipped, or canceled pipeline counts as missing only while the merge needs a pipeline,
 /// because the CI configuration can stop it on purpose.
-fn missing_pipeline(mr: &NormMr) -> Option<String> {
-    let head = mr.head.as_ref().filter(|_| mr.state == "opened")?;
-    let pipeline = mr.pipeline.as_ref().filter(|_| mr.pipeline_of_head);
+fn missing_pipeline(pr: &NormPr) -> Option<String> {
+    let head = pr.head.as_ref().filter(|_| pr.state == "opened")?;
+    let pipeline = pr.pipeline.as_ref().filter(|_| pr.pipeline_of_head);
     match pipeline {
         None => Some(format!("no pipeline for {}", head.chars().take(8).collect::<String>())),
         Some(pipeline) => {
             let stopped = matches!(pipeline.status.as_str(), "manual" | "skipped" | "canceled");
-            (stopped && mr.merge_status == "ci_must_pass")
+            (stopped && pr.merge_status == "ci_must_pass")
                 .then(|| format!("pipeline {} {}", pipeline.id, pipeline.status))
         }
     }
 }
 
-fn new_state(mr: &NormMr, old: &MrState, me: &str, now: i64) -> MrState {
-    let transient = transient(&mr.merge_status);
+fn new_state(pr: &NormPr, old: &PrState, me: &str, now: i64) -> PrState {
+    let transient = transient(&pr.merge_status);
     let old_approved = old.approved_by.clone().unwrap_or_default();
     let seen = old.seen_head.is_none()
-        || mr
+        || pr
             .notes
             .iter()
             .any(|note| note.id > old.last_note_id && note.author == me)
-        || (mr.approved_by.iter().any(|user| user == me) && !old_approved.iter().any(|user| user == me));
-    let same_text = old.title.as_ref() == Some(&mr.title) && old.description.as_ref() == Some(&mr.description);
-    MrState {
-        state: Some(mr.state.clone()),
-        draft: Some(mr.draft),
-        pipeline: mr.pipeline.clone(),
-        approved_by: Some(mr.approved_by.clone()),
-        title: Some(mr.title.clone()),
-        description: Some(mr.description.clone()),
-        labels: Some(mr.labels.clone()),
-        conflicts: if transient { old.conflicts } else { mr.conflicts },
-        mergeable: if transient { old.mergeable } else { mr.mergeable },
+        || (pr.approved_by.iter().any(|user| user == me) && !old_approved.iter().any(|user| user == me));
+    let same_text = old.title.as_ref() == Some(&pr.title) && old.description.as_ref() == Some(&pr.description);
+    PrState {
+        state: Some(pr.state.clone()),
+        draft: Some(pr.draft),
+        pipeline: pr.pipeline.clone(),
+        approved_by: Some(pr.approved_by.clone()),
+        title: Some(pr.title.clone()),
+        description: Some(pr.description.clone()),
+        labels: Some(pr.labels.clone()),
+        conflicts: if transient { old.conflicts } else { pr.conflicts },
+        mergeable: if transient { old.mergeable } else { pr.mergeable },
         merge_status: if transient {
             old.merge_status.clone()
         } else {
-            Some(mr.merge_status.clone())
+            Some(pr.merge_status.clone())
         },
-        seen_head: if seen { mr.head.clone() } else { old.seen_head.clone() },
-        last_note_id: mr
+        seen_head: if seen { pr.head.clone() } else { old.seen_head.clone() },
+        last_note_id: pr
             .notes
             .iter()
             .map(|note| note.id)
             .chain([old.last_note_id])
             .max()
             .unwrap_or(0),
-        reactions: Some(mr.reactions.iter().map(|reaction| reaction.key.clone()).collect()),
-        base: mr.base.clone(),
-        head: mr.head.clone(),
-        resolved: Some(mr.resolved_mine.iter().map(|thread| thread.id.clone()).collect()),
-        url: Some(mr.url.clone()),
+        reactions: Some(pr.reactions.iter().map(|reaction| reaction.key.clone()).collect()),
+        base: pr.base.clone(),
+        head: pr.head.clone(),
+        resolved: Some(pr.resolved_mine.iter().map(|thread| thread.id.clone()).collect()),
+        url: Some(pr.url.clone()),
         // A state from before this field gets the time of its next check.
         text_changed_at: if same_text {
             old.text_changed_at.or(Some(now))
@@ -727,45 +724,45 @@ fn new_state(mr: &NormMr, old: &MrState, me: &str, now: i64) -> MrState {
             Some(now)
         },
         // A push gets one check interval, because GitLab creates its pipeline after the push.
-        no_pipeline_head: if missing_pipeline(mr).is_some() && old.head == mr.head {
-            mr.head.clone()
+        no_pipeline_head: if missing_pipeline(pr).is_some() && old.head == pr.head {
+            pr.head.clone()
         } else {
             old.no_pipeline_head.clone()
         },
     }
 }
 
-fn mr_events(mr: &NormMr, old: &MrState, new: &MrState, me: &str) -> Vec<Event> {
+fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> {
     let mut events = Vec::new();
-    for note in mr.notes.iter().filter(|note| note.id > old.last_note_id) {
+    for note in pr.notes.iter().filter(|note| note.id > old.last_note_id) {
         let kind = if note.author == me {
             EventKind::OwnComment
         } else {
             EventKind::Comment
         };
         let comment = at(
-            event(kind, mr, &note.author, &short(&note.body), Some(&note.url)),
+            event(kind, pr, &note.author, &short(&note.body), Some(&note.url)),
             &note.position,
         );
-        let unaddressed = mr.unaddressed.iter().any(|thread| thread.discussion == note.discussion);
+        let unaddressed = pr.unaddressed.iter().any(|thread| thread.discussion == note.discussion);
         events.push(match unaddressed {
             true => with_item(comment, format!("thread:{}", note.discussion)),
             false => comment,
         });
     }
-    for reaction in mr.reactions.iter().filter(|reaction| reaction.user != me) {
+    for reaction in pr.reactions.iter().filter(|reaction| reaction.user != me) {
         if old.reactions.as_ref().is_some_and(|keys| keys.contains(&reaction.key)) {
             continue;
         }
         let on = match &reaction.on {
-            None => "the MR".to_string(),
+            None => "the PR".to_string(),
             Some(author) if author == me => "your comment".to_string(),
             Some(author) => format!("a comment of @{author}"),
         };
         let detail = format!(":{}: on {on}", reaction.name);
         let reacted = event(
             EventKind::Reaction,
-            mr,
+            pr,
             &reaction.user,
             &detail,
             reaction.url.as_deref(),
@@ -778,77 +775,77 @@ fn mr_events(mr: &NormMr, old: &MrState, new: &MrState, me: &str) -> Vec<Event> 
         let detail = |result: &str| format!("pipeline {} {result}", pipeline.id);
         match pipeline.status.as_str() {
             "failed" => events.push(with_item(
-                event(EventKind::Pipeline, mr, "", &detail("failed"), None),
-                format!("pipeline:{}", mr.iid),
+                event(EventKind::Pipeline, pr, "", &detail("failed"), None),
+                format!("pipeline:{}", pr.number),
             )),
-            "success" => events.push(event(EventKind::Pipeline, mr, "", &detail("passed"), None)),
+            "success" => events.push(event(EventKind::Pipeline, pr, "", &detail("passed"), None)),
             _ => {}
         }
     }
     let now_approved = new.approved_by.clone().unwrap_or_default();
     let old_approved = old.approved_by.clone().unwrap_or_default();
     for user in minus(&now_approved, &old_approved).iter().filter(|user| *user != me) {
-        events.push(event(EventKind::Approved, mr, user, "approved", None));
+        events.push(event(EventKind::Approved, pr, user, "approved", None));
     }
     for user in minus(&old_approved, &now_approved).iter().filter(|user| *user != me) {
-        events.push(event(EventKind::Unapproved, mr, user, "approval removed", None));
+        events.push(event(EventKind::Unapproved, pr, user, "approval removed", None));
     }
-    if old.draft.is_some() && new.draft != old.draft && mr.draft_user != me {
-        events.push(match mr.draft {
-            true => event(EventKind::Draft, mr, &mr.draft_user, "marked as draft", None),
-            false => event(EventKind::Ready, mr, &mr.draft_user, "marked as ready", None),
+    if old.draft.is_some() && new.draft != old.draft && pr.draft_user != me {
+        events.push(match pr.draft {
+            true => event(EventKind::Draft, pr, &pr.draft_user, "marked as draft", None),
+            false => event(EventKind::Ready, pr, &pr.draft_user, "marked as ready", None),
         });
     }
-    if old.title.is_some() && new.title != old.title && mr.title_user != me {
-        events.push(event(EventKind::Title, mr, &mr.title_user, &short(&mr.title), None));
+    if old.title.is_some() && new.title != old.title && pr.title_user != me {
+        events.push(event(EventKind::Title, pr, &pr.title_user, &short(&pr.title), None));
     }
-    if old.description.is_some() && new.description != old.description && mr.description_user != me {
+    if old.description.is_some() && new.description != old.description && pr.description_user != me {
         events.push(event(
             EventKind::Description,
-            mr,
-            &mr.description_user,
+            pr,
+            &pr.description_user,
             "description changed",
             None,
         ));
     }
     if let Some(old_labels) = &old.labels
         && new.labels.as_ref() != Some(old_labels)
-        && mr.labels_user != me
+        && pr.labels_user != me
     {
-        let added = minus(&mr.labels, old_labels)
+        let added = minus(&pr.labels, old_labels)
             .into_iter()
             .map(|label| format!("+{label}"));
-        let removed = minus(old_labels, &mr.labels)
+        let removed = minus(old_labels, &pr.labels)
             .into_iter()
             .map(|label| format!("-{label}"));
         let detail = added.chain(removed).collect::<Vec<_>>().join(", ");
-        events.push(event(EventKind::Labels, mr, &mr.labels_user, &detail, None));
+        events.push(event(EventKind::Labels, pr, &pr.labels_user, &detail, None));
     }
     if new.conflicts == Some(true) && old.conflicts != Some(true) {
-        let conflict = event(EventKind::Conflict, mr, "", "merge conflict", None);
-        events.push(with_item(conflict, format!("conflict:{}", mr.iid)));
+        let conflict = event(EventKind::Conflict, pr, "", "merge conflict", None);
+        events.push(with_item(conflict, format!("conflict:{}", pr.number)));
     }
     if new.mergeable == Some(true) && old.mergeable != Some(true) {
-        let detail = match mr.open_threads {
+        let detail = match pr.open_threads {
             0 => String::new(),
             1 => "1 open thread".to_string(),
             count => format!("{count} open threads"),
         };
-        events.push(event(EventKind::Mergeable, mr, "", &detail, None));
+        events.push(event(EventKind::Mergeable, pr, "", &detail, None));
     }
     let was_open = old.state.as_deref() == Some("opened");
     let own = |user: &str| if user == me { Some(true) } else { None };
-    if was_open && mr.state == "merged" {
-        let merged = event(EventKind::Merged, mr, &mr.merge_user, "merged", None);
+    if was_open && pr.state == "merged" {
+        let merged = event(EventKind::Merged, pr, &pr.merge_user, "merged", None);
         events.push(Event {
-            own: own(&mr.merge_user),
+            own: own(&pr.merge_user),
             ..merged
         });
     }
-    if was_open && mr.state == "closed" {
-        let closed = event(EventKind::Closed, mr, &mr.close_user, "closed", None);
+    if was_open && pr.state == "closed" {
+        let closed = event(EventKind::Closed, pr, &pr.close_user, "closed", None);
         events.push(Event {
-            own: own(&mr.close_user),
+            own: own(&pr.close_user),
             ..closed
         });
     }
@@ -856,7 +853,7 @@ fn mr_events(mr: &NormMr, old: &MrState, new: &MrState, me: &str) -> Vec<Event> 
         && new_head != old_head
     {
         let short_head: String = new_head.chars().take(8).collect();
-        let pushed = event(EventKind::Pushed, mr, "", &format!("pushed {short_head}"), None);
+        let pushed = event(EventKind::Pushed, pr, "", &format!("pushed {short_head}"), None);
         events.push(Event {
             old_base: Some(old.base.clone()),
             old_head: Some(old.head.clone()),
@@ -866,23 +863,23 @@ fn mr_events(mr: &NormMr, old: &MrState, new: &MrState, me: &str) -> Vec<Event> 
         });
     }
     if new.no_pipeline_head != old.no_pipeline_head
-        && let Some(detail) = missing_pipeline(mr)
+        && let Some(detail) = missing_pipeline(pr)
     {
-        let missing = event(EventKind::NoPipeline, mr, "", &detail, None);
+        let missing = event(EventKind::NoPipeline, pr, "", &detail, None);
         let missing = Event {
             new_head: Some(new.no_pipeline_head.clone()),
             ..missing
         };
-        events.push(with_item(missing, format!("no-pipeline:{}", mr.iid)));
+        events.push(with_item(missing, format!("no-pipeline:{}", pr.number)));
     }
-    for thread in mr.resolved_mine.iter().filter(|thread| thread.by != me) {
+    for thread in pr.resolved_mine.iter().filter(|thread| thread.by != me) {
         if old.resolved.as_ref().is_some_and(|ids| ids.contains(&thread.id)) {
             continue;
         }
         let first = &thread.first;
         let resolved = event(
             EventKind::Resolved,
-            mr,
+            pr,
             &thread.by,
             &short(&first.body),
             Some(&first.url),
@@ -892,110 +889,113 @@ fn mr_events(mr: &NormMr, old: &MrState, new: &MrState, me: &str) -> Vec<Event> 
     events
 }
 
-/// The state before the first check of an MR: the same as now, except a failed pipeline and a
+/// The state before the first check of a PR: the same as now, except a failed pipeline and a
 /// conflict, so that the first check reports only these two.
-fn before_first_check(new: &MrState) -> MrState {
+fn before_first_check(new: &PrState) -> PrState {
     let failed = new
         .pipeline
         .as_ref()
         .is_some_and(|pipeline| pipeline.status == "failed");
-    MrState {
+    PrState {
         pipeline: if failed { None } else { new.pipeline.clone() },
         conflicts: None,
         ..new.clone()
     }
 }
 
-/// `author`: the first check of an open MR reports a failed pipeline and a conflict. The author
+/// `author`: the first check of an open PR reports a failed pipeline and a conflict. The author
 /// can start a watch after the problem began, and no later change would wake the agent.
 /// `time`: the time of the check, as Unix time.
-pub fn mrs_compare(
-    now: &[NormMr],
-    old: Option<&MrsState>,
+pub fn prs_compare(
+    now: &[NormPr],
+    old: Option<&PrsState>,
     me: &str,
     author: bool,
     time: i64,
-) -> (MrsState, Vec<Event>) {
-    let fallback = MrState::default();
-    let mut mrs = BTreeMap::new();
+) -> (PrsState, Vec<Event>) {
+    let fallback = PrState::default();
+    let mut prs = BTreeMap::new();
     let mut events = Vec::new();
-    let stacked = |mr: &NormMr| {
+    let stacked = |pr: &NormPr| {
         now.iter()
-            .any(|below| below.state == "opened" && below.branch == mr.target_branch)
+            .any(|below| below.state == "opened" && below.branch == pr.target_branch)
     };
-    for mr in now {
-        let key = mr.iid.to_string();
-        let old_mr = old.and_then(|old| old.mrs.get(&key));
-        let mut new = new_state(mr, old_mr.unwrap_or(&fallback), me, time);
-        // GitLab checks the merge into the target branch only, but the MR below must merge first.
-        if stacked(mr) && new.merge_status.as_deref() == Some("mergeable") {
+    for pr in now {
+        let key = pr.number.to_string();
+        let old_pr = old.and_then(|old| old.prs.get(&key));
+        let mut new = new_state(pr, old_pr.unwrap_or(&fallback), me, time);
+        // GitLab checks the merge into the target branch only, but the PR below must merge first.
+        if stacked(pr) && new.merge_status.as_deref() == Some("mergeable") {
             new.merge_status = Some("stacked".to_string());
             new.mergeable = Some(false);
         }
-        match old_mr {
-            Some(old_mr) => events.extend(mr_events(mr, old_mr, &new, me)),
-            None if author && mr.state == "opened" => {
-                events.extend(mr_events(mr, &before_first_check(&new), &new, me));
+        match old_pr {
+            Some(old_pr) => events.extend(pr_events(pr, old_pr, &new, me)),
+            None if author && pr.state == "opened" => {
+                events.extend(pr_events(pr, &before_first_check(&new), &new, me));
             }
             None => {}
         }
-        mrs.insert(key, new);
+        prs.insert(key, new);
     }
-    let open: Vec<(&NormMr, &MrState)> = now
+    let open: Vec<(&NormPr, &PrState)> = now
         .iter()
-        .filter(|mr| mr.state == "opened")
-        .map(|mr| (mr, &mrs[&mr.iid.to_string()]))
+        .filter(|pr| pr.state == "opened")
+        .map(|pr| (pr, &prs[&pr.number.to_string()]))
         .collect();
-    let failed = |s: &MrState| s.pipeline.as_ref().is_some_and(|p| p.status == "failed");
-    let conflict = |s: &MrState| matches!(s.merge_status.as_deref(), Some("conflict" | "need_rebase"));
-    let mut needs = Vec::new();
-    for (mr, s) in &open {
+    let failed = |s: &PrState| s.pipeline.as_ref().is_some_and(|p| p.status == "failed");
+    let conflict = |s: &PrState| matches!(s.merge_status.as_deref(), Some("conflict" | "need_rebase"));
+    let mut status = Vec::new();
+    for (pr, s) in &open {
         let checks = [
-            (Need::Failed, failed(s)),
-            (Need::Conflict, conflict(s)),
-            (Need::Reply, !mr.unaddressed.is_empty()),
+            (WorktreeStatus::PipelineFailed, failed(s)),
+            (WorktreeStatus::Conflict, conflict(s)),
+            (WorktreeStatus::Unaddressed, !pr.unaddressed.is_empty()),
             (
-                Need::ReplyToYou,
-                mr.unaddressed.iter().any(|thread| thread.you_commented),
+                WorktreeStatus::UnaddressedToYou,
+                pr.unaddressed.iter().any(|thread| thread.you_commented),
             ),
             (
-                Need::RequestedChanges,
+                WorktreeStatus::ChangesRequested,
                 s.merge_status.as_deref() == Some("requested_changes"),
             ),
-            (Need::Commits, s.head.is_some() && s.head != s.seen_head),
-            (Need::Ready, s.merge_status.as_deref() == Some("mergeable")),
-            (Need::Draft, s.draft == Some(true)),
+            (WorktreeStatus::NewCommits, s.head.is_some() && s.head != s.seen_head),
+            (
+                WorktreeStatus::Mergeable,
+                s.merge_status.as_deref() == Some("mergeable"),
+            ),
+            (WorktreeStatus::Draft, s.draft == Some(true)),
         ];
-        for (need, _) in checks.into_iter().filter(|(_, holds)| *holds) {
-            if !needs.contains(&need) {
-                needs.push(need);
+        for (value, _) in checks.into_iter().filter(|(_, holds)| *holds) {
+            if !status.contains(&value) {
+                status.push(value);
             }
         }
     }
     let mut present = Vec::new();
-    for (mr, s) in &open {
+    for (pr, s) in &open {
         present.extend(
-            mr.unaddressed
+            pr.unaddressed
                 .iter()
                 .map(|thread| format!("thread:{}", thread.discussion)),
         );
         if failed(s) {
-            present.push(format!("pipeline:{}", mr.iid));
+            present.push(format!("pipeline:{}", pr.number));
         }
         if conflict(s) {
-            present.push(format!("conflict:{}", mr.iid));
+            present.push(format!("conflict:{}", pr.number));
         }
-        if missing_pipeline(mr).is_some() {
-            present.push(format!("no-pipeline:{}", mr.iid));
+        if missing_pipeline(pr).is_some() {
+            present.push(format!("no-pipeline:{}", pr.number));
         }
     }
     if !events.is_empty() {
-        for mr in now {
-            for thread in &mr.unaddressed {
+        for pr in now {
+            for thread in &pr.unaddressed {
                 let last = &thread.last;
                 let line = event(
                     EventKind::Unaddressed,
-                    mr,
+                    pr,
                     &last.author,
                     &short(&last.body),
                     Some(&last.url),
@@ -1011,18 +1011,18 @@ pub fn mrs_compare(
             }
         }
     }
-    (MrsState { mrs, needs, present }, events)
+    (PrsState { prs, status, present }, events)
 }
 
-pub async fn check_mrs(ctx: &CheckContext) -> Result<Vec<Event>, EngineError> {
-    let old: Option<MrsState> = state::load(&ctx.state)?;
+pub async fn check_prs(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
+    let old: Option<PrsState> = state::load(&ctx.state)?;
     let fetches: Vec<Task<_>> = ctx
         .args
-        .mrs
+        .prs
         .iter()
-        .map(|iid| {
-            let (ctx, iid) = (ctx.clone(), *iid);
-            Box::pin(async move { fetch_mr(&ctx, iid).await }) as Task<_>
+        .map(|number| {
+            let (ctx, number) = (ctx.clone(), *number);
+            Box::pin(async move { fetch_pr(&ctx, number).await }) as Task<_>
         })
         .collect();
     let data: Vec<MrData> = all_ok(glab::parallel(fetches).await)?;
@@ -1030,8 +1030,8 @@ pub async fn check_mrs(ctx: &CheckContext) -> Result<Vec<Event>, EngineError> {
         .first()
         .map(|data| data.current_user.username.clone())
         .unwrap_or_default();
-    let now: Vec<NormMr> = data.iter().map(|data| normalize(data, &me)).collect();
-    let (new_state, events) = mrs_compare(&now, old.as_ref(), &me, !ctx.args.review, now_seconds());
+    let now: Vec<NormPr> = data.iter().map(|data| normalize(data, &me)).collect();
+    let (new_state, events) = prs_compare(&now, old.as_ref(), &me, !ctx.args.review, now_seconds());
     let events = add_jobs(ctx, &ctx.project_ref, events).await?;
     state::save(&ctx.state, &new_state)?;
     Ok(events)
@@ -1040,13 +1040,13 @@ pub async fn check_mrs(ctx: &CheckContext) -> Result<Vec<Event>, EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{CheckContext, EngineArgs};
+    use crate::forge::{CheckArgs, CheckContext};
     use serde_json::{Value, json};
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
 
-    fn mr(patch: impl FnOnce(&mut Value)) -> MrData {
+    fn pr(patch: impl FnOnce(&mut Value)) -> MrData {
         let mut data = json!({"currentUser": {"username": "me"}, "project": {"mergeRequest": {
             "iid": "5", "title": "T", "webUrl": "u", "sourceBranch": "b", "state": "opened",
             "draft": false, "mergeUser": null, "headPipeline": null, "approvedBy": {"nodes": []},
@@ -1075,8 +1075,8 @@ mod tests {
                "notes": {"nodes": notes}})
     }
 
-    fn compare(data: &MrData, old: Option<&MrsState>) -> (MrsState, Vec<Event>) {
-        mrs_compare(&[normalize(data, "me")], old, "me", true, 0)
+    fn compare(data: &MrData, old: Option<&PrsState>) -> (PrsState, Vec<Event>) {
+        prs_compare(&[normalize(data, "me")], old, "me", true, 0)
     }
 
     fn lines(events: &[Event]) -> Vec<String> {
@@ -1087,14 +1087,32 @@ mod tests {
     }
 
     #[test]
-    fn check_saves_the_mr_url() {
-        let (state, _) = compare(&mr(|_| {}), None);
+    fn check_saves_the_pr_url() {
+        let (state, _) = compare(&pr(|_| {}), None);
 
-        assert_eq!(state.mrs["5"].url.as_deref(), Some("u"));
+        assert_eq!(state.prs["5"].url.as_deref(), Some("u"));
+    }
+
+    #[test]
+    fn gitlab_iid_gives_the_number_of_the_events() {
+        let data = pr(|m| {
+            m["iid"] = json!("7");
+            m["conflicts"] = json!(true);
+        });
+
+        let (state, events) = compare(&data, None);
+
+        assert_eq!(
+            lines(&events),
+            [
+                r#"{"kind":"conflict","number":7,"title":"T","url":"u","actor":"","detail":"merge conflict","branch":"b","item":"conflict:7"}"#
+            ]
+        );
+        assert!(state.prs.contains_key("7"), "{:?}", state.prs.keys());
     }
 
     fn broken(state: &str, pipeline: &str) -> MrData {
-        mr(|m| {
+        pr(|m| {
             m["state"] = json!(state);
             m["headPipeline"] = json!({"id": "gid://gitlab/Ci::Pipeline/7", "status": pipeline});
             m["conflicts"] = json!(true);
@@ -1111,18 +1129,18 @@ mod tests {
         assert_eq!(
             lines(&events),
             vec![
-                r#"{"kind":"pipeline","iid":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 failed","branch":"b","item":"pipeline:5"}"#,
-                r#"{"kind":"conflict","iid":5,"title":"T","url":"u","actor":"","detail":"merge conflict","branch":"b","item":"conflict:5"}"#,
-                r#"{"kind":"unaddressed","iid":5,"title":"T","url":"u#note_1","actor":"anna","detail":"Nit","branch":"b","item":"thread:d1","you_commented":false}"#,
+                r#"{"kind":"pipeline","number":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 failed","branch":"b","item":"pipeline:5"}"#,
+                r#"{"kind":"conflict","number":5,"title":"T","url":"u","actor":"","detail":"merge conflict","branch":"b","item":"conflict:5"}"#,
+                r#"{"kind":"unaddressed","number":5,"title":"T","url":"u#note_1","actor":"anna","detail":"Nit","branch":"b","item":"thread:d1","you_commented":false}"#,
             ]
         );
     }
 
     #[test]
-    fn first_check_reports_no_passed_pipeline_ended_mr_or_review() {
+    fn first_check_reports_no_passed_pipeline_ended_pr_or_review() {
         let (_, passed) = compare(&broken("opened", "SUCCESS"), None);
         let (_, merged) = compare(&broken("merged", "FAILED"), None);
-        let (_, review) = mrs_compare(&[normalize(&broken("opened", "FAILED"), "me")], None, "me", false, 0);
+        let (_, review) = prs_compare(&[normalize(&broken("opened", "FAILED"), "me")], None, "me", false, 0);
 
         assert_eq!(lines(&passed).len(), 2, "{passed:?}");
         assert_eq!(passed[0].kind, EventKind::Conflict);
@@ -1133,25 +1151,25 @@ mod tests {
     #[test]
     fn transient_merge_status_keeps_the_last_stable_values() {
         let (old, _) = compare(
-            &mr(|m| {
+            &pr(|m| {
                 m["conflicts"] = json!(true);
                 m["detailedMergeStatus"] = json!("CONFLICT");
             }),
             None,
         );
-        let checking = mr(|m| m["detailedMergeStatus"] = json!("CHECKING"));
+        let checking = pr(|m| m["detailedMergeStatus"] = json!("CHECKING"));
         let (state, events) = compare(&checking, Some(&old));
         assert!(events.is_empty());
-        assert_eq!(state.mrs["5"].conflicts, Some(true));
-        assert_eq!(state.mrs["5"].merge_status.as_deref(), Some("conflict"));
-        assert_eq!(state.needs, vec![Need::Conflict]);
+        assert_eq!(state.prs["5"].conflicts, Some(true));
+        assert_eq!(state.prs["5"].merge_status.as_deref(), Some("conflict"));
+        assert_eq!(state.status, vec![WorktreeStatus::Conflict]);
     }
 
     #[test]
-    fn stacked_mr_is_not_ready_until_the_mr_below_is_merged() {
+    fn stacked_pr_is_not_ready_until_the_pr_below_is_merged() {
         let below = |state: &str| {
             normalize(
-                &mr(|m| {
+                &pr(|m| {
                     m["iid"] = json!("4");
                     m["sourceBranch"] = json!("a");
                     m["targetBranch"] = json!("main");
@@ -1162,7 +1180,7 @@ mod tests {
         };
         let above = |target: &str| {
             normalize(
-                &mr(|m| {
+                &pr(|m| {
                     m["targetBranch"] = json!(target);
                     m["detailedMergeStatus"] = json!("MERGEABLE");
                     m["mergeable"] = json!(true);
@@ -1170,46 +1188,50 @@ mod tests {
                 "me",
             )
         };
-        let (first, _) = mrs_compare(&[below("opened"), normalize(&mr(|_| {}), "me")], None, "me", true, 0);
+        let (first, _) = prs_compare(&[below("opened"), normalize(&pr(|_| {}), "me")], None, "me", true, 0);
 
-        let (stacked, stacked_events) = mrs_compare(&[below("opened"), above("a")], Some(&first), "me", true, 0);
+        let (stacked, stacked_events) = prs_compare(&[below("opened"), above("a")], Some(&first), "me", true, 0);
         let (retargeted, retargeted_events) =
-            mrs_compare(&[below("merged"), above("main")], Some(&stacked), "me", true, 0);
+            prs_compare(&[below("merged"), above("main")], Some(&stacked), "me", true, 0);
 
         assert!(stacked_events.is_empty(), "{stacked_events:?}");
-        assert!(!stacked.needs.contains(&Need::Ready), "{:?}", stacked.needs);
-        assert_ne!(stacked.mrs["5"].merge_status.as_deref(), Some("mergeable"));
+        assert!(
+            !stacked.status.contains(&WorktreeStatus::Mergeable),
+            "{:?}",
+            stacked.status
+        );
+        assert_ne!(stacked.prs["5"].merge_status.as_deref(), Some("mergeable"));
         let kinds: Vec<EventKind> = retargeted_events.iter().map(|event| event.kind).collect();
         assert!(kinds.contains(&EventKind::Mergeable), "{kinds:?}");
-        assert_eq!(retargeted.needs, vec![Need::Ready]);
+        assert_eq!(retargeted.status, vec![WorktreeStatus::Mergeable]);
     }
 
     #[test]
     fn comment_on_unaddressed_thread_has_path_line_and_item_in_order() {
         let first = note(1, "anna", "Old", Value::Null);
         let (old, _) = compare(
-            &mr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first.clone()])])),
+            &pr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first.clone()])])),
             None,
         );
         let second = note(2, "anna", "Why?", json!({"newPath": "a.kt", "newLine": 3}));
         let (_, events) = compare(
-            &mr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first, second])])),
+            &pr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first, second])])),
             Some(&old),
         );
         assert_eq!(
             lines(&events)[0],
-            r#"{"kind":"comment","iid":5,"title":"T","url":"u#note_2","actor":"anna","detail":"Why?","branch":"b","path":"a.kt","line":3,"item":"thread:d1"}"#
+            r#"{"kind":"comment","number":5,"title":"T","url":"u#note_2","actor":"anna","detail":"Why?","branch":"b","path":"a.kt","line":3,"item":"thread:d1"}"#
         );
     }
 
     #[test]
     fn unaddressed_lines_follow_only_when_there_are_other_events() {
         let open = json!([thread("d1", None, vec![note(1, "anna", "Nit", Value::Null)])]);
-        let (old, _) = compare(&mr(|m| m["discussions"]["nodes"] = open.clone()), None);
-        let unchanged = mr(|m| m["discussions"]["nodes"] = open.clone());
+        let (old, _) = compare(&pr(|m| m["discussions"]["nodes"] = open.clone()), None);
+        let unchanged = pr(|m| m["discussions"]["nodes"] = open.clone());
         let (old, events) = compare(&unchanged, Some(&old));
         assert!(events.is_empty());
-        let approved = mr(|m| {
+        let approved = pr(|m| {
             m["discussions"]["nodes"] = open.clone();
             m["approvedBy"]["nodes"] = json!([{"username": "bob"}]);
         });
@@ -1222,29 +1244,29 @@ mod tests {
     fn own_reaction_to_the_last_comment_addresses_the_thread_until_a_new_comment() {
         let mut first = note(1, "anna", "Nit", Value::Null);
         first["awardEmoji"]["nodes"] = json!([{"name": "thumbsup", "user": {"username": "me"}}]);
-        let reacted = mr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first.clone()])]));
+        let reacted = pr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first.clone()])]));
         let (old, _) = compare(&reacted, None);
         assert!(old.present.is_empty());
-        assert!(old.needs.is_empty());
+        assert!(old.status.is_empty());
 
         let second = note(2, "anna", "Also this", Value::Null);
-        let replied = mr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first, second])]));
+        let replied = pr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, vec![first, second])]));
         let (state, _) = compare(&replied, Some(&old));
         assert_eq!(state.present, vec!["thread:d1"]);
     }
 
     #[test]
     fn text_changed_at_moves_on_a_title_or_description_change_only() {
-        let at = |data: &MrData, old: Option<&MrsState>, time: i64| {
-            let (state, _) = mrs_compare(&[normalize(data, "me")], old, "me", true, time);
-            let changed_at = state.mrs["5"].text_changed_at;
+        let at = |data: &MrData, old: Option<&PrsState>, time: i64| {
+            let (state, _) = prs_compare(&[normalize(data, "me")], old, "me", true, time);
+            let changed_at = state.prs["5"].text_changed_at;
             (state, changed_at)
         };
 
-        let (first, first_at) = at(&mr(|_| {}), None, 10);
-        let (same, same_at) = at(&mr(|mr| mr["draft"] = json!(true)), Some(&first), 20);
-        let (_, title_at) = at(&mr(|mr| mr["title"] = json!("New")), Some(&same), 30);
-        let (_, description_at) = at(&mr(|mr| mr["description"] = json!("New")), Some(&same), 40);
+        let (first, first_at) = at(&pr(|_| {}), None, 10);
+        let (same, same_at) = at(&pr(|pr| pr["draft"] = json!(true)), Some(&first), 20);
+        let (_, title_at) = at(&pr(|pr| pr["title"] = json!("New")), Some(&same), 30);
+        let (_, description_at) = at(&pr(|pr| pr["description"] = json!("New")), Some(&same), 40);
 
         assert_eq!(
             (first_at, same_at, title_at, description_at),
@@ -1253,17 +1275,17 @@ mod tests {
     }
 
     #[test]
-    fn mrs_compare_gives_pushed_and_resolved() {
+    fn prs_compare_gives_pushed_and_resolved() {
         let mine = note(1, "me", "Rename", json!({"newPath": "a.kt", "newLine": 4}));
         let (old, _) = compare(
-            &mr(|m| {
+            &pr(|m| {
                 m["diffRefs"] = json!({"baseSha": "b1", "headSha": "h1"});
                 m["discussions"]["nodes"] = json!([thread("d1", None, vec![mine.clone()])]);
             }),
             None,
         );
         let (_, events) = compare(
-            &mr(|m| {
+            &pr(|m| {
                 m["diffRefs"] = json!({"baseSha": "b1", "headSha": "h2345678901"});
                 m["discussions"]["nodes"] = json!([thread("d1", Some("bob"), vec![mine.clone()])]);
             }),
@@ -1272,14 +1294,14 @@ mod tests {
         assert_eq!(
             lines(&events),
             vec![
-                r#"{"kind":"pushed","iid":5,"title":"T","url":"u","actor":"","detail":"pushed h2345678","branch":"b","old_base":"b1","old_head":"h1","new_base":"b1","new_head":"h2345678901"}"#,
-                r#"{"kind":"resolved","iid":5,"title":"T","url":"u#note_1","actor":"bob","detail":"Rename","branch":"b","path":"a.kt","line":4}"#,
+                r#"{"kind":"pushed","number":5,"title":"T","url":"u","actor":"","detail":"pushed h2345678","branch":"b","old_base":"b1","old_head":"h1","new_base":"b1","new_head":"h2345678901"}"#,
+                r#"{"kind":"resolved","number":5,"title":"T","url":"u#note_1","actor":"bob","detail":"Rename","branch":"b","path":"a.kt","line":4}"#,
             ]
         );
     }
 
     fn at_head(head: &str, pipeline: Value, merge_status: &str) -> MrData {
-        mr(|m| {
+        pr(|m| {
             m["diffRefs"] = json!({"baseSha": "b1", "headSha": head});
             m["headPipeline"] = pipeline;
             m["detailedMergeStatus"] = json!(merge_status);
@@ -1315,7 +1337,7 @@ mod tests {
         assert_eq!(
             lines(&next_events),
             vec![
-                r#"{"kind":"no-pipeline","iid":5,"title":"T","url":"u","actor":"","detail":"no pipeline for h2345678","branch":"b","new_head":"h2345678901","item":"no-pipeline:5"}"#
+                r#"{"kind":"no-pipeline","number":5,"title":"T","url":"u","actor":"","detail":"no pipeline for h2345678","branch":"b","new_head":"h2345678901","item":"no-pipeline:5"}"#
             ]
         );
         assert!(next.present.contains(&"no-pipeline:5".to_string()));
@@ -1360,33 +1382,36 @@ mod tests {
         assert_eq!(
             lines(&needed),
             vec![
-                r#"{"kind":"no-pipeline","iid":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 manual","branch":"b","new_head":"h1","item":"no-pipeline:5"}"#
+                r#"{"kind":"no-pipeline","number":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 manual","branch":"b","new_head":"h1","item":"no-pipeline:5"}"#
             ]
         );
         assert_eq!(no_pipeline_count(&optional), 0, "{optional:?}");
     }
 
     #[test]
-    fn needs_has_reply_and_reply_to_you() {
+    fn status_has_unaddressed_and_unaddressed_to_you() {
         let with = |authors: &[&str]| {
             let notes = authors
                 .iter()
                 .enumerate()
                 .map(|(index, author)| note(index as u64 + 1, author, "Why?", Value::Null))
                 .collect();
-            mr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, notes)]))
+            pr(|m| m["discussions"]["nodes"] = json!([thread("d1", None, notes)]))
         };
         assert_eq!(
-            compare(&with(&["me", "anna"]), None).0.needs,
-            vec![Need::Reply, Need::ReplyToYou]
+            compare(&with(&["me", "anna"]), None).0.status,
+            vec![WorktreeStatus::Unaddressed, WorktreeStatus::UnaddressedToYou]
         );
-        assert_eq!(compare(&with(&["anna"]), None).0.needs, vec![Need::Reply]);
+        assert_eq!(
+            compare(&with(&["anna"]), None).0.status,
+            vec![WorktreeStatus::Unaddressed]
+        );
     }
 
     #[test]
     fn unaddressed_has_you_commented() {
-        let (old, _) = compare(&mr(|_| {}), None);
-        let threads = mr(|m| {
+        let (old, _) = compare(&pr(|_| {}), None);
+        let threads = pr(|m| {
             m["discussions"]["nodes"] = json!([
                 thread(
                     "d1",
@@ -1409,15 +1434,15 @@ mod tests {
         assert_eq!(
             lines(&unaddressed),
             vec![
-                r#"{"kind":"unaddressed","iid":5,"title":"T","url":"u#note_2","actor":"anna","detail":"Because","branch":"b","item":"thread:d1","you_commented":true}"#,
-                r#"{"kind":"unaddressed","iid":5,"title":"T","url":"u#note_3","actor":"anna","detail":"Nit","branch":"b","item":"thread:d2","you_commented":false}"#,
+                r#"{"kind":"unaddressed","number":5,"title":"T","url":"u#note_2","actor":"anna","detail":"Because","branch":"b","item":"thread:d1","you_commented":true}"#,
+                r#"{"kind":"unaddressed","number":5,"title":"T","url":"u#note_3","actor":"anna","detail":"Nit","branch":"b","item":"thread:d2","you_commented":false}"#,
             ]
         );
     }
 
     #[test]
     fn labels_actor_matches_added_or_removed_label_notes() {
-        let data = mr(|m| {
+        let data = pr(|m| {
             m["discussions"]["nodes"] = json!([
                 system_note(2, "bob", "added ~7 label and removed ~8 label"),
                 system_note(3, "anna", "changed title from **a** to **b**"),
@@ -1467,13 +1492,13 @@ esac
         })
     }
 
-    fn context(project: &str, mrs: Vec<u64>) -> CheckContext {
+    fn context(project: &str, prs: Vec<u64>) -> CheckContext {
         let dir = fake_glab().join(project);
         std::fs::create_dir_all(&dir).unwrap();
         CheckContext {
-            args: EngineArgs {
-                mrs,
-                ..EngineArgs::default()
+            args: CheckArgs {
+                prs,
+                ..CheckArgs::default()
             },
             repo: dir.clone(),
             state: dir.join("state.json"),
@@ -1484,9 +1509,9 @@ esac
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn check_of_20_mrs_runs_at_most_8_glab_calls_at_once() {
+    async fn check_of_20_prs_runs_at_most_8_glab_calls_at_once() {
         let ctx = context("parallel", (1..=20).collect());
-        check_mrs(&ctx).await.unwrap();
+        check_prs(&ctx).await.unwrap();
         let counts = std::fs::read_to_string(fake_glab().join("parallel/counts")).unwrap();
         let most = counts
             .lines()
@@ -1495,14 +1520,14 @@ esac
             .unwrap();
         assert!((2..=8).contains(&most), "most live calls: {most}");
         let saved = std::fs::read_to_string(&ctx.state).unwrap();
-        let state: MrsState = serde_json::from_str(&saved).unwrap();
-        assert_eq!(state.mrs.len(), 20);
+        let state: PrsState = serde_json::from_str(&saved).unwrap();
+        assert_eq!(state.prs.len(), 20);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn glab_runs_in_the_repo_folder() {
         let ctx = context("folder", vec![1]);
-        check_mrs(&ctx).await.unwrap();
+        check_prs(&ctx).await.unwrap();
         let cwd = std::fs::read_to_string(fake_glab().join("folder/cwd")).unwrap();
         assert_eq!(cwd.trim(), ctx.repo.canonicalize().unwrap().display().to_string());
     }
@@ -1520,7 +1545,7 @@ esac
                 })
                 .unwrap_or_default()
         };
-        let check = tokio::spawn(async move { check_mrs(&ctx).await });
+        let check = tokio::spawn(async move { check_prs(&ctx).await });
         // On a busy machine, the first glab call can start late.
         for _ in 0..100 {
             if !live_pids().is_empty() {

@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand};
-use watchd::{client, daemon, engine};
+use watchd::{client, daemon, forge};
 
 #[derive(Parser)]
-#[command(name = "watchd", about = "The watch daemon, its check engine, and its client")]
+#[command(name = "watchd", about = "The daemon, the forge checks, and the clients of watchd")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -11,33 +11,33 @@ struct Cli {
 /// Each command parses its own flags, because the skills and the tests compare the error texts.
 #[derive(Subcommand)]
 enum Commands {
-    /// One check of the GitLab project or MRs of a repo.
+    /// One check of the forge project or PRs of a repo.
     #[command(disable_help_flag = true)]
-    Engine {
+    Check {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// The daemon, which a client starts.
     Daemon,
-    /// Save the watch of the session and exit: --session ID [--repo PATH] [--max-interval MINUTES] [--fresh] [--review] [--mr IID]... [--events KIND,KIND]
+    /// Save the watch of the session and exit: --session ID [--repo PATH] [--max-interval MINUTES] [--reset] [--review] [--pr NUMBER]... [--events KIND,KIND]
     #[command(disable_help_flag = true)]
     Watch {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Wait for the events of the watches of the session, one JSON line each: --session ID --owner-pid PID [--rename-owner-session].
+    /// Wait for the events of the watches of the session, one JSON line each: --session ID --harness-pid PID [--inherit-watches].
     #[command(disable_help_flag = true)]
     Wait {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// End the watch of the session for the repo and mode: --session ID [--repo PATH] [--review] [--mr IID]...
+    /// End the watch of the session for the repo and role: --session ID [--repo PATH] [--review] [--pr NUMBER]...
     #[command(disable_help_flag = true)]
-    Unsubscribe {
+    Unwatch {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The daemon, the last poll of each repo, and the subscriptions.
+    /// The daemon, the last forge round of each repo, and the watches.
     Status,
     /// The watches of the session, from the state files, one line each: --session ID.
     #[command(disable_help_flag = true)]
@@ -45,9 +45,9 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The kind of work of the worktree of the current folder: KIND.
+    /// Set the role of the worktree of the current folder: hub|author|review|bump|debug.
     #[command(disable_help_flag = true)]
-    Kind {
+    Role {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -57,7 +57,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The router result of an opened event of the hub: --iid IID --action bump|review|none [--repo PATH].
+    /// The route action of an opened event of the hub: --pr NUMBER --action bump|review|none [--repo PATH].
     #[command(disable_help_flag = true)]
     Route {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -74,13 +74,13 @@ enum Commands {
         #[arg(long)]
         after: Option<u64>,
     },
-    /// The view of the watch as text, one row a line with its id: [--repo PATH] [--review] [--mr IID]...
+    /// The view of the watch as text, one row a line with its id: [--repo PATH] [--review] [--pr NUMBER]...
     #[command(disable_help_flag = true)]
     Rows {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Save the report of the last delivery, and print it with --print: [--repo PATH] [--review] [--mr IID]... [--print] <JSON.
+    /// Save the report of the last delivery, and print it with --print: [--repo PATH] [--review] [--pr NUMBER]... [--print] <JSON.
     #[command(disable_help_flag = true)]
     Report {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -97,14 +97,14 @@ enum DebugCommand {
 #[tokio::main]
 async fn main() {
     let code = match Cli::parse().command {
-        Commands::Engine { args } => engine::main(args).await,
+        Commands::Check { args } => forge::main(args).await,
         Commands::Daemon => daemon::main().await,
         Commands::Watch { args } => client::watch(args).await,
         Commands::Wait { args } => client::wait(args).await,
-        Commands::Unsubscribe { args } => client::unsubscribe(args).await,
+        Commands::Unwatch { args } => client::unwatch(args).await,
         Commands::Status => client::status().await,
         Commands::Watches { args } => client::watches(args),
-        Commands::Kind { args } => client::kind(args).await,
+        Commands::Role { args } => client::role(args).await,
         Commands::Route { args } => client::route(args).await,
         Commands::Artifact { args } => client::artifact(args).await,
         Commands::Report { args } => client::report(args).await,

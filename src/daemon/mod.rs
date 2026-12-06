@@ -1,4 +1,4 @@
-//! The watch daemon: one process for each machine, with one managed loop for each managed repo.
+//! The daemon: one process for each machine, with one managed loop for each managed repo.
 
 pub mod store;
 
@@ -14,31 +14,32 @@ use tokio::sync::{Mutex, MutexGuard, Notify, RwLock};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::{Store, first_line};
-use crate::core::filter::{filter, handled_rows, role};
-use crate::core::items::RoutedEvent;
-use crate::core::subs::{HubMode, Mode};
+use crate::core::filter::{filter, handled_rows};
+use crate::core::items::RowEvent;
+use crate::core::role::Role;
+use crate::core::watches::HubMode;
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
-use crate::engine::event::{Event, EventKind};
-use crate::engine::router::execute::{ExecuteContext, execute};
-use crate::engine::router::retry::Retry;
-use crate::engine::router::{self, Facts, Routing};
-use crate::engine::state::OwnMr;
-use crate::engine::{Engine, EngineArgs, EngineError, GitlabEngine, MrCache, remote_url, split_remote};
+use crate::forge::event::{Event, EventKind};
+use crate::forge::state::OwnPr;
+use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, split_remote};
+use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_worktree_key, repo_slug};
 use crate::local::{
-    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_mr_head, follow_head,
+    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, follow_head,
     list_worktrees, repo_of, shared_refs, spice_log, worktree_key,
 };
-use crate::nap::{NapEnd, nap};
 use crate::paths::{StateDirs, home};
 use crate::platform::{full_wake, now_seconds, online, redirect_output};
+use crate::router::execute::{ExecuteContext, execute};
+use crate::router::retry::Retry;
+use crate::router::{self, Facts, Routing};
 use crate::view::View;
 use crate::workspaces::{Workspaces, workspaces_of};
 
 const LOCK_FD: &str = "WATCHD_LOCK_FD";
 const SOCKET_FD: &str = "WATCHD_SOCKET_FD";
 /// Short, so that a poke or a stop gets an answer in seconds.
-pub(crate) const NAP_STEP: Duration = Duration::from_secs(2);
+pub(crate) const INTERVAL_STEP: Duration = Duration::from_secs(2);
 
 fn env_seconds(name: &str, default: u64) -> u64 {
     std::env::var(name)
@@ -53,15 +54,15 @@ fn env_duration(name: &str) -> Option<Duration> {
     Duration::try_from_secs_f64(seconds).ok()
 }
 
-fn engine_of(dirs: &StateDirs) -> Box<dyn Engine> {
+fn forge_of(dirs: &StateDirs) -> Box<dyn Forge> {
     #[cfg(feature = "test-support")]
-    if let Some(dir) = std::env::var_os("WATCHD_FAKE_ENGINE").filter(|value| !value.is_empty()) {
-        return Box::new(crate::engine::fake::FakeEngine {
+    if let Some(dir) = std::env::var_os("WATCHD_FAKE_FORGE").filter(|value| !value.is_empty()) {
+        return Box::new(crate::forge::fake::FakeForge {
             dir: dir.into(),
-            engine_dir: dirs.engine.clone(),
+            forge_dir: dirs.forge.clone(),
         });
     }
-    Box::new(GitlabEngine { dirs: dirs.clone() })
+    Box::new(Gitlab { dirs: dirs.clone() })
 }
 
 type Views = Arc<BTreeMap<String, View>>;
@@ -87,9 +88,9 @@ pub struct Daemon {
     grace_seconds: u64,
     /// The test value of both intervals of the managed loops.
     test_interval: Option<Duration>,
-    pub engine: Box<dyn Engine>,
+    pub forge: Box<dyn Forge>,
     workspaces: Box<dyn Workspaces>,
-    /// The wait between two status reads of a retried job.
+    /// The interval between two status reads of a retried job.
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
     pub retry_timeout: Duration,
@@ -100,14 +101,14 @@ pub struct Daemon {
 #[derive(Default)]
 struct CheckEnd {
     network: bool,
-    /// The engine found an event, before the filter of the watch.
+    /// The forge found an event, before the filter of the watch.
     active: bool,
 }
 
-/// The wait of a repo with a live agent, after a round with activity.
-const BASE_WAIT: Duration = Duration::from_secs(120);
-/// The wait of a repo with no live agent.
-const IDLE_WAIT: Duration = Duration::from_secs(900);
+/// The interval of a repo with a live agent, after a forge round with activity.
+const BASE_INTERVAL: Duration = Duration::from_secs(120);
+/// The interval of a repo with no live agent.
+const IDLE_INTERVAL: Duration = Duration::from_secs(900);
 
 fn backoff(base: Duration, cap: Duration, quiet_rounds: u32) -> Duration {
     base.saturating_mul(2_u32.saturating_pow(quiet_rounds)).min(cap)
@@ -119,12 +120,12 @@ pub struct Memory {
     pokes: HashMap<String, String>,
     pub rounds: HashMap<String, u64>,
     fails: HashMap<String, u32>,
-    pub last_poll: BTreeMap<String, i64>,
+    pub last_round: BTreeMap<String, i64>,
     pub next_round: BTreeMap<String, i64>,
-    /// The rounds in a row with no event and no move of the default branch, for each slug.
+    /// The forge rounds in a row with no event and no move of the trunk, for each slug.
     quiet_rounds: HashMap<String, u32>,
-    /// The slugs with a backoff reset that the nap of the loop did not read yet. A wake-up alone is
-    /// lost between two nap steps.
+    /// The slugs with a backoff reset that the interval of the loop did not read yet. A wake-up alone is
+    /// lost between two interval steps.
     resets: HashSet<String>,
     managed: HashMap<PathBuf, ManagedTask>,
     /// The number of the connected waiter of each session.
@@ -145,7 +146,7 @@ impl Memory {
             pokes: HashMap::new(),
             rounds: HashMap::new(),
             fails: HashMap::new(),
-            last_poll: BTreeMap::new(),
+            last_round: BTreeMap::new(),
             next_round: BTreeMap::new(),
             quiet_rounds: HashMap::new(),
             resets: HashSet::new(),
@@ -155,8 +156,8 @@ impl Memory {
         }
     }
 
-    /// `pokes` keeps the poke for a loop that is not in a nap. A stored wake-up would stay after the
-    /// round that answers the poke, and give one more round.
+    /// `pokes` keeps the poke for a loop that is not in an interval. A stored wake-up would stay after the
+    /// forge round that answers the poke, and give one more forge round.
     pub fn poke(&mut self, key: &str, slug: &str) {
         self.pokes.insert(key.to_string(), slug.to_string());
         self.quiet_rounds.remove(slug);
@@ -165,13 +166,13 @@ impl Memory {
         }
     }
 
-    /// A wait shows activity in the repos of the session. The next round starts 120 s after the
-    /// last round, which can be at once.
+    /// A `wait` shows activity in the repos of the session. The next forge round starts 120 s after
+    /// the last forge round, which can be at once.
     pub fn reset_backoff(&mut self, session: &str) {
-        for sub in self.store.session_subs(session) {
-            if self.quiet_rounds.remove(&sub.slug).is_some_and(|quiet| quiet > 0) {
-                self.resets.insert(sub.slug.clone());
-                for task in self.managed.values().filter(|task| task.slug == sub.slug) {
+        for watch in self.store.session_watches(session) {
+            if self.quiet_rounds.remove(&watch.slug).is_some_and(|quiet| quiet > 0) {
+                self.resets.insert(watch.slug.clone());
+                for task in self.managed.values().filter(|task| task.slug == watch.slug) {
                     task.wake.notify_waiters();
                 }
             }
@@ -196,7 +197,7 @@ impl Memory {
 }
 
 impl Daemon {
-    pub fn new(store: Store, engine: Box<dyn Engine>, workspaces: Box<dyn Workspaces>) -> Daemon {
+    pub fn new(store: Store, forge: Box<dyn Forge>, workspaces: Box<dyn Workspaces>) -> Daemon {
         Daemon {
             dirs: store.dirs.clone(),
             memory: Mutex::new(Memory::new(store)),
@@ -210,7 +211,7 @@ impl Daemon {
             idle_seconds: env_seconds("WATCHD_IDLE_SECONDS", 600),
             grace_seconds: env_seconds("WATCHD_GRACE_SECONDS", 1800),
             test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
-            engine,
+            forge,
             workspaces,
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
@@ -287,40 +288,40 @@ impl Daemon {
         }
     }
 
-    /// Returns whether the check had a network error and whether the engine found an event. A
-    /// permanent error, or 5 other errors in a row, ends the agent record of the key, if any.
-    async fn check(self: &Arc<Self>, target: Target, skip: Vec<u64>, cache: Arc<MrCache>) -> CheckEnd {
-        let item_mrs = {
+    /// Returns whether the check had a network error and whether the forge found an event. A
+    /// permanent error, or 5 other errors in a row, ends the watch of the key, if any.
+    async fn check(self: &Arc<Self>, target: Target, skip: Vec<u64>, cache: Arc<PrCache>) -> CheckEnd {
+        let item_prs = {
             let mut memory = self.lock().await;
             memory.pokes.remove(&target.key);
-            match target.mode {
-                Mode::Hub => memory.store.item_mrs(&target.key),
-                Mode::Author | Mode::Review => Vec::new(),
+            match target.role {
+                Role::Hub => memory.store.item_prs(&target.key),
+                Role::Author | Role::Review | Role::Bump | Role::Debug => Vec::new(),
             }
         };
-        let args = EngineArgs {
+        let args = CheckArgs {
             repo: Some(target.repo.clone()),
             fresh: false,
-            review: target.mode == Mode::Review,
-            mrs: match target.mode {
-                Mode::Hub => Vec::new(),
-                Mode::Author | Mode::Review => target.mrs.clone(),
+            review: target.role.uses_review_key(),
+            prs: match target.role {
+                Role::Hub => Vec::new(),
+                Role::Author | Role::Review | Role::Bump | Role::Debug => target.prs.clone(),
             },
-            skip_mrs: match target.mode {
-                Mode::Hub => skip,
-                Mode::Author | Mode::Review => Vec::new(),
+            skip_prs: match target.role {
+                Role::Hub => skip,
+                Role::Author | Role::Review | Role::Bump | Role::Debug => Vec::new(),
             },
-            item_mrs,
+            item_prs,
             key: Some(target.key.clone()),
             lookup: None,
         };
-        let result = match self.engine.check(args, cache).await {
+        let result = match self.forge.check(args, cache).await {
             Ok(events) => Ok(self.mark_pushes(&target, events).await),
-            Err(EngineError::Network(text)) => Err(EngineError::Network(text)),
+            Err(ForgeError::Network(text)) => Err(ForgeError::Network(text)),
             // Some errors of an outage have no network text, for example a failed `glab auth status`.
             Err(error) => match online(host(&target.repo).as_deref()).await {
                 true => Err(error),
-                false => Err(EngineError::Network(error.message().to_string())),
+                false => Err(ForgeError::Network(error.message().to_string())),
             },
         };
         let mut memory = self.lock().await;
@@ -330,8 +331,8 @@ impl Daemon {
             Ok(events) => {
                 end.active = !events.is_empty();
                 memory.fails.remove(key);
-                let chosen = memory.store.sub(key).map(|sub| sub.events).unwrap_or_default();
-                let events = filter(target.mode, &chosen, events);
+                let chosen = memory.store.watch(key).map(|watch| watch.events).unwrap_or_default();
+                let events = filter(target.role, &chosen, events);
                 let routed = match events.is_empty() {
                     true => Vec::new(),
                     false => {
@@ -342,36 +343,36 @@ impl Daemon {
                 };
                 memory.store.prune_items(&target);
                 if is_worktree_key(key) {
-                    memory.store.write_needs(&target);
+                    memory.store.write_status(&target);
                 }
-                if memory.store.end_mrs(&target, &routed) {
+                if memory.store.end_prs(&target, &routed) {
                     memory.forget(key);
                 }
             }
-            Err(EngineError::Network(text)) => {
+            Err(ForgeError::Network(text)) => {
                 self.log(slug, key, &format!("network error: {}", first_line(&text)));
                 end.network = true;
             }
-            Err(EngineError::Permanent(text)) => {
+            Err(ForgeError::Permanent(text)) => {
                 self.log(slug, key, &format!("error: {}", first_line(&text)));
-                if let Some(current) = memory.store.sub(key) {
-                    memory.store.remove_record(&current, "permanent error", Some(&text));
+                if let Some(current) = memory.store.watch(key) {
+                    memory.store.remove_watch(&current, "permanent error", Some(&text));
                 }
                 memory.forget(key);
             }
-            Err(EngineError::Other(text)) => {
+            Err(ForgeError::Other(text)) => {
                 let fails = memory.fails.get(key).copied().unwrap_or(0) + 1;
                 memory.fails.insert(key.to_string(), fails);
                 self.log(slug, key, &format!("error {fails} of 5: {}", first_line(&text)));
                 if fails >= 5 {
-                    if let Some(current) = memory.store.sub(key) {
-                        memory.store.remove_record(&current, "5 errors in a row", Some(&text));
+                    if let Some(current) = memory.store.watch(key) {
+                        memory.store.remove_watch(&current, "5 errors in a row", Some(&text));
                     }
                     memory.forget(key);
                 }
             }
         }
-        if memory.store.sub(key).is_some() {
+        if memory.store.watch(key).is_some() {
             let rounds = memory.rounds.get(key).copied().unwrap_or(0) + 1;
             memory.rounds.insert(key.to_string(), rounds);
         }
@@ -380,11 +381,12 @@ impl Daemon {
         end
     }
 
-    /// Fetches the MR head of a push from elsewhere, so that the agent has its commits. It runs with
+    /// Fetches the PR head of a push from elsewhere, so that the agent has its commits. It runs with
     /// no lock, because a fetch can take minutes.
     async fn mark_pushes(&self, target: &Target, mut events: Vec<Event>) -> Vec<Event> {
         for event in &mut events {
-            let (EventKind::Pushed, Some(iid), Some(Some(head))) = (event.kind, event.iid, event.new_head.clone())
+            let (EventKind::Pushed, Some(number), Some(Some(head))) =
+                (event.kind, event.number, event.new_head.clone())
             else {
                 continue;
             };
@@ -393,13 +395,13 @@ impl Daemon {
                 continue;
             }
             if let Err(FetchError::Network(text) | FetchError::Other(text)) =
-                fetch_mr_head(&target.repo, iid, FETCH_TIMEOUT).await
+                fetch_pr_head(&target.repo, number, FETCH_TIMEOUT).await
             {
-                self.log(&target.slug, &target.key, &format!("fetch of MR {iid}: {text}"));
+                self.log(&target.slug, &target.key, &format!("fetch of PR {number}: {text}"));
                 continue;
             }
-            match target.mode {
-                Mode::Review => {
+            match target.role {
+                Role::Review | Role::Bump => {
                     let old_head = event.old_head.clone().flatten();
                     let result =
                         block_in_place(|| follow_head(&target.repo, &event.branch, old_head.as_deref(), &head));
@@ -410,7 +412,7 @@ impl Daemon {
                     };
                     self.log(&target.slug, &target.key, &line);
                 }
-                Mode::Hub | Mode::Author => {}
+                Role::Hub | Role::Author | Role::Debug => {}
             }
         }
         events
@@ -422,19 +424,21 @@ impl Daemon {
         memory: MutexGuard<'a, Memory>,
         target: &Target,
         events: Vec<Event>,
-    ) -> (MutexGuard<'a, Memory>, Vec<RoutedEvent>) {
+    ) -> (MutexGuard<'a, Memory>, Vec<RowEvent>) {
         let mut routed = memory.store.assign(target, events, now_seconds());
         let recipient = memory.store.recipient(target, &routed);
-        let kind = memory.store.worktree(&target.repo).and_then(|state| state.kind);
-        let hub_mode = memory.store.sub(&target.slug).map_or(HubMode::Auto, |hub| hub.hub_mode);
+        let hub_mode = memory
+            .store
+            .watch(&target.slug)
+            .map_or(HubMode::Auto, |hub| hub.hub_mode);
         drop(memory);
         let (routing, lines) = match recipient {
             Some((key, events)) if key == target.slug => {
                 let reviews = home().join(".ai").join(&target.slug).join("reviews");
                 let facts = Facts {
-                    worktree: match target.mode {
-                        Mode::Hub => false,
-                        Mode::Author | Mode::Review => true,
+                    worktree: match target.role {
+                        Role::Hub => false,
+                        Role::Author | Role::Review | Role::Bump | Role::Debug => true,
                     },
                     hub_mode,
                     ..router::read_facts(&reviews, &events)
@@ -456,7 +460,7 @@ impl Daemon {
             // An event that does not wake the agent is an Info row, which needs no cell.
             Some((_, events)) => {
                 let routing = Routing {
-                    handled: handled_rows(role(target.mode, kind), &events),
+                    handled: handled_rows(target.role, &events),
                     ..Routing::default()
                 };
                 (routing, Vec::new())
@@ -475,7 +479,7 @@ impl Daemon {
     }
 
     /// Returns true for a poke, a backoff reset, or a stop before the end of `step`.
-    async fn nap_step(&self, wake: &Notify, slug: &str, step: Duration) -> bool {
+    async fn interval_step(&self, wake: &Notify, slug: &str, step: Duration) -> bool {
         let woken = wake.notified();
         let stop = self.stop.notified();
         tokio::pin!(woken, stop);
@@ -562,9 +566,9 @@ impl Daemon {
                     .map_or_else(Vec::new, |state| state.ended_branches.clone());
                 let mut state = WorktreeState::new(worktree.path, repo.clone(), worktree.branch, key, &branches);
                 state.ended_branches = ended_branches;
-                if let Some(default) = &refs.default_branch {
-                    for test in conflict_tests(state.branch.as_deref(), default, &branches, &state.ended_branches) {
-                        match conflict(&state.path, default, test.base.as_deref(), &test.tip) {
+                if let Some(trunk) = &refs.trunk {
+                    for test in conflict_tests(state.branch.as_deref(), trunk, &branches, &state.ended_branches) {
+                        match conflict(&state.path, trunk, test.base.as_deref(), &test.tip) {
                             Ok(files) => state.conflict.extend(files),
                             Err(text) => self.log("", "", &format!("{}: {}", state.path.display(), first_line(&text))),
                         }
@@ -582,7 +586,7 @@ impl Daemon {
         self.lock().await.store.repos().iter().any(|known| known == repo)
     }
 
-    async fn wait_after_round(&self, slug: &str) -> Duration {
+    async fn interval_after_round(&self, slug: &str) -> Duration {
         let memory = self.lock().await;
         if let Some(interval) = self.test_interval {
             return interval;
@@ -590,13 +594,13 @@ impl Daemon {
         let quiet_rounds = memory.quiet_rounds.get(slug).copied().unwrap_or(0);
         let cap = memory
             .store
-            .live_subs(Some(slug))
+            .live_watches(Some(slug))
             .iter()
-            .map(|agent| Duration::from_secs(agent.max_interval_seconds))
+            .map(|watch| Duration::from_secs(watch.max_interval_seconds))
             .min();
         match cap {
-            Some(cap) => backoff(BASE_WAIT, cap, quiet_rounds),
-            None => IDLE_WAIT,
+            Some(cap) => backoff(BASE_INTERVAL, cap, quiet_rounds),
+            None => IDLE_INTERVAL,
         }
     }
 
@@ -612,28 +616,28 @@ impl Daemon {
     }
 
     /// One pending item while the fast-forward is blocked: an unchanged reason sends no new event.
-    /// Returns true if the default branch moved.
-    async fn pull(self: &Arc<Self>, slug: &str, repo: &Path, default: &str) -> bool {
-        let (main, branch) = (repo.to_path_buf(), default.to_string());
+    /// Returns true if the trunk branch moved.
+    async fn pull(self: &Arc<Self>, slug: &str, repo: &Path, trunk: &str) -> bool {
+        let (main, branch) = (repo.to_path_buf(), trunk.to_string());
         let result = match tokio::task::spawn_blocking(move || fast_forward(&main, &branch)).await {
             Ok(result) => result,
             Err(error) => {
-                self.log(slug, "", &format!("fast-forward of {default}: {error}"));
+                self.log(slug, "", &format!("fast-forward of {trunk}: {error}"));
                 return false;
             }
         };
-        let item = format!("pull:{default}");
+        let item = format!("pull:{trunk}");
         let memory = self.lock().await;
         let moved = match result {
             Ok(moved) => {
                 if moved {
-                    self.log(slug, "", &format!("fast-forward: {default}"));
+                    self.log(slug, "", &format!("fast-forward: {trunk}"));
                 }
                 memory.store.remove_item(slug, &item);
                 moved
             }
             Err(blocked) => {
-                let text = blocked.text(default);
+                let text = blocked.text(trunk);
                 let pending = memory.store.pending_item(slug, &item).and_then(|pending| pending.event);
                 if pending.is_some_and(|event| event.detail == text) {
                     return false;
@@ -641,14 +645,14 @@ impl Daemon {
                 self.log(slug, "", &format!("pull blocked: {text}"));
                 let event = Event {
                     item: Some(item),
-                    ..Event::new(EventKind::PullBlocked, None, None, "", "", &text, default)
+                    ..Event::new(EventKind::PullBlocked, None, None, "", "", &text, trunk)
                 };
                 let hub = Target {
                     key: slug.to_string(),
                     slug: slug.to_string(),
-                    mode: Mode::Hub,
+                    role: Role::Hub,
                     repo: repo.to_path_buf(),
-                    mrs: Vec::new(),
+                    prs: Vec::new(),
                 };
                 let (memory, _) = self.route(memory, &hub, vec![event]).await;
                 drop(memory);
@@ -661,7 +665,7 @@ impl Daemon {
         moved
     }
 
-    /// The targets of one round, and the review MRs that the hub check skips.
+    /// The targets of one forge round, and the review PRs that the hub check skips.
     async fn round_targets(&self, repo: &Path, slug: &str) -> (Vec<Target>, Vec<u64>) {
         let memory = self.lock().await;
         let worktrees: Vec<WorktreeState> = memory
@@ -670,12 +674,12 @@ impl Daemon {
             .into_iter()
             .filter(|state| state.repo == repo)
             .collect();
-        let own: Vec<OwnMr> = memory
+        let own: Vec<OwnPr> = memory
             .store
-            .engine_value(slug)
-            .and_then(|engine| serde_json::from_value(engine["own_mrs"].clone()).ok())
+            .forge_value(slug)
+            .and_then(|forge| serde_json::from_value(forge["own_prs"].clone()).ok())
             .unwrap_or_default();
-        let agents = memory.store.live_subs(Some(slug));
+        let watches = memory.store.live_watches(Some(slug));
         let all_reviews = memory.store.reviews();
         let (kept, gone): (Vec<ReviewLink>, Vec<ReviewLink>) =
             all_reviews.into_iter().partition(|link| link.worktree.is_dir());
@@ -687,19 +691,19 @@ impl Daemon {
             .filter(|link| worktrees.iter().any(|state| state.path == link.worktree))
             .collect();
         let key_of = |path: &Path| author_key(slug, path);
-        let targets = targets(repo, slug, &worktrees, &own, &reviews, &agents, &key_of);
+        let targets = targets(repo, slug, &worktrees, &own, &reviews, &watches, &key_of);
         let mut skip = Vec::new();
-        for target in targets.iter().filter(|target| target.mode == Mode::Review) {
-            skip.extend(&target.mrs);
+        for target in targets.iter().filter(|target| target.role.uses_review_key()) {
+            skip.extend(&target.prs);
             if memory.store.live_agent(&target.key) {
-                memory.store.move_items(slug, &target.key, target.mrs.first().copied());
+                memory.store.move_items(slug, &target.key, target.prs.first().copied());
             }
         }
-        memory.store.prune_needs(repo, &targets);
+        memory.store.prune_status(repo, &targets);
         (targets, skip)
     }
 
-    async fn lookups(&self, repo: &Path, slug: &str, default: Option<&str>) {
+    async fn lookups(&self, repo: &Path, slug: &str, trunk: Option<&str>) {
         let (states, reviews) = {
             let memory = self.lock().await;
             let states: Vec<WorktreeState> = memory
@@ -711,13 +715,13 @@ impl Daemon {
             (states, memory.store.reviews())
         };
         for state in &states {
-            let Some(branch) = lookup_branch(state, default, &reviews) else {
+            let Some(branch) = lookup_branch(state, trunk, &reviews) else {
                 continue;
             };
-            let result = self.engine.lookup(state.path.clone(), branch.to_string()).await;
+            let result = self.forge.lookup(state.path.clone(), branch.to_string()).await;
             let memory = self.lock().await;
-            let iid = match result {
-                Ok(iid) => iid,
+            let number = match result {
+                Ok(number) => number,
                 Err(error) => {
                     self.log(
                         slug,
@@ -731,20 +735,20 @@ impl Daemon {
                 current.lookup_branch = Some(branch.to_string());
                 memory.store.write_worktree(&current);
             }
-            if let Some(iid) = iid {
+            if let Some(number) = number {
                 memory.store.add_review(ReviewLink {
                     worktree: state.path.clone(),
-                    iid,
+                    number,
                 });
             }
         }
     }
 
-    async fn gitlab_round(self: &Arc<Self>, repo: &Path, slug: &str) -> CheckEnd {
+    async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str) -> CheckEnd {
         let (targets, skip) = self.round_targets(repo, slug).await;
         let round = std::env::temp_dir().join(format!("watchd-round-{}-{slug}-{}", std::process::id(), now_seconds()));
         let _ = std::fs::create_dir_all(&round);
-        let cache = Arc::new(MrCache::new(round.clone()));
+        let cache = Arc::new(PrCache::new(round.clone()));
         let mut checks = tokio::task::JoinSet::new();
         for target in targets.iter().cloned() {
             let (daemon, skip, cache) = (self.clone(), skip.clone(), cache.clone());
@@ -762,11 +766,11 @@ impl Daemon {
         }
         let _ = std::fs::remove_dir_all(&round);
         let mut memory = self.lock().await;
-        // No check takes the poke of a key with no target: the round is its answer.
+        // No check takes the poke of a key with no target: the forge round is its answer.
         memory
             .pokes
             .retain(|key, poked| poked != slug || targets.iter().any(|target| target.key == *key));
-        memory.last_poll.insert(slug.to_string(), now_seconds());
+        memory.last_round.insert(slug.to_string(), now_seconds());
         self.log(slug, "", &format!("round done: {} target(s)", targets.len()));
         end
     }
@@ -782,25 +786,25 @@ fn host(repo: &Path) -> Option<String> {
 async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Arc<Notify>) {
     daemon.log(&slug, "", &format!("managed loop start: {}", repo.display()));
     let host = host(&repo);
-    let mut no_default_logged = false;
+    let mut no_trunk_logged = false;
     loop {
         if daemon.stopping() || !daemon.is_managed(&repo).await {
             break;
         }
-        let default = block_in_place(|| shared_refs(&repo)).default_branch;
+        let trunk = block_in_place(|| shared_refs(&repo)).trunk;
         // A fetch can need an unlock of the SSH agent, which a repo with no agent must not ask for.
-        let has_agent = !daemon.lock().await.store.live_subs(Some(&slug)).is_empty();
+        let has_agent = !daemon.lock().await.store.live_watches(Some(&slug)).is_empty();
         let mut moved = false;
-        match default.clone() {
-            None if no_default_logged => {}
+        match trunk.clone() {
+            None if no_trunk_logged => {}
             None => {
-                daemon.log(&slug, "", "no default branch: origin/HEAD is not set");
-                no_default_logged = true;
+                daemon.log(&slug, "", "no trunk: origin/HEAD is not set");
+                no_trunk_logged = true;
             }
-            Some(default) if has_agent => {
-                no_default_logged = false;
-                match fetch(&repo, &default, FETCH_TIMEOUT).await {
-                    Ok(()) => moved = daemon.pull(&slug, &repo, &default).await,
+            Some(trunk) if has_agent => {
+                no_trunk_logged = false;
+                match fetch(&repo, &trunk, FETCH_TIMEOUT).await {
+                    Ok(()) => moved = daemon.pull(&slug, &repo, &trunk).await,
                     Err(FetchError::Network(text)) if !online(host.as_deref()).await => {
                         daemon.log(&slug, "", &format!("network down: {}", first_line(&text)));
                         match daemon.wait_network(&repo, host.as_deref()).await {
@@ -813,16 +817,16 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
                     }
                 }
             }
-            Some(_) => no_default_logged = false,
+            Some(_) => no_trunk_logged = false,
         }
-        daemon.lookups(&repo, &slug, default.as_deref()).await;
-        let mut round = daemon.gitlab_round(&repo, &slug).await;
+        daemon.lookups(&repo, &slug, trunk.as_deref()).await;
+        let mut round = daemon.forge_round(&repo, &slug).await;
         round.active |= moved;
         if daemon.stopping() {
             break;
         }
         daemon.lock().await.count_round(&slug, &round);
-        // A network error with the network up, as for HTTP 502, gets the normal wait.
+        // A network error with the network up, as for HTTP 502, gets the normal interval.
         if round.network && !online(host.as_deref()).await {
             match daemon.wait_network(&repo, host.as_deref()).await {
                 true => continue,
@@ -830,32 +834,35 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
         }
         let round_end = Instant::now();
-        // A wake-up with no poke and no stop is a reset of the backoff: the nap continues with the
-        // new wait.
+        // A wake-up with no poke and no stop is a reset of the backoff: the interval continues with the
+        // new interval.
         let end = loop {
             daemon.lock().await.resets.remove(&slug);
-            let left = daemon.wait_after_round(&slug).await.saturating_sub(round_end.elapsed());
+            let left = daemon
+                .interval_after_round(&slug)
+                .await
+                .saturating_sub(round_end.elapsed());
             daemon
                 .lock()
                 .await
                 .next_round
                 .insert(slug.clone(), now_seconds() + left.as_secs() as i64);
-            let end = nap(left, NAP_STEP, now_seconds, |step| {
+            let end = elapse(left, INTERVAL_STEP, now_seconds, |step| {
                 let (daemon, wake, slug) = (daemon.clone(), wake.clone(), slug.clone());
-                async move { (daemon.nap_step(&wake, &slug, step).await, full_wake().await) }
+                async move { (daemon.interval_step(&wake, &slug, step).await, full_wake().await) }
             })
             .await;
-            if end == NapEnd::Interrupted && !daemon.interrupted(&slug).await {
+            if end == IntervalEnd::Interrupted && !daemon.interrupted(&slug).await {
                 continue;
             }
             break end;
         };
-        if end == NapEnd::Asleep && !daemon.wait_network(&repo, host.as_deref()).await {
+        if end == IntervalEnd::Asleep && !daemon.wait_network(&repo, host.as_deref()).await {
             break;
         }
     }
     let mut memory = daemon.lock().await;
-    memory.last_poll.remove(&slug);
+    memory.last_round.remove(&slug);
     memory.next_round.remove(&slug);
     memory.quiet_rounds.remove(&slug);
     memory.resets.remove(&slug);
@@ -960,7 +967,7 @@ pub async fn main() -> i32 {
     let pid = std::process::id();
     let _ = std::fs::write(dirs.pid(), format!("{pid}\n"));
     store.log("", "", &format!("daemon start {pid}"));
-    let daemon = Arc::new(Daemon::new(store, engine_of(&dirs), workspaces_of()));
+    let daemon = Arc::new(Daemon::new(store, forge_of(&dirs), workspaces_of()));
     let socket_fd = listener.as_raw_fd();
     let _ = listener.set_nonblocking(true);
     let listener = tokio::net::UnixListener::from_std(listener).expect("a listener in the runtime");
@@ -1023,8 +1030,8 @@ async fn run(daemon: &Arc<Daemon>) -> End {
     let mut pruned_at = 0;
     {
         let memory = daemon.lock().await;
-        for sub in memory.store.subs() {
-            if let Some(repo) = block_in_place(|| repo_of(&sub.repo)) {
+        for watch in memory.store.watches() {
+            if let Some(repo) = block_in_place(|| repo_of(&watch.repo)) {
                 memory.store.add_repo(&repo);
             }
         }
@@ -1053,7 +1060,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
         for repo in memory.store.drop_gone_repos() {
             daemon.log("", "", &format!("repo gone: {}", repo.display()));
         }
-        if !memory.store.live_subs(None).is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
+        if !memory.store.live_watches(None).is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
             idle_since = now;
         } else if now - idle_since >= daemon.idle_seconds as i64 {
             daemon.log("", "", "idle stop");
@@ -1064,7 +1071,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
         }
         drop(memory);
         daemon.local_round().await;
-        // The tests count rounds to know that an action had its effect.
+        // The tests count local rounds to know that an action had its effect.
         #[cfg(feature = "test-support")]
         daemon.log("", "", "local round end");
         daemon.changed.notify_waiters();
@@ -1096,21 +1103,21 @@ mod tests {
     }
 
     /// A daemon with a managed loop task of the slug `app`, and the wake-up of that task.
-    fn napping_daemon(name: &str) -> (PathBuf, Arc<Daemon>, Arc<Notify>) {
-        let base = std::env::temp_dir().join(format!("watchd-nap-{}-{name}", std::process::id()));
+    fn interval_daemon(name: &str) -> (PathBuf, Arc<Daemon>, Arc<Notify>) {
+        let base = std::env::temp_dir().join(format!("watchd-interval-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let fake = base.join("fake");
         std::fs::create_dir_all(&fake).unwrap();
         let dirs = StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         };
-        let engine = crate::engine::fake::FakeEngine {
+        let forge = crate::forge::fake::FakeForge {
             dir: fake.clone(),
-            engine_dir: dirs.engine.clone(),
+            forge_dir: dirs.forge.clone(),
         };
         let workspaces = crate::workspaces::FakeWorkspaces { dir: fake };
-        let daemon = Arc::new(Daemon::new(Store::new(dirs), Box::new(engine), Box::new(workspaces)));
+        let daemon = Arc::new(Daemon::new(Store::new(dirs), Box::new(forge), Box::new(workspaces)));
         let wake = Arc::new(Notify::new());
         let task = ManagedTask {
             handle: tokio::spawn(async {}),
@@ -1122,29 +1129,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_poke_that_a_round_answers_leaves_no_wake_up_for_the_next_nap_step() {
-        let (base, daemon, wake) = napping_daemon("answered");
+    async fn a_poke_that_a_round_answers_leaves_no_wake_up_for_the_next_interval_step() {
+        let (base, daemon, wake) = interval_daemon("answered");
         daemon.lock().await.poke("app-review-5", "app");
         daemon.lock().await.pokes.clear();
 
-        let woken = daemon.nap_step(&wake, "app", Duration::from_millis(50)).await;
+        let woken = daemon.interval_step(&wake, "app", Duration::from_millis(50)).await;
 
-        assert!(!woken, "the nap step ends early: a wake-up of an answered poke is left");
+        assert!(
+            !woken,
+            "the interval step ends early: a wake-up of an answered poke is left"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test]
-    async fn a_poke_during_a_nap_step_ends_it() {
-        let (base, daemon, wake) = napping_daemon("during");
-        let napping = {
+    async fn a_poke_during_an_interval_step_ends_it() {
+        let (base, daemon, wake) = interval_daemon("during");
+        let stepping = {
             let daemon = daemon.clone();
-            tokio::spawn(async move { daemon.nap_step(&wake, "app", Duration::from_secs(10)).await })
+            tokio::spawn(async move { daemon.interval_step(&wake, "app", Duration::from_secs(10)).await })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
 
         daemon.lock().await.poke("app-review-5", "app");
 
-        let woken = tokio::time::timeout(Duration::from_secs(2), napping).await;
+        let woken = tokio::time::timeout(Duration::from_secs(2), stepping).await;
         assert!(woken.is_ok_and(|woken| woken.unwrap()));
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1153,17 +1163,17 @@ mod tests {
     fn backoff_doubles_after_each_quiet_round_up_to_the_cap() {
         let (base, cap) = (Duration::from_secs(120), Duration::from_secs(600));
 
-        let waits: Vec<u64> = (0..5).map(|quiet| backoff(base, cap, quiet).as_secs()).collect();
+        let intervals: Vec<u64> = (0..5).map(|quiet| backoff(base, cap, quiet).as_secs()).collect();
 
-        assert_eq!(waits, [120, 240, 480, 600, 600]);
+        assert_eq!(intervals, [120, 240, 480, 600, 600]);
         assert_eq!(backoff(base, cap, u32::MAX), cap);
     }
 
     #[test]
     fn backoff_with_a_cap_below_the_base_is_the_cap() {
-        let wait = backoff(Duration::from_secs(120), Duration::from_secs(60), 0);
+        let interval = backoff(Duration::from_secs(120), Duration::from_secs(60), 0);
 
-        assert_eq!(wait, Duration::from_secs(60));
+        assert_eq!(interval, Duration::from_secs(60));
     }
 
     fn hub_watch(base: &Path, key: &str, max_interval_seconds: u64) -> WatchRequest {
@@ -1171,51 +1181,53 @@ mod tests {
             key: key.to_string(),
             slug: "app".to_string(),
             repo: base.join("app"),
-            mode: Mode::Hub,
-            mrs: Vec::new(),
+            role: Role::Hub,
+            prs: Vec::new(),
             max_interval_seconds,
             session: "s".to_string(),
-            fresh: false,
+            reset: false,
             events: Vec::new(),
             hub_mode: HubMode::Auto,
         }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_wait_after_a_round_uses_the_smallest_cap_of_the_repo() {
-        let (base, daemon, _) = napping_daemon("cap");
+    async fn the_interval_after_a_round_uses_the_smallest_cap_of_the_repo() {
+        let (base, daemon, _) = interval_daemon("cap");
         {
             let mut memory = daemon.lock().await;
             memory.store.ensure_dirs().unwrap();
-            memory.store.watch(&hub_watch(&base, "app", 1800), now_seconds());
-            memory.store.watch(&hub_watch(&base, "app-own", 300), now_seconds());
+            memory.store.start_watch(&hub_watch(&base, "app", 1800), now_seconds());
+            memory
+                .store
+                .start_watch(&hub_watch(&base, "app-own", 300), now_seconds());
             memory.quiet_rounds.insert("app".to_string(), 5);
         }
 
-        let wait = daemon.wait_after_round("app").await;
+        let interval = daemon.interval_after_round("app").await;
 
-        assert_eq!(wait, Duration::from_secs(300));
+        assert_eq!(interval, Duration::from_secs(300));
         let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_wait_resets_the_backoff_and_wakes_the_nap_with_no_poke() {
-        let (base, daemon, wake) = napping_daemon("reset");
+    async fn a_wait_resets_the_backoff_and_wakes_the_interval_with_no_poke() {
+        let (base, daemon, wake) = interval_daemon("reset");
         {
             let mut memory = daemon.lock().await;
             memory.store.ensure_dirs().unwrap();
-            memory.store.watch(&hub_watch(&base, "app", 600), now_seconds());
+            memory.store.start_watch(&hub_watch(&base, "app", 600), now_seconds());
             memory.quiet_rounds.insert("app".to_string(), 3);
         }
-        let napping = {
+        let stepping = {
             let daemon = daemon.clone();
-            tokio::spawn(async move { daemon.nap_step(&wake, "app", Duration::from_secs(10)).await })
+            tokio::spawn(async move { daemon.interval_step(&wake, "app", Duration::from_secs(10)).await })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
 
         daemon.lock().await.reset_backoff("s");
 
-        let woken = tokio::time::timeout(Duration::from_secs(2), napping).await;
+        let woken = tokio::time::timeout(Duration::from_secs(2), stepping).await;
         assert!(woken.is_ok_and(|woken| woken.unwrap()));
         assert!(!daemon.lock().await.quiet_rounds.contains_key("app"));
         assert!(!daemon.interrupted("app").await, "the reset starts a round");
@@ -1223,17 +1235,17 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_reset_before_the_nap_step_ends_the_step() {
-        let (base, daemon, wake) = napping_daemon("reset-before");
+    async fn a_reset_before_the_interval_step_ends_the_step() {
+        let (base, daemon, wake) = interval_daemon("reset-before");
         {
             let mut memory = daemon.lock().await;
             memory.store.ensure_dirs().unwrap();
-            memory.store.watch(&hub_watch(&base, "app", 600), now_seconds());
+            memory.store.start_watch(&hub_watch(&base, "app", 600), now_seconds());
             memory.quiet_rounds.insert("app".to_string(), 3);
             memory.reset_backoff("s");
         }
 
-        let woken = daemon.nap_step(&wake, "app", Duration::from_secs(10)).await;
+        let woken = daemon.interval_step(&wake, "app", Duration::from_secs(10)).await;
 
         assert!(woken);
         let _ = std::fs::remove_dir_all(&base);
@@ -1241,7 +1253,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_quiet_round_adds_one_a_network_error_keeps_the_count_and_activity_resets_it() {
-        let (base, daemon, _) = napping_daemon("count");
+        let (base, daemon, _) = interval_daemon("count");
         let mut memory = daemon.lock().await;
 
         let quiet = CheckEnd::default();
@@ -1266,7 +1278,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_poke_resets_the_backoff() {
-        let (base, daemon, _) = napping_daemon("poke-reset");
+        let (base, daemon, _) = interval_daemon("poke-reset");
         let mut memory = daemon.lock().await;
         memory.quiet_rounds.insert("app".to_string(), 3);
 

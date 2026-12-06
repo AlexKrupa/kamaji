@@ -9,33 +9,36 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::core::eventlog::{LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
-use crate::core::filter::needs;
+use crate::core::filter::status;
 use crate::core::items::{
-    Item, Items, Owner, RoutedEvent, assign_rows, move_items, prune_ended, prune_items, prune_moved,
+    Item, Items, Owner, RowEvent, assign_rows, move_items, prune_ended, prune_items, prune_moved,
 };
-use crate::core::subs::{Agent, Mode, Session, SessionKey, add_ended};
-use crate::core::worktrees::{
-    EndedRecord, Kind, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, stack_ended,
-};
-use crate::engine::event::{Event, EventKind};
-use crate::engine::router::Routing;
-use crate::engine::state::{MrsState, Need};
+use crate::core::role::Role;
+use crate::core::watches::{Session, SessionKey, Watch, add_ended};
+use crate::core::worktrees::{EndedWatch, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, stack_ended};
+use crate::forge::event::{Event, EventKind};
+use crate::forge::state::{PrsState, WorktreeStatus};
 use crate::key::{author_key, is_worktree_key, review_key};
 use crate::local::{git, repo_of};
 use crate::paths::{StateDirs, session_id};
 use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, write_atomic, write_json};
 use crate::platform::{local_time, now_seconds, process_alive, utc_timestamp};
-use crate::protocol::{DebugState, SubStatus, WatchRequest};
+use crate::protocol::{DebugState, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
+use crate::router::Routing;
 use crate::view::{ArtifactBranch, StoredArtifact, View, compose, compose_hub, is_one_per_branch};
 
-pub const ALL_ENDED: &str = "all MRs merged or closed";
+pub const ALL_ENDED: &str = "all PRs merged or closed";
 
-pub const UPGRADE_TEXT: &str =
-    "the state format changed. The watch of this session ended. Run the watch command again.";
+pub const UPGRADE_TEXT: &str = "the state format changed. The watch of this session ended. Run `watchd watch` again.";
 
-/// The entries of the state folder that a format change keeps: a running daemon holds them.
-const KEPT_ENTRIES: [&str; 4] = ["daemon.lock", "daemon.pid", "daemon.sock", "watchd.log"];
+/// The watch folder of format 4. The current format cannot read its files, so a session with a
+/// file there gets the upgrade error.
+const LEGACY_WATCH_FOLDER: &str = "subs";
+
+/// The entries of the state folder that a format change keeps: a running daemon holds them, and
+/// the forge state has its own version.
+const KEPT_ENTRIES: [&str; 5] = ["daemon.lock", "daemon.pid", "daemon.sock", "watchd.log", "forge"];
 
 fn unreadable() -> String {
     "report: jq could not read the input or the state".to_string()
@@ -50,12 +53,12 @@ fn remove(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// The branch of each `MR draft` artifact, and the first `# ` line of its file. A file that is
+/// The branch of each `PR draft` artifact, and the first `# ` line of its file. A file that is
 /// missing or has no such line gives no title.
 fn draft_titles(artifacts: &[StoredArtifact]) -> BTreeMap<String, String> {
     artifacts
         .iter()
-        .filter(|artifact| artifact.kind == "MR draft")
+        .filter(|artifact| artifact.kind == "PR draft")
         .filter_map(|artifact| {
             let text = std::fs::read_to_string(&artifact.target).ok()?;
             let title = text.lines().find_map(|line| line.strip_prefix("# "))?;
@@ -93,14 +96,6 @@ pub fn log(dirs: &StateDirs, slug: &str, key: &str, message: &str) {
     let file = std::fs::OpenOptions::new().create(true).append(true).open(dirs.log());
     if let Ok(mut file) = file {
         let _ = file.write_all(line.as_bytes());
-    }
-}
-
-fn kind_of(mode: Mode) -> Kind {
-    match mode {
-        Mode::Hub => Kind::Hub,
-        Mode::Author => Kind::Mine,
-        Mode::Review => Kind::Review,
     }
 }
 
@@ -152,7 +147,7 @@ impl Store {
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        for dir in ["subs", "sessions", "inbox", "items", "worktrees"] {
+        for dir in ["watches", "sessions", "inbox", "items", "worktrees"] {
             std::fs::create_dir_all(self.dirs.watchd.join(dir))?;
         }
         Ok(())
@@ -162,8 +157,8 @@ impl Store {
         log(&self.dirs, slug, key, message);
     }
 
-    /// No migrations: at a different format, all state goes away, except the records that the
-    /// current format can read. Each session of a record that it cannot read gets the upgrade
+    /// No migrations: at a different format, all state goes away, except the watches that the
+    /// current format can read. Each session of a watch that it cannot read gets the upgrade
     /// error at its next wait. A new folder only gets the format file.
     pub fn reset_on_format_change(&self) {
         let format_path = self.dirs.watchd.join(FORMAT_FILE);
@@ -186,33 +181,41 @@ impl Store {
             return;
         }
         // The raw fields, because the files can have a different format. A session file with no
-        // record is a watch that ended or that the user stopped. A session that still waits for
-        // the upgrade error of an earlier reset keeps it, because that reset deleted the records.
-        // The owner PID lets a `/clear` rename take the upgrade error.
+        // watch means that the watch ended or that the user stopped it. A session that still waits
+        // for the upgrade error of an earlier reset keeps it, because that reset deleted the
+        // watches.
+        // The harness PID lets an inherit after `/clear` take the upgrade error. Format 4 named it
+        // `owner_pid`.
         let raw = |path: PathBuf| {
             let text = std::fs::read_to_string(path).ok()?;
             serde_json::from_str::<serde_json::Value>(&text).ok()
         };
-        let (kept, unreadable): (Vec<_>, Vec<_>) = std::fs::read_dir(self.dirs.watchd.join("subs"))
+        let (kept, unreadable): (Vec<_>, Vec<_>) = std::fs::read_dir(self.dirs.watchd.join("watches"))
             .into_iter()
             .flatten()
             .filter_map(|entry| raw(entry.ok()?.path()))
-            .map(|record| (serde_json::from_value::<Agent>(record.clone()).ok(), record))
-            .partition(|(sub, _)| sub.is_some());
-        let kept: Vec<Agent> = kept.into_iter().filter_map(|(sub, _)| sub).collect();
+            .map(|raw_watch| (serde_json::from_value::<Watch>(raw_watch.clone()).ok(), raw_watch))
+            .partition(|(watch, _)| watch.is_some());
+        let kept: Vec<Watch> = kept.into_iter().filter_map(|(watch, _)| watch).collect();
+        let legacy = std::fs::read_dir(self.dirs.watchd.join(LEGACY_WATCH_FOLDER))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| raw(entry.ok()?.path()));
         let watched = unreadable
             .into_iter()
-            .filter_map(|(_, record)| record["session"].as_str().map(str::to_string));
-        let owner_pid = |id: &str| {
+            .map(|(_, raw_watch)| raw_watch)
+            .chain(legacy)
+            .filter_map(|raw_watch| raw_watch["session"].as_str().map(str::to_string));
+        let harness_pid = |id: &str| {
             raw(self.dirs.session(id))
-                .and_then(|session| session["owner_pid"].as_u64())
+                .and_then(|session| session["harness_pid"].as_u64().or(session["owner_pid"].as_u64()))
                 .and_then(|pid| u32::try_from(pid).ok())
         };
         let kept_sessions: BTreeMap<String, Option<u32>> = kept
             .iter()
-            .filter_map(|sub| session_id(Some(sub.session.clone())).ok())
+            .filter_map(|watch| session_id(Some(watch.session.clone())).ok())
             .map(|id| {
-                let pid = owner_pid(&id);
+                let pid = harness_pid(&id);
                 (id, pid)
             })
             .collect();
@@ -228,7 +231,7 @@ impl Store {
             .chain(upgraded)
             .filter_map(|id| session_id(Some(id)).ok())
             .map(|id| {
-                let pid = owner_pid(&id);
+                let pid = harness_pid(&id);
                 (id, pid)
             })
             .collect();
@@ -243,28 +246,28 @@ impl Store {
                 failed = true;
             }
         }
-        for folder in ["sessions", "subs"] {
+        for folder in ["sessions", "watches"] {
             let _ = std::fs::create_dir_all(self.dirs.watchd.join(folder));
         }
-        for (id, owner_pid) in kept_sessions {
+        for (id, harness_pid) in kept_sessions {
             let session = Session {
-                owner_pid,
+                harness_pid,
                 ..Session::default()
             };
             self.write_session(&id, &session);
         }
-        for (id, owner_pid) in sessions {
+        for (id, harness_pid) in sessions {
             let session = Session {
-                owner_pid,
+                harness_pid,
                 upgraded: true,
                 ..Session::default()
             };
             self.write_session(&id, &session);
         }
-        for sub in kept {
-            self.write_sub(&sub);
-            self.update_worktree(&sub.repo, |state| {
-                state.kind.get_or_insert(kind_of(sub.mode));
+        for watch in kept {
+            self.write_watch(&watch);
+            self.update_worktree(&watch.repo, |state| {
+                state.role.get_or_insert(watch.role);
             });
         }
         let old = format.filter(|format| !format.is_empty());
@@ -300,12 +303,12 @@ impl Store {
         }
     }
 
-    pub fn sub(&self, key: &str) -> Option<Agent> {
-        self.read(&self.dirs.sub(key))
+    pub fn watch(&self, key: &str) -> Option<Watch> {
+        self.read(&self.dirs.watch(key))
     }
 
-    pub fn subs(&self) -> Vec<Agent> {
-        let Ok(entries) = std::fs::read_dir(self.dirs.watchd.join("subs")) else {
+    pub fn watches(&self) -> Vec<Watch> {
+        let Ok(entries) = std::fs::read_dir(self.dirs.watchd.join("watches")) else {
             return Vec::new();
         };
         let mut keys: Vec<String> = entries
@@ -313,19 +316,19 @@ impl Store {
             .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
             .collect();
         keys.sort();
-        keys.iter().filter_map(|key| self.sub(key)).collect()
+        keys.iter().filter_map(|key| self.watch(key)).collect()
     }
 
-    /// A record stays while its session is away: the events of the key wait in its inbox.
-    pub fn live_subs(&self, slug: Option<&str>) -> Vec<Agent> {
-        self.subs()
+    /// A watch stays while its session is away: the events of the key wait in its inbox.
+    pub fn live_watches(&self, slug: Option<&str>) -> Vec<Watch> {
+        self.watches()
             .into_iter()
-            .filter(|sub| slug.is_none_or(|slug| sub.slug == slug))
+            .filter(|watch| slug.is_none_or(|slug| watch.slug == slug))
             .collect()
     }
 
-    pub fn session_subs(&self, id: &str) -> Vec<Agent> {
-        self.subs().into_iter().filter(|sub| sub.session == id).collect()
+    pub fn session_watches(&self, id: &str) -> Vec<Watch> {
+        self.watches().into_iter().filter(|watch| watch.session == id).collect()
     }
 
     pub fn session(&self, id: &str) -> Option<Session> {
@@ -348,20 +351,21 @@ impl Store {
         remove(&self.dirs.session(id));
     }
 
-    /// A session is away from the end of its owner to the next wait.
+    /// A session is away from the end of its harness process to the next wait.
     pub fn live_session(&self, id: &str) -> bool {
-        self.session(id).is_some_and(|session| session.owner_gone_at.is_none())
+        self.session(id)
+            .is_some_and(|session| session.harness_gone_at.is_none())
     }
 
-    /// Returns the keys of the ended records.
+    /// Returns the keys of the ended watches.
     pub fn end_sessions(&self, now: i64, grace_seconds: i64) -> Vec<String> {
         let mut keys = Vec::new();
         for (id, mut session) in self.sessions() {
-            let gone_at = match session.owner_gone_at {
+            let gone_at = match session.harness_gone_at {
                 Some(gone_at) => gone_at,
-                None if session.owner_pid.is_some_and(process_alive) => continue,
+                None if session.harness_pid.is_some_and(process_alive) => continue,
                 None => {
-                    session.owner_gone_at = Some(now);
+                    session.harness_gone_at = Some(now);
                     self.write_session(&id, &session);
                     now
                 }
@@ -369,30 +373,30 @@ impl Store {
             if now - gone_at < grace_seconds {
                 continue;
             }
-            for sub in self.session_subs(&id) {
-                self.remove_record(&sub, &format!("session {id} is gone"), None);
-                keys.push(sub.key);
+            for watch in self.session_watches(&id) {
+                self.remove_watch(&watch, &format!("session {id} is gone"), None);
+                keys.push(watch.key);
             }
             self.remove_session(&id);
         }
         keys
     }
 
-    /// A new conversation in the same owner process has a new session ID. The watches of the live
-    /// session of the owner move to the new ID. An away session keeps its watches: a different
-    /// process can have its PID now. Returns the old ID.
-    pub fn rename_session(&self, id: &str, owner_pid: u32) -> Option<String> {
+    /// A new session in the same harness process has a new session ID. The watches of the live
+    /// session of the harness process move to the new ID. An away session keeps its watches: a
+    /// different process can have its PID now. Returns the old ID.
+    pub fn inherit_watches(&self, id: &str, harness_pid: u32) -> Option<String> {
         if self.session(id).is_some() {
             return None;
         }
         let (old, state) = self
             .sessions()
             .into_iter()
-            .find(|(_, state)| state.owner_pid == Some(owner_pid) && state.owner_gone_at.is_none())?;
-        for sub in self.session_subs(&old) {
-            self.write_sub(&Agent {
+            .find(|(_, state)| state.harness_pid == Some(harness_pid) && state.harness_gone_at.is_none())?;
+        for watch in self.session_watches(&old) {
+            self.write_watch(&Watch {
                 session: id.to_string(),
-                ..sub
+                ..watch
             });
         }
         self.write_session(id, &state);
@@ -400,13 +404,13 @@ impl Store {
         Some(old)
     }
 
-    /// One owner process shows one conversation at a time: its other live sessions are away.
+    /// One harness process shows one conversation at a time: its other live sessions are away.
     /// Returns their IDs.
-    pub fn leave_other_sessions(&self, id: &str, owner_pid: u32, now: i64) -> Vec<String> {
+    pub fn leave_other_sessions(&self, id: &str, harness_pid: u32, now: i64) -> Vec<String> {
         let mut left = Vec::new();
         for (other, mut state) in self.sessions() {
-            if other != id && state.owner_pid == Some(owner_pid) && state.owner_gone_at.is_none() {
-                state.owner_gone_at = Some(now);
+            if other != id && state.harness_pid == Some(harness_pid) && state.harness_gone_at.is_none() {
+                state.harness_gone_at = Some(now);
                 self.write_session(&other, &state);
                 left.push(other);
             }
@@ -414,20 +418,20 @@ impl Store {
         left
     }
 
-    /// Returns the keys of the ended records.
+    /// Returns the keys of the ended watches.
     pub fn end_gone_worktrees(&self) -> Vec<String> {
         let mut keys = Vec::new();
-        for sub in self.subs().into_iter().filter(|sub| !sub.repo.is_dir()) {
-            let error = format!("watchd: the worktree is gone: {}\n", sub.repo.display());
-            self.remove_record(&sub, "worktree gone", Some(&error));
-            keys.push(sub.key);
+        for watch in self.watches().into_iter().filter(|watch| !watch.repo.is_dir()) {
+            let error = format!("watchd: the worktree is gone: {}\n", watch.repo.display());
+            self.remove_watch(&watch, "worktree gone", Some(&error));
+            keys.push(watch.key);
         }
         keys
     }
 
-    pub fn write_sub(&self, sub: &Agent) {
-        if let Err(error) = save(&self.dirs.sub(&sub.key), sub) {
-            self.log(&sub.slug, &sub.key, &format!("record not written: {error}"));
+    pub fn write_watch(&self, watch: &Watch) {
+        if let Err(error) = save(&self.dirs.watch(&watch.key), watch) {
+            self.log(&watch.slug, &watch.key, &format!("watch not written: {error}"));
         }
     }
 
@@ -478,7 +482,7 @@ impl Store {
             self.log(
                 "",
                 "",
-                &format!("review link: {} !{}", link.worktree.display(), link.iid),
+                &format!("review link: {} !{}", link.worktree.display(), link.number),
             );
             reviews.push(link);
             self.write_reviews(reviews);
@@ -512,26 +516,26 @@ impl Store {
         std::fs::metadata(self.dirs.inbox(key)).is_ok_and(|meta| meta.len() > 0)
     }
 
-    pub fn take_inbox_of(&self, key: &str, mrs: &[u64]) -> Vec<RoutedEvent> {
+    pub fn take_inbox_of(&self, key: &str, prs: &[u64]) -> Vec<RowEvent> {
         let events = self.take_inbox(key);
-        if mrs.is_empty() {
+        if prs.is_empty() {
             return events;
         }
-        let (taken, kept): (Vec<RoutedEvent>, Vec<RoutedEvent>) = events
+        let (taken, kept): (Vec<RowEvent>, Vec<RowEvent>) = events
             .into_iter()
-            .partition(|event| event.event.iid.is_some_and(|iid| mrs.contains(&iid)));
+            .partition(|event| event.event.number.is_some_and(|number| prs.contains(&number)));
         self.put_back_inbox(key, &kept);
         taken
     }
 
-    pub fn pending_events(&self, key: &str) -> Vec<RoutedEvent> {
+    pub fn pending_events(&self, key: &str) -> Vec<RowEvent> {
         let items: Items = self.read(&self.dirs.items(key)).unwrap_or_default();
         items
             .items
             .into_iter()
             .filter(|item| item.owner == Owner::Daemon)
             .filter_map(|item| {
-                Some(RoutedEvent {
+                Some(RowEvent {
                     event: item.event?,
                     row: item.n,
                 })
@@ -539,13 +543,13 @@ impl Store {
             .collect()
     }
 
-    pub fn take_inbox(&self, key: &str) -> Vec<RoutedEvent> {
+    pub fn take_inbox(&self, key: &str) -> Vec<RowEvent> {
         let events = self.inbox(key);
         remove(&self.dirs.inbox(key));
         events
     }
 
-    fn inbox(&self, key: &str) -> Vec<RoutedEvent> {
+    fn inbox(&self, key: &str) -> Vec<RowEvent> {
         let text = std::fs::read_to_string(self.dirs.inbox(key)).unwrap_or_default();
         let mut events = Vec::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -557,7 +561,7 @@ impl Store {
         events
     }
 
-    pub fn put_back_inbox(&self, key: &str, events: &[RoutedEvent]) {
+    pub fn put_back_inbox(&self, key: &str, events: &[RowEvent]) {
         let path = self.dirs.inbox(key);
         let newer = std::fs::read_to_string(&path).unwrap_or_default();
         self.write_text(&path, &(lines_of(events) + &newer));
@@ -572,7 +576,7 @@ impl Store {
     }
 
     /// The delivery that the next `report` shows.
-    pub fn write_last(&self, key: &str, events: &[RoutedEvent]) {
+    pub fn write_last(&self, key: &str, events: &[RowEvent]) {
         self.write_text(&self.dirs.last(key), &lines_of(events));
     }
 
@@ -647,45 +651,52 @@ impl Store {
         });
     }
 
-    pub fn engine_value(&self, key: &str) -> Option<serde_json::Value> {
-        self.read(&self.dirs.engine_state(key))
+    pub fn forge_value(&self, key: &str) -> Option<serde_json::Value> {
+        self.read(&self.dirs.forge_state(key))
     }
 
-    /// Writes the error before it removes the record: the next wait of the session must see the
+    /// Writes the error before it removes the watch: the next wait of the session must see the
     /// error first.
-    pub fn remove_record(&self, sub: &Agent, reason: &str, error: Option<&str>) {
+    pub fn remove_watch(&self, watch: &Watch, reason: &str, error: Option<&str>) {
         if let Some(text) = error {
             // The text names the watch: a session can have more than one, with the same error.
             let detail = text.strip_prefix("watchd: ").unwrap_or(text);
-            let named = format!("watchd: {} watch {}: {detail}", sub.mode.as_str(), sub.key);
-            self.write_text(&self.dirs.error(&sub.key), &named);
-            let title = match sub.mode {
-                Mode::Hub => None,
-                Mode::Author | Mode::Review => sub.mrs.first().and_then(|iid| {
-                    let engine = self.engine_value(&sub.key)?;
-                    engine["mrs"][iid.to_string()]["title"].as_str().map(str::to_string)
+            let named = format!("watchd: {} watch {}: {detail}", watch.role.as_str(), watch.key);
+            self.write_text(&self.dirs.error(&watch.key), &named);
+            let title = match watch.role {
+                Role::Hub => None,
+                Role::Author | Role::Review | Role::Bump | Role::Debug => watch.prs.first().and_then(|number| {
+                    let forge = self.forge_value(&watch.key)?;
+                    forge["prs"][number.to_string()]["title"].as_str().map(str::to_string)
                 }),
             };
-            let line = stopped_line(&sub.slug, &sub.key, sub.mode, now_seconds(), title, first_line(text));
+            let line = stopped_line(
+                &watch.slug,
+                &watch.key,
+                watch.role,
+                now_seconds(),
+                title,
+                first_line(text),
+            );
             self.event_log(vec![LogLine::Stopped(line)]);
         }
-        if let Some(mut session) = self.session(&sub.session) {
+        if let Some(mut session) = self.session(&watch.session) {
             let ended = SessionKey {
-                key: sub.key.clone(),
-                mode: sub.mode,
+                key: watch.key.clone(),
+                role: watch.role,
             };
             if !session.ended.contains(&ended) {
                 session.ended.push(ended);
-                self.write_session(&sub.session, &session);
+                self.write_session(&watch.session, &session);
             }
         }
-        match sub.mode {
-            Mode::Author | Mode::Review => self.move_items(&sub.key, &sub.slug, None),
-            Mode::Hub => {}
+        match watch.role {
+            Role::Author | Role::Review | Role::Bump | Role::Debug => self.move_items(&watch.key, &watch.slug, None),
+            Role::Hub => {}
         }
-        remove(&self.dirs.sub(&sub.key));
-        self.log(&sub.slug, &sub.key, &format!("subscription removed: {reason}"));
-        self.update_worktree(&sub.repo, |state| {
+        remove(&self.dirs.watch(&watch.key));
+        self.log(&watch.slug, &watch.key, &format!("watch removed: {reason}"));
+        self.update_worktree(&watch.repo, |state| {
             state.stage = match reason == ALL_ENDED {
                 true => stack_ended(state).then_some(Stage::Done),
                 false => Some(Stage::Stopped),
@@ -693,34 +704,34 @@ impl Store {
         });
     }
 
-    fn needs_of(&self, key: &str, mode: Mode) -> Vec<Need> {
-        let present: Vec<Need> = self
-            .engine_value(key)
-            .and_then(|engine| serde_json::from_value(engine["needs"].clone()).ok())
+    fn status_of(&self, key: &str, role: Role) -> Vec<WorktreeStatus> {
+        let present: Vec<WorktreeStatus> = self
+            .forge_value(key)
+            .and_then(|forge| serde_json::from_value(forge["status"].clone()).ok())
             .unwrap_or_default();
-        needs(mode, &present)
+        status(role, &present)
     }
 
-    pub fn write_needs(&self, target: &Target) {
-        let needs = self.needs_of(&target.key, target.mode);
-        self.update_worktree(&target.repo, |state| match needs.is_empty() {
+    pub fn write_status(&self, target: &Target) {
+        let statuses = self.status_of(&target.key, target.role);
+        self.update_worktree(&target.repo, |state| match statuses.is_empty() {
             true => {
-                state.needs.remove(&target.key);
+                state.status.remove(&target.key);
             }
             false => {
-                state.needs.insert(target.key.clone(), needs);
+                state.status.insert(target.key.clone(), statuses);
             }
         });
     }
 
-    /// No check clears the needs of a key that is no longer a target.
-    pub fn prune_needs(&self, repo: &Path, targets: &[Target]) {
+    /// No check clears the status of a key that is no longer a target.
+    pub fn prune_status(&self, repo: &Path, targets: &[Target]) {
         for mut state in self.worktrees().into_iter().filter(|state| state.repo == repo) {
-            let count = state.needs.len();
+            let count = state.status.len();
             state
-                .needs
+                .status
                 .retain(|key, _| targets.iter().any(|target| target.key == *key));
-            if state.needs.len() < count {
+            if state.status.len() < count {
                 self.write_worktree(&state);
             }
         }
@@ -756,7 +767,7 @@ impl Store {
             .map(|ended| ended.key)
             .collect();
         for key in keys {
-            if self.dirs.sub(&key).exists() || ended.contains(&key) {
+            if self.dirs.watch(&key).exists() || ended.contains(&key) {
                 continue;
             }
             for path in [self.dirs.inbox(&key), self.dirs.error(&key), self.dirs.last(&key)] {
@@ -766,13 +777,13 @@ impl Store {
                 remove(&self.dirs.items(&key));
                 remove(&self.dirs.rows(&key));
             }
-            self.log("", &key, "results of an ended subscription removed");
+            self.log("", &key, "results of an ended watch removed");
         }
     }
 
-    pub fn assign(&self, target: &Target, events: Vec<Event>, now: i64) -> Vec<RoutedEvent> {
-        let owner = match (self.live_agent(&target.key), target.mode) {
-            (false, Mode::Author | Mode::Review) => {
+    pub fn assign(&self, target: &Target, events: Vec<Event>, now: i64) -> Vec<RowEvent> {
+        let owner = match (self.live_agent(&target.key), target.role) {
+            (false, Role::Author | Role::Review | Role::Bump | Role::Debug) => {
                 // The items that an ended agent left in the file of the key.
                 self.move_items(&target.key, &target.slug, None);
                 &target.slug
@@ -787,7 +798,7 @@ impl Store {
                 self.save_items(&path, &items);
                 routed
             }
-            // The engine saved its state already: events that do not go out now are lost.
+            // The forge saved its state already: events that do not go out now are lost.
             Err(_) => {
                 self.log(&target.slug, &target.key, "no rows: the items file is not readable");
                 assign_rows(&mut Items::default(), events, now)
@@ -799,7 +810,7 @@ impl Store {
                 LogLine::Event(Box::new(event_line(
                     &target.slug,
                     &target.key,
-                    target.mode,
+                    target.role,
                     now,
                     event.clone(),
                 )))
@@ -810,10 +821,10 @@ impl Store {
     }
 
     /// A live agent of the key gets all events, else a live hub gets the worktree events with an item.
-    pub fn recipient(&self, target: &Target, routed: &[RoutedEvent]) -> Option<(String, Vec<RoutedEvent>)> {
-        match (self.live_agent(&target.key), target.mode) {
+    pub fn recipient(&self, target: &Target, routed: &[RowEvent]) -> Option<(String, Vec<RowEvent>)> {
+        match (self.live_agent(&target.key), target.role) {
             (true, _) => Some((target.key.clone(), routed.to_vec())),
-            (false, Mode::Author | Mode::Review) if self.live_hub(&target.slug) => {
+            (false, Role::Author | Role::Review | Role::Bump | Role::Debug) if self.live_hub(&target.slug) => {
                 let items = routed
                     .iter()
                     .filter(|event| event.event.item.is_some())
@@ -827,25 +838,25 @@ impl Store {
 
     /// With only handled rows, the rows file gets the report and the inbox gets nothing. Else the
     /// inbox gets all events, and the `.routing` file keeps the fields of the handled rows.
-    pub fn deliver(&self, target: &Target, routed: &[RoutedEvent], routing: &Routing) {
+    pub fn deliver(&self, target: &Target, routed: &[RowEvent], routing: &Routing) {
         if let Some((key, events)) = self.recipient(target, routed)
             && !events.is_empty()
         {
             let all_handled = events.iter().all(|event| routing.handled.contains(&event.row));
             match all_handled {
                 true => {
-                    let (mode, mrs) = match key == target.slug {
-                        true => (Mode::Hub, &[][..]),
-                        false => (target.mode, target.mrs.as_slice()),
+                    let (role, prs) = match key == target.slug {
+                        true => (Role::Hub, &[][..]),
+                        false => (target.role, target.prs.as_slice()),
                     };
-                    if let Err(error) = self.build(&key, mode, mrs, &routing.input, &events) {
+                    if let Err(error) = self.build(&key, role, prs, &routing.input, &events) {
                         self.log(&target.slug, &key, &format!("rows: {error}"));
                     }
                 }
                 false => {
                     let mut saved = self.routing(&key);
-                    // A pending item keeps its row: a row that an earlier round handled can wake now,
-                    // and a row with a waking event in the inbox stays waking.
+                    // A pending item keeps its row: a row that an earlier forge round handled can wake
+                    // now, and a row with a waking event in the inbox stays waking.
                     let waiting: Vec<u64> = self
                         .inbox(&key)
                         .into_iter()
@@ -876,7 +887,7 @@ impl Store {
             let text = add.what.as_deref().or(add.result.as_deref()).unwrap_or_default();
             self.log(&target.slug, &target.key, &format!("row: {text}"));
         }
-        if let Err(error) = self.build(&target.slug, Mode::Hub, &[], input, &[]) {
+        if let Err(error) = self.build(&target.slug, Role::Hub, &[], input, &[]) {
             self.log(&target.slug, &target.key, &format!("rows: {error}"));
         }
     }
@@ -923,7 +934,9 @@ impl Store {
     }
 
     fn live_hub(&self, slug: &str) -> bool {
-        self.live_subs(Some(slug)).iter().any(|agent| agent.mode == Mode::Hub)
+        self.live_watches(Some(slug))
+            .iter()
+            .any(|watch| watch.role == Role::Hub)
     }
 
     pub fn remove_item(&self, key: &str, item: &str) {
@@ -945,49 +958,49 @@ impl Store {
                 .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
         };
         let Some(present) = self
-            .engine_value(&target.key)
-            .and_then(|engine| strings(&engine["present"]))
+            .forge_value(&target.key)
+            .and_then(|forge| strings(&forge["present"]))
         else {
             return;
         };
         let path = self.dirs.items(&target.key);
         if let Ok(Some(mut items)) = self.read_json::<Items>(&path) {
-            let hub = match target.mode {
-                Mode::Hub => None,
-                Mode::Author | Mode::Review => self
-                    .engine_value(&target.slug)
-                    .and_then(|engine| strings(&engine["present"])),
+            let hub = match target.role {
+                Role::Hub => None,
+                Role::Author | Role::Review | Role::Bump | Role::Debug => self
+                    .forge_value(&target.slug)
+                    .and_then(|forge| strings(&forge["present"])),
             };
-            prune_items(&mut items, &present, hub.as_deref(), target.mode);
-            if target.mode == Mode::Hub {
+            prune_items(&mut items, &present, hub.as_deref(), target.role);
+            if target.role == Role::Hub {
                 prune_ended(&mut items, &self.ended(&target.key), now_seconds());
             }
             self.save_items(&path, &items);
             self.remove_rows(&target.key, &items, &[]);
         }
-        if target.mode == Mode::Hub {
+        if target.role == Role::Hub {
             return;
         }
         let hub_path = self.dirs.items(&target.slug);
         if let Ok(Some(mut hub_items)) = self.read_json::<Items>(&hub_path) {
-            prune_moved(&mut hub_items, &target.mrs, &present);
+            prune_moved(&mut hub_items, &target.prs, &present);
             self.save_items(&hub_path, &hub_items);
-            self.remove_rows(&target.slug, &hub_items, &target.mrs);
+            self.remove_rows(&target.slug, &hub_items, &target.prs);
         }
     }
 
     /// The rows file changes only at a report. Without this, a removed item keeps its Needs you
-    /// row, and an ended MR with no items or an MR in `watched` keeps its rows, until the next
-    /// report. `watched` has the MRs of a worktree watch.
+    /// row, and an ended PR with no items or a PR in `watched` keeps its rows, until the next
+    /// report. `watched` has the PRs of a worktree watch.
     fn remove_rows(&self, key: &str, items: &Items, watched: &[u64]) {
         let ended = self.ended(key);
         let mut rows = self.rows(key);
         let count = rows.len();
         rows.retain(|row| match row.section {
             RowSection::NeedsYou => items.items.iter().any(|item| item.n == row.n),
-            RowSection::Agent | RowSection::Info => row.iid.is_none_or(|iid| {
-                !watched.contains(&iid)
-                    && (!ended.contains_key(&iid) || items.items.iter().any(|item| item.iid == Some(iid)))
+            RowSection::Agent | RowSection::Info => row.number.is_none_or(|number| {
+                !watched.contains(&number)
+                    && (!ended.contains_key(&number) || items.items.iter().any(|item| item.number == Some(number)))
             }),
         });
         if rows.len() == count {
@@ -998,42 +1011,42 @@ impl Store {
         }
     }
 
-    /// The end time of each merged or closed MR in the hub state of the key, else nothing.
+    /// The end time of each merged or closed PR in the hub state of the key, else nothing.
     fn ended(&self, key: &str) -> BTreeMap<u64, i64> {
-        self.engine_value(key)
-            .and_then(|engine| serde_json::from_value(engine["ended"].clone()).ok())
+        self.forge_value(key)
+            .and_then(|forge| serde_json::from_value(forge["ended"].clone()).ok())
             .unwrap_or_default()
     }
 
-    /// The MRs of the items of the key.
-    pub fn item_mrs(&self, key: &str) -> Vec<u64> {
+    /// The PRs of the items of the key.
+    pub fn item_prs(&self, key: &str) -> Vec<u64> {
         let items = self.read::<Items>(&self.dirs.items(key)).unwrap_or_default();
-        let mut iids: Vec<u64> = items.items.iter().filter_map(|item| item.iid).collect();
-        iids.sort_unstable();
-        iids.dedup();
-        iids
+        let mut numbers: Vec<u64> = items.items.iter().filter_map(|item| item.number).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers
     }
 
     pub fn live_agent(&self, key: &str) -> bool {
-        self.sub(key).is_some()
+        self.watch(key).is_some()
     }
 
-    /// The merged and closed MRs leave the polling of the worktree. Returns true if this ended
-    /// the agent record of the key.
-    pub fn end_mrs(&self, target: &Target, routed: &[RoutedEvent]) -> bool {
-        let ended_events: Vec<&RoutedEvent> = routed
+    /// The merged and closed PRs leave the checks of the worktree. Returns true if this ended
+    /// the watch of the key.
+    pub fn end_prs(&self, target: &Target, routed: &[RowEvent]) -> bool {
+        let ended_events: Vec<&RowEvent> = routed
             .iter()
             .filter(|event| matches!(event.event.kind, EventKind::Merged | EventKind::Closed))
             .collect();
         if ended_events.is_empty() {
             return false;
         }
-        let ended: Vec<u64> = ended_events.iter().filter_map(|event| event.event.iid).collect();
-        if target.mode == Mode::Review {
+        let ended: Vec<u64> = ended_events.iter().filter_map(|event| event.event.number).collect();
+        if target.role.uses_review_key() {
             let reviews = self.reviews();
             let kept: Vec<ReviewLink> = reviews
                 .iter()
-                .filter(|link| link.worktree != target.repo || !ended.contains(&link.iid))
+                .filter(|link| link.worktree != target.repo || !ended.contains(&link.number))
                 .cloned()
                 .collect();
             if kept.len() < reviews.len() {
@@ -1041,24 +1054,24 @@ impl Store {
             }
         }
         if let Some(mut state) = self.worktree(&target.repo) {
-            if target.mode == Mode::Author {
+            if matches!(target.role, Role::Author | Role::Debug) {
                 state.ended.extend(&ended);
                 state.ended.sort_unstable();
                 state.ended.dedup();
             }
             for ended in &ended_events {
                 let event = &ended.event;
-                let Some(iid) = event.iid else {
+                let Some(number) = event.number else {
                     continue;
                 };
                 let state_name = match event.kind {
                     EventKind::Merged => "merged",
                     _ => "closed",
                 };
-                state.ended_records.retain(|record| record.iid != iid);
-                state.ended_records.push(EndedRecord {
+                state.ended_watches.retain(|ended| ended.number != number);
+                state.ended_watches.push(EndedWatch {
                     branch: event.branch.clone(),
-                    iid,
+                    number,
                     title: event.title.clone(),
                     url: event.url.clone(),
                     state: state_name.to_string(),
@@ -1073,18 +1086,18 @@ impl Store {
             state.key.clear();
             self.write_worktree(&state);
         }
-        let Some(mut sub) = self.sub(&target.key) else {
+        let Some(mut watch) = self.watch(&target.key) else {
             return false;
         };
-        let all = add_ended(&mut sub, routed, &target.mrs);
-        self.write_sub(&sub);
+        let all = add_ended(&mut watch, routed, &target.prs);
+        self.write_watch(&watch);
         if all {
-            self.remove_record(&sub, ALL_ENDED, None);
+            self.remove_watch(&watch, ALL_ENDED, None);
         }
         all
     }
 
-    pub fn move_items(&self, source: &str, target: &str, iid: Option<u64>) {
+    pub fn move_items(&self, source: &str, target: &str, number: Option<u64>) {
         let source_path = self.dirs.items(source);
         let Ok(Some(mut from)) = self.read_json::<Items>(&source_path) else {
             return;
@@ -1094,14 +1107,14 @@ impl Store {
             return;
         };
         let mut to = to.unwrap_or_default();
-        if move_items(&mut from, &mut to, iid) > 0 {
+        if move_items(&mut from, &mut to, number) > 0 {
             match self.save_items(&target_path, &to) {
                 true => self.save_items(&source_path, &from),
                 // The source keeps the items.
                 false => return,
             };
         }
-        if iid.is_none() {
+        if number.is_none() {
             remove(&source_path);
         }
     }
@@ -1111,7 +1124,7 @@ impl Store {
         if let Ok(text) = std::fs::read_to_string(self.dirs.events()) {
             self.write_text(&self.dirs.events(), &prune_lines(&text, cut));
         }
-        let Ok(entries) = std::fs::read_dir(&self.dirs.engine) else {
+        let Ok(entries) = std::fs::read_dir(&self.dirs.forge) else {
             return;
         };
         for entry in entries.filter_map(Result::ok) {
@@ -1123,24 +1136,24 @@ impl Store {
             let seconds = modified
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(now, |duration| duration.as_secs() as i64);
-            if !self.dirs.sub(key).exists() && seconds < cut {
+            if !self.dirs.watch(key).exists() && seconds < cut {
                 remove(&entry.path());
-                self.log("", key, "old engine state removed");
+                self.log("", key, "old forge state removed");
             }
         }
     }
 
     /// A new hub gets the pending items of the hub first. A new session is away until its first
-    /// wait: with no waiter, its records end after the grace period.
-    pub fn watch(&self, request: &WatchRequest, now: i64) {
-        let old = self.sub(&request.key);
+    /// wait: with no waiter, its watches end after the grace period.
+    pub fn start_watch(&self, request: &WatchRequest, now: i64) {
+        let old = self.watch(&request.key);
         let replaced = old.as_ref().filter(|old| old.session != request.session);
         if let Some(old) = replaced
             && let Some(mut first) = self.session(&old.session)
         {
             let taken = SessionKey {
                 key: old.key.clone(),
-                mode: old.mode,
+                role: old.role,
             };
             if !first.replaced.contains(&taken) {
                 first.replaced.push(taken);
@@ -1161,46 +1174,45 @@ impl Store {
             own.upgraded = false;
             self.write_session(&request.session, &own);
         }
-        if old.is_none() && request.mode == Mode::Hub && !self.inbox_has_events(&request.key) {
+        if old.is_none() && request.role == Role::Hub && !self.inbox_has_events(&request.key) {
             self.append_lines(&self.dirs.inbox(&request.key), &self.pending_events(&request.key));
         }
         let ended: Vec<u64> = old
             .map(|old| {
-                old.ended_mrs
+                old.ended_prs
                     .into_iter()
-                    .filter(|iid| request.mrs.contains(iid))
+                    .filter(|number| request.prs.contains(number))
                     .collect()
             })
             .unwrap_or_default();
-        let sub = Agent {
+        let watch = Watch {
             key: request.key.clone(),
             slug: request.slug.clone(),
             repo: request.repo.clone(),
-            mode: request.mode,
-            mrs: request.mrs.clone(),
+            role: request.role,
+            prs: request.prs.clone(),
             max_interval_seconds: request.max_interval_seconds,
             session: request.session.clone(),
-            ended_mrs: ended,
+            ended_prs: ended,
             events: request.events.clone(),
             hub_mode: request.hub_mode,
         };
-        self.write_sub(&sub);
-        if self.session(&sub.session).is_none() {
+        self.write_watch(&watch);
+        if self.session(&watch.session).is_none() {
             let session = Session {
-                owner_gone_at: Some(now),
+                harness_gone_at: Some(now),
                 ..Session::default()
             };
-            self.write_session(&sub.session, &session);
+            self.write_session(&watch.session, &session);
         }
-        let kind = kind_of(sub.mode);
-        self.update_worktree(&sub.repo, |state| {
-            state.kind.get_or_insert(kind);
+        self.update_worktree(&watch.repo, |state| {
+            state.role.get_or_insert(watch.role);
         });
-        let mrs: Vec<String> = sub.mrs.iter().map(u64::to_string).collect();
+        let prs: Vec<String> = watch.prs.iter().map(u64::to_string).collect();
         self.log(
-            &sub.slug,
-            &sub.key,
-            &format!("subscribed: {} {}", sub.mode.as_str(), mrs.join(" ")),
+            &watch.slug,
+            &watch.key,
+            &format!("watching: {} {}", watch.role.as_str(), prs.join(" ")),
         );
     }
 
@@ -1227,37 +1239,37 @@ impl Store {
         self.write_session(session, &state);
     }
 
-    pub fn unsubscribe(&self, key: &str, slug: &str, mode: Mode, session: &str) -> Result<(), String> {
-        let sub = self.sub(key);
-        if let Some(sub) = &sub
-            && sub.session != session
-            && self.live_session(&sub.session)
+    pub fn unwatch(&self, key: &str, slug: &str, role: Role, session: &str) -> Result<(), String> {
+        let watch = self.watch(key);
+        if let Some(watch) = &watch
+            && watch.session != session
+            && self.live_session(&watch.session)
         {
-            return Err(format!("the subscription {key} is of session {}", sub.session));
+            return Err(format!("the watch {key} is of session {}", watch.session));
         }
-        match mode {
-            Mode::Author | Mode::Review => self.move_items(key, slug, None),
-            Mode::Hub => {}
+        match role {
+            Role::Author | Role::Review | Role::Bump | Role::Debug => self.move_items(key, slug, None),
+            Role::Hub => {}
         }
         for path in [
-            self.dirs.sub(key),
+            self.dirs.watch(key),
             self.dirs.inbox(key),
             self.dirs.error(key),
             self.dirs.last(key),
         ] {
             remove(&path);
         }
-        if let Some(sub) = sub {
-            self.update_worktree(&sub.repo, |state| state.stage = Some(Stage::Stopped));
+        if let Some(watch) = watch {
+            self.update_worktree(&watch.repo, |state| state.stage = Some(Stage::Stopped));
         }
-        self.log(slug, key, "unsubscribed");
+        self.log(slug, key, "unwatched");
         Ok(())
     }
 
-    /// The router fields of the rows of the delivery join the input of the model.
-    pub fn report(&self, key: &str, mode: Mode, mrs: &[u64], input: &ReportInput) -> Result<String, String> {
+    /// The router fields of the rows of the delivery join the input of the agent.
+    pub fn report(&self, key: &str, role: Role, prs: &[u64], input: &ReportInput) -> Result<String, String> {
         let text = std::fs::read_to_string(self.dirs.last(key)).unwrap_or_default();
-        let delivery: Vec<RoutedEvent> = text
+        let delivery: Vec<RowEvent> = text
             .lines()
             .filter(|line| !line.trim().is_empty())
             .map(serde_json::from_str)
@@ -1273,7 +1285,7 @@ impl Store {
         input.agent.extend(routed.agent);
         input.dismiss.extend(routed.dismiss);
         input.add.extend(routed.add);
-        let text = self.build(key, mode, mrs, &input, &delivery)?;
+        let text = self.build(key, role, prs, &input, &delivery)?;
         self.write_routing(key, &saved);
         Ok(text)
     }
@@ -1281,10 +1293,10 @@ impl Store {
     fn build(
         &self,
         key: &str,
-        mode: Mode,
-        mrs: &[u64],
+        role: Role,
+        prs: &[u64],
         input: &ReportInput,
-        delivery: &[RoutedEvent],
+        delivery: &[RowEvent],
     ) -> Result<String, String> {
         let path = self.dirs.items(key);
         let items = self
@@ -1292,12 +1304,12 @@ impl Store {
             .map_err(|_| unreadable())?
             .unwrap_or_default();
         let mut titles = BTreeMap::new();
-        if let Some(engine) = self.engine_value(key)
-            && let Some(mrs) = engine["mrs"].as_object()
+        if let Some(forge) = self.forge_value(key)
+            && let Some(prs) = forge["prs"].as_object()
         {
-            for (iid, mr) in mrs {
-                if let (Ok(iid), Some(title)) = (iid.parse(), mr["title"].as_str()) {
-                    titles.insert(iid, title.to_string());
+            for (number, pr) in prs {
+                if let (Ok(number), Some(title)) = (number.parse(), pr["title"].as_str()) {
+                    titles.insert(number, title.to_string());
                 }
             }
         }
@@ -1305,7 +1317,7 @@ impl Store {
         save(&path, &items).map_err(|error| format!("report: {}: {error}", path.display()))?;
         let (hour, minute, _) = local_time(now_seconds());
         let time = format!("{hour:02}:{minute:02}");
-        let text = render(mode, &time, mrs, &data);
+        let text = render(role, &time, prs, &data);
         if let Err(error) = write_json(&self.dirs.rows(key), &data.rows) {
             self.log("", key, &format!("rows not written: {error}"));
         }
@@ -1318,8 +1330,8 @@ impl Store {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
-    fn engine_state(&self, key: &str) -> MrsState {
-        self.engine_value(key)
+    fn forge_state(&self, key: &str) -> PrsState {
+        self.forge_value(key)
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default()
     }
@@ -1335,7 +1347,7 @@ impl Store {
         compose(
             key,
             worktree,
-            &self.engine_state(key),
+            &self.forge_state(key),
             &self.rows(key),
             &draft_titles(&worktree.artifacts),
             Self::ticket_url(&worktree.repo).as_deref(),
@@ -1344,16 +1356,16 @@ impl Store {
 
     /// One view for each worktree of a repo with a watch, for each review watch, and for each hub
     /// watch. The view of a review watch takes the place of the author view of its worktree. Each
-    /// view has the session of the agent record of its key.
+    /// view has the session of the watch of its key.
     pub fn views(&self) -> BTreeMap<String, View> {
-        let subs = self.subs();
+        let watches = self.watches();
         let worktrees = self.worktrees();
         let state_of = |path: &Path| worktrees.iter().find(|state| state.path == path);
-        let slugs: BTreeMap<PathBuf, String> = subs
+        let slugs: BTreeMap<PathBuf, String> = watches
             .iter()
-            .map(|sub| {
-                let repo = state_of(&sub.repo).map_or_else(|| sub.repo.clone(), |state| state.repo.clone());
-                (repo, sub.slug.clone())
+            .map(|watch| {
+                let repo = state_of(&watch.repo).map_or_else(|| watch.repo.clone(), |state| state.repo.clone());
+                (repo, watch.slug.clone())
             })
             .collect();
         let mut views = BTreeMap::new();
@@ -1363,12 +1375,12 @@ impl Store {
                 views.insert(key.clone(), self.worktree_view(&key, state));
             }
         }
-        let links = self.reviews().into_iter().map(|link| (link.worktree, link.iid));
-        let review_subs = subs
+        let links = self.reviews().into_iter().map(|link| (link.worktree, link.number));
+        let review_watches = watches
             .iter()
-            .filter(|sub| sub.mode == Mode::Review)
-            .filter_map(|sub| Some((sub.repo.clone(), *sub.mrs.first()?)));
-        for (worktree, iid) in links.chain(review_subs) {
+            .filter(|watch| watch.role.uses_review_key())
+            .filter_map(|watch| Some((watch.repo.clone(), *watch.prs.first()?)));
+        for (worktree, number) in links.chain(review_watches) {
             let Some(state) = state_of(&worktree) else {
                 continue;
             };
@@ -1379,23 +1391,23 @@ impl Store {
             views.remove(&author);
             let reviewed = WorktreeState {
                 stack: Vec::new(),
-                mrs: vec![iid],
-                branch_mrs: BTreeMap::new(),
+                prs: vec![number],
+                branch_prs: BTreeMap::new(),
                 ..state.clone()
             };
-            let key = review_key(&author, iid);
+            let key = review_key(&author, number);
             views.insert(key.clone(), self.worktree_view(&key, &reviewed));
         }
-        for sub in subs.iter().filter(|sub| sub.mode == Mode::Hub) {
-            let own = self.engine_state(&format!("{}-own", sub.slug));
+        for watch in watches.iter().filter(|watch| watch.role == Role::Hub) {
+            let own = self.forge_state(&format!("{}-own", watch.slug));
             views.insert(
-                sub.key.clone(),
-                compose_hub(&sub.key, &sub.repo, &self.rows(&sub.key), &own),
+                watch.key.clone(),
+                compose_hub(&watch.key, &watch.repo, &self.rows(&watch.key), &own),
             );
         }
-        for sub in &subs {
-            if let Some(view) = views.get_mut(&sub.key) {
-                view.session = Some(sub.session.clone());
+        for watch in &watches {
+            if let Some(view) = views.get_mut(&watch.key) {
+                view.session = Some(watch.session.clone());
             }
         }
         views
@@ -1417,16 +1429,16 @@ impl Store {
     }
 
     pub fn sidebar(&self) -> serde_json::Value {
-        let records = self.subs();
-        let engine_needs: BTreeMap<String, Vec<Need>> = records
+        let watches = self.watches();
+        let forge_status: BTreeMap<String, Vec<WorktreeStatus>> = watches
             .iter()
-            .map(|sub| (sub.key.clone(), self.needs_of(&sub.key, sub.mode)))
+            .map(|watch| (watch.key.clone(), self.status_of(&watch.key, watch.role)))
             .collect();
-        let subs: Vec<serde_json::Value> = records
+        let watches: Vec<serde_json::Value> = watches
             .into_iter()
-            .map(|sub| {
-                let live = self.live_session(&sub.session);
-                let mut value = serde_json::to_value(sub).expect("a record serializes");
+            .map(|watch| {
+                let live = self.live_session(&watch.session);
+                let mut value = serde_json::to_value(watch).expect("a watch serializes");
                 value["live"] = serde_json::Value::Bool(live);
                 value
             })
@@ -1438,8 +1450,8 @@ impl Store {
             .collect();
         serde_json::json!({
             "type": "sidebar",
-            "subs": subs,
-            "engine_needs": engine_needs,
+            "watches": watches,
+            "forge_status": forge_status,
             "worktrees": worktrees,
         })
     }
@@ -1451,7 +1463,7 @@ impl Store {
             for name in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
                 if let Some(key) = name.strip_suffix(".jsonl").filter(|key| !key.ends_with(".last")) {
                     let text = std::fs::read_to_string(self.dirs.inbox(key)).unwrap_or_default();
-                    let events: Vec<RoutedEvent> = text
+                    let events: Vec<RowEvent> = text
                         .lines()
                         .filter_map(|line| serde_json::from_str(line).ok())
                         .collect();
@@ -1466,11 +1478,11 @@ impl Store {
             }
         }
         DebugState {
-            subs: self.json_files(&self.dirs.watchd.join("subs"), ".json"),
+            watches: self.json_files(&self.dirs.watchd.join("watches"), ".json"),
             inbox,
             errors,
             items: self.json_files(&self.dirs.watchd.join("items"), ".json"),
-            engine: self.json_files(&self.dirs.engine, ".json"),
+            forge: self.json_files(&self.dirs.forge, ".json"),
             worktrees: self
                 .worktrees()
                 .into_iter()
@@ -1481,13 +1493,13 @@ impl Store {
         }
     }
 
-    pub fn sub_status(&self) -> Vec<SubStatus> {
-        self.subs()
+    pub fn watch_status(&self) -> Vec<WatchStatus> {
+        self.watches()
             .into_iter()
-            .map(|sub| SubStatus {
-                live: self.live_session(&sub.session),
-                inbox_lines: self.inbox_lines(&sub.key),
-                sub,
+            .map(|watch| WatchStatus {
+                live: self.live_session(&watch.session),
+                inbox_lines: self.inbox_lines(&watch.key),
+                watch,
             })
             .collect()
     }
@@ -1496,7 +1508,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::subs::HubMode;
+    use crate::core::watches::HubMode;
     use crate::report::{Add, AddSection};
 
     #[test]
@@ -1505,18 +1517,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
-        std::fs::write(store.dirs.sub("app"), r#"{"version": 9, "key": "app"}"#).unwrap();
+        std::fs::write(store.dirs.watch("app"), r#"{"version": 9, "key": "app"}"#).unwrap();
 
-        assert!(store.sub("app").is_none());
+        assert!(store.watch("app").is_none());
 
-        assert!(!store.dirs.sub("app").exists());
+        assert!(!store.dirs.watch("app").exists());
         let log = std::fs::read_to_string(store.dirs.log()).unwrap();
         let expected = format!(
             "{}: format 9 not supported, record removed\n",
-            store.dirs.sub("app").display()
+            store.dirs.watch("app").display()
         );
         assert!(log.ends_with(&expected), "{log}");
     }
@@ -1549,9 +1561,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
-        let upgraded = r#"{"version": 4, "owner_pid": 7, "upgraded": true}"#;
+        let upgraded = r#"{"version": 5, "harness_pid": 7, "upgraded": true}"#;
         std::fs::write(store.dirs.session("s1"), upgraded).unwrap();
-        std::fs::write(store.dirs.session("s2"), r#"{"version": 4, "owner_pid": 8}"#).unwrap();
+        std::fs::write(store.dirs.session("s2"), r#"{"version": 5, "harness_pid": 8}"#).unwrap();
 
         store.reset_on_format_change();
         let s1 = store.session("s1");
@@ -1559,7 +1571,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
 
         let expected = Session {
-            owner_pid: Some(7),
+            harness_pid: Some(7),
             upgraded: true,
             ..Session::default()
         };
@@ -1568,63 +1580,63 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_has_the_needs_of_the_mode() {
+    fn sidebar_has_the_status_of_the_role() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-sidebar", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
-        for (key, mode) in [("app-1-review-5", Mode::Review), ("app-2", Mode::Author)] {
-            let sub = Agent {
+        for (key, role) in [("app-1-review-5", Role::Review), ("app-2", Role::Author)] {
+            let watch = Watch {
                 key: key.to_string(),
                 slug: "app".to_string(),
                 repo: "/r".into(),
-                mode,
-                mrs: vec![5],
+                role,
+                prs: vec![5],
                 max_interval_seconds: 600,
                 session: "s".to_string(),
-                ended_mrs: Vec::new(),
+                ended_prs: Vec::new(),
                 events: Vec::new(),
                 hub_mode: HubMode::Auto,
             };
-            save(&store.dirs.sub(key), &sub).unwrap();
-            let engine = serde_json::json!({"needs": ["draft", "reply", "reply_to_you", "commits"]});
-            std::fs::create_dir_all(store.dirs.engine_state(key).parent().unwrap()).unwrap();
-            save(&store.dirs.engine_state(key), &engine).unwrap();
+            save(&store.dirs.watch(key), &watch).unwrap();
+            let forge = serde_json::json!({"status": ["draft", "unaddressed", "unaddressed-to-you", "new-commits"]});
+            std::fs::create_dir_all(store.dirs.forge_state(key).parent().unwrap()).unwrap();
+            save(&store.dirs.forge_state(key), &forge).unwrap();
         }
 
         let sidebar = store.sidebar();
 
         assert_eq!(
-            sidebar["engine_needs"],
-            serde_json::json!({"app-1-review-5": ["reply", "commits"], "app-2": ["reply", "draft"]})
+            sidebar["forge_status"],
+            serde_json::json!({"app-1-review-5": ["unaddressed", "new-commits"], "app-2": ["unaddressed", "draft"]})
         );
     }
 
     #[test]
-    fn views_have_the_main_checkout_and_the_session_of_the_record() {
+    fn views_have_the_main_worktree_and_the_session_of_the_watch() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-views", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
-        let hub = Agent {
+        let hub = Watch {
             key: "app".to_string(),
             slug: "app".to_string(),
             repo: "/r".into(),
-            mode: Mode::Hub,
-            mrs: Vec::new(),
+            role: Role::Hub,
+            prs: Vec::new(),
             max_interval_seconds: 600,
             session: "s1".to_string(),
-            ended_mrs: Vec::new(),
+            ended_prs: Vec::new(),
             events: Vec::new(),
             hub_mode: HubMode::Auto,
         };
-        save(&store.dirs.sub("app"), &hub).unwrap();
+        save(&store.dirs.watch("app"), &hub).unwrap();
         for path in ["/r", "/r-wt"] {
             store.write_worktree(&WorktreeState::new(path.into(), "/r".into(), None, String::new(), &[]));
         }
@@ -1644,12 +1656,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
         let line = |row| {
             format!(
-                r#"{{"kind":"unaddressed","iid":5,"title":"T","url":"u","actor":"anna","detail":"d","branch":"b","row":{row}}}"#
+                r#"{{"kind":"unaddressed","number":5,"title":"T","url":"u","actor":"anna","detail":"d","branch":"b","row":{row}}}"#
             )
         };
         std::fs::write(store.dirs.inbox("app"), format!("{}\n{}\n", line(1), line(2))).unwrap();
@@ -1668,12 +1680,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
         let ended = SessionKey {
             key: "app".to_string(),
-            mode: Mode::Hub,
+            role: Role::Hub,
         };
         store.write_session("s1", &Session::default());
         std::fs::write(store.dirs.error("app"), "watchd: HTTP 403\n").unwrap();
@@ -1687,15 +1699,15 @@ mod tests {
     }
 
     #[test]
-    fn report_has_the_router_rows_of_its_delivery_and_keeps_the_others() {
+    fn report_has_the_handled_rows_of_its_delivery_and_keeps_the_others() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-routing", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
-        let todo = |row: u64| RoutedEvent {
+        let todo = |row: u64| RowEvent {
             event: Event::new(
                 EventKind::Todo,
                 Some(row),
@@ -1718,7 +1730,7 @@ mod tests {
         }
         store.write_routing("app", &routing);
 
-        let text = store.report("app", Mode::Hub, &[], &ReportInput::default()).unwrap();
+        let text = store.report("app", Role::Hub, &[], &ReportInput::default()).unwrap();
 
         assert!(text.contains("router cell 1"), "{text}");
         assert_eq!(store.routing("app").handled, [3]);
@@ -1730,12 +1742,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
         let key = "app-0123456789ab";
-        store.report(key, Mode::Author, &[], &ReportInput::default()).unwrap();
-        store.report("app", Mode::Hub, &[], &ReportInput::default()).unwrap();
+        store.report(key, Role::Author, &[], &ReportInput::default()).unwrap();
+        store.report("app", Role::Hub, &[], &ReportInput::default()).unwrap();
 
         store.sweep();
 
@@ -1749,13 +1761,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
         let input = ReportInput {
             add: vec![Add {
                 section: AddSection::Info,
-                iid: None,
+                number: None,
                 what: Some("Fixed lint".to_string()),
                 result: None,
                 url: None,
@@ -1763,9 +1775,9 @@ mod tests {
             ..ReportInput::default()
         };
 
-        store.report("app", Mode::Hub, &[], &input).unwrap();
+        store.report("app", Role::Hub, &[], &input).unwrap();
         store
-            .report("app-r-review-7", Mode::Review, &[7], &ReportInput::default())
+            .report("app-r-review-7", Role::Review, &[7], &ReportInput::default())
             .unwrap();
 
         let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(store.dirs.rows("app")).unwrap()).unwrap();
@@ -1788,7 +1800,7 @@ mod tests {
             n,
             item: item.to_string(),
             owner: Owner::Daemon,
-            iid: Some(7),
+            number: Some(7),
             title: None,
             url: None,
             what: None,
@@ -1804,7 +1816,7 @@ mod tests {
         let row = |n: u64, section: RowSection| Row {
             n,
             section,
-            iid: Some(7),
+            number: Some(7),
             title: None,
             url: None,
             event: None,
@@ -1818,18 +1830,18 @@ mod tests {
             row(1, RowSection::Info),
         ];
         write_json(&store.dirs.rows(key), &rows).unwrap();
-        std::fs::create_dir_all(&store.dirs.engine).unwrap();
+        std::fs::create_dir_all(&store.dirs.forge).unwrap();
         save(
-            &store.dirs.engine_state(key),
+            &store.dirs.forge_state(key),
             &serde_json::json!({"present": ["thread:d2"]}),
         )
         .unwrap();
         let target = Target {
             key: key.to_string(),
             slug: "app".to_string(),
-            mode: Mode::Review,
+            role: Role::Review,
             repo: base.clone(),
-            mrs: vec![7],
+            prs: vec![7],
         };
 
         store.prune_items(&target);
@@ -1839,17 +1851,17 @@ mod tests {
     }
 
     #[test]
-    fn hub_prune_removes_the_items_and_rows_of_an_mr_a_day_after_its_end() {
+    fn hub_prune_removes_the_items_and_rows_of_a_pr_a_day_after_its_end() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-prune-ended", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let now = now_seconds();
-        let item = |n: u64, item: &str, iid: u64| Item {
+        let item = |n: u64, item: &str, number: u64| Item {
             n,
             item: item.to_string(),
             owner: Owner::Daemon,
-            iid: Some(iid),
+            number: Some(number),
             title: None,
             url: None,
             what: None,
@@ -1863,20 +1875,20 @@ mod tests {
                 item(1, "thread:d1", 9),
                 item(2, "pipeline:13", 13),
                 Item {
-                    owner: Owner::Model,
-                    ..item(3, "model:3", 9)
+                    owner: Owner::Agent,
+                    ..item(3, "agent:3", 9)
                 },
                 Item {
-                    owner: Owner::Model,
-                    ..item(4, "model:4", 14)
+                    owner: Owner::Agent,
+                    ..item(4, "agent:4", 14)
                 },
             ],
         };
         save(&store.dirs.items("app"), &items).unwrap();
-        let row = |n: u64, section: RowSection, iid: u64| Row {
+        let row = |n: u64, section: RowSection, number: u64| Row {
             n,
             section,
-            iid: Some(iid),
+            number: Some(number),
             title: None,
             url: None,
             event: None,
@@ -1893,38 +1905,38 @@ mod tests {
             row(9, RowSection::Info, 13),
         ];
         write_json(&store.dirs.rows("app"), &rows).unwrap();
-        std::fs::create_dir_all(&store.dirs.engine).unwrap();
-        let engine = serde_json::json!({"present": [], "ended": {"9": now - 2 * 86400, "13": now - 3600}});
-        save(&store.dirs.engine_state("app"), &engine).unwrap();
+        std::fs::create_dir_all(&store.dirs.forge).unwrap();
+        let forge = serde_json::json!({"present": [], "ended": {"9": now - 2 * 86400, "13": now - 3600}});
+        save(&store.dirs.forge_state("app"), &forge).unwrap();
         let target = Target {
             key: "app".to_string(),
             slug: "app".to_string(),
-            mode: Mode::Hub,
+            role: Role::Hub,
             repo: base.clone(),
-            mrs: Vec::new(),
+            prs: Vec::new(),
         };
 
         store.prune_items(&target);
 
         let items: Items = store.read_json(&store.dirs.items("app")).unwrap().unwrap();
         let keys: Vec<&str> = items.items.iter().map(|item| item.item.as_str()).collect();
-        assert_eq!(keys, ["pipeline:13", "model:4"]);
+        assert_eq!(keys, ["pipeline:13", "agent:4"]);
         let left: Vec<u64> = store.rows("app").iter().map(|row| row.n).collect();
         assert_eq!(left, [2, 8, 9]);
-        assert_eq!(store.item_mrs("app"), [13, 14]);
+        assert_eq!(store.item_prs("app"), [13, 14]);
     }
 
     #[test]
-    fn worktree_prune_removes_the_hub_rows_of_the_mrs_of_the_watch() {
+    fn worktree_prune_removes_the_hub_rows_of_the_prs_of_the_watch() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-prune-watched", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         save(&store.dirs.items("app"), &Items::default()).unwrap();
-        let row = |n: u64, section: RowSection, iid: Option<u64>| Row {
+        let row = |n: u64, section: RowSection, number: Option<u64>| Row {
             n,
             section,
-            iid,
+            number,
             title: None,
             url: None,
             event: None,
@@ -1940,14 +1952,14 @@ mod tests {
         ];
         write_json(&store.dirs.rows("app"), &rows).unwrap();
         let key = "app-r-review-7";
-        std::fs::create_dir_all(&store.dirs.engine).unwrap();
-        save(&store.dirs.engine_state(key), &serde_json::json!({"present": []})).unwrap();
+        std::fs::create_dir_all(&store.dirs.forge).unwrap();
+        save(&store.dirs.forge_state(key), &serde_json::json!({"present": []})).unwrap();
         let target = Target {
             key: key.to_string(),
             slug: "app".to_string(),
-            mode: Mode::Review,
+            role: Role::Review,
             repo: base.clone(),
-            mrs: vec![7],
+            prs: vec![7],
         };
 
         store.prune_items(&target);
@@ -1961,7 +1973,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         });
         store.ensure_dirs().unwrap();
         let path = base.join("wt");
@@ -2059,16 +2071,16 @@ mod tests {
     }
 
     #[test]
-    fn ended_mr_gets_a_record() {
-        let (store, path) = artifact_store("ended-record");
+    fn ended_pr_gets_an_ended_watch() {
+        let (store, path) = artifact_store("ended-watch");
         let target = Target {
             key: "app".to_string(),
             slug: "app".to_string(),
-            mode: Mode::Author,
+            role: Role::Author,
             repo: path.clone(),
-            mrs: vec![7],
+            prs: vec![7],
         };
-        let merged = RoutedEvent {
+        let merged = RowEvent {
             event: Event::new(
                 EventKind::Merged,
                 Some(7),
@@ -2081,13 +2093,13 @@ mod tests {
             row: 1,
         };
 
-        store.end_mrs(&target, &[merged]);
+        store.end_prs(&target, &[merged]);
 
         assert_eq!(
-            store.worktree(&path).unwrap().ended_records,
-            [EndedRecord {
+            store.worktree(&path).unwrap().ended_watches,
+            [EndedWatch {
                 branch: "a/x".to_string(),
-                iid: 7,
+                number: 7,
                 title: Some("Add foo".to_string()),
                 url: "https://g/-/merge_requests/7".to_string(),
                 state: "merged".to_string(),

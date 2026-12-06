@@ -55,9 +55,9 @@ fn local_state() -> &'static Checks {
         wait_for(5, || !w.worktree_state(&wt).is_null());
         let state = w.worktree_state(&wt);
         c.check(
-            "local state: stack, MRs, and branch from git-spice",
+            "local state: stack, PRs, and branch from git-spice",
             r#"["a","b"] [12] "b""#,
-            format!("{} {} {}", state["stack"], state["mrs"], state["branch"]),
+            format!("{} {} {}", state["stack"], state["prs"], state["branch"]),
         );
         wait_for(5, || {
             sidebar_lines(&w)
@@ -106,7 +106,7 @@ fn local_state() -> &'static Checks {
 #[test]
 fn local_state_follows_git_spice() {
     for name in [
-        "local state: stack, MRs, and branch from git-spice",
+        "local state: stack, PRs, and branch from git-spice",
         "local state: the sidebar line has the stack of the worktree",
         "local state: no git-spice call with the same key",
         "local state: a commit gives one git-spice call",
@@ -218,13 +218,13 @@ fn client_folder_drops_a_gone_repo() {
 }
 
 #[test]
-fn daemon_start_adds_the_repo_of_each_subscription() {
+fn daemon_start_adds_the_repo_of_each_watch() {
     let w = Watchd::new();
-    let sub = json!({
-        "version": 4, "key": "app", "slug": "app", "repo": w.env.repo, "mode": "hub", "mrs": [],
+    let watch = json!({
+        "version": 5, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub", "prs": [],
         "interval": 120, "session": w.session_id(),
     });
-    w.write_state("subs/app.json", &sub.to_string());
+    w.write_state("watches/app.json", &watch.to_string());
 
     let follow = w.follower(&w.env.dir);
 
@@ -249,7 +249,7 @@ fn push(w: &Watchd, pusher: &Path, message: &str) {
     w.env.git(pusher, &["push", "-q", "origin", "main"]);
 }
 
-/// A managed repo fetches only while it has an agent record.
+/// A managed repo fetches only while it has a watch.
 fn watch_in(w: &Watchd, folder: &Path) {
     let mut watch = w.watch_command(&[]);
     watch.current_dir(folder);
@@ -298,7 +298,7 @@ fn managed_loop() -> &'static Checks {
         push(&w, &pusher, "two");
         wait_for(10, || head(&w, &work) == head(&w, &pusher));
         c.check(
-            "managed loop: the main checkout gets the new commit of origin",
+            "managed loop: the main worktree gets the new commit of origin",
             head(&w, &pusher),
             head(&w, &work),
         );
@@ -328,7 +328,7 @@ fn managed_loop() -> &'static Checks {
 #[test]
 fn managed_loop_fetches_and_fast_forwards() {
     for name in [
-        "managed loop: the main checkout gets the new commit of origin",
+        "managed loop: the main worktree gets the new commit of origin",
         "managed loop: a blocked fast-forward is one event and one item",
         "managed loop: the item goes away after the fast-forward",
     ] {
@@ -367,12 +367,7 @@ fn managed_loop_without_origin_head() {
     wait_for(5, || !w.worktree_state(&work).is_null());
     w.managed_rounds(2);
 
-    assert_eq!(
-        w.log_count("no default branch: origin/HEAD is not set"),
-        1,
-        "{}",
-        w.log()
-    );
+    assert_eq!(w.log_count("no trunk: origin/HEAD is not set"), 1, "{}", w.log());
     assert!(!work.join(".git/FETCH_HEAD").exists(), "no fetch");
     assert_eq!(items(&w, "work"), "");
     assert_eq!(w.worktree_state(&work)["stack"], json!(["a", "b"]));
@@ -477,7 +472,7 @@ fn merged_lower_branch_leaves_the_conflict_test() {
     wait_for(10, || w.worktree_state(&wt)["conflict"] == json!(["f"]));
     let before = w.worktree_state(&wt)["conflict"].clone();
 
-    let merged = r#"{"kind":"merged","iid":12,"title":"T","url":"u","actor":"anna","detail":"d","branch":"lower"}"#;
+    let merged = r#"{"kind":"merged","number":12,"title":"T","url":"u","actor":"anna","detail":"d","branch":"lower"}"#;
     w.events(&format!("work-{}", support::hash12(&wt)), &[merged.to_string()]);
     wait_for(10, || w.worktree_state(&wt)["conflict"] == json!([]));
 
@@ -514,12 +509,12 @@ fn merged_branch_of_a_lookup_leaves_the_conflict_test() {
     end(follow);
 }
 
-fn mr_lines(w: &Watchd, iid: u64) -> usize {
-    let flag = format!("--mr {iid}");
+fn pr_lines(w: &Watchd, number: u64) -> usize {
+    let flag = format!("--pr {number}");
     w.args().lines().filter(|line| line.contains(&flag)).count()
 }
 
-fn polled_worktree(w: &mut Watchd) -> (PathBuf, Child) {
+fn checked_worktree(w: &mut Watchd) -> (PathBuf, Child) {
     w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
     let wt = stacked_worktree(w);
     w.env.fake_spice(&wt, STACK);
@@ -529,23 +524,23 @@ fn polled_worktree(w: &mut Watchd) -> (PathBuf, Child) {
 }
 
 #[test]
-fn polls_without_an_agent() {
+fn checks_without_an_agent() {
     let mut w = Watchd::new();
-    let (wt, follow) = polled_worktree(&mut w);
+    let (wt, follow) = checked_worktree(&mut w);
 
-    wait_for(10, || mr_lines(&w, 12) > 0);
+    wait_for(10, || pr_lines(&w, 12) > 0);
 
-    let line = format!("--repo {} --mr 12", wt.display());
+    let line = format!("--repo {} --pr 12", wt.display());
     assert!(w.args().lines().any(|args| args == line), "{}", w.args());
     end(follow);
 }
 
 #[test]
-fn polling_of_a_worktree_stops_after_merge() {
+fn checks_of_a_worktree_stop_after_merge() {
     let mut w = Watchd::new();
-    let (wt, follow) = polled_worktree(&mut w);
+    let (wt, follow) = checked_worktree(&mut w);
     let key = format!("app-{}", support::hash12(&wt));
-    wait_for(10, || mr_lines(&w, 12) > 0);
+    wait_for(10, || pr_lines(&w, 12) > 0);
 
     w.events(&key, &[support::daemon::ev("merged", 12)]);
     wait_for(10, || w.worktree_state(&wt)["ended"] == json!([12]));
@@ -553,14 +548,14 @@ fn polling_of_a_worktree_stops_after_merge() {
     w.clear_args();
     w.managed_rounds(1);
 
-    assert_eq!(mr_lines(&w, 12), 0, "{}", w.args());
+    assert_eq!(pr_lines(&w, 12), 0, "{}", w.args());
     let key = w.worktree_state(&wt)["key"].clone();
     w.env.commit(&wt, "two");
     wait_for(5, || w.worktree_state(&wt)["key"] != key);
     assert_eq!(
         w.worktree_state(&wt)["ended"],
         json!([12]),
-        "a new key keeps the ended MRs"
+        "a new key keeps the ended PRs"
     );
     end(follow);
 }
@@ -574,7 +569,7 @@ fn poke_of_a_key_with_no_target_ends_with_the_round() {
     w.client_in(&wt, &["status"]);
     wait_for(5, || !w.worktree_state(&wt).is_null());
 
-    let run = w.watch(&["--mr", "12"]);
+    let run = w.watch(&["--pr", "12"]);
     let rounds = w.log_count("round done");
     w.local_rounds(3);
 
@@ -583,8 +578,8 @@ fn poke_of_a_key_with_no_target_ends_with_the_round() {
     end(follow);
 }
 
-fn comment(iid: u64, item: &str) -> String {
-    let line = support::daemon::ev("comment", iid);
+fn comment(number: u64, item: &str) -> String {
+    let line = support::daemon::ev("comment", number);
     format!("{},\"item\":\"{item}\"}}", &line[..line.len() - 1])
 }
 
@@ -593,9 +588,9 @@ fn hub_items() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let mut w = Watchd::new();
         let mut c = Checks::default();
-        let (wt, follow) = polled_worktree(&mut w);
+        let (wt, follow) = checked_worktree(&mut w);
         let key = format!("app-{}", support::hash12(&wt));
-        wait_for(10, || mr_lines(&w, 12) > 0);
+        wait_for(10, || pr_lines(&w, 12) > 0);
 
         w.events(&key, &[comment(12, "comment:1")]);
         wait_for(10, || items(&w, "app") == "comment:1");
@@ -681,9 +676,9 @@ fn hub_rows_get_the_items_of_a_worktree_without_agent() {
 #[test]
 fn no_live_hub_no_routing() {
     let mut w = Watchd::new();
-    let (wt, follow) = polled_worktree(&mut w);
+    let (wt, follow) = checked_worktree(&mut w);
     let key = format!("app-{}", support::hash12(&wt));
-    wait_for(10, || mr_lines(&w, 12) > 0);
+    wait_for(10, || pr_lines(&w, 12) > 0);
 
     w.events(&key, &[comment(12, "comment:1")]);
     wait_for(10, || items(&w, "app") == "comment:1");
@@ -693,13 +688,13 @@ fn no_live_hub_no_routing() {
     end(follow);
 }
 
-const TWO_MRS: &str = r#"{"name":"main","ups":[{"name":"a"}]}
+const TWO_PRS: &str = r#"{"name":"main","ups":[{"name":"a"}]}
 {"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"u"}}
 {"name":"b","current":true,"down":{"name":"a"},"change":{"id":"!13","url":"u"}}
 "#;
 
-fn pushed(iid: u64) -> String {
-    support::daemon::ev("pushed", iid)
+fn pushed(number: u64) -> String {
+    support::daemon::ev("pushed", number)
 }
 
 fn worktree_agents() -> &'static Checks {
@@ -709,7 +704,7 @@ fn worktree_agents() -> &'static Checks {
         let mut c = Checks::default();
         w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
         let wt = stacked_worktree(&w);
-        w.env.fake_spice(&wt, TWO_MRS);
+        w.env.fake_spice(&wt, TWO_PRS);
         let follow = w.follower(&w.env.dir);
         w.client_in(&wt, &["status"]);
         let key = format!("app-{}", support::hash12(&wt));
@@ -721,27 +716,27 @@ fn worktree_agents() -> &'static Checks {
         let after_record = |args: &[&str], lines: &[String]| {
             w.run(in_wt(args));
             let agent = w.start(w.wait_command());
-            wait_for(10, || w.has_sub(&key));
+            wait_for(10, || w.has_watch(&key));
             w.events(&key, lines);
             agent.wait(15).map_or("timeout".to_string(), |run| {
-                format!("{} {}", run.code, support::each(&run.out, "iid"))
+                format!("{} {}", run.code, support::each(&run.out, "number"))
             })
         };
 
         c.check(
-            "linked worktree: a watch with no --mr gets the events of all its MRs",
+            "linked worktree: a watch with no --pr gets the events of all its PRs",
             "0 12 13",
             after_record(&[], &[pushed(12), pushed(13)]),
         );
         c.check(
-            "linked worktree: --mr is a filter on the events",
+            "linked worktree: --pr is a filter on the events",
             "0 13",
-            after_record(&["--mr", "13"], &[pushed(12), pushed(13)]),
+            after_record(&["--pr", "13"], &[pushed(12), pushed(13)]),
         );
         c.check(
-            "old watch command: --mr 12 gets the MR 12 event",
+            "old watch command: --pr 12 gets the PR 12 event",
             "0 12",
-            after_record(&["--mr", "12"], &[pushed(12)]),
+            after_record(&["--pr", "12"], &[pushed(12)]),
         );
         end(follow);
         c
@@ -749,61 +744,69 @@ fn worktree_agents() -> &'static Checks {
 }
 
 #[test]
-fn watch_in_a_linked_worktree_waits_for_its_mrs() {
-    worktree_agents().assert("linked worktree: a watch with no --mr gets the events of all its MRs");
-    worktree_agents().assert("linked worktree: --mr is a filter on the events");
+fn watch_in_a_linked_worktree_waits_for_its_prs() {
+    worktree_agents().assert("linked worktree: a watch with no --pr gets the events of all its PRs");
+    worktree_agents().assert("linked worktree: --pr is a filter on the events");
 }
 
 #[test]
-fn old_watch_command_with_mr_still_works() {
-    worktree_agents().assert("old watch command: --mr 12 gets the MR 12 event");
+fn old_watch_command_with_pr_still_works() {
+    worktree_agents().assert("old watch command: --pr 12 gets the PR 12 event");
 }
 
 #[test]
-fn worktree_with_no_agent_keeps_the_needs_of_its_check() {
+fn worktree_with_no_agent_keeps_the_status_of_its_check() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let key = format!("app-{}", support::hash12(&wt));
-    w.fake(&key, "state", r#"{"version": 4, "needs": ["failed"], "present": []}"#);
+    w.fake(
+        &key,
+        "state",
+        r#"{"version": 5, "status": ["pipeline-failed"], "present": []}"#,
+    );
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["status"]);
 
-    let expected = json!({key.as_str(): ["failed"]});
-    let found = wait_for(10, || w.worktree_state(&wt)["needs"] == expected);
+    let expected = json!({key.as_str(): ["pipeline-failed"]});
+    let found = wait_for(10, || w.worktree_state(&wt)["status"] == expected);
     end(follow);
 
     assert!(found, "{}", w.worktree_state(&wt));
     let sidebar = sidebar_lines(&w).pop().unwrap_or_default();
-    assert_eq!(sidebar["worktrees"][wt.to_str().unwrap()]["needs"], expected);
+    assert_eq!(sidebar["worktrees"][wt.to_str().unwrap()]["status"], expected);
 }
 
 #[test]
-fn worktree_whose_mrs_go_away_loses_their_needs() {
+fn worktree_whose_prs_go_away_loses_their_status() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let key = format!("app-{}", support::hash12(&wt));
-    w.fake(&key, "state", r#"{"version": 4, "needs": ["ready"], "present": []}"#);
+    w.fake(
+        &key,
+        "state",
+        r#"{"version": 5, "status": ["mergeable"], "present": []}"#,
+    );
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["status"]);
-    let found = wait_for(10, || !w.worktree_state(&wt)["needs"].is_null());
+    let found = wait_for(10, || !w.worktree_state(&wt)["status"].is_null());
 
     w.env
         .fake_spice(&wt, &STACK.replace(r#","change":{"id":"!12","url":"u"}"#, ""));
     w.env.commit(&w.env.repo, "two");
     w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
-    let gone = wait_for(10, || w.worktree_state(&wt)["needs"].is_null());
+    let gone = wait_for(10, || w.worktree_state(&wt)["status"].is_null());
     end(follow);
 
-    assert!(found, "no needs at the start: {}", w.worktree_state(&wt));
+    assert!(found, "no status at the start: {}", w.worktree_state(&wt));
     assert!(gone, "{}", w.worktree_state(&wt));
 }
 
 #[test]
-fn watch_with_no_mr_in_the_main_checkout_on_a_feature_branch_is_an_author_watch() {
+fn watch_with_no_pr_in_the_main_worktree_on_a_feature_branch_is_an_author_watch() {
     let w = Watchd::new();
     w.env.commit(&w.env.repo, "one");
     w.env
@@ -815,10 +818,10 @@ fn watch_with_no_mr_in_the_main_checkout_on_a_feature_branch_is_an_author_watch(
     w.env.git(&w.env.repo, &["switch", "-q", "-c", "feature"]);
 
     w.watch(&[]);
-    let author = wait_for(10, || w.has_sub(&w.author_key()));
+    let author = wait_for(10, || w.has_watch(&w.author_key()));
 
-    assert!(author, "no author record of the main checkout: {}", w.log());
-    assert!(!w.has_sub("app"), "a hub record of the main checkout");
+    assert!(author, "no author watch of the main worktree: {}", w.log());
+    assert!(!w.has_watch("app"), "a hub watch of the main worktree");
 }
 
 fn reviews(w: &Watchd) -> Value {
@@ -846,30 +849,30 @@ fn review_link_stays_after_the_agent_ends() {
     let wr = review_worktree(&w, "r");
     let follow = w.follower(&w.env.dir);
     let key = format!("app-{}-review-20", support::hash12(&wr));
-    let mut agent = w.watch_command(&["--review", "--mr", "20"]);
+    let mut agent = w.watch_command(&["--review", "--pr", "20"]);
     agent.current_dir(&wr);
     w.run(agent);
     let linked = reviews(&w);
 
     w.client_in(
         &wr,
-        &["unsubscribe", "--session", &w.session_id(), "--review", "--mr", "20"],
+        &["unwatch", "--session", &w.session_id(), "--review", "--pr", "20"],
     );
-    wait_for(10, || !w.has_sub(&key));
+    wait_for(10, || !w.has_watch(&key));
     w.clear_args();
-    let line = format!("--repo {} --review --mr 20", wr.display());
-    let polled = wait_for(10, || w.args().lines().any(|args| args == line));
+    let line = format!("--repo {} --review --pr 20", wr.display());
+    let checked = wait_for(10, || w.args().lines().any(|args| args == line));
     w.events(&key, &[support::daemon::ev("merged", 20)]);
     wait_for(10, || reviews(&w) == json!([]));
 
-    assert_eq!(linked, json!([{"worktree": wr, "iid": 20}]));
-    assert!(polled, "{}", w.args());
-    assert_eq!(reviews(&w), json!([]), "a merged MR ends its link");
+    assert_eq!(linked, json!([{"worktree": wr, "number": 20}]));
+    assert!(checked, "{}", w.args());
+    assert_eq!(reviews(&w), json!([]), "a merged PR ends its link");
     end(follow);
 }
 
 #[test]
-fn lookup_links_a_worktree_with_no_mr() {
+fn lookup_links_a_worktree_with_no_pr() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
     let wb = review_worktree(&w, "b");
@@ -880,8 +883,8 @@ fn lookup_links_a_worktree_with_no_mr() {
     wait_for(10, || reviews(&w) != json!([]));
     w.managed_rounds(2);
 
-    assert_eq!(reviews(&w), json!([{"worktree": wb, "iid": 20}]));
-    let line = format!("--repo {} --review --mr 20", wb.display());
+    assert_eq!(reviews(&w), json!([{"worktree": wb, "number": 20}]));
+    let line = format!("--repo {} --review --pr 20", wb.display());
     assert!(w.args().lines().any(|args| args == line), "{}", w.args());
     assert_eq!(
         w.args().lines().filter(|args| *args == "lookup b").count(),
@@ -904,28 +907,28 @@ fn follow_client_from_a_repo_adds_no_repo() {
 }
 
 #[test]
-fn kind_is_kept_by_worktree_path() {
+fn role_is_kept_by_worktree_path() {
     let w = Watchd::new();
     let wt = stacked_worktree(&w);
     let follow = w.follower(&w.env.dir);
 
-    let run = w.client_in(&wt, &["kind", "review"]);
+    let run = w.client_in(&wt, &["role", "review"]);
     wait_for(5, || {
         sidebar_lines(&w)
             .last()
-            .is_some_and(|line| line["worktrees"][wt.to_str().unwrap()]["kind"] == "review")
+            .is_some_and(|line| line["worktrees"][wt.to_str().unwrap()]["role"] == "review")
     });
 
     assert_eq!(run.code, 0, "{}", run.err);
-    assert_eq!(w.worktree_state(&wt)["kind"], "review");
+    assert_eq!(w.worktree_state(&wt)["role"], "review");
     let last = sidebar_lines(&w).last().cloned().unwrap_or(Value::Null);
-    assert_eq!(last["worktrees"][wt.to_str().unwrap()]["kind"], "review");
+    assert_eq!(last["worktrees"][wt.to_str().unwrap()]["role"], "review");
     assert!(last.get("workspaces").is_none(), "{last}");
     end(follow);
 }
 
 #[test]
-fn local_round_keeps_a_kind_set_during_the_round() {
+fn local_round_keeps_a_role_set_during_the_round() {
     let w = Watchd::new();
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
@@ -937,10 +940,10 @@ fn local_round_keeps_a_kind_set_during_the_round() {
 
     w.env.commit(&wt, "two");
     wait_for(5, || spice_calls(&w) > calls);
-    let run = w.client_in(&wt, &["kind", "review"]);
+    let run = w.client_in(&wt, &["role", "review"]);
     w.local_rounds(1);
 
     assert_eq!(run.code, 0, "{}", run.err);
-    assert_eq!(w.worktree_state(&wt)["kind"], "review", "{}", w.worktree_state(&wt));
+    assert_eq!(w.worktree_state(&wt)["role"], "review", "{}", w.worktree_state(&wt));
     end(follow);
 }

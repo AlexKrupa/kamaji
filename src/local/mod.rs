@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::core::worktrees::{SpiceBranch, current_stack, parse_spice_log};
-use crate::nap::is_network_error;
+use crate::interval::is_network_error;
 
 /// A detached or bare entry has no branch.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,8 +18,8 @@ pub struct Worktree {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SharedRefs {
     pub spice: Option<String>,
-    pub default_branch: Option<String>,
-    pub origin_default: Option<String>,
+    pub trunk: Option<String>,
+    pub origin_trunk: Option<String>,
 }
 
 pub fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
@@ -85,7 +85,7 @@ pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs) -> String {
         text(&worktree.head),
         text(&worktree.branch),
         text(&refs.spice),
-        text(&refs.origin_default)
+        text(&refs.origin_trunk)
     )
 }
 
@@ -105,8 +105,8 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
         match name {
             "refs/spice/data" => refs.spice = Some(object.to_string()),
             "refs/remotes/origin/HEAD" => {
-                refs.origin_default = Some(object.to_string());
-                refs.default_branch = fields
+                refs.origin_trunk = Some(object.to_string());
+                refs.trunk = fields
                     .next()
                     .and_then(|target| target.strip_prefix("refs/remotes/origin/"))
                     .map(str::to_string);
@@ -131,8 +131,8 @@ pub async fn fetch(repo: &Path, branch: &str, timeout: Duration) -> Result<(), F
 }
 
 /// The agent needs only the commits: the fetch writes no ref and no `FETCH_HEAD`.
-pub async fn fetch_mr_head(repo: &Path, iid: u64, timeout: Duration) -> Result<(), FetchError> {
-    let head = format!("refs/merge-requests/{iid}/head");
+pub async fn fetch_pr_head(repo: &Path, number: u64, timeout: Duration) -> Result<(), FetchError> {
+    let head = format!("refs/merge-requests/{number}/head");
     git_fetch(repo, &["--no-write-fetch-head", "origin", &head], timeout).await
 }
 
@@ -184,12 +184,12 @@ pub enum Blocked {
 }
 
 impl Blocked {
-    pub fn text(&self, default: &str) -> String {
+    pub fn text(&self, trunk: &str) -> String {
         match self {
-            Blocked::OtherBranch(branch) => format!("the checkout is on {branch}, not {default}"),
-            Blocked::Changes => "the checkout has changes in tracked files".to_string(),
-            Blocked::NoFastForward => format!("cannot fast-forward {default} to origin/{default}"),
-            Blocked::LocalCommits => format!("{default} has local commits"),
+            Blocked::OtherBranch(branch) => format!("the main worktree is on {branch}, not {trunk}"),
+            Blocked::Changes => "the main worktree has changes in tracked files".to_string(),
+            Blocked::NoFastForward => format!("cannot fast-forward {trunk} to origin/{trunk}"),
+            Blocked::LocalCommits => format!("{trunk} has local commits"),
             Blocked::Failed(error) => error.clone(),
         }
     }
@@ -208,7 +208,7 @@ pub fn contains_head(repo: &Path, branch: &str, head: &str) -> bool {
             .is_ok_and(|text| text.lines().any(|line| line == head))
 }
 
-/// Returns false if the checkout has all commits of `origin/<branch>` already.
+/// Returns false if the main worktree has all commits of `origin/<branch>` already.
 pub fn fast_forward(main: &Path, branch: &str) -> Result<bool, Blocked> {
     let current = git(main, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     if current.trim_end() != branch {
@@ -261,8 +261,8 @@ pub fn follow_head(worktree: &Path, branch: &str, old_head: Option<&str>, new_he
 }
 
 /// With `merge_base`, only the commits of `top` that are not in `merge_base` count.
-pub fn conflict(worktree: &Path, default: &str, merge_base: Option<&str>, top: &str) -> Result<Vec<String>, String> {
-    let base = format!("origin/{default}");
+pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &str) -> Result<Vec<String>, String> {
+    let base = format!("origin/{trunk}");
     let output = Command::new("git")
         .arg("-C")
         .arg(worktree)
@@ -389,8 +389,8 @@ mod tests {
     }
 
     #[test]
-    fn fetch_mr_head_gets_the_commits() {
-        let (pusher, clone) = origin_and_clones("mr-head");
+    fn fetch_pr_head_gets_the_commits() {
+        let (pusher, clone) = origin_and_clones("pr-head");
         git(&pusher, &["switch", "-q", "-c", "feature"]);
         std::fs::write(pusher.join("g"), "feature\n").unwrap();
         git(&pusher, &["add", "g"]);
@@ -403,7 +403,7 @@ mod tests {
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
         let fetch_head = std::fs::read_to_string(clone.join(".git/FETCH_HEAD")).unwrap();
 
-        block_on(fetch_mr_head(&clone, 5, FETCH_TIMEOUT)).unwrap();
+        block_on(fetch_pr_head(&clone, 5, FETCH_TIMEOUT)).unwrap();
 
         git(&clone, &["cat-file", "-e", &head]);
         assert_eq!(
@@ -465,7 +465,7 @@ mod tests {
 
         let blocked = fast_forward(&clone, "main").unwrap_err();
 
-        assert_eq!(blocked.text("main"), "the checkout is on other, not main");
+        assert_eq!(blocked.text("main"), "the main worktree is on other, not main");
     }
 
     #[test]
@@ -477,7 +477,7 @@ mod tests {
 
         let blocked = fast_forward(&clone, "main").unwrap_err();
 
-        assert_eq!(blocked.text("main"), "the checkout has changes in tracked files");
+        assert_eq!(blocked.text("main"), "the main worktree has changes in tracked files");
     }
 
     #[test]
@@ -675,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_refs_reads_spice_data_and_the_default_branch_of_origin() {
+    fn shared_refs_reads_spice_data_and_the_trunk_of_origin() {
         let dir = scratch("shared-refs");
         let repo = repo_with_commit(&dir);
         let head = git(&repo, &["rev-parse", "HEAD"]);
@@ -690,8 +690,8 @@ mod tests {
 
         let expected = SharedRefs {
             spice: Some(head.clone()),
-            default_branch: Some("dev/x".to_string()),
-            origin_default: Some(head),
+            trunk: Some("dev/x".to_string()),
+            origin_trunk: Some(head),
         };
         assert_eq!(shared_refs(&repo), expected);
     }

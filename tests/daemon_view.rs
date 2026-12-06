@@ -3,8 +3,8 @@ mod support;
 use serde_json::Value;
 use support::daemon::{Watchd, ev, sleep, wait_for};
 
-fn comment(iid: u64) -> String {
-    serde_json::json!({"kind": "comment", "iid": iid, "title": "Add foo", "url": "u", "actor": "anna",
+fn comment(number: u64) -> String {
+    serde_json::json!({"kind": "comment", "number": number, "title": "Add foo", "url": "u", "actor": "anna",
         "detail": "Why?", "branch": "b", "item": "thread:d1"})
     .to_string()
 }
@@ -31,10 +31,10 @@ fn row_kinds(view: &Value) -> Vec<String> {
 /// An author watch whose delivery has one comment, and a report of it.
 fn reported_comment(w: &Watchd) -> String {
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
     w.events(&author, &[comment(5)]);
-    assert_eq!(w.watch_wait(&["--mr", "5"]).code, 0);
-    assert_eq!(w.report("{}", &["--mr", "5"]).code, 0);
+    assert_eq!(w.watch_wait(&["--pr", "5"]).code, 0);
+    assert_eq!(w.report("{}", &["--pr", "5"]).code, 0);
     author
 }
 
@@ -70,8 +70,8 @@ fn follow_sends_a_changed_view_only_once() {
     assert_eq!(views(&output, &author).len(), before);
 }
 
-fn approved(iid: u64) -> String {
-    serde_json::json!({"kind": "approved", "iid": iid, "title": "Add foo", "url": "u", "actor": "bob",
+fn approved(number: u64) -> String {
+    serde_json::json!({"kind": "approved", "number": number, "title": "Add foo", "url": "u", "actor": "bob",
         "detail": "approved", "branch": "b"})
     .to_string()
 }
@@ -106,13 +106,13 @@ fn an_approval_reaches_the_view_and_not_the_agent() {
 fn a_comment_wakes_and_an_approval_waits_for_the_report() {
     let w = Watchd::new();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
-    assert_eq!(w.watch(&["--mr", "5"]).code, 0);
+    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
 
     w.events(&author, &[comment(5), approved(5)]);
     let wait = w.wait();
-    assert_eq!(w.report("{}", &["--mr", "5"]).code, 0);
+    assert_eq!(w.report("{}", &["--pr", "5"]).code, 0);
 
     assert_eq!(support::each(&wait.out, "kind"), "comment");
     assert!(
@@ -142,7 +142,7 @@ fn artifact_shows_in_the_view() {
     let w = Watchd::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
-    // The default branch of an artifact is the branch that the local round read.
+    // The branch of an artifact with no `--branch` is the branch that the local round read.
     wait_for(10, || w.worktree_state(&w.env.repo)["branch"] == "main");
 
     let run = artifact(&w, &["spec", "/x/spec.md"]);
@@ -160,14 +160,14 @@ fn artifact_shows_in_the_view() {
 }
 
 #[test]
-fn mr_draft_title_names_a_branch_with_no_mr() {
+fn pr_draft_title_names_a_branch_with_no_pr() {
     let w = Watchd::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     let draft = w.env.dir.join("draft.md");
     std::fs::write(&draft, "Notes\n# Show sync\n\nBody\n").unwrap();
 
-    let run = artifact(&w, &["MR draft", draft.to_str().unwrap(), "--branch", "main"]);
+    let run = artifact(&w, &["PR draft", draft.to_str().unwrap(), "--branch", "main"]);
     let titled = wait_for(10, || {
         views(&output, &author).last().is_some_and(|view| {
             view["branches"]
@@ -199,7 +199,7 @@ fn rows_prints_the_view() {
     let w = Watchd::new();
     reported_comment(&w);
 
-    let run = w.client_in(&w.env.repo, &["rows", "--mr", "5"]);
+    let run = w.client_in(&w.env.repo, &["rows", "--pr", "5"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert!(
@@ -227,19 +227,19 @@ fn rows_prints_nothing_with_no_view() {
 fn report_prints_nothing_without_print() {
     let w = Watchd::new();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 4, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
     w.events(&author, &[comment(5)]);
-    assert_eq!(w.watch_wait(&["--mr", "5"]).code, 0);
+    assert_eq!(w.watch_wait(&["--pr", "5"]).code, 0);
 
-    let quiet = w.report("{}", &["--mr", "5"]);
-    let printed = w.report("{}", &["--mr", "5", "--print"]);
+    let quiet = w.report("{}", &["--pr", "5"]);
+    let printed = w.report("{}", &["--pr", "5", "--print"]);
 
     assert_eq!((quiet.code, quiet.out.as_str()), (0, ""));
     assert!(printed.out.contains("Why?"), "{}", printed.out);
 }
 
-fn unaddressed(iid: u64) -> String {
-    serde_json::json!({"kind": "unaddressed", "iid": iid, "title": "Add foo", "url": "u", "actor": "anna",
+fn unaddressed(number: u64) -> String {
+    serde_json::json!({"kind": "unaddressed", "number": number, "title": "Add foo", "url": "u", "actor": "anna",
         "detail": "Why?", "branch": "b", "item": "thread:d1"})
     .to_string()
 }
@@ -248,7 +248,8 @@ fn unaddressed(iid: u64) -> String {
 fn a_comment_wakes_after_a_round_that_handled_its_thread_row() {
     let w = Watchd::new();
     let author = reported_comment(&w);
-    let pushed = r#"{"kind":"pushed","iid":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b"}"#;
+    let pushed =
+        r#"{"kind":"pushed","number":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b"}"#;
 
     w.events(&author, &[pushed.to_string(), unaddressed(5)]);
     w.managed_rounds(2);
@@ -263,7 +264,7 @@ fn a_comment_wakes_after_a_round_that_handled_its_thread_row() {
 fn a_handled_thread_row_keeps_its_comment_that_waits_in_the_inbox() {
     let w = Watchd::new();
     let author = reported_comment(&w);
-    let other = serde_json::json!({"kind": "comment", "iid": 5, "title": "Add foo", "url": "u", "actor": "bob",
+    let other = serde_json::json!({"kind": "comment", "number": 5, "title": "Add foo", "url": "u", "actor": "bob",
         "detail": "And this?", "branch": "b", "item": "thread:d2"})
     .to_string();
 
@@ -281,8 +282,8 @@ fn a_handled_thread_row_keeps_its_comment_that_waits_in_the_inbox() {
 fn a_review_watch_has_a_review_view_in_place_of_the_author_view() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
-    w.fake(&review, "state", r#"{"version": 4, "present": []}"#);
-    assert_eq!(w.watch(&["--review", "--mr", "5"]).code, 0);
+    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
 
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     let found = wait_for(10, || !views(&output, &review).is_empty());
@@ -304,15 +305,18 @@ fn a_hub_watch_has_a_hub_view() {
 }
 
 #[test]
-fn a_bump_worktree_wakes_for_a_passed_pipeline() {
+fn bump_watch_has_the_bump_role() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
-    w.fake(&review, "state", r#"{"version": 4, "present": []}"#);
-    assert_eq!(w.client_in(&w.env.repo, &["kind", "bump"]).code, 0);
+    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    assert_eq!(w.client_in(&w.env.repo, &["role", "bump"]).code, 0);
     w.events(&review, &[ev("pipeline", 5)]);
 
-    let wait = w.watch_wait(&["--review", "--mr", "5"]);
+    assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
+    let role = w.watch_of(&review)["role"].clone();
+    let wait = w.wait();
 
+    assert_eq!(role, "bump", "{}", w.state()["watches"]);
     assert_eq!(support::each(&wait.out, "kind"), "pipeline", "{}", wait.out);
 }
 

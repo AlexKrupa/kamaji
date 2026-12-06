@@ -1,16 +1,16 @@
-//! The report of the last delivery of a subscription and of its pending items, in the sections
+//! The report of the last delivery of a watch and of its pending items, in the sections
 //! Needs you, Agent, and Info.
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::core::items::{Item, Items, Owner, RoutedEvent, is_pull_item};
-use crate::core::subs::Mode;
-use crate::engine::event::{Event, EventKind};
+use crate::core::items::{Item, Items, Owner, RowEvent, is_pull_item};
+use crate::core::role::Role;
+use crate::forge::event::{Event, EventKind};
 use crate::platform::local_time;
 
-/// The input of the model.
+/// The input of the agent.
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportInput {
@@ -20,7 +20,7 @@ pub struct ReportInput {
     /// The rows of the Agent section, whose pending items go away.
     #[serde(default)]
     pub agent: Vec<serde_json::Value>,
-    /// Pending items to dismiss, also items that the model added.
+    /// Pending items to dismiss, also items that the agent added.
     #[serde(default)]
     pub dismiss: Vec<serde_json::Value>,
     #[serde(default)]
@@ -30,10 +30,10 @@ pub struct ReportInput {
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
 pub struct Add {
     pub section: AddSection,
-    pub iid: Option<u64>,
+    pub number: Option<u64>,
     pub what: Option<String>,
     pub result: Option<String>,
-    /// The URL of a row with no MR, for example of a pipeline.
+    /// The URL of a row with no PR, for example of a pipeline.
     pub url: Option<String>,
 }
 
@@ -73,11 +73,11 @@ pub struct Known {
 pub struct Row {
     pub n: u64,
     pub section: RowSection,
-    pub iid: Option<u64>,
+    pub number: Option<u64>,
     pub title: Option<String>,
     pub url: Option<String>,
     pub event: Option<Event>,
-    /// The text of a model row, else the sentence comes from the event.
+    /// The text of an agent row, else the sentence comes from the event.
     pub what: Option<String>,
     pub result: String,
     /// The time of an item from an earlier delivery.
@@ -87,7 +87,7 @@ pub struct Row {
 #[derive(Clone, Debug)]
 pub struct Link {
     pub title: Option<String>,
-    pub iid: Option<u64>,
+    pub number: Option<u64>,
     pub url: String,
 }
 
@@ -116,23 +116,23 @@ pub(crate) fn without_anchor(url: &str) -> String {
 pub fn build_report(
     input: &ReportInput,
     items: &Items,
-    delivery: &[RoutedEvent],
-    engine_titles: &BTreeMap<u64, String>,
+    delivery: &[RowEvent],
+    forge_titles: &BTreeMap<u64, String>,
     now: i64,
 ) -> (Items, ReportData) {
     let agent: Vec<u64> = input.agent.iter().filter_map(number_of).collect();
     let dismiss: Vec<u64> = input.dismiss.iter().filter_map(number_of).collect();
     let cell = |n: u64| input.cells.get(&n.to_string()).map(text_of);
     // Of the events of one row, a comment wins over its unaddressed line.
-    let mut events: Vec<&RoutedEvent> = Vec::new();
-    let mut by_row: Vec<&RoutedEvent> = delivery.iter().collect();
+    let mut events: Vec<&RowEvent> = Vec::new();
+    let mut by_row: Vec<&RowEvent> = delivery.iter().collect();
     by_row.sort_by_key(|event| (event.row, event.event.kind == EventKind::Unaddressed));
     for event in by_row {
         if events.last().is_none_or(|last| last.row != event.row) {
             events.push(event);
         }
     }
-    // Each round with events repeats the unaddressed line of each open thread.
+    // Each forge round with events repeats the unaddressed line of each open thread.
     let delivered: Vec<u64> = delivery
         .iter()
         .filter(|event| event.event.kind != EventKind::Unaddressed)
@@ -143,7 +143,7 @@ pub fn build_report(
         .iter()
         .map(|event| {
             (
-                event.event.iid,
+                event.event.number,
                 event.event.title.clone(),
                 Some(event.event.url.clone()),
             )
@@ -152,18 +152,18 @@ pub fn build_report(
             items
                 .items
                 .iter()
-                .map(|item| (item.iid, item.title.clone(), item.url.clone())),
+                .map(|item| (item.number, item.title.clone(), item.url.clone())),
         );
-    for (iid, title, url) in sources {
-        let Some(iid) = iid else { continue };
-        known.entry(iid).or_insert(Known {
+    for (number, title, url) in sources {
+        let Some(number) = number else { continue };
+        known.entry(number).or_insert(Known {
             title,
             url: Some(without_anchor(&url.unwrap_or_default())),
         });
     }
-    // The engine state has the titles of the MRs with no event.
-    for (iid, title) in engine_titles {
-        known.entry(*iid).or_insert(Known {
+    // The forge state has the titles of the PRs with no event.
+    for (number, title) in forge_titles {
+        known.entry(*number).or_insert(Known {
             title: Some(title.clone()),
             url: None,
         });
@@ -190,17 +190,21 @@ pub fn build_report(
     for add in &input.add {
         let n = state.next;
         state.next += 1;
-        let mr = add.iid.and_then(|iid| known.get(&iid)).cloned().unwrap_or_default();
+        let pr = add
+            .number
+            .and_then(|number| known.get(&number))
+            .cloned()
+            .unwrap_or_default();
         let result = add.result.clone().unwrap_or_default();
         let section = match add.section {
             AddSection::Needs => {
                 state.items.push(Item {
                     n,
-                    item: format!("model:{n}"),
-                    owner: Owner::Model,
-                    iid: add.iid,
-                    title: mr.title,
-                    url: add.url.clone().or(mr.url),
+                    item: format!("agent:{n}"),
+                    owner: Owner::Agent,
+                    number: add.number,
+                    title: pr.title,
+                    url: add.url.clone().or(pr.url),
                     what: add.what.clone(),
                     result: Some(result),
                     since: Some(now),
@@ -215,9 +219,9 @@ pub fn build_report(
         added_rows.push(Row {
             n,
             section,
-            iid: add.iid,
-            title: mr.title,
-            url: add.url.clone().or(mr.url),
+            number: add.number,
+            title: pr.title,
+            url: add.url.clone().or(pr.url),
             event: None,
             what: add.what.clone(),
             result,
@@ -228,7 +232,7 @@ pub fn build_report(
     let item_row = |item: &Item, section: RowSection| Row {
         n: item.n,
         section,
-        iid: item.iid,
+        number: item.number,
         title: item
             .title
             .clone()
@@ -242,10 +246,10 @@ pub fn build_report(
             false => item.since,
         },
     };
-    let event_row = |event: &RoutedEvent, section: RowSection| Row {
+    let event_row = |event: &RowEvent, section: RowSection| Row {
         n: event.row,
         section,
-        iid: event.event.iid,
+        number: event.event.number,
         title: event.event.title.clone().or_else(|| Some(event.event.branch.clone())),
         url: Some(event.event.url.clone()),
         event: Some(event.event.clone()),
@@ -285,8 +289,8 @@ pub fn build_report(
         let Some(url) = row.url.as_ref().filter(|url| !url.is_empty()) else {
             continue;
         };
-        let key = match row.iid {
-            Some(iid) => format!("!{iid}"),
+        let key = match row.number {
+            Some(number) => format!("!{number}"),
             None => row.title.clone().unwrap_or_else(|| "null".to_string()),
         };
         if links.iter().all(|(known_key, _)| *known_key != key) {
@@ -294,7 +298,7 @@ pub fn build_report(
                 key,
                 Link {
                     title: row.title.clone(),
-                    iid: row.iid,
+                    number: row.number,
                     url: without_anchor(url),
                 },
             ));
@@ -346,7 +350,7 @@ pub fn sentence(event: &Event) -> String {
         EventKind::Note => by(actor, &format!("commented: \"{detail}\"")),
         EventKind::Reaction => by(actor, &format!("reacted {detail}")),
         EventKind::Opened => by(actor, "opened a dependency bump"),
-        EventKind::DefaultFailed => failed(event),
+        EventKind::TrunkFailed => failed(event),
         EventKind::Pipeline if event.jobs.is_some() => failed(event),
         EventKind::Pipeline => "Pipeline passed".to_string(),
         EventKind::Approved => by(actor, "approved"),
@@ -466,10 +470,10 @@ fn work_table(rows: &[&Row]) -> Vec<String> {
     table(&["#", "Section", "What happened", "Proposal or result"], &cells)
 }
 
-pub fn render(mode: Mode, time: &str, mrs: &[u64], data: &ReportData) -> String {
+pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String {
     let mut lines = vec![time.to_string()];
-    match mode {
-        Mode::Hub => {
+    match role {
+        Role::Hub => {
             if data.rows.is_empty() {
                 return time.to_string();
             }
@@ -488,43 +492,43 @@ pub fn render(mode: Mode, time: &str, mrs: &[u64], data: &ReportData) -> String 
                 .collect();
             lines.push(String::new());
             lines.extend(table(
-                &["#", "Section", "MR", "What happened", "Proposal or result"],
+                &["#", "Section", "PR", "What happened", "Proposal or result"],
                 &cells,
             ));
             lines.push(String::new());
             for link in &data.links {
-                lines.push(match link.iid {
-                    Some(iid) => format!("- {} (!{iid}) {}", title_text(&link.title), link.url),
+                lines.push(match link.number {
+                    Some(number) => format!("- {} (!{number}) {}", title_text(&link.title), link.url),
                     None => format!("- {} {}", title_text(&link.title), link.url),
                 });
             }
         }
-        Mode::Author | Mode::Review => {
-            // A watch with no `--mr` list reports each MR that the check knows.
+        Role::Author | Role::Review | Role::Bump | Role::Debug => {
+            // A watch with no `--pr` list reports each PR that the check knows.
             let known: Vec<u64> = data.known.keys().copied().collect();
-            let mrs = if mrs.is_empty() { known.as_slice() } else { mrs };
-            for iid in mrs {
-                let mr_rows: Vec<&Row> = data.rows.iter().filter(|row| row.iid == Some(*iid)).collect();
-                let mr = data.known.get(iid).cloned().unwrap_or_default();
-                if mr_rows.is_empty() && mr.title.is_none() {
+            let prs = if prs.is_empty() { known.as_slice() } else { prs };
+            for number in prs {
+                let pr_rows: Vec<&Row> = data.rows.iter().filter(|row| row.number == Some(*number)).collect();
+                let pr = data.known.get(number).cloned().unwrap_or_default();
+                if pr_rows.is_empty() && pr.title.is_none() {
                     continue;
                 }
                 lines.push(String::new());
-                let url = mr
+                let url = pr
                     .url
                     .filter(|url| !url.is_empty())
                     .map(|url| format!(" {url}"))
                     .unwrap_or_default();
-                lines.push(format!("{} (!{iid}){url}", title_text(&mr.title)));
-                if !mr_rows.is_empty() {
+                lines.push(format!("{} (!{number}){url}", title_text(&pr.title)));
+                if !pr_rows.is_empty() {
                     lines.push(String::new());
-                    lines.extend(work_table(&mr_rows));
+                    lines.extend(work_table(&pr_rows));
                 }
             }
             let other: Vec<&Row> = data
                 .rows
                 .iter()
-                .filter(|row| !row.iid.is_some_and(|iid| mrs.contains(&iid)))
+                .filter(|row| !row.number.is_some_and(|number| prs.contains(&number)))
                 .collect();
             if !other.is_empty() {
                 lines.push(String::new());
@@ -540,15 +544,15 @@ mod tests {
     use super::*;
     use crate::core::items::assign_rows;
 
-    const MR_URL: &str = "https://gitlab.example.com/app/-/merge_requests";
+    const PR_URL: &str = "https://gitlab.example.com/app/-/merge_requests";
     const PL_URL: &str = "https://gitlab.example.com/app/-/pipelines";
 
     fn input(json: &str) -> ReportInput {
         serde_json::from_str(json).unwrap()
     }
 
-    fn mr_event(kind: EventKind, iid: u64, actor: &str, detail: &str, url: &str) -> Event {
-        Event::new(kind, Some(iid), Some("Add foo"), url, actor, detail, "b")
+    fn pr_event(kind: EventKind, number: u64, actor: &str, detail: &str, url: &str) -> Event {
+        Event::new(kind, Some(number), Some("Add foo"), url, actor, detail, "b")
     }
 
     #[test]
@@ -560,8 +564,8 @@ mod tests {
 
     #[test]
     fn mergeable_row_gives_the_open_thread_count() {
-        let with_threads = mr_event(EventKind::Mergeable, 5, "", "2 open threads", "u");
-        let without_threads = mr_event(EventKind::Mergeable, 5, "", "", "u");
+        let with_threads = pr_event(EventKind::Mergeable, 5, "", "2 open threads", "u");
+        let without_threads = pr_event(EventKind::Mergeable, 5, "", "", "u");
 
         assert_eq!(sentence(&with_threads), "Ready to merge, 2 open threads");
         assert_eq!(sentence(&without_threads), "Ready to merge");
@@ -575,28 +579,28 @@ mod tests {
             None,
             "",
             "",
-            "the checkout has changes in tracked files",
+            "the main worktree has changes in tracked files",
             "main",
         );
 
         assert_eq!(
             sentence(&event),
-            "Pull blocked: the checkout has changes in tracked files"
+            "Pull blocked: the main worktree has changes in tracked files"
         );
     }
 
     #[test]
-    fn report_hub_mode_is_one_table_with_mr_column() {
+    fn report_of_the_hub_is_one_table_with_pr_column() {
         let todo = Event {
             item: Some("todo:11".to_string()),
-            ..mr_event(EventKind::Todo, 5, "anna", "review_requested", &format!("{MR_URL}/5"))
+            ..pr_event(EventKind::Todo, 5, "anna", "review_requested", &format!("{PR_URL}/5"))
         };
         let failed = Event {
             previous: Some(Some("success".to_string())),
-            item: Some("main-failed:develop".to_string()),
+            item: Some("trunk-failed:develop".to_string()),
             jobs: Some(vec!["unit-tests".to_string()]),
             ..Event::new(
-                EventKind::DefaultFailed,
+                EventKind::TrunkFailed,
                 None,
                 None,
                 &format!("{PL_URL}/88123"),
@@ -605,12 +609,12 @@ mod tests {
                 "develop",
             )
         };
-        let reaction = mr_event(
+        let reaction = pr_event(
             EventKind::Reaction,
             5,
             "bob",
             ":tada: on your comment",
-            &format!("{MR_URL}/5#note_7"),
+            &format!("{PR_URL}/5#note_7"),
         );
         let mut items = Items::default();
         let delivery = assign_rows(&mut items, vec![todo, failed, reaction], 100);
@@ -622,17 +626,17 @@ mod tests {
             200,
         );
         assert_eq!(
-            render(Mode::Hub, "10:00", &[], &data),
+            render(Role::Hub, "10:00", &[], &data),
             format!(
                 "10:00
 
-| #   | Section   | MR      | What happened                       | Proposal or result |
+| #   | Section   | PR      | What happened                       | Proposal or result |
 | --- | --------- | ------- | ----------------------------------- | ------------------ |
 | 1   | Needs you | Add foo | @anna requested your review         |                    |
 | 2   | Agent     | develop | Pipeline failed: unit-tests         | Retried, 1 of 2    |
 | 3   | Info      | Add foo | @bob reacted :tada: on your comment |                    |
 
-- Add foo (!5) {MR_URL}/5
+- Add foo (!5) {PR_URL}/5
 - develop {PL_URL}/88123"
             )
         );
@@ -641,15 +645,15 @@ mod tests {
     }
 
     #[test]
-    fn report_author_mode_is_one_table_for_each_mr_with_title_and_url() {
-        let delivery = vec![RoutedEvent {
-            event: mr_event(EventKind::Approved, 5, "anna", "approved", "u"),
+    fn report_of_an_author_is_one_table_for_each_pr_with_title_and_url() {
+        let delivery = vec![RowEvent {
+            event: pr_event(EventKind::Approved, 5, "anna", "approved", "u"),
             row: 1,
         }];
         let titles = BTreeMap::from([(5, "Add foo".to_string()), (6, "Add bar".to_string())]);
         let (_, data) = build_report(&input("{}"), &Items::default(), &delivery, &titles, 200);
         assert_eq!(
-            render(Mode::Author, "10:00", &[5, 6], &data),
+            render(Role::Author, "10:00", &[5, 6], &data),
             "10:00
 
 Add foo (!5) u
@@ -663,19 +667,19 @@ Add bar (!6)"
     }
 
     #[test]
-    fn report_author_mode_with_no_mr_list_has_a_table_for_each_known_mr() {
-        let delivery = vec![RoutedEvent {
-            event: mr_event(EventKind::Approved, 5, "anna", "approved", "u"),
+    fn report_of_an_author_with_no_pr_list_has_a_table_for_each_known_pr() {
+        let delivery = vec![RowEvent {
+            event: pr_event(EventKind::Approved, 5, "anna", "approved", "u"),
             row: 1,
         }];
         let titles = BTreeMap::from([(10, "Add bar".to_string()), (5, "Add foo".to_string())]);
         let (_, data) = build_report(&input("{}"), &Items::default(), &delivery, &titles, 200);
 
         assert_eq!(
-            render(Mode::Author, "10:00", &[], &data),
-            render(Mode::Author, "10:00", &[5, 10], &data)
+            render(Role::Author, "10:00", &[], &data),
+            render(Role::Author, "10:00", &[5, 10], &data)
         );
-        assert_ne!(render(Mode::Author, "10:00", &[], &data), "10:00");
+        assert_ne!(render(Role::Author, "10:00", &[], &data), "10:00");
     }
 
     #[test]
@@ -713,16 +717,16 @@ Add bar (!6)"
     }
 
     #[test]
-    fn report_add_needs_opens_a_model_item_with_a_new_number() {
+    fn report_add_needs_opens_an_agent_item_with_a_new_number() {
         let items = Items {
             next: 4,
             items: Vec::new(),
         };
-        let add = r#"{"add": [{"section": "needs", "iid": 5, "what": "Fix waits", "result": "Ask the agent"}]}"#;
+        let add = r#"{"add": [{"section": "needs", "number": 5, "what": "Fix waits", "result": "Ask the agent"}]}"#;
         let (items, data) = build_report(&input(add), &items, &[], &BTreeMap::new(), 200);
         assert_eq!(items.next, 5);
         let item = &items.items[0];
-        assert_eq!((item.n, item.item.as_str(), item.owner), (4, "model:4", Owner::Model));
+        assert_eq!((item.n, item.item.as_str(), item.owner), (4, "agent:4", Owner::Agent));
         assert_eq!(
             (item.what.as_deref(), item.result.as_deref(), item.since),
             (Some("Fix waits"), Some("Ask the agent"), Some(200))
@@ -737,13 +741,13 @@ Add bar (!6)"
             n: 1,
             item: "thread:d1".to_string(),
             owner: Owner::Daemon,
-            iid: Some(5),
+            number: Some(5),
             title: Some("Add foo".to_string()),
             url: Some("u".to_string()),
             what: None,
             result: None,
             since: Some(100),
-            event: Some(mr_event(EventKind::Comment, 5, "anna", "Why?", "u")),
+            event: Some(pr_event(EventKind::Comment, 5, "anna", "Why?", "u")),
         };
         let items = Items {
             next: 3,
@@ -751,14 +755,14 @@ Add bar (!6)"
         };
         let unaddressed = Event {
             item: Some("thread:d1".to_string()),
-            ..mr_event(EventKind::Unaddressed, 5, "anna", "Why?", "u")
+            ..pr_event(EventKind::Unaddressed, 5, "anna", "Why?", "u")
         };
         let delivery = vec![
-            RoutedEvent {
-                event: mr_event(EventKind::Approved, 5, "carl", "approved", "u"),
+            RowEvent {
+                event: pr_event(EventKind::Approved, 5, "carl", "approved", "u"),
                 row: 2,
             },
-            RoutedEvent {
+            RowEvent {
                 event: unaddressed,
                 row: 1,
             },

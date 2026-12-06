@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usage: watch.sh
-# The Rex watch pane. Follows the watch daemon `watchd` and prints an OSC 9 notification for each
-# event of its log, with the notification rules that the herdr watch plugin also uses. Rex shows
+# Usage: watchd.sh
+# The Rex watch pane. Follows the daemon `watchd` and prints an OSC 9 notification for each
+# event of its log, with the notification rules that the herdr `watchd` plugin also uses. Rex shows
 # OSC 9 as a macOS notification. An opened event waits for its route line. The pane also prints
 # each notification as a plain line. When the daemon closes the socket, the pane connects again
 # and gets the log lines after the last one that it read.
@@ -36,13 +36,13 @@ while :; do
       sidebar) [[ -n $last_id ]] || last_id=$(jq -r '.last_id // empty' <<<"$line") ;;
       event)
         if [[ $(jq -r .event.kind <<<"$line") == opened ]]; then
-          opened[$(jq -r '"\(.key) \(.event.iid)"' <<<"$line")]=$line
+          opened[$(jq -r '"\(.key) \(.event.number)"' <<<"$line")]=$line
         else
           show "[$line]"
         fi
         ;;
       route)
-        id=$(jq -r '"\(.key) \(.iid)"' <<<"$line")
+        id=$(jq -r '"\(.key) \(.number)"' <<<"$line")
         if [[ -n ${opened[$id]:-} ]]; then
           show "[${opened[$id]},$line]"
           unset "opened[$id]"

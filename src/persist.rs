@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 
 /// No migrations: a file of a different version is dropped. The daemon keeps the version of its
 /// state folder in `FORMAT_FILE`.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 pub const FORMAT_FILE: &str = "format";
 
@@ -91,8 +91,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::core::subs::Agent;
-    use crate::engine::state::HubState;
+    use crate::core::watches::Watch;
+    use crate::forge::state::HubState;
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("watchd-persist-{}-{name}", std::process::id()));
@@ -101,33 +101,33 @@ mod tests {
         dir
     }
 
-    const BASH_SUB: &str =
-        r#"{"key":"app","slug":"app","repo":"/r","mode":"hub","mrs":[],"interval":120,"session":"s","ended_mrs":[]}"#;
+    const BASH_WATCH: &str =
+        r#"{"key":"app","slug":"app","repo":"/r","role":"hub","prs":[],"interval":120,"session":"s","ended_prs":[]}"#;
 
     #[test]
     fn file_without_version_is_dropped() {
         let path = scratch("none").join("app.json");
-        std::fs::write(&path, BASH_SUB).unwrap();
+        std::fs::write(&path, BASH_WATCH).unwrap();
 
-        let loaded = load::<Agent>(&path).unwrap();
+        let loaded = load::<Watch>(&path).unwrap();
 
         assert!(matches!(loaded, Some(Load::Dropped(reason)) if reason == "format none not supported"));
     }
 
     #[test]
-    fn saved_record_loads_as_current() {
+    fn saved_watch_loads_as_current() {
         let path = scratch("current").join("app.json");
-        let sub: Agent = serde_json::from_str(BASH_SUB).unwrap();
+        let watch: Watch = serde_json::from_str(BASH_WATCH).unwrap();
 
-        save(&path, &sub).unwrap();
+        save(&path, &watch).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("{\n  \"version\": 4,\n"), "{text}");
-        assert!(matches!(load::<Agent>(&path).unwrap(), Some(Load::Current(loaded)) if loaded == sub));
+        assert!(text.starts_with("{\n  \"version\": 5,\n"), "{text}");
+        assert!(matches!(load::<Watch>(&path).unwrap(), Some(Load::Current(loaded)) if loaded == watch));
     }
 
     #[test]
-    fn saved_record_with_integer_map_keys_loads_as_current() {
+    fn saved_watch_with_integer_map_keys_loads_as_current() {
         let path = scratch("integer-keys").join("app.json");
         let state = HubState {
             ended: BTreeMap::from([(6198, 1_700_000_000)]),
@@ -145,7 +145,7 @@ mod tests {
         let path = scratch("unknown").join("app.json");
         std::fs::write(&path, r#"{"version": 7, "key": "app"}"#).unwrap();
 
-        let loaded = load::<Agent>(&path).unwrap();
+        let loaded = load::<Watch>(&path).unwrap();
 
         assert!(matches!(loaded, Some(Load::Dropped(reason)) if reason == "format 7 not supported"));
     }
@@ -156,9 +156,9 @@ mod tests {
         std::fs::write(dir.join("empty.json"), "\n").unwrap();
         std::fs::write(dir.join("bad.json"), "not json").unwrap();
 
-        assert!(load::<Agent>(&dir.join("none.json")).unwrap().is_none());
-        assert!(load::<Agent>(&dir.join("empty.json")).unwrap().is_none());
-        assert!(load::<Agent>(&dir.join("bad.json")).is_err());
+        assert!(load::<Watch>(&dir.join("none.json")).unwrap().is_none());
+        assert!(load::<Watch>(&dir.join("empty.json")).unwrap().is_none());
+        assert!(load::<Watch>(&dir.join("bad.json")).is_err());
     }
 
     #[test]

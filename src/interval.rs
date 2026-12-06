@@ -32,7 +32,7 @@ pub fn is_network_error(stderr: &str) -> bool {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum NapEnd {
+pub enum IntervalEnd {
     Done,
     /// A poke or a stop.
     Interrupted,
@@ -41,7 +41,12 @@ pub enum NapEnd {
 }
 
 /// `sleep` gives `(woken, awake)`: true for a wake-up, and false for no full wake after the step.
-pub async fn nap<Now, Sleep, SleepFuture>(interval: Duration, max_step: Duration, now: Now, mut sleep: Sleep) -> NapEnd
+pub async fn elapse<Now, Sleep, SleepFuture>(
+    interval: Duration,
+    max_step: Duration,
+    now: Now,
+    mut sleep: Sleep,
+) -> IntervalEnd
 where
     Now: Fn() -> i64,
     Sleep: FnMut(Duration) -> SleepFuture,
@@ -53,14 +58,14 @@ where
         let start = now();
         let (woken, awake) = sleep(step).await;
         if now() - start > step.as_secs() as i64 + 30 || !awake {
-            return NapEnd::Asleep;
+            return IntervalEnd::Asleep;
         }
         left -= step;
         if woken {
-            return NapEnd::Interrupted;
+            return IntervalEnd::Interrupted;
         }
     }
-    NapEnd::Done
+    IntervalEnd::Done
 }
 
 #[cfg(test)]
@@ -69,15 +74,15 @@ mod tests {
 
     use std::cell::Cell;
 
-    fn run(nap_future: impl std::future::Future<Output = NapEnd>) -> NapEnd {
+    fn run(future: impl std::future::Future<Output = IntervalEnd>) -> IntervalEnd {
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        runtime.block_on(nap_future)
+        runtime.block_on(future)
     }
 
     #[test]
     fn clock_jump_longer_than_step_plus_30_seconds_is_a_sleep() {
         let clock = Cell::new(0_i64);
-        let end = run(nap(
+        let end = run(elapse(
             Duration::from_secs(60),
             Duration::from_secs(10),
             || clock.get(),
@@ -86,15 +91,15 @@ mod tests {
                 async { (false, true) }
             },
         ));
-        assert_eq!(end, NapEnd::Asleep);
+        assert_eq!(end, IntervalEnd::Asleep);
         assert_eq!(clock.get(), 41);
     }
 
     #[test]
-    fn nap_waits_in_steps_and_ends_early_on_a_wake_up() {
+    fn elapse_waits_in_steps_and_ends_early_on_a_wake_up() {
         let clock = Cell::new(0_i64);
         let steps = Cell::new(0);
-        let end = run(nap(
+        let end = run(elapse(
             Duration::from_secs(25),
             Duration::from_secs(10),
             || clock.get(),
@@ -104,21 +109,21 @@ mod tests {
                 async { (false, true) }
             },
         ));
-        assert_eq!((end, clock.get(), steps.get()), (NapEnd::Done, 25, 3));
-        let woken = run(nap(
+        assert_eq!((end, clock.get(), steps.get()), (IntervalEnd::Done, 25, 3));
+        let woken = run(elapse(
             Duration::from_secs(25),
             Duration::from_secs(10),
             || 0,
             |_| async { (true, true) },
         ));
-        assert_eq!(woken, NapEnd::Interrupted);
-        let dark = run(nap(
+        assert_eq!(woken, IntervalEnd::Interrupted);
+        let dark = run(elapse(
             Duration::from_secs(25),
             Duration::from_secs(10),
             || 0,
             |_| async { (false, false) },
         ));
-        assert_eq!(dark, NapEnd::Asleep);
+        assert_eq!(dark, IntervalEnd::Asleep);
     }
 
     #[test]

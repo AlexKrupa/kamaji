@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::items::RoutedEvent;
-use crate::core::subs::Mode;
-use crate::engine::event::EventKind;
+use crate::core::items::RowEvent;
+use crate::core::role::Role;
+use crate::forge::event::EventKind;
 
 /// The line types of the event log `events.jsonl`, which `follow` sends to its readers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -51,8 +51,8 @@ pub struct EventLine {
     pub line_type: LineType,
     pub slug: String,
     pub key: String,
-    pub mode: Mode,
-    pub event: RoutedEvent,
+    pub role: Role,
+    pub event: RowEvent,
     pub sound: Sound,
 }
 
@@ -66,8 +66,8 @@ pub struct StoppedLine {
     pub line_type: LineType,
     pub slug: String,
     pub key: String,
-    pub mode: Mode,
-    /// The title of the first MR, `None` in hub mode.
+    pub role: Role,
+    /// The title of the first PR, `None` for the hub.
     pub title: Option<String>,
     /// The first line of the error text.
     pub error: String,
@@ -83,7 +83,7 @@ pub struct RouteLine {
     pub line_type: LineType,
     pub slug: String,
     pub key: String,
-    pub iid: u64,
+    pub number: u64,
     pub action: RouteAction,
 }
 
@@ -122,12 +122,12 @@ pub fn next_id(last: u64, now_millis: u64) -> u64 {
     (last + 1).max(now_millis)
 }
 
-pub fn sound(routed: &RoutedEvent) -> Sound {
+pub fn sound(routed: &RowEvent) -> Sound {
     let event = &routed.event;
     match event.kind {
         EventKind::Todo
         | EventKind::Note
-        | EventKind::DefaultFailed
+        | EventKind::TrunkFailed
         | EventKind::Comment
         | EventKind::Conflict
         | EventKind::NoPipeline
@@ -153,7 +153,7 @@ pub fn sound(routed: &RoutedEvent) -> Sound {
     }
 }
 
-pub fn event_line(slug: &str, key: &str, mode: Mode, now: i64, event: RoutedEvent) -> EventLine {
+pub fn event_line(slug: &str, key: &str, role: Role, now: i64, event: RowEvent) -> EventLine {
     EventLine {
         id: None,
         time: now,
@@ -161,33 +161,33 @@ pub fn event_line(slug: &str, key: &str, mode: Mode, now: i64, event: RoutedEven
         line_type: LineType::Event,
         slug: slug.to_string(),
         key: key.to_string(),
-        mode,
+        role,
         sound: sound(&event),
         event,
     }
 }
 
-pub fn stopped_line(slug: &str, key: &str, mode: Mode, now: i64, title: Option<String>, error: &str) -> StoppedLine {
+pub fn stopped_line(slug: &str, key: &str, role: Role, now: i64, title: Option<String>, error: &str) -> StoppedLine {
     StoppedLine {
         id: None,
         time: now,
         line_type: LineType::Stopped,
         slug: slug.to_string(),
         key: key.to_string(),
-        mode,
+        role,
         title,
         error: error.to_string(),
     }
 }
 
-pub fn route_line(now: i64, key: &str, iid: u64, action: RouteAction) -> RouteLine {
+pub fn route_line(now: i64, key: &str, number: u64, action: RouteAction) -> RouteLine {
     RouteLine {
         id: None,
         time: now,
         line_type: LineType::Route,
         slug: key.to_string(),
         key: key.to_string(),
-        iid,
+        number,
         action,
     }
 }
@@ -208,10 +208,10 @@ pub fn prune_lines(lines: &str, cut: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::event::Event;
+    use crate::forge::event::Event;
 
-    fn routed(kind: EventKind, jobs: Option<Vec<String>>) -> RoutedEvent {
-        RoutedEvent {
+    fn routed(kind: EventKind, jobs: Option<Vec<String>>) -> RowEvent {
+        RowEvent {
             event: Event {
                 jobs,
                 ..Event::new(kind, Some(5), Some("T"), "u", "", "d", "b")
@@ -230,10 +230,10 @@ mod tests {
 
     #[test]
     fn event_line_has_the_fields_of_the_bash_daemon() {
-        let line = event_line("app", "app", Mode::Hub, 100, routed(EventKind::Approved, None));
+        let line = event_line("app", "app", Role::Hub, 100, routed(EventKind::Approved, None));
         assert_eq!(
             serde_json::to_string(&line).unwrap(),
-            r#"{"time":100,"round":"app-100","type":"event","slug":"app","key":"app","mode":"hub","event":{"kind":"approved","iid":5,"title":"T","url":"u","actor":"","detail":"d","branch":"b","row":1},"sound":"none"}"#
+            r#"{"time":100,"round":"app-100","type":"event","slug":"app","key":"app","role":"hub","event":{"kind":"approved","number":5,"title":"T","url":"u","actor":"","detail":"d","branch":"b","row":1},"sound":"none"}"#
         );
     }
 
@@ -246,7 +246,7 @@ mod tests {
         let text = serde_json::to_string(&line).unwrap();
         assert_eq!(
             text,
-            r#"{"id":7,"time":5,"type":"route","slug":"app","key":"app","iid":61,"action":"bump"}"#
+            r#"{"id":7,"time":5,"type":"route","slug":"app","key":"app","number":61,"action":"bump"}"#
         );
         assert_eq!(id_of(&text), 7);
     }

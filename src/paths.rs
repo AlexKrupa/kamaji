@@ -6,7 +6,7 @@ use crate::platform::shasum12;
 #[derive(Clone)]
 pub struct StateDirs {
     pub watchd: PathBuf,
-    pub engine: PathBuf,
+    pub forge: PathBuf,
 }
 
 pub struct ClientDirs {
@@ -26,12 +26,12 @@ impl StateDirs {
     pub fn from_base(base: &Path) -> StateDirs {
         StateDirs {
             watchd: base.join("watchd"),
-            engine: base.join("watch-gitlab"),
+            forge: base.join("watchd/forge"),
         }
     }
 
     /// A repo with the git configuration key `watchd.stateHome` has its own daemon. A client
-    /// there starts no daemon, because its binary can have a different engine.
+    /// there starts no daemon, because its binary can have a different forge.
     pub fn for_client(folder: &Path) -> ClientDirs {
         let value = git(folder, &["config", "--type=path", "--get", "watchd.stateHome"]).unwrap_or_default();
         match value.trim_end() {
@@ -46,19 +46,19 @@ impl StateDirs {
         }
     }
 
-    pub fn engine_state(&self, key: &str) -> PathBuf {
-        self.engine.join(format!("{key}.json"))
+    pub fn forge_state(&self, key: &str) -> PathBuf {
+        self.forge.join(format!("{key}.json"))
     }
 
-    pub fn sub(&self, key: &str) -> PathBuf {
-        self.watchd.join(format!("subs/{key}.json"))
+    pub fn watch(&self, key: &str) -> PathBuf {
+        self.watchd.join(format!("watches/{key}.json"))
     }
 
     pub fn inbox(&self, key: &str) -> PathBuf {
         self.watchd.join(format!("inbox/{key}.jsonl"))
     }
 
-    /// The error text of an ended subscription, for the next client of its session.
+    /// The error text of an ended watch, for the next client of its session.
     pub fn error(&self, key: &str) -> PathBuf {
         self.watchd.join(format!("inbox/{key}.error"))
     }
@@ -71,7 +71,7 @@ impl StateDirs {
         self.watchd.join(format!("inbox/{key}.last.jsonl"))
     }
 
-    /// The report fields of the router rows in the inbox, for the next report of the model.
+    /// The report fields of the handled rows in the inbox, for the next report of the agent.
     pub fn routing(&self, key: &str) -> PathBuf {
         self.watchd.join(format!("inbox/{key}.routing"))
     }
