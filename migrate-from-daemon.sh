@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# One-off move of a machine from the old `daemon` folder to watchd (state format 5). Safe to run again.
+# One-off move of a machine from the old `daemon` folder to watchd (state format 5). Safe to run
+# again.
 #
 # Run it through `claude-restart` from a shell pane in herdr. It quits the Claude sessions, runs
-# this script, and resumes the sessions. First get only the new `claude-restart`, with no build:
+# this script, and resumes the sessions. First get only this script and the new `claude-restart`,
+# with no build:
 #
 #   chezmoi git pull
-#   chezmoi apply --exclude scripts ~/.config/fish/conf.d/claude.fish
+#   chezmoi apply --exclude scripts ~/.config/fish/conf.d/claude.fish \
+#     ~/.config/agents/watchd/migrate-from-daemon.sh
 #   exec fish
 #   claude-restart --run ~/.config/agents/watchd/migrate-from-daemon.sh
 #
