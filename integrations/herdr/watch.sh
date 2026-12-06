@@ -14,11 +14,7 @@
 # line and each sidebar change. Each event log line has an id.
 # State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-watchd/:
 #   reader         the id of the last event log line read
-#   pending.json   the opened events that wait for the route action of the hub
 #   tokens.json    the tokens written to each workspace
-# The notification rules ~/.config/agents/watchd/lib/notify/notify.jq have their configuration in
-# notify.json in the same folder: notify_opened, the route actions of an opened event that give a
-# notification.
 
 set -u
 
@@ -26,7 +22,6 @@ root=${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")" && pwd)}
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
 state_dir=$state_home/herdr-watchd
 notify_dir=$HOME/.config/agents/watchd/lib/notify
-config=${WATCH_NOTIFY_CONFIG:-$notify_dir/notify.json}
 watchd=${WATCHD:-$HOME/.local/bin/watchd}
 
 mkdir -p "$state_dir"
@@ -37,35 +32,20 @@ last_id() {
   [[ $id =~ ^[0-9]+$ ]] && echo "$id"
 }
 
-# in: the new log lines. out: {groups, pending}. A group is the events of one PR in one forge round,
-# one stopped line, or an opened event with its route line. An opened event waits up to 10
-# minutes for its route line.
+# in: the new log lines. out: the groups in log order. A group is one stopped line, one start-failed
+# line, or the events of one PR in one forge round. The route lines are in no group.
 GROUPS_PROGRAM='
-  ($pending[0] // []) as $old
-  | to_entries as $new
-  | [$new[].value | select(.type == "route")] as $routes
-  | [($old + [$new[].value | select(.type == "event" and .event.kind == "opened")])[]
-      | . as $o
-      | {line: $o, route: ([$routes[] | select(.key == $o.key and .number == $o.event.number)][0])}]
-    as $opened
-  | {groups: (
-        ([$new[] | select(.value.type == "stopped") | {index: .key, lines: [.value]}]
-          + ([$new[] | select(.value.type == "event" and .value.event.kind != "opened")]
-            | group_by([.value.round, .value.event.number])
-            | map({index: .[0].key, lines: map(.value)}))
-          | sort_by(.index) | map(.lines))
-        + [$opened[] | select(.route) | [.line, .route]]),
-     pending: [$opened[] | select(.route == null and $now - .line.time <= 600) | .line]}'
+  to_entries
+  | [.[] | select(.value.type | IN("stopped", "start-failed")) | {index: .key, lines: [.value]}]
+    + ([.[] | select(.value.type == "event")]
+      | group_by([.value.round, .value.event.number])
+      | map({index: .[0].key, lines: map(.value)}))
+  | sort_by(.index) | .[].lines'
 
 notify() { # notify <log line>...
-  local result opened_list group note
-  result=$(printf '%s\n' "$@" | jq -sc --slurpfile pending "$state_dir/pending.json" \
-    --argjson now "$(date +%s)" "$GROUPS_PROGRAM") || return 0
-  jq -c .pending <<<"$result" >"$state_dir/pending.json"
-  opened_list=$(jq -c '.notify_opened // ["bump"]' "$config" 2>/dev/null) || opened_list='["bump"]'
-  jq -c '.groups[]' <<<"$result" | while IFS= read -r group; do
-    note=$(jq -c --argjson notify_opened "$opened_list" -f "$notify_dir/notify.jq" <<<"$group") \
-      || continue
+  local group note
+  printf '%s\n' "$@" | jq -sc "$GROUPS_PROGRAM" | while IFS= read -r group; do
+    note=$(jq -c -f "$notify_dir/notify.jq" <<<"$group") || continue
     [ -n "$note" ] || continue
     herdr notification show "$(jq -r .title <<<"$note")" --body "$(jq -r .body <<<"$note")" \
       --sound "$(jq -r .sound <<<"$note")" >/dev/null 2>&1
@@ -145,7 +125,6 @@ handle() { # handle <line>...
       *) events+=("$line") ;;
     esac
   done
-  [ -s "$state_dir/pending.json" ] || echo '[]' >"$state_dir/pending.json"
   [ -s "$state_dir/tokens.json" ] || echo '{}' >"$state_dir/tokens.json"
   if [ -z "$(last_id)" ] && [ -n "$sidebar_line" ]; then
     jq -r '.last_id // 0' <<<"$sidebar_line" >"$state_dir/reader"

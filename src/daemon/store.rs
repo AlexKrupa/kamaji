@@ -1,14 +1,14 @@
 //! The daemon state files, with the daemon as the only writer: each function runs under its state
 //! lock.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::core::eventlog::{LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
+use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::status;
 use crate::core::items::{
     Item, Items, Owner, RowEvent, assign_rows, move_items, prune_ended, prune_items, prune_moved,
@@ -791,7 +791,7 @@ impl Store {
             _ => &target.key,
         };
         let path = self.dirs.items(owner);
-        let routed = match self.read_json::<Items>(&path) {
+        match self.read_json::<Items>(&path) {
             Ok(items) => {
                 let mut items = items.unwrap_or_default();
                 let routed = assign_rows(&mut items, events, now);
@@ -803,21 +803,23 @@ impl Store {
                 self.log(&target.slug, &target.key, "no rows: the items file is not readable");
                 assign_rows(&mut Items::default(), events, now)
             }
-        };
-        let lines = routed
+        }
+    }
+
+    /// One event line for each event. The first event of a row gets the route of the row.
+    pub fn log_events(&self, target: &Target, events: &[RowEvent], routes: &BTreeMap<u64, EventRoute>, now: i64) {
+        let mut routed_rows = BTreeSet::new();
+        let lines = events
             .iter()
             .map(|event| {
-                LogLine::Event(Box::new(event_line(
-                    &target.slug,
-                    &target.key,
-                    target.role,
-                    now,
-                    event.clone(),
-                )))
+                let mut line = event_line(&target.slug, &target.key, target.role, now, event.clone());
+                if routed_rows.insert(event.row) {
+                    line.route = routes.get(&event.row).copied();
+                }
+                LogLine::Event(Box::new(line))
             })
             .collect();
         self.event_log(lines);
-        routed
     }
 
     /// A live agent of the key gets all events, else a live hub gets the worktree events with an item.

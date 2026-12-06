@@ -11,9 +11,11 @@ pub enum LineType {
     Event,
     Stopped,
     Route,
+    #[serde(rename = "start-failed")]
+    StartFailed,
 }
 
-/// `request`: the event asks for the user, and the plugin plays a sound.
+/// `request`: the event is `unaddressed`: it waits for the user. The plugin plays a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sound {
@@ -54,6 +56,17 @@ pub struct EventLine {
     pub role: Role,
     pub event: RowEvent,
     pub sound: Sound,
+    /// Only on the first event of a row with an agent start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<EventRoute>,
+}
+
+/// The agent start of the row of an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct EventRoute {
+    pub action: RouteAction,
+    /// The followers show one notification for the start.
+    pub notify: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -87,12 +100,31 @@ pub struct RouteLine {
     pub action: RouteAction,
 }
 
+/// An agent start of the hub that failed after the event line, or that found an agent on the branch.
+#[derive(Clone, Debug, Serialize)]
+pub struct StartFailedLine {
+    /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    #[serde(rename = "type")]
+    pub line_type: LineType,
+    pub time: i64,
+    pub slug: String,
+    pub key: String,
+    pub number: u64,
+    pub action: RouteAction,
+    pub title: String,
+    /// The first line of the error text.
+    pub error: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub enum LogLine {
     Event(Box<EventLine>),
     Stopped(StoppedLine),
     Route(RouteLine),
+    StartFailed(StartFailedLine),
 }
 
 impl LogLine {
@@ -101,6 +133,7 @@ impl LogLine {
             LogLine::Event(line) => line.id = Some(id),
             LogLine::Stopped(line) => line.id = Some(id),
             LogLine::Route(line) => line.id = Some(id),
+            LogLine::StartFailed(line) => line.id = Some(id),
         }
     }
 }
@@ -164,6 +197,7 @@ pub fn event_line(slug: &str, key: &str, role: Role, now: i64, event: RowEvent) 
         role,
         sound: sound(&event),
         event,
+        route: None,
     }
 }
 
@@ -189,6 +223,27 @@ pub fn route_line(now: i64, key: &str, number: u64, action: RouteAction) -> Rout
         key: key.to_string(),
         number,
         action,
+    }
+}
+
+pub fn start_failed_line(
+    now: i64,
+    key: &str,
+    number: u64,
+    action: RouteAction,
+    title: &str,
+    error: &str,
+) -> StartFailedLine {
+    StartFailedLine {
+        id: None,
+        line_type: LineType::StartFailed,
+        time: now,
+        slug: key.to_string(),
+        key: key.to_string(),
+        number,
+        action,
+        title: title.to_string(),
+        error: error.lines().next().unwrap_or_default().to_string(),
     }
 }
 
@@ -234,6 +289,41 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&line).unwrap(),
             r#"{"time":100,"round":"app-100","type":"event","slug":"app","key":"app","role":"hub","event":{"kind":"approved","number":5,"title":"T","url":"u","actor":"","detail":"d","branch":"b","row":1},"sound":"none"}"#
+        );
+    }
+
+    #[test]
+    fn event_line_has_route_only_with_a_start() {
+        let mut line = event_line("app", "app", Role::Hub, 100, routed(EventKind::Todo, None));
+        let plain = serde_json::to_value(&line).unwrap();
+        line.route = Some(EventRoute {
+            action: RouteAction::Review,
+            notify: true,
+        });
+
+        let text = serde_json::to_string(&line).unwrap();
+
+        assert_eq!(plain.get("route"), None);
+        assert!(
+            text.ends_with(r#","sound":"request","route":{"action":"review","notify":true}}"#),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn start_failed_line_json() {
+        let line = start_failed_line(
+            1000,
+            "app",
+            61,
+            RouteAction::Review,
+            "Fix login",
+            "An agent works on the branch",
+        );
+
+        assert_eq!(
+            serde_json::to_string(&LogLine::StartFailed(line)).unwrap(),
+            r#"{"type":"start-failed","time":1000,"slug":"app","key":"app","number":61,"action":"review","title":"Fix login","error":"An agent works on the branch"}"#
         );
     }
 

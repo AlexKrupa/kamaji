@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, MutexGuard, Notify, RwLock};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::{Store, first_line};
+use crate::config::{ConfigCache, user_file};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
 use crate::core::role::Role;
@@ -30,7 +31,7 @@ use crate::local::{
 };
 use crate::paths::{StateDirs, home};
 use crate::platform::{full_wake, now_seconds, online, redirect_output};
-use crate::router::execute::{ExecuteContext, execute};
+use crate::router::execute::{ExecuteContext, event_routes, execute};
 use crate::router::retry::Retry;
 use crate::router::{self, Facts, Routing};
 use crate::view::View;
@@ -90,6 +91,7 @@ pub struct Daemon {
     test_interval: Option<Duration>,
     pub forge: Box<dyn Forge>,
     workspaces: Box<dyn Workspaces>,
+    config: ConfigCache,
     /// The interval between two status reads of a retried job.
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
@@ -198,6 +200,10 @@ impl Memory {
 
 impl Daemon {
     pub fn new(store: Store, forge: Box<dyn Forge>, workspaces: Box<dyn Workspaces>) -> Daemon {
+        let log_dirs = store.dirs.clone();
+        let config = ConfigCache::new(user_file(), move |error| {
+            store::log(&log_dirs, "", "", &format!("config: {error}"));
+        });
         Daemon {
             dirs: store.dirs.clone(),
             memory: Mutex::new(Memory::new(store)),
@@ -213,6 +219,7 @@ impl Daemon {
             test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
             forge,
             workspaces,
+            config,
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
@@ -418,22 +425,24 @@ impl Daemon {
         events
     }
 
-    /// The lock is free while the router runs, because an agent start takes seconds.
+    /// The router decides before the event lines, so that the first event line of a row with an
+    /// agent start has its route. The lock is free during the agent starts, because a start takes
+    /// seconds.
     async fn route<'a>(
         self: &'a Arc<Self>,
         memory: MutexGuard<'a, Memory>,
         target: &Target,
         events: Vec<Event>,
     ) -> (MutexGuard<'a, Memory>, Vec<RowEvent>) {
-        let mut routed = memory.store.assign(target, events, now_seconds());
+        let now = now_seconds();
+        let mut routed = memory.store.assign(target, events, now);
         let recipient = memory.store.recipient(target, &routed);
         let hub_mode = memory
             .store
             .watch(&target.slug)
             .map_or(HubMode::Auto, |hub| hub.hub_mode);
-        drop(memory);
-        let (routing, lines) = match recipient {
-            Some((key, events)) if key == target.slug => {
+        let hub = match &recipient {
+            Some((key, events)) if *key == target.slug => {
                 let reviews = home().join(".ai").join(&target.slug).join("reviews");
                 let facts = Facts {
                     worktree: match target.role {
@@ -441,8 +450,22 @@ impl Daemon {
                         Role::Author | Role::Review | Role::Bump | Role::Debug => true,
                     },
                     hub_mode,
-                    ..router::read_facts(&reviews, &events)
+                    ..router::read_facts(&reviews, events)
                 };
+                let decisions = router::decide(events, &facts);
+                let config = block_in_place(|| self.config.get(&target.repo));
+                Some((decisions, config))
+            }
+            Some(_) | None => None,
+        };
+        let routes = match &hub {
+            Some((decisions, config)) => event_routes(decisions, config),
+            None => BTreeMap::new(),
+        };
+        memory.store.log_events(target, &routed, &routes, now);
+        drop(memory);
+        let (routing, lines) = match (recipient, hub) {
+            (Some((_, events)), Some((decisions, config))) => {
                 let spawn_retry = |retry: Retry| {
                     let mut retries = self.retries.lock().expect("the retry lock is never poisoned");
                     while retries.try_join_next().is_some() {}
@@ -452,20 +475,21 @@ impl Daemon {
                     repo: &target.repo,
                     key: &target.slug,
                     workspaces: self.workspaces.as_ref(),
+                    config: &config,
                     dirs: &self.dirs,
                     spawn_retry: &spawn_retry,
                 };
-                execute(router::decide(&events, &facts), &events, &ctx).await
+                execute(decisions, &events, &ctx).await
             }
             // An event that does not wake the agent is an Info row, which needs no cell.
-            Some((_, events)) => {
+            (Some((_, events)), None) => {
                 let routing = Routing {
                     handled: handled_rows(target.role, &events),
                     ..Routing::default()
                 };
                 (routing, Vec::new())
             }
-            None => (Routing::default(), Vec::new()),
+            (None, _) => (Routing::default(), Vec::new()),
         };
         router::narrow(&mut routed, &routing.handled);
         let memory = self.lock().await;

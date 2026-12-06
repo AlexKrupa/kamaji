@@ -13,6 +13,7 @@ of the daemon, on PATH.
 | Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 10                                                         |
 | Unwatch                               | `watchd unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command                                           |
 | Daemon status                         | `watchd status`                                                                                                                      |
+| Config value                          | `watchd config get <key>`, for example `ticket.placeholder` or `ticket.url`                                                          |
 | Route action                          | `watchd route --pr <number> --action <bump\|review\|none>`                                                                           |
 | Report                                | `printf '%s' '<json>' \| watchd report <flags of the watch command>`                                                                 |
 | Rows                                  | `watchd rows <flags of the watch command>`                                                                                           |

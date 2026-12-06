@@ -106,7 +106,7 @@ reset() {
   if [ -d "$SAMPLE_STATE" ]; then
     find "$SAMPLE_STATE" -mindepth 1 -maxdepth 1 ! -name step ! -name herdr-watchd -exec rm -rf {} +
   fi
-  rm -f "$plugin_state/reader" "$plugin_state/pending.json"
+  rm -f "$plugin_state/reader"
   rm -rf "$repo" "$origin" "$SAMPLE_ROOT"/repo-*
   git init -q --bare -b main "$origin"
   git init -q -b main "$repo"

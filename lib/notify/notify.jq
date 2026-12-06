@@ -1,9 +1,9 @@
 # The notification of one group of event log lines of the daemon `watchd`.
 #
-#   in:  an array of log lines: the events of one PR in one round, one `stopped` line, or an
-#        `opened` event with its `route` line
-#   $notify_opened: the router actions that give a notification for an opened event
-#   out: {title, body, sound}, or nothing
+#   in:  an array of log lines: the events of one PR in one round, one `stopped` line, or one
+#        `start-failed` line
+#   out: {title, body, sound}, or nothing. An event with `route.notify` gives one notification for
+#        the agent start of the hub, in place of the notification of the events.
 #
 # Pure: the followers of herdr and Rex do the reads and the notifications.
 
@@ -46,24 +46,23 @@ def texts:
 
 def clean: gsub("'"; " ");
 
-def opened_body($action; $actor):
-  if $action == "bump" then "New dependency bump. Bump agent started."
-  elif $action == "review" then "New PR. Review agent started."
-  else "New PR from @\($actor)" end;
+def group_sound: if any(.[]; .sound == "request") then "request" else "none" end;
 
 if .[0].type == "stopped" then
   {title: (.[0].title // "Hub"), body: "Watch stopped: \(.[0].error)", sound: "request"}
-elif any(.[]; .type == "route") then
-  (map(select(.type == "event"))[0]) as $opened | (map(select(.type == "route"))[0]) as $route
-  | select($route.action | IN($notify_opened[]))
-  | {title: ($opened.event.title // $opened.event.branch),
-     body: opened_body($route.action; $opened.event.actor), sound: $opened.sound}
+elif .[0].type == "start-failed" then
+  {title: .[0].title, body: "\(.[0].action | capital) agent did not start: \(.[0].error)",
+   sound: "request"}
+elif any(.[]; .route.notify == true) then
+  (map(select(.route.notify == true))[0]) as $start
+  | {title: ($start.event.title // $start.event.branch),
+     body: "\($start.route.action | capital) agent started", sound: group_sound}
 else
   map(select((.event.kind | IN("unaddressed", "own-comment") | not) and (.event.own != true)))
   | select(length > 0)
   | {title: (.[0].event.title // .[0].event.branch),
      body: (if length == 1 then (.[0].event | texts[0])
        else map(.event | texts[1]) | join(", ") end),
-     sound: (if any(.[]; .sound == "request") then "request" else "none" end)}
+     sound: group_sound}
 end
 | .title |= clean | .body |= clean

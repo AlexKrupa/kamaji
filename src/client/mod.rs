@@ -427,6 +427,44 @@ pub async fn role(args: Vec<String>) -> i32 {
     ask_ok(&current_client(), &Request::Role { role }).await
 }
 
+/// `config get KEY [--repo PATH]`: the merged value, or nothing for an unset key. It needs no daemon.
+pub fn config(args: Vec<String>) -> i32 {
+    let mut args = args.into_iter();
+    match args.next().as_deref() {
+        Some("get") => {}
+        Some(arg) => return die(&format!("unknown config command: {arg}")),
+        None => return die("config needs a command: get"),
+    }
+    let mut key = None;
+    let mut repo = PathBuf::from(".");
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--repo" => match args.next() {
+                Some(path) => repo = PathBuf::from(path),
+                None => return die("--repo needs a path"),
+            },
+            _ if key.is_none() => key = Some(arg),
+            _ => return die(&format!("unexpected argument: {arg}")),
+        }
+    }
+    let Some(key) = key else {
+        return die("config get needs a key");
+    };
+    let config = match crate::config::load(&repo) {
+        Ok(config) => config,
+        Err(error) => return die(&error.to_string()),
+    };
+    let tree = serde_json::to_value(config).unwrap_or_default();
+    let value = key.split('.').try_fold(&tree, |value, part| value.get(part));
+    match value {
+        Some(serde_json::Value::String(text)) => println!("{text}"),
+        Some(serde_json::Value::Bool(flag)) => println!("{flag}"),
+        Some(serde_json::Value::Null) => {}
+        _ => return die(&format!("unknown key: {key}")),
+    }
+    0
+}
+
 pub async fn artifact(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     let (Some(kind), Some(target)) = (args.next(), args.next()) else {

@@ -306,8 +306,9 @@ from a design spec that the user approved.
   and the router dismisses the other event.
 - W8.13 A bump PR is a PR whose author name or id contains `renovate` or `dependabot`, and the
   branch name does not count.
-- W8.14 For a bump PR, the daemon starts a bump agent that runs the `bump` skill on the PR URL, in
-  a new worktree and workspace.
+- W8.14 For a bump PR, the daemon starts a bump agent that runs the skill and args of
+  `routes.bump` of the config (default: the `bump` skill on the PR URL), in a new worktree and
+  workspace.
 - W8.15 Auto-bump runs for each bump PR, also when the user is not a reviewer.
 - W8.16 Auto-bump has no limit, with one workspace for each bump PR.
 - W8.17 Bump PRs that are already open when the watch first starts get no agent.
@@ -316,7 +317,8 @@ from a design spec that the user approved.
 - W8.19 (spec) Two bump branches are of the same dependency when they are equal with no `renovate/`
   or `dependabot/` prefix and no version suffix.
 - W8.20 For a review request from a different person, the daemon starts a review agent that runs
-  the `review-pr` skill on the PR URL, in a new worktree of the PR source branch.
+  the skill and args of `routes.review` of the config (default: the `review-pr` skill on the PR
+  URL), in a new worktree of the PR source branch.
 - W8.21 (spec) Auto-review starts on a `todo` event with the detail `review_requested`. It starts
   at the first hub check after the check that saw the request, and only while the PR is not a
   draft.
@@ -399,6 +401,16 @@ from a design spec that the user approved.
 - W8.61 (spec) In manual mode, a bump PR with no review request and a failed trunk pipeline give no
   row.
 - W8.62 The mode comes only from the argument of `/hub`. No per-repo setting keeps it.
+- W8.63 (spec) The watchd code has no skill names: the config gives the skill of each route.
+- W8.64 (spec) Two TOML files give the config: the user file `~/.config/watchd/config.toml` and
+  the project file `.watchd.toml` in the main checkout of the repo. Both have the same keys, and a
+  project value replaces the user value for each key. Built-in defaults fill the other keys.
+- W8.65 (spec) The `args` of a route is a template with the variables `{url}`, `{number}`,
+  `{title}`, and `{branch}`. The harness adapter gets the args as one argument.
+- W8.66 (spec) An unknown key or an unknown template variable in a config file is an error.
+- W8.67 (spec) The daemon reads a config file again after a change of its modification time. With
+  an invalid file, the daemon writes the error with the file path to its log and keeps the last
+  valid config of the repo.
 
 ## W9 Pending items
 
@@ -472,6 +484,11 @@ from a design spec that the user approved.
   deleted watch then gets an error that tells the agent to run `watchd watch` again.
 - W10.18 The event log has one line for each event with the key, repo, PR title, time, and a sound
   class, and any program can read it.
+- W10.25 (spec) The first event line of a row with an agent start of the hub has a `route` field
+  with the action and the `notify` value of the route. The other event lines have no `route`
+  field. The router decides before the daemon writes the event lines.
+- W10.26 (spec) A failed agent start, or a start on a branch with an agent, writes a
+  `start-failed` line with the PR number and title, the action, and the error text.
 - W10.19 (spec) The event log keeps 7 days of events.
 - W10.20 (spec) The daemon removes the forge state of a key that has had no watch for 7 days.
 - W10.21 (spec) The daemon log has one line for each forge round, error, start, stop, watch change,
@@ -483,7 +500,7 @@ from a design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`,
-  `route`, `report`, `rows`, `artifact`, and `follow`.
+  `route`, `report`, `rows`, `artifact`, `config`, and `follow`.
 - W11.2 `watchd status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `watchd status` and in the sidebar JSON means that the session is not away.
@@ -501,6 +518,9 @@ from a design spec that the user approved.
 - W11.10 `watchd watches --session ID` prints one line for each watch of the session, with its
   role, repo, and PRs. It reads the state files and starts no daemon. A session with no watch
   gives no output.
+- W11.11 (spec) `watchd config get <key> [--repo PATH]` prints one merged config value, or nothing
+  for an unset key. It needs no daemon. With an invalid file or an unknown key, it prints the error
+  and exits with code 1.
 
 ## W12 Reports
 
@@ -599,13 +619,13 @@ from a design spec that the user approved.
   stopped: <error text>` as the body.
 - W14.9 The own events of the user give no notification, for example an assignment of the user to an
   own PR.
-- W14.10 An `opened` event gets a notification only after the route action, and by default only
-  for a new dependency bump.
+- W14.10 (spec) Each agent start of the hub gives one notification.
 - W14.11 (spec) With no hub agent, a new PR gives no notification.
-- W14.12 A configuration lists the route actions that give a notification for a new PR, and the
-  user can get notifications for other new PRs.
-- W14.13 (spec) The notification of a new bump PR shows the action, for example `New dependency
-  bump. Bump agent started.`, and a review request gets its notification from its `todo` event.
+- W14.12 (spec) A group with an event whose `route.notify` is true gives one notification `Review
+  agent started` or `Bump agent started`, with the PR title and the sound of the group. With
+  `notify = false` in the route config, the events give their usual notification.
+- W14.13 (spec) A `start-failed` line gives the notification `Review agent did not start: <error>`
+  or `Bump agent did not start: <error>`, with sound.
 - W14.14 (spec) The watch works with no herdr, and then nothing sends notifications.
 
 ## W15 Author agent

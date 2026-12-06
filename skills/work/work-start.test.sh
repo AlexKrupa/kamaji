@@ -104,9 +104,10 @@ EOF
 chmod +x "$tmp/bin/herdr" "$tmp/bin/git-spice" "$tmp/bin/after-turn" "$tmp/bin/glab" \
   "$tmp/bin/start-fake" "$tmp/bin/watchd"
 # Fake integrations. The fake adapter prints --fake-name, the title, then the flags, one on each
-# line, and refuses a flag that is not --model or --effort. Its skill line is "SKILL <name>
-# <args>". start-fake marks the sandbox start command of the folder. The plain integration
-# has no sandbox start command. $tmp/integrations has only the fake integration, $tmp/two has both.
+# line, and refuses a flag that is not --model or --effort. Its skill line is "SKILL", then each
+# argument in angle brackets. start-fake marks the sandbox start command of the folder. The plain
+# integration has no sandbox start command. $tmp/integrations has only the fake integration,
+# $tmp/two has both.
 mkdir -p "$tmp/integrations/fake" "$tmp/two/plain"
 cat >"$tmp/integrations/fake/agent.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -121,7 +122,7 @@ case $1 in
       esac
     done
     printf '%s\n' --fake-name "$title" "$@" ;;
-  skill) shift; echo "SKILL $*" ;;
+  skill) shift; printf 'SKILL'; printf ' <%s>' "$@"; echo ;;
   *) exit 3 ;;
 esac
 EOF
@@ -952,8 +953,15 @@ push_branch ABC-5/review-me
 run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track --skill review-pr https://g/mr/5
 check "existing with --skill: exit 0" 0 "$code"
 check "existing with --skill: the prompt is the adapter skill line" \
-  "SKILL review-pr https://g/mr/5" "$(cat "$MOCK_PROMPT")"
+  "SKILL <review-pr> <https://g/mr/5>" "$(cat "$MOCK_PROMPT")"
 check "existing with --skill: no role" "" "$(grep '^watchd' "$MOCK_LOG")"
+fresh_repo
+push_branch ABC-5/review-me
+run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track \
+  --skill review-pr 'https://x/1 focus on the API'
+check "existing with --skill and spaces in the args: exit 0" 0 "$code"
+check "existing with --skill and spaces in the args: the adapter gets one argument" \
+  "SKILL <review-pr> <https://x/1 focus on the API>" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 run p ABC-0 'typo' --skill review-pr https://g/mr/5
 check "given skill in new mode: exit 1" 1 "$code"

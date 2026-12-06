@@ -24,24 +24,27 @@ line() { # line <kind> <actor> <detail>: one event line of the log
   line comment bob 'Can we reuse?'
   line approved anna approved
   jq -nc --argjson t "$now" '{time: $t, round: "r2", type: "event", slug: "app", key: "app",
-    role: "hub", event: {kind: "opened", number: 61, title: "Update foo", url: "u",
-    actor: "renovate-bot", detail: "opened", branch: "renovate/foo"}, sound: "none"}'
+    role: "hub", event: {kind: "todo", number: 61, title: "Update foo", url: "u",
+    actor: "anna", detail: "review_requested", branch: "ABC-2/foo"}, sound: "request",
+    route: {action: "review", notify: true}}'
   jq -nc --argjson t "$now" '{time: $t, type: "route", slug: "app", key: "app", number: 61,
-    action: "bump"}'
+    action: "review"}'
+  jq -nc --argjson t "$now" '{time: $t, type: "start-failed", slug: "app", key: "app",
+    number: 61, action: "review", title: "Update foo", error: "An agent works on the branch"}'
   echo '{"type":"stopped","title":"Hub","error":"auth failed"}'
 } | jq -c -s 'to_entries[] | if .value.type == "sidebar" then .value else .value + {id: .key} end' \
   >"$tmp/lines"
-# Written while the pane had no connection: only `follow --after 5` gives it.
-line comment carol 'Missed?' | jq -c '. + {id: 6}' >"$tmp/missed"
+# Written while the pane had no connection: only `follow --after 6` gives it.
+line comment carol 'Missed?' | jq -c '. + {id: 7}' >"$tmp/missed"
 
 # Fake watchd: logs each call. The first `follow` prints the lines and ends, as the follow of a
-# daemon that restarts. A later `follow --after 5` prints the missed line.
+# daemon that restarts. A later `follow --after 6` prints the missed line.
 cat >"$tmp/watchd" <<'EOF'
 #!/bin/sh
 [ "$1" = follow ] || exit 2
 echo "$*" >>"$MOCK_CALLS"
 if [ ! -e "$MOCK_DONE" ]; then cat "$MOCK_LINES"; : >"$MOCK_DONE"; exit 0; fi
-if [ "$*" = "follow --after 5" ]; then cat "$MOCK_MISSED"; fi
+if [ "$*" = "follow --after 6" ]; then cat "$MOCK_MISSED"; fi
 exec sleep 30
 EOF
 chmod +x "$tmp/watchd"
@@ -49,18 +52,19 @@ chmod +x "$tmp/watchd"
 WATCHD=$tmp/watchd MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
   MOCK_CALLS=$tmp/calls "$here/watchd.sh" >"$tmp/out" 2>&1 &
 pid=$!
-for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 5 ] && break; sleep 0.1; done
+for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 6 ] && break; sleep 0.1; done
 
-check "one OSC 9 notification for each event, the route line gives the opened one, the missed line after the reconnect" \
+check "one OSC 9 notification for each event and start-failed line, none for the route line, the missed line after the reconnect" \
   "$(printf '%s\n' \
     $'\e]9;Add retry banner: @bob commented: "Can we reuse?"\a' \
     $'\e]9;Add retry banner: @anna approved\a' \
-    $'\e]9;Update foo: New dependency bump. Bump agent started.\a' \
+    $'\e]9;Update foo: Review agent started\a' \
+    $'\e]9;Update foo: Review agent did not start: An agent works on the branch\a' \
     $'\e]9;Hub: Watch stopped: auth failed\a' \
     $'\e]9;Add retry banner: @carol commented: "Missed?"\a')" \
   "$(grep -o $'\e\\][^\a]*\a' "$tmp/out")"
 check "after the daemon closes the socket, the pane follows after the last id" \
   "follow
-follow --after 5" "$(cat "$tmp/calls")"
+follow --after 6" "$(cat "$tmp/calls")"
 
 exit $fail

@@ -6,7 +6,7 @@
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID]
 #          [--ticket-url URL] [--pr URL]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
-#          [--ticket-url URL] [--harness HARNESS] [--skill SKILL URL] [-- <agent flags>...]
+#          [--ticket-url URL] [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
 # <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
 # "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
@@ -17,8 +17,8 @@
 # new agent.
 # In existing mode, --harness HARNESS gives it, else the harness of the only integration. Existing
 # mode has no pane lookup. bin/agent-lib.sh finds the integration of that harness, and its adapter
-# gives the agent arguments. In existing mode, --skill SKILL URL gives the first prompt in place of
-# stdin: the adapter line that runs the skill SKILL on URL.
+# gives the agent arguments. In existing mode, --skill SKILL ARGS gives the first prompt in place of
+# stdin: the adapter line that runs the skill SKILL with ARGS, one argument.
 # Mode "new" (main worktree): creates the branch from trunk (origin/HEAD) after a fast-forward, or
 # from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
 # agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
@@ -103,7 +103,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
-reset_local="" no_track="" harness="" skill="" url="" ticket_url=""
+reset_local="" no_track="" harness="" skill="" skill_args="" ticket_url=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -119,7 +119,9 @@ while (($#)); do
     --reset-local) reset_local=1; shift ;;
     --no-track) no_track=1; shift ;;
     --harness) [[ $# -ge 2 ]] || die "--harness needs a harness"; harness=$2; shift 2 ;;
-    --skill) [[ $# -ge 3 ]] || die "--skill needs a skill and a URL"; skill=$2; url=$3; shift 3 ;;
+    --skill)
+      [[ $# -ge 3 ]] || die "--skill needs a skill and args"
+      skill=$2; skill_args=$3; shift 3 ;;
     --) shift; agent_args=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *)
@@ -133,7 +135,7 @@ done
 if [[ -n $existing ]]; then
   [[ -z $base$split ]] \
     || die "usage: work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]\
- [--harness HARNESS] [--skill SKILL URL] [-- <agent flags>...]"
+ [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]"
   branch=$existing
   # One positional argument is the title.
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
@@ -194,7 +196,7 @@ if [[ -n $existing$split || $(mode_of) == new ]]; then
   fi
 fi
 if [[ -n $skill ]]; then
-  prompt=$("$adapter" skill "$skill" "$url" 2>&1) || die "$prompt"
+  prompt=$("$adapter" skill "$skill" "$skill_args" 2>&1) || die "$prompt"
 else
   prompt=$(cat)
   [[ -n $prompt ]] || die "no prompt text on stdin"

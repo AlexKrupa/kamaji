@@ -37,15 +37,13 @@ route() { # route <number> <action>
   jq -nc --argjson i "$1" --arg a "$2" --argjson t "$now" \
     '{time: $t, type: "route", slug: "app", key: "app", number: $i, action: $a}'
 }
-opened() { # opened <time>
-  jq -nc --argjson t "$1" '{time: $t, round: "app-\($t)", type: "event", slug: "app",
-    key: "app", role: "hub", event: {kind: "opened", number: 61, title: "Update dependency foo",
-    url: "u", actor: "renovate-bot", detail: "opened", branch: "renovate/foo"},
-    sound: "none"}'
+start_failed() { # start_failed <action> <error>
+  jq -nc --arg a "$1" --arg e "$2" --argjson t "$now" '{time: $t, type: "start-failed", slug: "app",
+    key: "app", number: 5, action: $a, title: "Add retry banner to login", error: $e}'
 }
 # notify <line>...: the output of notify.jq for one group.
 notify() {
-  printf '%s\n' "$@" | jq -sc --argjson notify_opened '["bump"]' -f ~/.config/agents/watchd/lib/notify/notify.jq
+  printf '%s\n' "$@" | jq -sc -f ~/.config/agents/watchd/lib/notify/notify.jq
 }
 
 check "one comment" \
@@ -69,10 +67,16 @@ check "empty actor: capital letter" 'Marked it as draft' \
 check "quote in the title and the body: space" '["Fix the user s login","@bob commented: \"it s odd\""]' \
   "$(notify "$(line r1 comment bob "it's odd" '.event.title = "Fix the user'"'"'s login"')" \
     | jq -c '[.title, .body]')"
-check "opened with route bump" 'New dependency bump. Bump agent started.' \
-  "$(notify "$(opened 1000)" "$(route 61 bump)" | jq -r .body)"
-check "opened with route none: not in notify_opened" '' \
-  "$(notify "$(opened 1000)" "$(route 61 none)")"
+check "event with a route that notifies: one note for the start" \
+  '{"title":"Add retry banner to login","body":"Review agent started","sound":"request"}' \
+  "$(notify "$(line r1 todo anna review_requested '.route = {action: "review", notify: true}')" \
+    "$(line r1 approved bob approved)")"
+check "event with a route that does not notify: the event body" \
+  '{"title":"Add retry banner to login","body":"@anna requested your review","sound":"request"}' \
+  "$(notify "$(line r1 todo anna review_requested '.route = {action: "review", notify: false}')")"
+check "start-failed" \
+  '{"title":"Add retry banner to login","body":"Review agent did not start: An agent works on the branch","sound":"request"}' \
+  "$(notify "$(start_failed review 'An agent works on the branch')")"
 check "pull blocked: the reason" '["main","Pull blocked: the main worktree has changes in tracked files","request"]' \
   "$(notify "$(line r1 pull-blocked '' 'the main worktree has changes in tracked files' \
     '.event += {number: null, title: null, branch: "main"} | .sound = "request"')" \
@@ -162,7 +166,7 @@ check "order: a group with no tokens: no move" '[]' \
   "$(order '{}' wP:app:r:parent wB:b:r wA:a:r)"
 
 # The test repos have no remote: each check fails before a glab call.
-mkdir -p "$tmp/bin" "$tmp/config"
+mkdir -p "$tmp/bin"
 cat >"$tmp/bin/herdr" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$tmp/herdr.log"
@@ -176,9 +180,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/lockf.log"\n' "$tmp" >"$tmp/bin/lo
 # Fake nc: logs the request and sends no reply.
 printf '#!/bin/sh\ncat >>"%s/nc.log"\n' "$tmp" >"$tmp/bin/nc"
 chmod +x "$tmp/bin/herdr" "$tmp/bin/lockf" "$tmp/bin/nc"
-echo '{"notify_opened": ["bump"]}' >"$tmp/config/config.json"
-export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" WATCH_NOTIFY_CONFIG="$tmp/config/config.json" \
-  WATCHD_TICK=1
+export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" WATCHD_TICK=1
 watchd=$tmp/state/watchd
 plugin=$tmp/state/herdr-watchd
 mkdir -p "$watchd/watches" "$watchd/forge"
@@ -217,18 +219,16 @@ check "pruned log: no repeat, new line read" \
   'notification show Add retry banner to login --body @anna commented: "Later" --sound request' \
   "$(notes)"
 
-opened $((now - 601)) | with_id 4 >>"$watchd/events.jsonl"
+{
+  line r4 todo anna review_requested '.route = {action: "review", notify: true}' | with_id 4
+  route 5 review | with_id 5
+  start_failed review 'An agent works on the branch' | with_id 6
+} >>"$watchd/events.jsonl"
 sweep
-check "opened with no route: dropped after 10 minutes" " 0" \
-  "$(notes) $(jq length "$plugin/pending.json")"
-opened "$(date +%s)" | with_id 5 >>"$watchd/events.jsonl"
-sweep
-check "opened: waits for its route" " 1" "$(notes) $(jq length "$plugin/pending.json")"
-route 61 bump | with_id 6 >>"$watchd/events.jsonl"
-sweep
-check "opened: route in a later sweep gives the notification" \
-  'notification show Update dependency foo --body New dependency bump. Bump agent started. --sound none 0' \
-  "$(notes) $(jq length "$plugin/pending.json")"
+check "event with a route, its route line, and a start-failed line: two notifications" \
+  'notification show Add retry banner to login --body Review agent started --sound request
+notification show Add retry banner to login --body Review agent did not start: An agent works on the branch --sound request' \
+  "$(notes)"
 
 client "$tmp/t" role author
 jq -n --arg repo "$tmp/t" '{version: 5, key: "app-x", slug: "app", repo: $repo, role: "author",
@@ -323,7 +323,7 @@ mkdir -p "$tmp/state3/watchd"
 XDG_STATE_HOME=$tmp/state3 ../watch.sh watch &
 follower=$!
 for _ in $(seq 50); do [ -s "$tmp/state3/herdr-watchd/reader" ] || sleep 0.1; done
-rm "$tmp/state3/herdr-watchd/pending.json" "$tmp/state3/herdr-watchd/tokens.json"
+rm "$tmp/state3/herdr-watchd/tokens.json"
 line r9 comment bob Again | with_id 1 >"$tmp/state3/watchd/events.jsonl"
 for _ in $(seq 80); do grep -q Again "$tmp/herdr.log" || sleep 0.1; done
 kill "$follower"

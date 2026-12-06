@@ -1,5 +1,6 @@
 //! The retry count is in the hub state, so that it stays after a daemon restart.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -187,7 +188,9 @@ async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &st
         )
     };
     let memory = daemon.lock().await;
-    let routed = memory.store.assign(target, vec![event], now_seconds());
+    let now = now_seconds();
+    let routed = memory.store.assign(target, vec![event], now);
+    memory.store.log_events(target, &routed, &BTreeMap::new(), now);
     memory.store.deliver(target, &routed, &Routing::default());
     drop(memory);
     daemon.changed.notify_waiters();

@@ -33,7 +33,8 @@ One binary has three parts:
 
 - Client: each `watchd watch`, `wait`, `status`, `role`, `route`, `report`, `rows`, `artifact`, or
   `follow` call is a process that sends one JSON line to the daemon on `daemon.sock` and prints the
-  answer (`src/protocol.rs`). `watchd watches` reads the state files and does not connect.
+  answer (`src/protocol.rs`). `watchd watches` reads the state files and `watchd config get` reads
+  the config files. They do not connect.
 - Daemon: `watchd daemon` is one process for each user. It reads git and git-spice, checks GitLab,
   creates its state folder and log, writes all state files, and answers the clients. If no daemon
   runs, the first client starts it.
@@ -80,6 +81,39 @@ working folder, not from the watched repo: an agent in a different folder waits 
 daemon and gets no event of a `watchd.stateHome` watch.
 
 The daemon makes no herdr calls.
+
+## Config
+
+Two TOML files give the config of a repo (`src/config.rs`):
+
+1. User file: `~/.config/watchd/config.toml`
+2. Project file: `.watchd.toml` in the main checkout of the repo. `git rev-parse --git-common-dir`
+   gives the main checkout. A bare repo and a folder outside git have no project file. The file is
+   personal: git ignores it.
+
+Both files have the same keys. A project value replaces the user value for each key. The built-in
+defaults give the keys that neither file sets. A missing file is the same as an empty file. An
+unknown key or an unknown template variable is an error.
+
+```toml
+# The agent that the hub starts for each route action, and its notification.
+[routes.review]
+skill = "review-pr"
+args = "{url}"      # Variables: {url}, {number}, {title}, {branch}
+notify = true       # One notification "Review agent started" in place of the event notification
+
+[routes.bump]
+skill = "bump"
+args = "{url}"
+notify = true
+```
+
+- The daemon reads the files at each hub round of a repo, and again only after a change of the
+  modification time of a file. With an invalid file, it writes the error with the file path to its
+  log one time and keeps the last valid config of the repo.
+- `watchd config get <key> [--repo PATH]` prints one merged value, for example
+  `watchd config get routes.review.skill`. An unset key gives no output. An invalid file or an
+  unknown key gives the error on stderr and exit code 1. It needs no daemon.
 
 ## One watch
 
@@ -225,10 +259,14 @@ flowchart TB
   have more than one watch. The next `wait` of the session gets it.
 - Router: for the events that go to a live hub, `src/router/` selects an action for each event, and
   starts the review and bump agents. The hub check holds a review request for one check, and longer
-  while the PR is a draft. The lock is free during the agent starts. An agent start runs
-  `work/work-start.sh <title> --branch <branch> --no-track --skill <skill> <PR URL>` in the skill
-  folder `$WATCHD_SCRIPTS`, else `~/.config/agents/skills/`. The integration gives the harness and
-  the prompt that runs the skill. Exit code 5 is a branch that is open in a workspace already. A
+  while the PR is a draft. The router decides before the daemon writes the event lines: the first
+  event line of a row with an agent start has a `route` field with the action and the `notify`
+  value of its route. The lock is free during the agent starts. An agent start runs
+  `work/work-start.sh <title> --branch <branch> --no-track --skill <skill> <args>` in the skill
+  folder `$WATCHD_SCRIPTS`, else `~/.config/agents/skills/`. The skill and the args come from
+  `routes.review` or `routes.bump` of the config (see "Config"). The integration gives the harness
+  and the prompt that runs the skill. Exit code 5 is a branch that is open in a workspace already.
+  A failed or busy start writes a `start-failed` line to the event log, after the route line. A
   failed trunk job with a runner failure gets 2 retries at most, in a task of its own. A handled
   event does not go to the hub inbox. If a forge round has only handled events, the daemon writes
   the rows of the hub report, and the view shows them. Else all events go to the inbox, and the
@@ -261,6 +299,7 @@ the `changed` signal, and the waiting connections read the files again.
 | Path | Content |
 | --- | --- |
 | `src/main.rs` | The subcommands |
+| `src/config.rs` | The config files: the merge, the checks, the cache of the daemon, and the template fill |
 | `src/client/` | The client commands: flags, key, connection, start of the daemon, output, exit code |
 | `src/protocol.rs` | The requests and responses on the socket |
 | `src/server.rs` | The socket server, the waiting `wait`, the `follow` stream |
@@ -275,8 +314,8 @@ the `changed` signal, and the waiting connections read the files again.
 | `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls |
 | `integrations/claude-code/` | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file |
 | `integrations/herdr/` | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it. |
-| `integrations/rex/` | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event. `~/.config/rex/init.lua` opens it. |
-| `lib/notify/` | `notify.jq`, the notification of a group of event log lines, and its configuration `notify.json`. The herdr plugin and the Rex watch pane use it. |
+| `integrations/rex/` | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, and `start-failed` line. `~/.config/rex/init.lua` opens it. |
+| `lib/notify/` | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it. |
 | `tests/` | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, and a fake `git-spice` |
 
 ## State files

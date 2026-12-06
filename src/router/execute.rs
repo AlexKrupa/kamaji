@@ -1,10 +1,12 @@
 //! The side effects of the router actions: the agent starts and the route lines.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::retry::Retry;
 use super::{Action, Decision, Routing, routing};
-use crate::core::eventlog::{LogLine, RouteAction, route_line};
+use crate::config::{Config, Route, fill};
+use crate::core::eventlog::{EventRoute, LogLine, RouteAction, StartFailedLine, route_line, start_failed_line};
 use crate::core::items::RowEvent;
 use crate::daemon::store;
 use crate::forge::event::EventKind;
@@ -19,12 +21,32 @@ pub struct ExecuteContext<'a> {
     /// The hub key.
     pub key: &'a str,
     pub workspaces: &'a dyn Workspaces,
+    /// The config of the repo, for the skill and the args of an agent start.
+    pub config: &'a Config,
     pub dirs: &'a StateDirs,
     /// Starts the task of a retry, which runs after the forge round.
     pub spawn_retry: &'a (dyn Fn(Retry) + Sync),
 }
 
-/// The caller writes the returned route lines under the state lock.
+/// The route of each row with an agent start, for its first event line.
+pub fn event_routes(decisions: &[Decision], config: &Config) -> BTreeMap<u64, EventRoute> {
+    decisions
+        .iter()
+        .filter_map(|decision| {
+            let (action, route) = match decision.action {
+                Action::StartReview { .. } => (RouteAction::Review, &config.routes.review),
+                Action::StartBump { .. } => (RouteAction::Bump, &config.routes.bump),
+                Action::RetryJob { .. } | Action::ReportOnly { .. } | Action::Dismiss | Action::AskAgent => {
+                    return None;
+                }
+            };
+            let notify = route.notify;
+            Some((decision.row, EventRoute { action, notify }))
+        })
+        .collect()
+}
+
+/// The caller writes the returned route and `start-failed` lines under the state lock.
 pub async fn execute(
     decisions: Vec<Decision>,
     events: &[RowEvent],
@@ -50,13 +72,22 @@ pub async fn execute(
                 url,
             } => {
                 lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::Review)));
-                let start = AgentStart {
+                let start = Start {
+                    action: RouteAction::Review,
+                    number,
                     title,
                     branch,
-                    skill: "review-pr".to_string(),
                     url,
                 };
-                start_agent(ctx, &mut routing, row, &start, "Review agent started");
+                let (_, failed) = start_agent(
+                    ctx,
+                    &mut routing,
+                    row,
+                    &ctx.config.routes.review,
+                    &start,
+                    "Review agent started",
+                );
+                lines.extend(failed.map(LogLine::StartFailed));
             }
             Action::StartBump {
                 number,
@@ -65,13 +96,23 @@ pub async fn execute(
                 url,
             } => {
                 lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::Bump)));
-                let start = AgentStart {
+                let start = Start {
+                    action: RouteAction::Bump,
+                    number,
                     title,
                     branch,
-                    skill: "bump".to_string(),
                     url,
                 };
-                if start_agent(ctx, &mut routing, row, &start, "Bump agent started") {
+                let (started, failed) = start_agent(
+                    ctx,
+                    &mut routing,
+                    row,
+                    &ctx.config.routes.bump,
+                    &start,
+                    "Bump agent started",
+                );
+                lines.extend(failed.map(LogLine::StartFailed));
+                if started {
                     tokio::task::block_in_place(|| stale_agents(ctx, &mut routing, &start.branch));
                 }
             }
@@ -143,9 +184,43 @@ fn stale_agents(ctx: &ExecuteContext<'_>, routing: &mut Routing, branch: &str) {
     }
 }
 
-/// Only a new agent gives true. A failed start stays a pending item, with the error text as its cell.
-fn start_agent(ctx: &ExecuteContext<'_>, routing: &mut Routing, row: u64, start: &AgentStart, started: &str) -> bool {
-    let result = tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, start));
+/// The PR of a start action.
+struct Start {
+    action: RouteAction,
+    number: u64,
+    title: String,
+    branch: String,
+    url: String,
+}
+
+/// Only a new agent gives true. A failed start stays a pending item, with the error text as its
+/// cell, and gives a `start-failed` line.
+fn start_agent(
+    ctx: &ExecuteContext<'_>,
+    routing: &mut Routing,
+    row: u64,
+    route: &Route,
+    start: &Start,
+    started: &str,
+) -> (bool, Option<StartFailedLine>) {
+    let number = start.number.to_string();
+    let values = [
+        ("url", start.url.as_str()),
+        ("number", number.as_str()),
+        ("title", start.title.as_str()),
+        ("branch", start.branch.as_str()),
+    ];
+    let result = fill(&route.args, &values)
+        .map_err(|error| StartError::Failed(error.to_string()))
+        .and_then(|args| {
+            let start = AgentStart {
+                title: start.title.clone(),
+                branch: start.branch.clone(),
+                skill: route.skill.clone(),
+                args,
+            };
+            tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, &start))
+        });
     let (cell, ok) = match result {
         Ok(()) => {
             routing.input.agent.push(row.into());
@@ -157,9 +232,11 @@ fn start_agent(ctx: &ExecuteContext<'_>, routing: &mut Routing, row: u64, start:
         }
         Err(StartError::Failed(text)) => (text, false),
     };
+    let failed =
+        (!ok).then(|| start_failed_line(now_seconds(), ctx.key, start.number, start.action, &start.title, &cell));
     routing.input.cells.insert(row.to_string(), cell.into());
     routing.handled.push(row);
-    ok
+    (ok, failed)
 }
 
 #[cfg(test)]
@@ -170,6 +247,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::config::{Config, Route};
     use crate::daemon::store::Store;
     use crate::forge::event::Event;
     use crate::workspaces::FakeWorkspaces;
@@ -178,6 +256,7 @@ mod tests {
         base: PathBuf,
         store: Store,
         workspaces: FakeWorkspaces,
+        config: Config,
         retried: Arc<Mutex<Vec<u64>>>,
         spawn_retry: Box<dyn Fn(Retry) + Sync>,
     }
@@ -201,6 +280,7 @@ mod tests {
                 retried,
                 spawn_retry: Box::new(move |retry: Retry| spawned.lock().unwrap().push(retry.job.id)),
                 workspaces: FakeWorkspaces { dir: fake },
+                config: Config::default(),
                 store,
                 base,
             }
@@ -211,6 +291,7 @@ mod tests {
                 repo: &self.base,
                 key: "app",
                 workspaces: &self.workspaces,
+                config: &self.config,
                 dirs: &self.store.dirs,
                 spawn_retry: self.spawn_retry.as_ref(),
             }
@@ -263,6 +344,33 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn review_start_uses_configured_skill_and_args() {
+        let mut setup = Setup::new("configured", "ok");
+        setup.config.routes.review = Route {
+            skill: "rev".to_string(),
+            args: "{url} {title}".to_string(),
+            notify: true,
+        };
+
+        execute(vec![start_review(3)], &[], &setup.context()).await;
+
+        assert_eq!(setup.calls(), "start_agent ABC-1/foo rev https://g/pr/5 Add foo\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unknown_variable_in_the_args_gives_a_failed_start() {
+        let mut setup = Setup::new("bad-args", "ok");
+        setup.config.routes.review.args = "{url} {nope}".to_string();
+
+        let (routing, _) = execute(vec![start_review(3)], &[], &setup.context()).await;
+
+        assert_eq!(setup.calls(), "");
+        assert_eq!(routing.handled, [3]);
+        assert_eq!(routing.input.cells["3"], "unknown variable: {nope}");
+        assert!(routing.input.agent.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn busy_branch_is_an_agent_row() {
         let setup = Setup::new("busy", "busy");
 
@@ -283,6 +391,59 @@ mod tests {
         assert_eq!(routing.input.cells["3"], "work-start: not a git repo: /x");
         assert!(routing.input.agent.is_empty());
         assert!(routing.input.dismiss.is_empty());
+    }
+
+    /// The fields of the `start-failed` lines, with no time.
+    fn start_failed(lines: &[LogLine]) -> Vec<serde_json::Value> {
+        lines
+            .iter()
+            .map(|line| serde_json::to_value(line).unwrap())
+            .filter(|line| line["type"] == "start-failed")
+            .map(|mut line| {
+                line.as_object_mut().unwrap().remove("time");
+                line
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failed_start_writes_start_failed_line() {
+        let setup = Setup::new("failed-line", "work-start: not a git repo: /x\nmore text");
+
+        let (_, lines) = execute(vec![start_review(3)], &[], &setup.context()).await;
+
+        assert_eq!(route_actions(&lines)[0], "5 review");
+        assert_eq!(
+            start_failed(&lines),
+            [
+                json!({"type": "start-failed", "slug": "app", "key": "app", "number": 5, "action": "review",
+                "title": "Add foo", "error": "work-start: not a git repo: /x"})
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn busy_start_writes_start_failed_line() {
+        let setup = Setup::new("busy-line", "busy");
+
+        let (_, lines) = execute(vec![start_review(3)], &[], &setup.context()).await;
+
+        assert_eq!(
+            start_failed(&lines),
+            [
+                json!({"type": "start-failed", "slug": "app", "key": "app", "number": 5, "action": "review",
+                "title": "Add foo", "error": "An agent works on the branch"})
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn started_agent_writes_no_start_failed_line() {
+        let setup = Setup::new("ok-line", "ok");
+
+        let (_, lines) = execute(vec![start_review(3)], &[], &setup.context()).await;
+
+        assert_eq!(start_failed(&lines), Vec::<serde_json::Value>::new());
     }
 
     #[tokio::test(flavor = "multi_thread")]

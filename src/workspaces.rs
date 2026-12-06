@@ -15,9 +15,9 @@ pub trait Workspaces: Send + Sync {
 pub struct AgentStart {
     pub title: String,
     pub branch: String,
-    /// The first prompt of the agent runs this skill on the URL.
+    /// The first prompt of the agent runs this skill with the args.
     pub skill: String,
-    pub url: String,
+    pub args: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -80,7 +80,7 @@ impl Workspaces for ScriptWorkspaces {
             "--no-track".as_ref(),
             "--skill".as_ref(),
             start.skill.as_ref(),
-            start.url.as_ref(),
+            start.args.as_ref(),
         ];
         self.run_skill_script("work/work-start.sh", &args, repo)
             .map(|_| ())
@@ -126,7 +126,7 @@ impl FakeWorkspaces {
 impl Workspaces for FakeWorkspaces {
     /// The file `<dir>/start` gives the result: `ok` (also with no file), `busy`, or an error text.
     fn start_agent(&self, _repo: &Path, start: &AgentStart) -> Result<(), StartError> {
-        self.call(&format!("start_agent {} {} {}", start.branch, start.skill, start.url));
+        self.call(&format!("start_agent {} {} {}", start.branch, start.skill, start.args));
         let result = std::fs::read_to_string(self.dir.join("start")).unwrap_or_default();
         match result.trim() {
             "" | "ok" => Ok(()),
@@ -160,14 +160,17 @@ mod tests {
 
     use super::*;
 
-    /// The `work/work-start.sh` of the folder writes its arguments to `<folder>/args`, writes the
+    /// The `work/work-start.sh` of the folder writes its arguments to `<folder>/args`, one on each
+    /// line, writes the
     /// stderr text, and exits with the code.
     fn scripts(name: &str, code: i32, stderr: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("work")).unwrap();
         let script = folder.join("work/work-start.sh");
-        let text = format!("#!/bin/sh\necho \"$@\" >\"$(dirname \"$0\")/../args\"\necho '{stderr}' >&2\nexit {code}\n");
+        let text = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$(dirname \"$0\")/../args\"\necho '{stderr}' >&2\nexit {code}\n"
+        );
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         folder
@@ -179,7 +182,7 @@ mod tests {
             title: "Add foo".to_string(),
             branch: "ABC-1/foo".to_string(),
             skill: "review-pr".to_string(),
-            url: "https://g/pr/5".to_string(),
+            args: "https://g/pr/5 focus on the API".to_string(),
         };
         let busy = scripts("busy", 5, "work-start: ABC-1/foo is open in workspace w1 already");
         let failed = scripts("failed", 1, "work-start: not a git repo: /x");
@@ -201,7 +204,7 @@ mod tests {
         );
         assert_eq!(
             args.unwrap(),
-            "Add foo --branch ABC-1/foo --no-track --skill review-pr https://g/pr/5\n"
+            "Add foo\n--branch\nABC-1/foo\n--no-track\n--skill\nreview-pr\nhttps://g/pr/5 focus on the API\n"
         );
     }
 

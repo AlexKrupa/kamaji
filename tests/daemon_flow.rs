@@ -431,6 +431,56 @@ fn mixed_round_gives_the_model_only_its_events() {
     assert!(report.out.contains("Pipeline failed"), "{}", report.out);
 }
 
+/// A released review request of a PR of another author, which starts a review agent.
+const REVIEW_REQUEST: &str = r#"{"kind":"todo","number":6,"title":"Add bar","url":"u/6","actor":"anna","detail":"review_requested","branch":"ABC-2/bar","item":"todo:12","author":"bob","waited":true}"#;
+
+/// A second event of the row of the review request.
+const UNADDRESSED: &str = r#"{"kind":"unaddressed","number":6,"title":"Add bar","url":"u/6","actor":"","detail":"d","branch":"ABC-2/bar","item":"todo:12"}"#;
+
+/// The type and the route of each event log line of PR 6.
+fn pr_6_lines(w: &Watchd) -> Vec<String> {
+    let text = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+    text.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|line| line["event"]["number"] == 6 || line["number"] == 6)
+        .map(|line| format!("{} {}", line["type"], line["route"]))
+        .collect()
+}
+
+fn review_request_lines(w: &Watchd) -> Vec<String> {
+    live_hub(w);
+    w.events("app", &[REVIEW_REQUEST.to_string(), UNADDRESSED.to_string()]);
+    let routed = wait_for(10, || pr_6_lines(w).iter().any(|line| line.starts_with(r#""route""#)));
+    assert!(routed, "{:?}", pr_6_lines(w));
+    pr_6_lines(w)
+}
+
+#[test]
+fn review_request_event_line_has_route() {
+    let w = Watchd::new();
+
+    let lines = review_request_lines(&w);
+
+    assert_eq!(
+        lines,
+        [
+            r#""event" {"action":"review","notify":true}"#,
+            r#""event" null"#,
+            r#""route" null"#
+        ]
+    );
+}
+
+#[test]
+fn review_request_event_line_has_the_notify_value_of_the_project_file() {
+    let w = Watchd::new();
+    std::fs::write(w.env.repo.join(".watchd.toml"), "[routes.review]\nnotify = false\n").unwrap();
+
+    let lines = review_request_lines(&w);
+
+    assert_eq!(lines[0], r#""event" {"action":"review","notify":false}"#);
+}
+
 #[test]
 fn the_daemon_creates_its_state_folder_and_log() {
     let w = Watchd::new();
