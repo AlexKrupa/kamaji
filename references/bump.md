@@ -1,11 +1,12 @@
 # Watch: bump
 
-The role file of `bump`: the review mode for one dependency bump MR. A bot owns the branch. You own
+The role file of `bump`: the bump role for one dependency bump PR. A bot owns the branch. You own
 the fixes for the bump and the verdict. The steps below are the steps of `bump`.
 
 ## Start
 
-In the bump worktree, run the review mode watch command for the MR.
+In the bump worktree, run the review watch command for the PR. The worktree has the role `bump`, so
+the watch gets the role `bump`.
 
 ## Events
 
@@ -34,7 +35,7 @@ If `new_head` is a commit that you pushed, do nothing more.
    its subject and the URL of the commit. The host command "URL of a commit" gives the URL. Do not
    push it again.
 3. If the working tree is clean, run `git reset --keep <remote>/<branch>`. Else, put "local branch
-   behind the MR, working tree not clean" under Needs you.
+   behind the PR, working tree not clean" under Needs you.
 4. Compare the dependency versions in `git diff <old_base> <old_head>` and
    `git diff <new_base> <new_head>`.
    - The versions changed: do steps 3 to 5 again for the new versions. Write a new report. Put
@@ -52,5 +53,5 @@ Do steps 6 and 7 again for the new pipeline:
 
 ## Comments
 
-Read the code at `path:line` at the MR head, and the thread. Assess the comment and propose an
+Read the code at `path:line` at the PR head, and the thread. Assess the comment and propose an
 answer. Put it under Needs you. Do not change the code until the user asks.

@@ -1,11 +1,11 @@
-# The notification of one group of event log lines of the watch daemon `watchd`.
+# The notification of one group of event log lines of the daemon `watchd`.
 #
-#   in:  an array of log lines: the events of one MR in one round, one `stopped` line, or an
+#   in:  an array of log lines: the events of one PR in one round, one `stopped` line, or an
 #        `opened` event with its `route` line
 #   $notify_opened: the router actions that give a notification for an opened event
 #   out: {title, body, sound}, or nothing
 #
-# Pure: the watchers of herdr and Rex do the reads and the notifications.
+# Pure: the followers of herdr and Rex do the reads and the notifications.
 
 def capital: (.[0:1] | ascii_upcase) + .[1:];
 def lower: (.[0:1] | ascii_downcase) + .[1:];
@@ -28,7 +28,7 @@ def texts:
     elif .kind | IN("note", "comment") then
       [by($a; "commented: \"\(.detail)\""), by($a; "commented")]
     elif .kind == "reaction" then by($a; "reacted \(.detail)") | [., .]
-    elif .kind == "default-failed" or (.kind == "pipeline" and has("jobs")) then
+    elif .kind == "trunk-failed" or (.kind == "pipeline" and has("jobs")) then
       [failed_jobs, "pipeline failed"]
     elif .kind == "pipeline" then ["Pipeline passed", "pipeline passed"]
     elif .kind == "approved" then by($a; "approved") | [., .]
@@ -48,8 +48,8 @@ def clean: gsub("'"; " ");
 
 def opened_body($action; $actor):
   if $action == "bump" then "New dependency bump. Bump agent started."
-  elif $action == "review" then "New MR. Review agent started."
-  else "New MR from @\($actor)" end;
+  elif $action == "review" then "New PR. Review agent started."
+  else "New PR from @\($actor)" end;
 
 if .[0].type == "stopped" then
   {title: (.[0].title // "Hub"), body: "Watch stopped: \(.[0].error)", sound: "request"}

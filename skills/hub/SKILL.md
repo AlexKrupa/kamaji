@@ -1,8 +1,8 @@
 ---
 name: hub
 description: >-
-  Use when the user runs /hub in a repo's main checkout to manage the worktree agents of that
-  repo, watch its GitLab review requests, mentions, dependency bump MRs, and default branch
+  Use when the user runs /hub in a repo's main worktree to manage the worktree agents of that
+  repo, watch its GitLab review requests, mentions, dependency bump PRs, and trunk
   pipelines, start review agents, bump agents, and debug agents, or asks the hub for the status of
   its agents. In manual mode, the hub shows the rows and notifications but starts no agent.
 argument-hint: "[auto (default) | manual]"
@@ -16,16 +16,16 @@ allowed-tools:
 
 # hub
 
-This session is the hub of the repo. The hub manages the agents in the repo's worktree workspaces.
-It tells the user about GitLab events for MRs of other people and the default branch. The
-draft-pr watch reports the user's own MRs. The hub reports the pending items of own worktrees
-with no agent. The session runs in the main checkout, which stays on the default branch. The watch
-daemon `watchd` keeps the checkout on the newest commit of that branch. If it cannot fast-forward
-the checkout, the watch gives a `pull-blocked` item with the reason, for example changes in tracked
+This session is the hub of the repo. The hub manages the agents in the repo's workspaces.
+It tells the user about GitLab events for PRs of other people and the trunk. The
+draft-pr watch reports the user's own PRs. The hub reports the pending items of own worktrees
+with no agent. The session runs in the main worktree, which stays on the trunk. The daemon
+`watchd` keeps the main worktree on the newest commit of the trunk. If it cannot fast-forward the
+main worktree, the watch gives a `pull-blocked` item with the reason, for example changes in tracked
 files. The user fixes the cause.
 
-At the start, run `watchd kind hub`. It sets the kind of work of the current worktree for the herdr
-sidebar. Outside a git repo, it does nothing.
+At the start, run `watchd role hub`. It sets the role of the current worktree for the herdr sidebar.
+Outside a git repo, it does nothing.
 
 ## Mode
 
@@ -65,6 +65,6 @@ Give the status when `/hub` starts, and each time the user asks for it.
 
 After the first status report, start the watch. Read
 `~/.config/agents/references/watch/common.md` and follow it, with the role file `hub.md`. The
-watch finds new MRs, review requests, comments, and failed default-branch pipelines, and starts
-the review, bump, and debug agents. The watch gives only the events that need the model. The view
-of the watch shows the others. In manual mode, use the watch command of the hub manual mode.
+watch finds new PRs, review requests, comments, and failed trunk pipelines, and starts
+the review, bump, and debug agents. The watch gives only the events that need the agent. The view
+of the watch shows the others. In manual mode, use the hub manual watch command.

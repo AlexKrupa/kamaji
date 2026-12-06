@@ -59,7 +59,7 @@ check "agent in a linked worktree" $'wA:p1\tworking\tABC-1/a\t'"$d/wt-a"$'\tFix 
   "$(sed -n 1p <<<"$out")"
 check "agent in a worktree subfolder, empty title" $'wB:p1\tidle\tABC-2/b\t'"$d/wt-b/src"$'\t' \
   "$(sed -n 2p <<<"$out")"
-check "no main checkout, prefix, or other-repo agents" 2 "$(wc -l <<<"$out" | tr -d ' ')"
+check "no main worktree, prefix, or other-repo agents" 2 "$(wc -l <<<"$out" | tr -d ' ')"
 
 out=$("$script" --repo "$d/wt-a"); code=$?
 check "--repo from a linked worktree: same agents" "wA:p1 wB:p1" \

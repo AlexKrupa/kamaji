@@ -343,7 +343,7 @@ reset_mock
 export MOCK_SESSIONS='{"sessions":[{"session_id":"s1","label":"my-repo"},{"session_id":"s3","label":"my-repo/feat"}]}'
 out=$("$script" worktree-list "$repo" 2>&1); code=$?
 check "worktree-list prints the session of an open worktree: exit 0" 0 "$code"
-check "worktree-list prints the session of an open worktree and of the main checkout, no prunable worktree: output" \
+check "worktree-list prints the session of an open worktree and of the main worktree, no prunable worktree: output" \
   $'main\t$tmp/my-repo\ts1\nAB-1/new-thing\t$tmp/worktrees/my-repo/AB-1/new-thing\t\nfeat\t$tmp/worktrees/my-repo/feat\ts3' \
   "${out//$tmp/\$tmp}"
 

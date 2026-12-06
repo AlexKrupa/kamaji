@@ -1,6 +1,6 @@
 # Watch: author
 
-The role file of `draft-pr`: the author mode for the MRs of the worktree of the user. If the fix
+The role file of `draft-pr`: the author role for the PRs of the worktree of the user. If the fix
 of a failure is clear, you do it. A fix that needs a decision of the user waits under Needs you.
 
 ## Idle session
@@ -13,32 +13,32 @@ If these three conditions are true, the session is idle:
 
 If the session is not idle, do not do an auto-fix.
 
-## MRs of other people
+## PRs of other people
 
 Do this check before any auto-fix, push, or restack push. "Push" restacks and pushes each branch
-of the stack that has an MR. The check covers each of these MRs:
+of the stack that has a PR. The check covers each of these PRs:
 
 1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
    take `change.url`.
 2. Run the host command "User of the session".
-3. For each URL, run the host command "Author of an MR" with the URL. Compare the name with the
+3. For each URL, run the host command "Author of a PR" with the URL. Compare the name with the
    user.
 
-If the author of one of these MRs is not the user, and that MR is not a bump MR, do not commit or
-push. A bump MR is an MR of a bot: an author whose username has `renovate` or `dependabot`. Put the
-fix under Needs you as a proposed fix, and name the MR of the other person. If the user tells you
+If the author of one of these PRs is not the user, and that PR is not a bump PR, do not commit or
+push. A bump PR is a PR of a bot: an author whose username has `renovate` or `dependabot`. Put the
+fix under Needs you as a proposed fix, and name the PR of the other person. If the user tells you
 to commit or push, do it.
 
 ## Start
 
 1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
-   take `change.id`. A branch with no `change` has no MR yet.
-2. If there is no MR, tell it in one line and stop.
-3. Run the author mode watch command. It gets the events of all MRs of the worktree.
+   take `change.id`. A branch with no `change` has no PR yet.
+2. If there is no PR, tell it in one line and stop.
+3. Run the author watch command. It gets the events of all PRs of the worktree.
 
 After you handle the events, do not do "Start" again. The watch continues, and it also gets the
-events of an MR that the worktree gets later. If all MRs are merged or closed, `common.md` tells you
-to run the unsubscribe command. This also covers a sync that deletes a merged branch.
+events of a PR that the worktree gets later. If all PRs are merged or closed, `common.md` tells you
+to run the unwatch command. This also covers a sync that deletes a merged branch.
 
 ## Events
 
@@ -47,7 +47,7 @@ to run the unsubscribe command. This also covers a sync that deletes a merged br
 | `pipeline`, failed | See "Pipeline failures" | Agent or Needs you    |
 | `conflict`         | See "Conflicts"         | Agent or Needs you    |
 | `no-pipeline`      | See "Missing pipelines" | Agent or Needs you    |
-| `merged`           | See "Merged MRs"        | Info, Agent/Needs you |
+| `merged`           | See "Merged PRs"        | Info, Agent/Needs you |
 | `comment`          | See "Comments"          | Needs you            |
 | `pushed`           | See "Pushes"            | Needs you            |
 
@@ -70,7 +70,7 @@ Run the host command for the logs of the failed jobs. Find the cause of each fai
   change, a change of a test expectation, or a large change needs a decision of the user. Put the
   failure under Needs you, with the cause and a proposed fix.
 
-  1. Switch to the branch of the MR. Remember the branch that was current.
+  1. Switch to the branch of the PR. Remember the branch that was current.
   2. Make the fix.
   3. Run `~/.config/agents/bin/git-diff-context.sh --parent-only` and get `parent`.
   4. Run `~/.config/agents/bin/git-absorb-fixes.sh <parent> <file>...` with the changed files.
@@ -87,7 +87,7 @@ Run the host command for the logs of the failed jobs. Find the cause of each fai
 Each push of the watch also syncs and restacks the stack. The push starts a new pipeline anyway,
 so the pipeline then tests the newest base.
 
-First do the check of "MRs of other people".
+First do the check of "PRs of other people".
 
 1. Run `git-spice repo sync --no-prompt` and `git-spice stack restack --no-prompt`.
 2. On a conflict, do "Restack conflicts" of `draft-pr` step 2. It resolves a trivial conflict. If
@@ -101,15 +101,15 @@ First do the check of "MRs of other people".
 If the session is not idle, put the conflict under Needs you as "fix waits, session not idle".
 Else do "Push".
 
-## Merged MRs
+## Merged PRs
 
-If no branch of the stack is above the branch of the merged MR, do nothing more. A branch with no
-MR counts. If the session is not idle, put the restack under Needs you as "fix waits, session not
+If no branch of the stack is above the branch of the merged PR, do nothing more. A branch with no
+PR counts. If the session is not idle, put the restack under Needs you as "fix waits, session not
 idle". Else do "Push".
 
 ## Missing pipelines
 
-A `no-pipeline` event is an open MR that GitLab shows with no usable pipeline for its head
+A `no-pipeline` event is an open PR that GitLab shows with no usable pipeline for its head
 `new_head`. GitLab started no pipeline, or the pipeline of the head stopped (manual, skipped, or
 canceled) and the merge needs a pipeline.
 
@@ -117,18 +117,18 @@ canceled) and the merge needs a pipeline.
    Stop.
 2. Do "Push".
 3. If `git rev-parse <branch>` still gives `new_head`, the push started no pipeline. Run the host
-   command "Start an MR pipeline". Else do nothing more: the push started a pipeline, and the watch
+   command "Start a PR pipeline". Else do nothing more: the push started a pipeline, and the watch
    gives a new `no-pipeline` event if GitLab does not show it.
 
 ## Pushes
 
-A `pushed` event is a push that is not in the local branch of the MR and not in its reflog. An
+A `pushed` event is a push that is not in the local branch of the PR and not in its reflog. An
 example is a push from a different machine. Do not reset the branch, because it can have local
 commits.
 
 1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch>`.
 2. If `git merge-base --is-ancestor <branch> <new_head>` exits 0, put under Needs you: "Someone
-   pushed to the remote branch. The local branch is behind." Add the URL of the MR. Else write
+   pushed to the remote branch. The local branch is behind." Add the URL of the PR. Else write
    "diverged", not "behind".
 
 ## Comments

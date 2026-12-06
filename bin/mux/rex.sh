@@ -9,7 +9,7 @@ die() { echo "mux/rex: $1" >&2; exit 1; }
 # With REX_SESSION, the rex CLI finds only the blocks of that session, and a worktree has its own.
 unset REX_SESSION
 
-# The watch daemon has no REX_BIN_DIR and no rex on its PATH.
+# The daemon has no REX_BIN_DIR and no rex on its PATH.
 rex_app_bin="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current"
 rex_app_bin+="/Rex Server.app/Contents/MacOS"
 if [[ -n ${REX_BIN_DIR:-} ]]; then
@@ -238,7 +238,7 @@ case $operation in
       /^prunable/ { prunable = 1 }
       END { flush() }') || exit 1
     live=$(jq -r '.sessions[].session_id' <<<"$sessions") || exit 1
-    # The first worktree is the main checkout. It is in the repo session, with the label <name>.
+    # The first worktree is the main worktree. It is in the repo session, with the label <name>.
     main=1
     while IFS=$'\t' read -r path branch; do
       [[ -n $path ]] || continue

@@ -2,9 +2,9 @@
 # Usage: work-start.sh mode
 #        work-start.sh tops
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
-#          [--ticket-url URL] [--split [--continue]] [-- <agent flags>...]
+#          [--ticket-url URL] [--split] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID]
-#          [--ticket-url URL] [--continue [--mr URL]]
+#          [--ticket-url URL] [--pr URL]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
 #          [--ticket-url URL] [--kind KIND] [--skill SKILL URL] [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
@@ -13,28 +13,28 @@
 # In existing mode: "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument
 # is the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
 # "<ticket-id>: ", "<ticket-id> ") of the title go.
-# In new and next mode, the agent in the multiplexer pane of this script gives the kind of the new
-# agent.
-# In existing mode, --kind KIND gives it, else the kind of the only agent integration. Existing
-# mode has no pane lookup. bin/agent-lib.sh finds the integration of that kind, and its adapter
-# gives the agent arguments. --continue puts the session id of the agent in the pane in the
-# handoff. In existing mode, --skill SKILL URL gives the first prompt in place of stdin: the
-# adapter line that runs the skill SKILL on URL.
-# Mode "new" (main checkout): creates the branch from the default branch of origin (origin/HEAD)
-# after a fast-forward, or from the remote ref REF. Tracks it on the default branch with
-# git-spice. Opens it as a new worktree workspace, starts an agent there, and submits the
-# prompt. --split selects this mode in a linked worktree too. With --continue, the prompt gets a
-# handoff: the session id, the current branch, and the summary on fd 3.
+# In new and stack mode, the agent in the multiplexer pane of this script gives the harness of the
+# new agent.
+# In existing mode, --kind KIND gives it, else the harness of the only integration. Existing
+# mode has no pane lookup. bin/agent-lib.sh finds the integration of that harness, and its adapter
+# gives the agent arguments. In existing mode, --skill SKILL URL gives the first prompt in place of
+# stdin: the adapter line that runs the skill SKILL on URL.
+# Mode "new" (main worktree): creates the branch from trunk (origin/HEAD)
+# after a fast-forward, or from the remote ref REF. Tracks it on trunk with
+# git-spice. Opens it as a new workspace, starts an agent there, and submits the
+# prompt. --split selects this mode in a linked worktree too. Then the prompt gets a handoff: the
+# current branch, the session id of the agent in the pane (left out if the multiplexer gives none),
+# and the summary on fd 3.
 # "tops" prints the top branches of the git-spice stack above the current branch, one on each
 # line. No output: no branch is above the current branch.
-# Mode "next" (linked worktree): creates the branch with git-spice on top of the current branch, or
-# on top of BRANCH. Adds a handoff to the prompt: the stack base. With --continue, the handoff also
-# has the session id, the MR of the current branch (URL, else from glab), the files in
-# ~/.ai/<repo>/{specs,plans,reviews} with the ticket key of the current branch (no search for the
-# placeholder ID), and the summary on fd 3. Then starts bin/after-turn.sh, which clears this
-# agent session after the turn, renames it, and submits the prompt. In a nono sandbox
-# (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the foreground. The agent runs
-# the script as a background task there.
+# Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
+# on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
+# the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
+# glab), the files in ~/.ai/<repo>/{specs,plans,reviews} with the ticket key of the current branch
+# (no search for the placeholder ID), and the summary on fd 3. Then starts
+# bin/after-turn.sh, which clears this agent session after the turn, renames it, and submits the
+# prompt. In a nono sandbox (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the
+# foreground. The agent runs the script as a background task there.
 # Mode "existing" (--branch, from any worktree): fast-forwards the local branch NAME to origin, or
 # creates it from origin. Then the same as "new" mode. --no-track skips the git-spice tracking, for
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
@@ -43,8 +43,8 @@
 # --ticket-url URL: the ticket URL of the tracker, with `{key}` in place of the ticket id. If git
 # has no `watchd.ticketUrl` value for the repo, the script sets it in the local config of the repo,
 # which all its worktrees share. watchd makes the ticket link of a branch from it.
-# New and next mode, and existing mode with no --skill, set the kind `mine` of the worktree with
-# `watchd kind`. With --skill, the skill sets the kind.
+# New and stack mode, and existing mode with no --skill, set the role `author` of the worktree with
+# `watchd role`. With --skill, the skill sets the role.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -59,19 +59,19 @@ bin=$(cd "$here/../../bin" && pwd)
 source "$bin/git-lib.sh"
 # shellcheck source=../../bin/agent-lib.sh
 source "$bin/agent-lib.sh"
-WORK_NEXT=${WORK_NEXT:-$bin/after-turn.sh}
+WORK_AFTER_TURN=${WORK_AFTER_TURN:-$bin/after-turn.sh}
 watch_client=${WATCHD:-$HOME/.local/bin/watchd}
 spice_ref=refs/spice/data
 
 die() { echo "work-start: $1" >&2; exit 1; }
 fail() { echo "work-start: $1 (branch $branch stays)" >&2; exit 1; }
 
-# "new" in the main worktree, "next" in a linked worktree.
+# "new" in the main worktree, "stack" in a linked worktree.
 mode_of() {
   local git_dir common_dir
   git_dir=$(cd "$(git rev-parse --git-dir)" && pwd -P)
   common_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
-  if [[ $git_dir == "$common_dir" ]]; then echo new; else echo next; fi
+  if [[ $git_dir == "$common_dir" ]]; then echo new; else echo stack; fi
 }
 
 # short_slug <text> <max length>: the slug of the text. Longer than the max length: cut at a word
@@ -103,7 +103,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
   exit 0
 fi
 
-ticket="" text="" base="" existing="" onto="" continue="" mr="" placeholder="" split=""
+ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
 reset_local="" no_track="" kind="" skill="" url="" ticket_url=""
 agent_args=()
 while (($#)); do
@@ -111,8 +111,7 @@ while (($#)); do
     --base) [[ $# -ge 2 ]] || die "--base needs a ref"; base=$2; shift 2 ;;
     --branch) [[ $# -ge 2 ]] || die "--branch needs a name"; existing=$2; shift 2 ;;
     --onto) [[ $# -ge 2 ]] || die "--onto needs a branch"; onto=$2; shift 2 ;;
-    --continue) continue=1; shift ;;
-    --mr) [[ $# -ge 2 ]] || die "--mr needs a URL"; mr=$2; shift 2 ;;
+    --pr) [[ $# -ge 2 ]] || die "--pr needs a URL"; pr=$2; shift 2 ;;
     --placeholder) [[ $# -ge 2 ]] || die "--placeholder needs an id"; placeholder=$2; shift 2 ;;
     --ticket-url)
       [[ $# -ge 2 && $2 == *'{key}'* ]] || die "--ticket-url needs a URL with {key}"
@@ -139,7 +138,7 @@ if [[ -n $existing ]]; then
   branch=$existing
   # One positional argument is the title.
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
-  # An MR title can start with the draft marker and the ticket id.
+  # A PR title can start with the draft marker and the ticket id.
   text=${text#Draft: }
   if [[ -n $ticket ]]; then
     for prefix in "[$ticket] " "$ticket: " "$ticket "; do text=${text#"$prefix"}; done
@@ -168,15 +167,20 @@ fi
 
 if [[ -n $existing && -z $kind ]]; then kind=$(agent_default_kind) || exit 1; fi
 pane=""
-if [[ -z $kind || -n $continue ]]; then
+handoff_needed=""
+if [[ -z $existing && ( -n $split || $(mode_of) == stack ) ]]; then handoff_needed=1; fi
+if [[ -z $kind || -n $handoff_needed ]]; then
   pane=$("$bin/mux.sh" pane-current) || die "cannot find the multiplexer pane of this session"
 fi
-[[ -n $kind ]] || kind=$(agent_kind "$pane") || exit 1
+[[ -n $kind ]] || kind=$(harness "$pane") || exit 1
 adapter=$(agent_adapter "$kind") || exit 1
 session=""
-if [[ -n $continue ]]; then
-  session=$("$bin/mux.sh" agent-session "$pane") || true
-  [[ -n $session ]] || die "no session id for the agent in pane $pane"
+summary=""
+if [[ -n $handoff_needed ]]; then
+  # No session id (Rex) is no error: the handoff leaves it out.
+  session=$("$bin/mux.sh" agent-session "$pane" 2>/dev/null) || session=""
+  summary=$(cat 2>/dev/null <&3) || true
+  [[ -n $summary ]] || die "the handoff needs the summary on fd 3"
 fi
 if [[ -n $existing$split || $(mode_of) == new ]]; then
   if [[ -n ${NONO_CAP_FILE:-} ]]; then
@@ -204,16 +208,12 @@ if [[ -n $ticket_url ]] && ! git config --get watchd.ticketUrl >/dev/null; then
   git config --local watchd.ticketUrl "$ticket_url"
 fi
 
-if [[ -z $existing$split && $(mode_of) == next ]]; then
+if [[ -z $existing$split && $(mode_of) == stack ]]; then
   [[ -z $base ]] || die "--base does not apply in a linked worktree"
   ((${#agent_args[@]} == 0)) || die "agent flags do not apply in a linked worktree"
   [[ -z $(git status --porcelain) ]] || die "the worktree has changes: the old work is not done"
   old=$(git branch --show-current)
   [[ -n $old ]] || die "detached HEAD: check out a branch first"
-  if [[ -n $session ]]; then
-    summary=$(cat 2>/dev/null <&3) || true
-    [[ -n $summary ]] || die "--continue needs the summary on fd 3"
-  fi
 
   base=${onto:-$old}
   create=(git-spice branch create "$branch" --no-commit)
@@ -224,32 +224,30 @@ if [[ -z $existing$split && $(mode_of) == next ]]; then
     fi
     die "git-spice branch create failed: $out"
   fi
-  # The kind of work, for the herdr sidebar. Display only, so an error does not stop the work.
-  "$watch_client" kind mine >/dev/null 2>&1 || true
+  # The role of the worktree, for the herdr sidebar. Display only: an error does not stop the work.
+  "$watch_client" role author >/dev/null 2>&1 || true
 
   handoff="---
 Handoff from the previous session in this worktree:
-- Branch \`$branch\` is stacked on \`$base\` (git-spice). Compare against \`$base\`, not the \
-default branch."
-  if [[ -n $session ]]; then
-    handoff+=$'\n'"- Previous session: \"$old\", id $session"
-    if [[ -z $mr ]]; then
-      mr=$(glab mr list --source-branch "$old" --output json 2>/dev/null \
-        | jq -r 'if length == 1 then .[0].web_url else empty end') || mr=""
-    fi
-    [[ -z $mr ]] || handoff+=$'\n'"- MR of \`$old\`: $mr"
-    key=${old%%/*}
-    if [[ $old == */* && $key != "$placeholder" ]]; then
-      ai="$HOME/.ai/$("$bin/repo-slug.sh")"
-      files=()
-      for f in "$ai"/{specs,plans,reviews}/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
-      if ((${#files[@]})); then
-        handoff+=$'\n- Related files:'
-        for f in "${files[@]}"; do handoff+=$'\n'"  - $f"; done
-      fi
-    fi
-    handoff+=$'\n\nSummary of the previous session:\n'"$summary"
+- Branch \`$branch\` is stacked on \`$base\` (git-spice). Compare against \`$base\`, not \
+trunk."
+  handoff+=$'\n'"- Previous session: \"$old\"${session:+, id $session}"
+  if [[ -z $pr ]]; then
+    pr=$(glab mr list --source-branch "$old" --output json 2>/dev/null \
+      | jq -r 'if length == 1 then .[0].web_url else empty end') || pr=""
   fi
+  [[ -z $pr ]] || handoff+=$'\n'"- PR of \`$old\`: $pr"
+  key=${old%%/*}
+  if [[ $old == */* && $key != "$placeholder" ]]; then
+    ai="$HOME/.ai/$("$bin/repo-slug.sh")"
+    files=()
+    for f in "$ai"/{specs,plans,reviews}/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
+    if ((${#files[@]})); then
+      handoff+=$'\n- Related files:'
+      for f in "${files[@]}"; do handoff+=$'\n'"  - $f"; done
+    fi
+  fi
+  handoff+=$'\n\nSummary of the previous session:\n'"$summary"
   prompt+=$'\n\n'"$handoff"
 
   if [[ -n ${NONO_CAP_FILE:-} ]]; then
@@ -257,31 +255,28 @@ default branch."
     # session. A background task of the agent keeps that ancestry.
     jq -n --arg branch "$branch" --arg base "$base" --arg pane "$pane" \
       --arg worktree "$(git rev-parse --show-toplevel)" \
-      '{mode: "next", branch: $branch, base: $base, tracked: true, worktree: $worktree,
+      '{mode: "stack", branch: $branch, base: $base, tracked: true, worktree: $worktree,
         pane_id: $pane}'
-    exec "$WORK_NEXT" "$pane" --clear "$old" "rename $title" <<<"$prompt" \
-      >>"${TMPDIR:-/tmp}/work-next.log" 2>&1
+    exec "$WORK_AFTER_TURN" "$pane" --clear "$old" "rename $title" <<<"$prompt" \
+      >>"${TMPDIR:-/tmp}/work-stack.log" 2>&1
   fi
   # Detached, so it lives after this turn. It waits until the turn ends.
-  nohup "$WORK_NEXT" "$pane" --clear "$old" "rename $title" <<<"$prompt" \
-    >>"${TMPDIR:-/tmp}/work-next.log" 2>&1 &
+  nohup "$WORK_AFTER_TURN" "$pane" --clear "$old" "rename $title" <<<"$prompt" \
+    >>"${TMPDIR:-/tmp}/work-stack.log" 2>&1 &
 
   jq -n --arg branch "$branch" --arg base "$base" --arg pane "$pane" \
     --arg worktree "$(git rev-parse --show-toplevel)" \
-    '{mode: "next", branch: $branch, base: $base, tracked: true, worktree: $worktree,
+    '{mode: "stack", branch: $branch, base: $base, tracked: true, worktree: $worktree,
       pane_id: $pane}'
   exit 0
 fi
-[[ -z $onto$mr ]] || die "--onto and --mr apply only in a linked worktree"
-if [[ -n $session ]]; then
-  [[ -n $split ]] || die "--continue applies only in a linked worktree or with --split"
-  summary=$(cat 2>/dev/null <&3) || true
-  [[ -n $summary ]] || die "--continue needs the summary on fd 3"
+[[ -z $onto$pr ]] || die "--onto and --pr apply only in a linked worktree"
+if [[ -n $handoff_needed ]]; then
   prompt+="
 
 ---
 Handoff from a session in another worktree:
-- Previous session: \"$(git branch --show-current)\", id $session
+- Previous session: \"$(git branch --show-current)\"${session:+, id $session}
 
 Summary of the previous session:
 $summary"
@@ -289,17 +284,18 @@ fi
 
 origin_head() { git symbolic-ref --quiet --short refs/remotes/origin/HEAD; }
 ref=$(origin_head || { git remote set-head origin --auto >/dev/null 2>&1 && origin_head; }) \
-  || die "cannot find the default branch: origin/HEAD is not set"
+  || die "cannot find trunk: origin/HEAD is not set"
 default=${ref#origin/}
 
 
 main=$(worktree_of "$default")
 [[ -n $main ]] || die "no worktree has $default checked out"
 
-# watchd finds the stack of a branch from its git-spice tracking on the default branch.
+# watchd finds the stack of a branch from its git-spice tracking on trunk.
 track() {
   git show-ref --verify --quiet "$spice_ref" \
-    || git-spice -C "$main" repo init --trunk "$default" --remote origin --no-prompt >/dev/null 2>&1 \
+    || git-spice -C "$main" repo init --trunk "$default" --remote origin --no-prompt \
+      >/dev/null 2>&1 \
     || fail "git-spice repo init failed"
   git-spice -C "$main" branch track "$branch" --base "$default" >/dev/null 2>&1 \
     || fail "git-spice branch track failed"
@@ -339,7 +335,7 @@ if [[ -n $existing ]]; then
     exit 5
   fi
   if [[ -z $skill ]]; then
-    (cd "$worktree" && "$watch_client" kind mine) >/dev/null 2>&1 || true
+    (cd "$worktree" && "$watch_client" role author) >/dev/null 2>&1 || true
   fi
   mode=existing base=""
 else
@@ -357,7 +353,7 @@ else
       || die "base not found: $base"
   fi
 
-  # No checkout: the main checkout stays on the default branch.
+  # No checkout: the main worktree stays on trunk.
   git -C "$main" branch --no-track "$branch" "$base" >/dev/null \
     || die "git branch failed: $branch"
 
@@ -371,7 +367,7 @@ else
   made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
   IFS=$'\t' read -r worktree workspace pane <<<"$made"
   mode=new
-  (cd "$worktree" && "$watch_client" kind mine) >/dev/null 2>&1 || true
+  (cd "$worktree" && "$watch_client" role author) >/dev/null 2>&1 || true
 fi
 
 # herdr agent names: a lowercase letter first, then [a-z0-9_-], 32 characters max, unique among

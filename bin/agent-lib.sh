@@ -1,13 +1,12 @@
 # shellcheck shell=bash
-# Sourced. Finds the agent integration of a multiplexer pane, or the only integration. Writes
-# nothing.
-# - agent_kind <pane>: prints the agent kind of the agent in <pane>. If the pane has no
-#   agent, prints an error and returns 1.
-# - agent_adapter <kind>: prints the path of the <integrations>/*/agent.sh whose `kind` output is
-#   <kind>. <integrations> is $AGENT_INTEGRATIONS, else integrations/ of the core. If no adapter
-#   matches, prints an error and returns 1.
-# - agent_default_kind: prints the kind of the only <integrations>/*/agent.sh. With 0 or 2 or more
-#   adapters, prints an error that asks for --kind and returns 1.
+# Sourced. Finds the integration of a multiplexer pane, or the only integration. Writes nothing.
+# - harness <pane>: prints the harness of the agent in <pane>. If the pane has no agent, prints an
+#   error and returns 1.
+# - agent_adapter <harness>: prints the path of the <integrations>/*/agent.sh whose `kind` output
+#   is <harness>. <integrations> is $AGENT_INTEGRATIONS, else integrations/ of the core. If no
+#   adapter matches, prints an error and returns 1.
+# - agent_default_kind: prints the harness of the only <integrations>/*/agent.sh. With 0 or 2 or
+#   more adapters, prints an error that asks for --kind and returns 1.
 # Errors go to stderr, with the name of the caller script.
 
 agent_lib_error() {
@@ -15,7 +14,7 @@ agent_lib_error() {
   echo "${caller%.sh}: $1" >&2
 }
 
-agent_kind() {
+harness() {
   local kind
   kind=$("$(dirname "${BASH_SOURCE[0]}")/mux.sh" agent-kind "$1") || return 1
   if [[ -n $kind ]]; then
@@ -41,7 +40,7 @@ agent_adapter() {
       return 0
     fi
   done
-  agent_lib_error "no agent integration for agent kind '$1'"
+  agent_lib_error "no integration for harness '$1'"
   return 1
 }
 
@@ -54,7 +53,7 @@ agent_default_kind() {
   if ((${#adapters[@]} == 1)); then
     "${adapters[0]}" kind
   else
-    agent_lib_error "${#adapters[@]} agent integrations in $integrations: give the kind with --kind"
+    agent_lib_error "${#adapters[@]} integrations in $integrations: give the kind with --kind"
     return 1
   fi
 }

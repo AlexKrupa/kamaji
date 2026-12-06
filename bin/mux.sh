@@ -3,7 +3,7 @@
 # Runs the operation in the multiplexer of this pane: bin/mux/herdr.sh if HERDR_ENV is 1, else
 # bin/mux/rex.sh if REX_SESSION is set. herdr comes first, because a herdr pane inside a Rex
 # terminal belongs to herdr. A workspace is a herdr workspace or a Rex session.
-# A caller with no pane, for example the watch daemon, sets MUX_REPO to the main checkout of a repo.
+# A caller with no pane, for example the daemon, sets MUX_REPO to the main worktree of a repo.
 # Then the multiplexer with a pane in that folder runs the operation, herdr first. That pane is the
 # current pane.
 # Writes nothing, except worktree-create: a git worktree, and a branch if it is new.
@@ -24,7 +24,7 @@
 #   not open. No prunable worktrees.
 # - worktree-open <repo> <path>: TSV workspace, root pane
 # - worktree-create <repo> <branch>: TSV path, workspace, root pane
-# - agent-kind <pane>: the agent kind, for example claude. Empty if the pane has no agent.
+# - agent-kind <pane>: the harness, for example claude. Empty if the pane has no agent.
 # - agent-session <pane>: the agent session id
 # - agent-start <pane> <name> <kind> -- <agent arguments>: exit 5 if the pane is busy, 6 if the
 #   agent is not ready

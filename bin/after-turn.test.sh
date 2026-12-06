@@ -13,7 +13,7 @@ check() {
 }
 
 # Fake herdr: logs each call on one line, with "|" for newlines in the arguments.
-# MOCK_WAIT_FAIL=1 makes `agent wait` fail. `agent get` gives the kind MOCK_KIND, default fake.
+# MOCK_WAIT_FAIL=1 makes `agent wait` fail. `agent get` gives the harness MOCK_KIND, default fake.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/herdr" <<'EOF'
 #!/bin/sh
@@ -123,7 +123,7 @@ check "no prompt text and no action: no herdr call" "" "$(cat "$MOCK_LOG")"
 : >"$MOCK_LOG"
 err=$(MOCK_KIND=none "$script" wL:p1 'effort high' <<<"p" 2>&1 >/dev/null); code=$?
 check "unknown kind: exit 1" 1 "$code"
-check "unknown kind: error" "after-turn: no agent integration for agent kind 'none'" "$err"
+check "unknown kind: error" "after-turn: no integration for harness 'none'" "$err"
 check "unknown kind: no wait and no prompt" "" "$(grep -e 'agent wait' -e 'agent prompt' "$MOCK_LOG")"
 
 : >"$MOCK_LOG"

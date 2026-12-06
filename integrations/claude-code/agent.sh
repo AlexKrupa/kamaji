@@ -6,7 +6,7 @@
 #        agent.sh start-args <title> [--model <model>] [--effort <level>]
 #        agent.sh skill <name> [<args>...]
 # Prints the Claude Code text of one agent action. Writes nothing.
-# - kind: the herdr agent kind.
+# - kind: the harness name, as herdr reports it.
 # - clear, effort, rename: the slash command, one line.
 # - skill: the prompt that runs the skill with the arguments, one line.
 # - start-args: the claude arguments, one on each line: --name, <title>, then the given flags and

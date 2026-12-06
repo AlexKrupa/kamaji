@@ -76,26 +76,26 @@ check "wait_online with no host: returns" 0 $?
 check "wait_online with no host: no probe" 0 "$(count nc)"
 
 reset; lines pmset "$wake"; lines nc 0; lines date 1000 1010 1010 1020 1020 1025
-nap 25
-check "nap: steps" "10 10 5" "$(slept)"
+elapse 25
+check "elapse: steps" "10 10 5" "$(slept)"
 
 reset; lines pmset "$wake"; lines nc 0; lines date 1000 4600
-nap 25
-check "nap after a sleep: returns after the first step" 10 "$(slept)"
-check "nap after a sleep: waits for the network" "1 1" "$(count pmset) $(count nc)"
+elapse 25
+check "elapse after a sleep: returns after the first step" 10 "$(slept)"
+check "elapse after a sleep: waits for the network" "1 1" "$(count pmset) $(count nc)"
 
 reset; lines pmset "$dark" "$dark" "$wake"; lines nc 0; lines date 1000 1010
-nap 25
-check "nap with no full wake: waits for full wake, then returns" "10 10" "$(slept)"
+elapse 25
+check "elapse with no full wake: waits for full wake, then returns" "10 10" "$(slept)"
 
 reset; lines pmset "$wake"; lines nc 0; lines date 1000 1010
-nap_interrupted() { true; }
-nap 25
-check "nap: returns early when nap_interrupted is true" 10 "$(slept)"
-unset -f nap_interrupted
+elapse_interrupted() { true; }
+elapse 25
+check "elapse: returns early when elapse_interrupted is true" 10 "$(slept)"
+unset -f elapse_interrupted
 
 reset; lines pmset "$wake"; lines nc 0; lines date 1000 1002 1002 1004 1004 1005
-WATCH_NAP_STEP=2 nap 5
-check "nap: WATCH_NAP_STEP sets the step" "2 2 1" "$(slept)"
+WATCH_INTERVAL_STEP=2 elapse 5
+check "elapse: WATCH_INTERVAL_STEP sets the step" "2 2 1" "$(slept)"
 
 exit "$fail"

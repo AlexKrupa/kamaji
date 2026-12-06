@@ -1,65 +1,65 @@
 # Watch: common rules
 
-A watch is a background task that checks the code host. Each check with events gives a result. You
-handle the events and report. The runner file tells how you start the watch and how a result
+A watch is a background task that checks the forge. Each check with events gives a result. You
+handle the events and report. The harness file tells how you start the watch and how a result
 arrives. Between events, the user can use the session for other work.
 
-The text uses GitLab words: MR, pipeline, job. On GitHub, the same rules apply to PRs and checks.
+The forge file has the words of its forge.
 
-Name an MR by its title. Put `!<iid>` only after the title, never alone.
+Name a PR by its title. Put `!<number>` only after the title, never alone.
 
 A report row and a reply show no bare id. Each id is a URL or a name.
 
 ## Files
 
-Read this file, the host file, and the role file that the skill names. All files are in
+Read this file, the forge file, and the role file that the skill names. All files are in
 `~/.config/agents/references/watch/`.
 
-- Host file: the commands of the code host. Select it from the host of the `origin` remote:
-  `gitlab.md` for GitLab. If the prompt or a wrapper skill names a different host file, use that
-  file. If no host file agrees with the host, do not start the watch. Tell it in one line.
+- Forge file: the commands of the forge. Select it from the host of the `origin` remote:
+  `gitlab.md` for GitLab. If the prompt or a wrapper skill names a different forge file, use that
+  file. If no forge file agrees with the host, do not start the watch. Tell it in one line.
 - Role file: the events of the role, and the action for each event.
-- Runner file: how the agent runs the watch command and gets its results. For Claude Code, it is
-  `~/.config/agents/daemon/integrations/claude-code/watch-runner.md`.
+- Harness file: how the agent runs the watch command and gets its results. For Claude Code, it is
+  `~/.config/agents/watchd/integrations/claude-code/watch-harness.md`.
 
-| Role file     | Skill       | Watches                                                     |
-| ------------- | ----------- | ----------------------------------------------------------- |
-| `hub.md`      | `hub`       | The project: to-do items, new MRs, comments, default branch |
-| `author.md`   | `draft-pr`  | The MRs of the worktree of the user                         |
-| `reviewer.md` | `review-pr` | One MR of a different person, for its reviewer              |
-| `bump.md`     | `bump`      | One dependency bump MR                                      |
+| Role file   | Skill       | Watches                                                     |
+| ----------- | ----------- | ----------------------------------------------------------- |
+| `hub.md`    | `hub`       | The project: to-do items, new PRs, comments, trunk          |
+| `author.md` | `draft-pr`  | The PRs of the worktree of the user                         |
+| `review.md` | `review-pr` | One PR of a different person, for its reviewer              |
+| `bump.md`   | `bump`      | One dependency bump PR                                      |
 
 ## Task
 
-- Run the watch command of the host file for the role, as the runner file tells.
+- Run the watch command of the forge file for the role, as the harness file tells.
 - A session has one watch. If the session has a watch, do not start a new one. If it watches a
-  different MR, tell it in one line.
-- If the user says "watch", start the watch. If the user says "stop watch", run the unsubscribe
-  command of the host file.
+  different PR, tell it in one line.
+- If the user says "watch", start the watch. If the user says "stop watch", run the unwatch
+  command of the forge file.
 - The watch pauses during system sleep. During a network outage, it waits for the network with no
   report.
-- The `watch` herdr plugin sends all notifications of the watch. Do not send a notification.
+- The `watchd` herdr plugin sends all notifications of the watch. Do not send a notification.
 
 ## Result
 
 | Exit | Action                                                                                            |
 | ---- | ------------------------------------------------------------------------------------------------- |
 | `0`  | Handle the events and report, as the role file tells. The watch continues: do not start it again. |
-| `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the host file.    |
+| `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the forge file.    |
 
-On exit `1`, if the stderr text has "Run the watch command again", run the watch command of the
+On exit `1`, if the stderr text has "Run `watchd watch` again", run the watch command of the
 role again, with no question.
 
-On exit `0`, the output has one JSON line for each event: `kind`, `iid`, `title`, `url`,
-`actor`, `detail`, `branch`, `key`, and `mode`. The role file tells the other fields of its events.
+On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`,
+`actor`, `detail`, `branch`, `key`, and `role`. The role file tells the other fields of its events.
 
-If all watched MRs are merged or closed, first write the report of the events. Then run the
-unsubscribe command of the host file, because it deletes the events of the report. Tell it in one
+If all watched PRs are merged or closed, first write the report of the events. Then run the
+unwatch command of the forge file, because it deletes the events of the report. Tell it in one
 line.
 
-## MR events
+## PR events
 
-This part is for the roles that watch MRs: `author.md`, `reviewer.md`, and `bump.md`.
+This part is for the roles that watch PRs: `author.md`, `review.md`, and `bump.md`.
 
 - A comment, an own comment, a reaction, a resolved thread, or an `unaddressed` thread on a diff
   line also has `path` and `line`.
@@ -72,30 +72,30 @@ This part is for the roles that watch MRs: `author.md`, `reviewer.md`, and `bump
   repo. If the fetch fails, the commits can be missing.
 - A `resolved` event is a thread that the user started and a different user resolved.
 
-Each mode gets only the kinds of its list. The lists are in
-`~/.config/agents/daemon/src/core/filter.rs`.
+Each role gets only the kinds of its list. The lists are in
+`~/.config/agents/watchd/src/core/filter.rs`.
 
-| Mode   | Event kinds                       | Condition                                                                     |
-| ------ | --------------------------------- | ----------------------------------------------------------------------------- |
-| Author | All MR kinds except `resolved`    | `pushed` only if the local branch of the MR and its reflog have no `new_head` |
-| Review | All MR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
+| Role         | Event kinds                       | Condition                                                                     |
+| ------------ | --------------------------------- | ----------------------------------------------------------------------------- |
+| Author       | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
+| Review, bump | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
 
 The watch wakes you only for the kinds of the event table of the role file, and in the author and
 review roles also for `own-comment` (see "Own comments"). The daemon handles the other events. They
 are Info rows of the view of the watch, and you do not see them. The wake set of each role is in
-`~/.config/agents/daemon/src/core/filter.rs`. The watch gives no event for a change of the user.
+`~/.config/agents/watchd/src/core/filter.rs`. The watch gives no event for a change of the user.
 The full event list with the exceptions is in the doc comment of
-`~/.config/agents/daemon/src/engine/mod.rs`.
+`~/.config/agents/watchd/src/forge/mod.rs`.
 
 The user does these actions, never you: reply to a comment, resolve a thread, react, approve,
-merge, close, mark an MR ready, or change its title, description, or labels.
+merge, close, mark a PR ready, or change its title, description, or labels.
 
 ### Own comments
 
 An `own-comment` event is a comment or a reply of the user. Make sure that it is correct:
 
 1. Read the full comment and its thread. The `detail` has only the first 100 characters.
-2. If the comment has a `path`, read the code at `path:line` at the MR head.
+2. If the comment has a `path`, read the code at `path:line` at the PR head.
 3. Compare the statements of the comment with the code, the diff, and the thread.
 
 Result:
@@ -104,13 +104,13 @@ Result:
 - A statement is wrong, or the comment refers to the wrong code: put its row in `dismiss`, and add
   a `needs` row with the error and a short proposed change.
 - Small points only, for example an unclear word: the cell of its row has the points.
-- Do not report what the MR author knows without help, for example that a rename also changes
+- Do not report what the PR author knows without help, for example that a rename also changes
   the callers, or that a fix also updates its tests. Report only an error of the comment.
 - A code suggestion shows only the lines of the comment. Do not report changes that it needs
   outside these lines, for example an import, a dependency, or other call sites. Check only the
   idea and the lines that it shows.
 
-Do not rewrite the full comment. The user edits it on the code host.
+Do not rewrite the full comment. The user edits it on the forge.
 
 ### Report
 
@@ -121,8 +121,8 @@ of the watch shows the rows to the user. The JSON fields, all optional:
   pending item keeps its text for the next reports.
 - `agent`: the rows of the events that you handled. A pending item in it goes away.
 - `dismiss`: the rows that need nothing more. A pending item in it goes away. A thread that is still
-  in `unaddressed` opens again at the next round with events.
-- `add`: a row with no event, as `{"section": "needs", "iid": <iid>, "what": "<text>",
+  in `unaddressed` opens again at the next forge round with events.
+- `add`: a row with no event, as `{"section": "needs", "number": <number>, "what": "<text>",
   "result": "<text>"}`. The section `needs` opens an item that stays until you dismiss it.
   Examples: a lost fix commit, "fix waits, session not idle", a new review finding.
 

@@ -2,10 +2,10 @@
 name: work
 description: >-
   When the user runs /work, use this skill. It starts a ticket, or work with no ticket: in a new
-  worktree workspace with its own agent, or as the next stacked branch in the current
-  worktree. Also continues an existing branch, GitLab MR, or MR pipeline in its own workspace.
-  Also splits a different issue off the default branch into a new workspace with a handoff.
-argument-hint: "[ticket | branch | mr] [split] [fresh | continue] [from <ref>] [<model> <effort>] [/skill ...] [prompt]"
+  workspace with its own agent, or as a stacked branch in the current
+  worktree. Also opens an existing branch, PR, or PR pipeline in its own workspace.
+  Also splits a different issue off trunk into a new workspace with a handoff.
+argument-hint: "[ticket | branch | pr] [split] [from <ref>] [<model> <effort>] [/skill ...] [prompt]"
 disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
@@ -19,10 +19,10 @@ Starts work on one ticket, or work with no ticket. The agent that does the work 
 message and reads the ticket itself, if there is one.
 
 Input: the skill arguments are the user's message, in free text. It can contain a ticket key, a
-tracker URL, a branch, a GitLab MR, a base, a model, an effort, option words, skill names, and the
+tracker URL, a branch, a PR, a base, a model, an effort, option words, skill names, and the
 prompt, in any order. The prompt can have more than one line. The new agent gets the whole message
 word for word, with the skill names first. An option word in the prose of the prompt can count as
-an option, for example "continue" or "high". To avoid this, put the options first and use other
+an option, for example "split" or "high". To avoid this, put the options first and use other
 words in the prompt. Examples:
 
 ```text
@@ -34,21 +34,21 @@ let's analyze the case from this conversation
 ## Prerequisites
 
 - The session runs in a herdr pane or a Rex pane.
-- The current folder is in the repo: the main checkout or one of its worktrees.
+- The current folder is in the repo: the main worktree or one of its linked worktrees.
 
 ## Modes
 
-- `existing`: the message names a branch that exists (step 1). The work continues on that branch
-  in its own worktree, with a new agent. This mode applies in the main checkout and in a linked
+- `existing`: the message names a branch that exists (step 1). The work opens that branch
+  in its own worktree, with a new agent. This mode applies in the main worktree and in a linked
   worktree.
-- `split`: the message has the option word `split` or `fork`. The work starts as in `new` mode,
+- `split`: the message has the option word `split`. The work starts as in `new` mode,
   also from a linked worktree. This session stays as it is. It sends a handoff to the new agent.
-  Use it for a different issue that this session found, for example a flaky test on the default
-  branch.
+  Use it for a different issue that this session found, for example a flaky test on
+  trunk.
 - Else, `work-start.sh mode` in the skill folder prints the mode:
-  - `new` (main checkout): the work starts in a new worktree from the default branch, with a new
+  - `new` (main worktree): the work starts in a new worktree from trunk, with a new
     agent.
-  - `next` (linked worktree): the old work is done. The work starts on a new branch in this
+  - `stack` (linked worktree): the old work is done. The work starts on a new branch in this
     worktree, stacked on the current branch or on a top branch of its stack. This session clears
     after the turn and gets the new prompt with a handoff from this session.
 
@@ -56,9 +56,9 @@ let's analyze the case from this conversation
 
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is
    context for the new work. Else, find the branch in the message:
-   - A GitLab MR URL, pipeline URL, or job URL, or an MR reference `!<iid>`: run
-     `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or iid>`. The branch is
-     `source_branch` in the JSON, and the MR title is `title`. If the script fails, report its
+   - A GitLab PR, pipeline, or job URL, or a PR reference `!<number>`: run
+     `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is
+     `source_branch` in the JSON, and the PR title is `title`. If the script fails, report its
      stderr and stop.
    - A branch name, for example `feature/foo`: the branch exists if
      `git show-ref --verify refs/heads/<name>` or `git ls-remote --exit-code --heads origin <name>`
@@ -80,18 +80,18 @@ let's analyze the case from this conversation
      of the ticket id, for example `https://<site>.atlassian.net/browse/{key}`. Take it from the
      tracker URL in the message, else build it from the tracker site in the project
      instructions. If neither gives a tracker site, there is no ticket URL. Do not ask the user.
-3. Mode: if the message has the word `split` or `fork`, it is split mode. If step 1 found a
-   branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Next mode:
+3. Mode: if the message has the word `split`, it is split mode. If step 1 found a
+   branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode:
    run `work-start.sh tops`. Each output line is a top branch of the stack above the current
    branch. If there is output, ask the user: stack on the current branch, or on a top branch? If
    there is more than one top branch, ask which. Then end the turn and continue after the answer.
 4. Slug text, in English words. The script also makes the session name from it.
-   - An MR from step 1: the slug text is the MR title.
+   - A PR from step 1: the slug text is the PR title.
    - Real ticket id: read only the ticket title, with the tracker tool from the project
      instructions. The slug text is the title. If the context has no tool that reads the tracker,
      use the placeholder rule below.
    - Placeholder id or no ticket id: 3 to 6 words that tell what the message asks for. Do not
-     read the tracker. Existing mode with no MR has no slug text.
+     read the tracker. Existing mode with no PR has no slug text.
    - If the tracker read fails or the ticket does not exist, stop and report it. Do not run the
      script.
 5. New, split, and existing mode:
@@ -122,23 +122,21 @@ let's analyze the case from this conversation
    - In a `nono` sandbox (`printenv NONO_CAP_FILE` prints a path), `--effort` is the only agent
      flag. Do not add `--model`. If the user gave a model, tell the user to set the model in the
      new agent.
-6. Next mode:
+6. Stack mode:
    - No base and no agent flags. If the user gave a model or an effort, tell the user to set it
      in the agent after the clear.
-   - Handoff: the word `fresh` or `continue` in the message, as an option word like a model
-     word. If the message has neither word, use `continue`. In a Rex pane, use `fresh`.
-     `continue` fails there, because Rex gives no agent session id.
-     - `fresh`: the handoff has only the stack base. Add no handoff options.
-     - `continue`: add `--continue`. If the MR URL of the current branch is in this session,
-       add `--mr <URL>`. Else the script finds it with `glab`. Write a summary of this session
-       for the new agent:
-       - the status of the current branch: done, pushed, or with pending items
-       - decisions, with their reasons
-       - facts that this session found and the next work needs
-       - the related spec and plan files that are important, and why
+   - Handoff: always write a summary of this session for the new agent. The script adds the
+     session ID when the multiplexer gives it. Rex gives none, and the handoff has the summary
+     only. If the PR URL of the current branch is in this session, add `--pr <URL>`. Else the
+     script finds it with `glab`. The summary tells:
+     - the status of the current branch: done, pushed, or with pending items
+     - decisions, with their reasons
+     - facts that this session found and the next work needs
+     - the related spec and plan files that are important, and why
    - If the user selected a top branch in step 3, add `--onto <branch>`.
-   Split mode: add `--split`. The words `fresh` and `continue` work as in next mode. With
-   `continue`, add `--continue` and no `--mr`. The summary tells only what the new work needs:
+
+   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode. The
+   summary tells only what the new work needs:
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found about the cause, and what it did not find
    - the files and the commands that are important
@@ -159,18 +157,18 @@ let's analyze the case from this conversation
    PROMPT
    ```
 
-   If the user named a base, add `--base <ref>` before `--`. In new, split, and next mode,
+   If the user named a base, add `--base <ref>` before `--`. In new, split, and stack mode,
    if the repo's agent instruction file has a placeholder id, add `--placeholder <id>` before
    `--`. In all modes, if step 2 found a ticket URL, add `--ticket-url '<URL>'`, before `--` if
    the command has it. With no ticket id, leave out the ticket id: the slug text is the first
    argument.
-   Split mode: the new mode command with `--split` before `--`. With `continue`, also add
-   `--continue`, and the summary goes on fd 3 as in next mode. Next mode: the same
-   command with the ticket id, the slug text, and the handoff options from step 6, and no
-   `--base` and no `--` part. With `continue`, the summary goes on fd 3 in a second quoted heredoc:
+   Split mode: the new mode command with `--split` before `--`, and the summary on fd 3 as in
+   stack mode. Stack mode: the same command with the ticket id, the slug text, and the options
+   from step 6, and no `--base` and no `--` part. The summary goes on fd 3 in a second quoted
+   heredoc:
 
    ```sh
-   <skill folder>/work-start.sh ABC-123 'Implement foo' --continue \
+   <skill folder>/work-start.sh ABC-123 'Implement foo' \
      --placeholder ABC-0 <<'PROMPT' 3<<'SUMMARY'
    <the user's message>
    PROMPT
@@ -178,14 +176,14 @@ let's analyze the case from this conversation
    SUMMARY
    ```
 
-   Next mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run
+   Stack mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run
    the script as a background task. `nono` blocks `herdr` calls from a detached helper. There,
    the script runs its helper in the foreground of the background task. Then read the output file
    of the task once. If the file is empty, read it again. JSON is exit `0`. A line that starts
    with `work-start:` is an error. If the line has `agent not ready`, it is exit `4`. Else, it is
    exit `1`.
 
-   Existing mode: if the slug text is an MR title or a ticket title, add it. Then add
+   Existing mode: if the slug text is a PR title or a ticket title, add it. Then add
    `--branch <name>`. Do not add `--base`:
 
    ```sh
@@ -204,23 +202,23 @@ let's analyze the case from this conversation
      report its result. Else, report the error.
    - Exit `0`, new, split, or existing mode: one line from the JSON:
      `<branch> - <worktree> - <model or "default model"> - <effort> (<picked or given>)`.
-   - Exit `0`, next mode: "`<branch>` on `<base>`, `<fresh or continue>` handoff. This session
+   - Exit `0`, stack mode: "`<branch>` on `<base>`. This session
      clears after this turn and starts the new prompt. Do not type in this pane until the prompt
      shows."
    - Exit `1` or `5`: the stderr text, word for word. Exit `5` is existing mode with a branch
      that is open in a workspace. The error is a report for the user, not a task. The repo and the
      worktree stay as they are: the user fixes the cause, then runs `/work` again.
-   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or next mode:
+   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or stack mode:
      also tell the user that `/work` again needs a new branch name. The branch in the message
-     stays. If the message names `agent-start` or `agent-submit`, its worktree workspace stays
+     stays. If the message names `agent-start` or `agent-submit`, its workspace stays
      too. The user can continue there or remove them.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell
-     the user that the worktree workspace stays. The user can continue there, or close it
+     the user that the workspace stays. The user can continue there, or close it
      and run `/work` again.
    - Exit `4`: the stderr text names the pane id. Run
      `~/.config/agents/bin/mux.sh pane-read <pane-id> 40` and report what blocks the agent.
      The prompt was not sent. Tell the user to send the message in that pane after the block is
      gone.
 
-If the new prompt does not show in next mode, the log is `${TMPDIR:-/tmp}/work-next.log`. The user
+If the new prompt does not show in stack mode, the log is `${TMPDIR:-/tmp}/work-stack.log`. The user
 can clear the session, then send the message by hand.

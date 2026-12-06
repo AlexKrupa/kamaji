@@ -30,7 +30,7 @@ prompt=$(cat)
 [[ -n $prompt || $# -gt 0 ]] || die "no prompt text on stdin and no action"
 pause=${AFTER_TURN_SLEEP:-2}
 
-kind=$(agent_kind "$pane") || exit 1
+kind=$(harness "$pane") || exit 1
 adapter=$(agent_adapter "$kind") || exit 1
 actions=()
 [[ -z $name ]] || actions+=("clear $name")

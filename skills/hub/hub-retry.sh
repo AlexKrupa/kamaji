@@ -41,7 +41,7 @@ new=$(jq -er .id <<<"$resp") || die "retry of job $job: no job id in the respons
 
 left=$timeout
 status=unknown
-nap "$interval"
+elapse "$interval"
 while :; do
   if resp=$(glab api "projects/:id/jobs/$new" 2>"$tmp/stderr"); then
     status=$(jq -r .status <<<"$resp")
@@ -63,5 +63,5 @@ while :; do
     echo "hub-retry: job $new did not finish in $timeout seconds, status $status" >&2
     exit 6
   fi
-  nap "$interval"
+  elapse "$interval"
 done
