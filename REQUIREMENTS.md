@@ -873,13 +873,14 @@ from a design spec that the user approved.
 - W22.1 The `watchd` plugin sorts the workspaces of a repo by role and then by label.
 - W22.2 The sort moves only the linked workspaces inside a repo group, and repo workspaces do not
   move.
-- W22.3 The role order is unwatched own work, watched own work, debug, bumps, code reviews, and then
-  other roles.
-- W22.4 Only a worktree with a live watching agent counts as watched.
+- W22.3 The role order is own work, debug, bumps, code reviews, and then other roles.
+- W22.4 Own work comes in this order: unwatched, then watched or stopped, then done. Only a worktree
+  with a live watching agent counts as watched.
 - W22.5 The label sort is case-insensitive and natural, and `ABC-23` comes before `ABC-123`.
 - W22.6 The sort runs after each token write and sends no move if the order is already correct.
 - W22.7 (spec) The sort touches only the worktree groups with at least one workspace that its
   follower knows.
+- W22.8 In each other role, the done worktrees come last.
 
 ## W23 Claude Code plugin
 
