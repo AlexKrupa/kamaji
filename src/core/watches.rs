@@ -56,7 +56,8 @@ pub struct SessionKey {
 }
 
 /// A harness session, with its harness process. `ended` has the keys whose watch ended while
-/// the session had them: the next wait of the session takes their error or inbox.
+/// the session had them: the next wait of the session takes their error or inbox. `delivered` has
+/// the ended keys of the last delivery: their results stay for the report until the next wait.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub harness_pid: Option<u32>,
@@ -65,6 +66,8 @@ pub struct Session {
     pub replaced: Vec<SessionKey>,
     #[serde(default)]
     pub ended: Vec<SessionKey>,
+    #[serde(default)]
+    pub delivered: Vec<String>,
     /// A format change deleted a watch of the session: the next wait gets the upgrade error.
     #[serde(default)]
     pub upgraded: bool,

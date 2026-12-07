@@ -716,7 +716,7 @@ from a design spec that the user approved.
   the daemon fetch.
 - W16.19 (spec) After an author push, the daemon moves the local branch of the review worktree to
   the PR head: a fast-forward, or after a force push a reset. Changes in tracked files, commits
-  after the old head, or another branch keep the branch.
+  that were never on the remote branch, or another branch keep the branch.
 
 ## W17 Bump agent
 

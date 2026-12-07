@@ -232,8 +232,8 @@ pub fn fast_forward(main: &Path, branch: &str) -> Result<bool, Blocked> {
     }
 }
 
-/// After a force push, it resets only a branch with no commit outside `old_head`. Returns false if
-/// the branch has `new_head` already.
+/// After a force push, it resets only a branch with no commit outside `old_head` and the past heads
+/// of `origin/<branch>`. Returns false if the branch has `new_head` already.
 pub fn follow_head(worktree: &Path, branch: &str, old_head: Option<&str>, new_head: &str) -> Result<bool, Blocked> {
     let current = git(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     if current.trim_end() != branch {
@@ -248,7 +248,7 @@ pub fn follow_head(worktree: &Path, branch: &str, old_head: Option<&str>, new_he
     }
     let moved = if is_ancestor(worktree, "HEAD", new_head) {
         git(worktree, &["merge", "-q", "--ff-only", new_head])
-    } else if old_head.is_some_and(|old_head| is_ancestor(worktree, "HEAD", old_head)) {
+    } else if only_remote_commits(worktree, branch, old_head) {
         // `--hard` can overwrite untracked files, `--keep` stops.
         git(worktree, &["reset", "-q", "--keep", new_head])
     } else {
@@ -258,6 +258,16 @@ pub fn follow_head(worktree: &Path, branch: &str, old_head: Option<&str>, new_he
     let remote = format!("refs/remotes/origin/{branch}");
     let _ = git(worktree, &["update-ref", &remote, new_head]);
     Ok(true)
+}
+
+/// A pull can take the branch past `old_head` of the forge. The reflog of `origin/<branch>` keeps
+/// the remote heads that a force push replaced.
+fn only_remote_commits(worktree: &Path, branch: &str, old_head: Option<&str>) -> bool {
+    let remote = format!("refs/remotes/origin/{branch}");
+    let reflog = git(worktree, &["rev-list", "--walk-reflogs", &remote]).unwrap_or_default();
+    let remote_heads: Vec<&str> = reflog.lines().chain(old_head).collect();
+    let args = [&["rev-list", "--max-count=1", "HEAD", "--not"][..], &remote_heads].concat();
+    git(worktree, &args).is_ok_and(|local| local.trim().is_empty())
 }
 
 /// With `merge_base`, only the commits of `top` that are not in `merge_base` count.
@@ -526,6 +536,20 @@ mod tests {
         let amended = git(&pusher, &["rev-parse", "HEAD"]);
 
         assert_eq!(follow_head(&clone, "main", Some(&reviewed), &amended), Ok(true));
+
+        assert_eq!(git(&clone, &["rev-parse", "HEAD"]), amended);
+    }
+
+    #[test]
+    fn follow_head_resets_a_branch_with_a_replaced_remote_commit_after_old_head() {
+        let (pusher, clone, old_head, _) = review_clone("follow-pulled");
+        git(&clone, &["merge", "-q", "--ff-only", "origin/main"]);
+        git(&pusher, &["commit", "-q", "--amend", "-m", "amended"]);
+        git(&pusher, &["push", "-q", "-f", "origin", "main"]);
+        fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
+        let amended = git(&pusher, &["rev-parse", "HEAD"]);
+
+        assert_eq!(follow_head(&clone, "main", Some(&old_head), &amended), Ok(true));
 
         assert_eq!(git(&clone, &["rev-parse", "HEAD"]), amended);
     }

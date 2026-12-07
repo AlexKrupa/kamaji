@@ -242,9 +242,9 @@ flowchart TB
     ref, so that the agent has the commits. A failed fetch is one log line, and the event goes out.
   - Review branch: after the fetch, the daemon moves the local branch of a review worktree to the
     PR head and sets `origin/<branch>` to it. It fast-forwards the branch. If a force push replaced
-    the branch and it has no commit after `old_head`, the daemon resets it. Changes in tracked
-    files, an untracked file in the way, local commits, or another branch keep the branch, with
-    one log line.
+    the branch and it has no commit outside `old_head` and the reflog of `origin/<branch>`, the
+    daemon resets it. Changes in tracked files, an untracked file in the way, local commits, or
+    another branch keep the branch, with one log line.
   - Filter: `src/core/filter.rs` keeps the event kinds of the role of the key, and drops the events
     that fail a condition of the role. With an `events` list in the watch (`watchd watch --events`),
     it keeps only these kinds, plus `merged` and `closed`.
@@ -342,7 +342,7 @@ the worktree. A review key also has `-review-NUMBER` at the end.
 | `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, stage, artifacts with the time of their last record, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the PR that it reviews |
 | `watchd/watches/KEY.json` | One watch, with the ID of its session |
-| `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `upgraded` is true from a format change that deleted a watch of the session to the next wait. |
+| `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. |
 | `watchd/inbox/KEY.jsonl` | Events that no waiter took yet |
 | `watchd/inbox/KEY.routing` | The report fields of the handled rows in the inbox, for the next hub report |
 | `watchd/items/KEY.json` | The pending items of the key |

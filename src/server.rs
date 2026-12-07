@@ -324,7 +324,11 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
     }
     let replaced = std::mem::take(&mut state.replaced);
     if !replaced.is_empty() || !state.ended.is_empty() {
-        state.ended.clear();
+        for ended in std::mem::take(&mut state.ended) {
+            if !state.delivered.contains(&ended.key) {
+                state.delivered.push(ended.key);
+            }
+        }
         store.write_session(session, &state);
     }
     match (events.is_empty() && replaced.is_empty(), watches.is_empty()) {
@@ -347,9 +351,11 @@ async fn wait(
             memory.waiters.remove(&old);
         }
         // A session with no watch gets no session file: its next wait does not start the daemon.
+        // The agent made the report of the last delivery before this wait.
         if let Some(mut state) = memory.store.session(&session) {
             state.harness_pid = Some(harness_pid);
             state.harness_gone_at = None;
+            state.delivered.clear();
             memory.store.write_session(&session, &state);
         }
         for other in memory.store.leave_other_sessions(&session, harness_pid, now_seconds()) {

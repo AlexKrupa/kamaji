@@ -212,6 +212,25 @@ fn all_prs_merged_the_client_takes_the_inbox() {
 }
 
 #[test]
+fn all_prs_merged_the_report_after_a_sweep_has_the_merged_row() {
+    let w = Watchd::new();
+    let author = w.author_key();
+    w.events(&author, &[ev("comment", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    w.report("{}", &["--pr", "5"]);
+    w.events(&author, &[ev("merged", 5)]);
+    w.watch(&["--pr", "5"]);
+    wait_for(5, || !w.has_watch(&author));
+    let run = w.wait();
+    w.local_rounds(2);
+
+    let report = w.report("{}", &["--pr", "5", "--print"]);
+
+    assert_eq!((run.code, norow(&run.out)), (0, ev("merged", 5)), "{}", run.err);
+    assert!(report.out.contains("Merged"), "{}", report.out);
+}
+
+#[test]
 fn watch_of_a_key_with_a_watch_one_round_now() {
     watch_again().assert("watch of a key with a watch: one round now");
 }

@@ -770,8 +770,13 @@ impl Store {
         let ended: HashSet<String> = self
             .sessions()
             .into_iter()
-            .flat_map(|(_, session)| session.ended)
-            .map(|ended| ended.key)
+            .flat_map(|(_, session)| {
+                session
+                    .ended
+                    .into_iter()
+                    .map(|ended| ended.key)
+                    .chain(session.delivered)
+            })
             .collect();
         for key in keys {
             if self.dirs.watch(&key).exists() || ended.contains(&key) {
