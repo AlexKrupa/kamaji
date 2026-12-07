@@ -1271,7 +1271,10 @@ mod tests {
 
         let (state, events) = compare(&blocked_by_threads("FAILED"), Some(&old));
 
-        assert!(events.iter().all(|event| event.kind != EventKind::Mergeable), "{events:?}");
+        assert!(
+            events.iter().all(|event| event.kind != EventKind::Mergeable),
+            "{events:?}"
+        );
         assert!(!state.status.contains(&WorktreeStatus::Mergeable), "{:?}", state.status);
     }
 
