@@ -11,6 +11,7 @@ allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/hub-status.sh *)
   - Bash(${CLAUDE_SKILL_DIR}/../work/work-start.sh *)
   - Bash(watchd *)
+  - Bash(git for-each-ref *)
   - Bash(~/.config/agents/bin/mux.sh pane-read *)
 ---
 
@@ -25,6 +26,12 @@ newest commit of the trunk. If it cannot fast-forward the main worktree, the wat
 
 At the start, run `watchd role hub`. It sets the role of the current worktree for the herdr sidebar.
 Outside a git repo, it does nothing.
+
+Then check the ticket config. If `watchd config get ticket.url` prints nothing, and a branch name in
+`git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
+(`[A-Z][A-Z0-9]+-[0-9]+`), the repo has a tracker but no ticket config. Add this line to the first
+status report: `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in
+the main checkout.`
 
 ## Mode
 
