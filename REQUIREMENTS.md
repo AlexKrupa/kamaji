@@ -1076,9 +1076,10 @@ from a design spec that the user approved.
   `Read` records only a handoff. A failed call does not block the tool call.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with `watchd
   config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder, there is
-  no ticket id. A tracker URL in the message still gives the ticket and its site.
-  `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each managed repo to the project file, one
-  time on each computer.
+  no ticket id. A tracker URL in the message still gives the ticket and its site. If `/work` gets a
+  ticket id from the message or the branch name and the repo has no `ticket.url`, its report tells
+  the user to add the ticket config. `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each
+  managed repo to the project file, one time on each computer.
 - W27.10 (spec) If the last record of a `PR draft` artifact is newer than the last change of the
   PR title or description, a branch with a PR shows the draft. Else the draft hides. The forge
   state of a PR has the time of that change, and the time of the first check for a new PR.

@@ -75,6 +75,11 @@ let's analyze the case from this conversation
      id.
    - Else, use the placeholder id.
    - Else, there is no ticket id. Do not ask the user for one. The branch has no ticket prefix.
+
+   If the ticket id comes from the message or the branch name, and `ticket.url` printed nothing,
+   the repo has a tracker but no ticket config. Step 8 then adds this line to the report:
+   `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main
+   checkout.`
 3. Mode: if the message has the word `split`, it is split mode. If step 1 found a branch, it is
    existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
@@ -186,7 +191,8 @@ let's analyze the case from this conversation
    PROMPT
    ```
 8. Report the result, then end the turn. The user fixes each error, so the turn has no more tool
-   calls after the report. The stale bump branch below is the only exception.
+   calls after the report. The stale bump branch below is the only exception. Add the config line
+   of step 2 if step 2 asks for it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
      branch can be from an older bump with the same branch name. Run `git fetch origin`. Find each
      dependency version that `git diff origin/<default>...<branch>` changes. If
