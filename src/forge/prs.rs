@@ -17,6 +17,7 @@ const MR_QUERY: &str = "query($path: ID!, $iid: String!) {
     headPipeline { id status sha mergeRequestEventType }
     approvedBy { nodes { username } }
     detailedMergeStatus conflicts mergeable
+    mergeabilityChecks { identifier status }
   } }
 }";
 
@@ -74,6 +75,14 @@ pub struct GqlMrBase {
     pub detailed_merge_status: Option<String>,
     pub conflicts: Option<bool>,
     pub mergeable: Option<bool>,
+    #[serde(default)]
+    pub mergeability_checks: Vec<MergeabilityCheck>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergeabilityCheck {
+    pub identifier: String,
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -425,6 +434,7 @@ pub struct NormPr {
     pub merge_status: String,
     pub conflicts: Option<bool>,
     pub mergeable: Option<bool>,
+    pub threads_block_merge: bool,
     pub notes: Vec<NormNote>,
     pub reactions: Vec<NormReaction>,
     pub open_threads: usize,
@@ -537,6 +547,16 @@ pub fn normalize(data: &MrData, me: &str) -> NormPr {
             }));
         }
     }
+    // `detailedMergeStatus` gives one failed check only. A PR that only the project rule "All
+    // threads must be resolved" blocks is ready, because the author resolves the threads.
+    let failed: Vec<&str> = pr
+        .base
+        .mergeability_checks
+        .iter()
+        .filter(|check| !matches!(check.status.as_str(), "SUCCESS" | "INACTIVE" | "WARNING"))
+        .map(|check| check.identifier.as_str())
+        .collect();
+    let threads_block_merge = failed == ["DISCUSSIONS_NOT_RESOLVED"];
     NormPr {
         number: pr.base.iid.parse().unwrap_or(0),
         title: pr.base.title.clone(),
@@ -593,9 +613,16 @@ pub fn normalize(data: &MrData, me: &str) -> NormPr {
             .iter()
             .map(|user| user.username.clone())
             .collect(),
-        merge_status: pr.base.detailed_merge_status.clone().unwrap_or_default().to_lowercase(),
+        merge_status: match threads_block_merge {
+            true => "mergeable".to_string(),
+            false => pr.base.detailed_merge_status.clone().unwrap_or_default().to_lowercase(),
+        },
         conflicts: pr.base.conflicts,
-        mergeable: pr.base.mergeable,
+        mergeable: match threads_block_merge {
+            true => Some(true),
+            false => pr.base.mergeable,
+        },
+        threads_block_merge,
         notes: discussions.iter().flat_map(|(_, notes)| notes.clone()).collect(),
         reactions,
         open_threads: discussions.iter().filter(|(discussion, _)| open(discussion)).count(),
@@ -826,10 +853,14 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
         events.push(with_item(conflict, format!("conflict:{}", pr.number)));
     }
     if new.mergeable == Some(true) && old.mergeable != Some(true) {
-        let detail = match pr.open_threads {
-            0 => String::new(),
+        let threads = match pr.open_threads {
             1 => "1 open thread".to_string(),
             count => format!("{count} open threads"),
+        };
+        let detail = match (pr.open_threads, pr.threads_block_merge) {
+            (0, _) => String::new(),
+            (_, true) => format!("resolve {threads} first"),
+            (_, false) => threads,
         };
         events.push(event(EventKind::Mergeable, pr, "", &detail, None));
     }
@@ -1204,6 +1235,44 @@ mod tests {
         let kinds: Vec<EventKind> = retargeted_events.iter().map(|event| event.kind).collect();
         assert!(kinds.contains(&EventKind::Mergeable), "{kinds:?}");
         assert_eq!(retargeted.status, vec![WorktreeStatus::Mergeable]);
+    }
+
+    fn blocked_by_threads(approval: &str) -> MrData {
+        pr(|m| {
+            m["detailedMergeStatus"] = json!("DISCUSSIONS_NOT_RESOLVED");
+            m["mergeabilityChecks"] = json!([
+                {"identifier": "NOT_APPROVED", "status": approval},
+                {"identifier": "CI_MUST_PASS", "status": "SUCCESS"},
+                {"identifier": "DRAFT_STATUS", "status": "INACTIVE"},
+                {"identifier": "DISCUSSIONS_NOT_RESOLVED", "status": "FAILED"},
+            ]);
+            m["discussions"]["nodes"] = json!([thread("d1", None, vec![note(1, "anna", "Nit", Value::Null)])]);
+        })
+    }
+
+    #[test]
+    fn pr_blocked_only_by_open_threads_is_ready_with_a_note() {
+        let (old, _) = compare(&pr(|_| {}), None);
+
+        let (state, events) = compare(&blocked_by_threads("SUCCESS"), Some(&old));
+
+        let mergeable: Vec<&str> = events
+            .iter()
+            .filter(|event| event.kind == EventKind::Mergeable)
+            .map(|event| event.detail.as_str())
+            .collect();
+        assert_eq!(mergeable, vec!["resolve 1 open thread first"]);
+        assert!(state.status.contains(&WorktreeStatus::Mergeable), "{:?}", state.status);
+    }
+
+    #[test]
+    fn pr_with_open_threads_and_another_failed_check_is_not_ready() {
+        let (old, _) = compare(&pr(|_| {}), None);
+
+        let (state, events) = compare(&blocked_by_threads("FAILED"), Some(&old));
+
+        assert!(events.iter().all(|event| event.kind != EventKind::Mergeable), "{events:?}");
+        assert!(!state.status.contains(&WorktreeStatus::Mergeable), "{:?}", state.status);
     }
 
     #[test]

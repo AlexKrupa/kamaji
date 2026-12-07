@@ -157,10 +157,12 @@ from a design spec that the user approved.
 - W5.5 A reaction event has the emoji and the user who reacted, on the PR, on a comment, or on a
   thread message.
 - W5.6 A `mergeable` event comes when the PR becomes mergeable, after the checks pass and enough
-  reviewers approve.
-- W5.7 The `mergeable` event gives the number of open threads.
+  reviewers approve. A PR that only open threads block is mergeable too.
+- W5.7 The `mergeable` event gives the number of open threads. When open threads block the merge,
+  it tells to resolve them first.
 - W5.8 (spec) A `conflict` or `mergeable` event comes only when the `conflicts` or `mergeable` field
-  of the PR changes to true.
+  of the PR changes to true. If `DISCUSSIONS_NOT_RESOLVED` is the only failed check in
+  `mergeabilityChecks`, the `mergeable` field counts as true.
 - W5.9 `need_rebase` is not an event, and only a merge conflict is an event.
 - W5.10 The watch reports changes to the PR title, description, and labels, except changes that the
   user made.
