@@ -41,8 +41,7 @@ pub struct HubState {
     pub prs: BTreeMap<String, HubPrState>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub trunk_pipeline: Option<Option<PipelineState>>,
-    /// The ids of the known finished trunk pipelines. A failed pipeline that is not in it gives an
-    /// event. Absent in a state from before the field.
+    /// The ids of the known finished trunk pipelines. Absent in a state from before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trunk_seen: Option<Vec<u64>>,
     #[serde(default)]

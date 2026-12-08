@@ -479,8 +479,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
     (state, events)
 }
 
-/// The count of finished trunk pipelines of one fetch. A pipeline that finishes after this count
-/// of newer pipelines gives no event.
+/// A trunk pipeline that finishes after this count of newer pipelines gives no event.
 const TRUNK_WINDOW: usize = 20;
 
 /// The known trunk pipeline ids and the lowest id that can give an event. `None` for a first check.
