@@ -302,16 +302,9 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
                 {
                     return Err(error(&key, ConfigError::new(path, "the name has only a-z, 0-9, and -")));
                 }
-                let kind = matcher
+                matcher
                     .kind()
                     .map_err(|text| error(&format!("{key}.match"), ConfigError::new(path, text)))?;
-                // One trunk row has one ask, and `debug` always asks for the jobs left.
-                if let (Matcher::TrunkJob(_), Some(_)) = (kind, &route.ask) {
-                    return Err(error(
-                        &key,
-                        ConfigError::new(path, "ask is not allowed with a trunk-job match"),
-                    ));
-                }
             }
             (None, true) => {}
         }
@@ -682,16 +675,17 @@ mod tests {
     }
 
     #[test]
-    fn trunk_job_route_with_ask_is_an_error() {
-        let text = project_error(
-            "trunk-job-ask",
+    fn trunk_job_route_with_ask_parses() {
+        let dir = scratch("trunk-job-ask");
+        let repo = repo(&dir);
+        write(
+            &repo.join(".watchd.toml"),
             "[routes.lint]\nskill = \"fix\"\nask = \"Same?\"\nmatch = { trunk-job = \"detekt*\" }\n",
         );
 
-        assert!(
-            text.contains("routes.lint: ask is not allowed with a trunk-job match"),
-            "{text}"
-        );
+        let config = load_from(&dir.join("user.toml"), &repo).unwrap();
+
+        assert_eq!(config.routes.get("lint").unwrap().ask.as_deref(), Some("Same?"));
     }
 
     #[test]

@@ -117,7 +117,7 @@ notify = false
 [routes.flaky]
 skill = "fix-flaky"
 args = "{url}"
-ask = "Is a flaky-test agent open for this MR?"  # Optional. Not with a `trunk-job` match
+ask = "Is a flaky-test agent open for this MR?"  # Optional
 match = { label = "flaky" }                      # Or { comment = "^/fix", author = "anna" }
                                                  # Or { trunk-job = "detekt*" }
 
@@ -143,8 +143,7 @@ placeholder = "ABC-0"                           # The ticket id of work with no 
     optional `author` must be the exact author of the note.
   - `trunk-job`: a glob with `*` only, for the name of a failed trunk job.
 - Config errors of routes: no `match`, a `match` on a built-in route, a bad name, two kinds in one
-  `match`, `author` without `comment`, a bad regex (the error names `routes.<name>.match`), and
-  `ask` with a `trunk-job` match.
+  `match`, `author` without `comment`, and a bad regex (the error names `routes.<name>.match`).
 - The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
   skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
 - The daemon reads the files at each hub round of a repo, and again only after a change of the

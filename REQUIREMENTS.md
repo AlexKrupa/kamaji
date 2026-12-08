@@ -1135,8 +1135,7 @@ from a design spec that the user approved.
   that is the exact author of the note), or `trunk-job` (a glob with `*` only).
   `match` is not allowed on `review`, `bump`, and `debug`. A custom route name has only
   `[a-z0-9-]`. These are config errors: no `match`, a `match` on a built-in route, a bad name, two
-  kinds, `author` without `comment`, a bad regex (the error names `routes.<name>.match`), and `ask`
-  with a `trunk-job` match.
+  kinds, `author` without `comment`, and a bad regex (the error names `routes.<name>.match`).
 - W28.15 (spec) Custom routes match before the built-in actions. With two matching custom routes,
   the first name in alphabetical order wins. A failed trunk pipeline starts one agent. After the
   runner retries, it goes to a custom route only if the glob of that route matches each failed job.
