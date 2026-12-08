@@ -643,7 +643,9 @@ fn author_comments() -> &'static Checks {
         );
         c.check(
             "author: own reply",
-            Line::sev("own-comment", 5, "me", "Because Y.").note(102).body("Because Y."),
+            Line::sev("own-comment", 5, "me", "Because Y.")
+                .note(102)
+                .body("Because Y."),
             env.run(&["--pr", "5"]).out,
         );
         discussions(

@@ -436,7 +436,8 @@ impl Daemon {
     /// The router runs before the event lines, so that the first event line of a row with an agent
     /// start has its route. A row with an ask has no route. The lock is free during the agent
     /// starts, because a start takes seconds. With a live hub in auto mode, the events of a watch
-    /// go through the custom routes, and the hub gets their asks.
+    /// go through the custom routes, and the hub gets their asks. With no live hub, each match of
+    /// a watch is an ask for the next hub session.
     async fn route<'a>(
         self: &'a Arc<Self>,
         memory: MutexGuard<'a, Memory>,
@@ -448,13 +449,12 @@ impl Daemon {
         let recipient = memory.store.recipient(target, &routed);
         let hub_watch = memory.store.watch(&target.slug);
         let hub_mode = hub_watch.as_ref().map_or(HubMode::Auto, |hub| hub.hub_mode);
+        let watch_target = recipient.as_ref().is_some_and(|(key, _)| *key != target.slug);
+        let queue_routes = watch_target && hub_watch.is_none();
         // A route agent starts from the repo of the hub: in the linked worktree of a watch, the
         // start stacks the new branch on the branch of the watch.
-        let watch_hub_repo = hub_watch
-            .filter(|hub| hub.role == Role::Hub && hub.hub_mode == HubMode::Auto)
-            .filter(|_| recipient.as_ref().is_some_and(|(key, _)| *key != target.slug))
-            .map(|hub| hub.repo);
-        let watch_routes = watch_hub_repo.is_some();
+        let hub_repo = hub_watch.filter(|hub| hub.role == Role::Hub).map(|hub| hub.repo);
+        let watch_routes = (watch_target && hub_repo.is_some() && hub_mode == HubMode::Auto) || queue_routes;
         let hub = match &recipient {
             Some((key, events)) if *key == target.slug => {
                 let reviews = home().join(".ai").join(&target.slug).join("reviews");
@@ -495,10 +495,6 @@ impl Daemon {
             Some((decisions, config)) => event_routes(decisions, config),
             None => BTreeMap::new(),
         };
-        let config_routes = hub
-            .as_ref()
-            .map(|(_, config)| config.routes.clone())
-            .unwrap_or_default();
         let route_starts: BTreeMap<u64, RouteStart> = hub
             .iter()
             .flat_map(|(decisions, _)| decisions)
@@ -509,8 +505,8 @@ impl Daemon {
                 Some((decision.row, start.clone()))
             })
             .collect();
-        // The hub and a watch can route one MR at the same time, so a pair counts as started
-        // before the lock is free.
+        // The hub and a watch can route one MR at the same time. A pair counts as started before
+        // the lock is free.
         let reserved: Vec<(String, u64)> = route_starts
             .values()
             .filter_map(|start| Some((start.route.clone(), start.number?)))
@@ -520,6 +516,15 @@ impl Daemon {
         }
         drop(memory);
         let (mut routing, lines) = match (recipient, hub) {
+            (Some((_, events)), Some((decisions, config))) if queue_routes => {
+                let mut routing = router::execute::queue(&decisions, &config);
+                for row in handled_rows(target.role, &events) {
+                    if !routing.asks.contains_key(&row) {
+                        routing.handled.push(row);
+                    }
+                }
+                (routing, Vec::new())
+            }
             (Some((_, events)), Some((decisions, config))) => {
                 let spawn_retry = |retry: Retry| {
                     let mut retries = self.retries.lock().expect("the retry lock is never poisoned");
@@ -527,7 +532,7 @@ impl Daemon {
                     retries.spawn(router::retry::retry(self.clone(), target.clone(), retry));
                 };
                 let ctx = ExecuteContext {
-                    repo: watch_hub_repo.as_deref().unwrap_or(&target.repo),
+                    repo: hub_repo.as_deref().unwrap_or(&target.repo),
                     key: &target.slug,
                     workspaces: self.workspaces.as_ref(),
                     config: &config,
@@ -555,11 +560,10 @@ impl Daemon {
             }
             (None, _) => (Routing::default(), Vec::new()),
         };
-        // A row with an ask starts no agent before the answer of the hub agent.
         routes.retain(|row, _| !routing.asks.contains_key(row));
         let memory = self.lock().await;
         memory.store.log_events(target, &routed, &routes, now);
-        router::narrow(&mut routed, &routing.handled, &config_routes);
+        router::narrow(&mut routed, &routing.handled);
         let hub_rows = match watch_routes {
             true => memory.store.ask_hub(&target.slug, &routed, &routing),
             false => {
@@ -585,10 +589,8 @@ impl Daemon {
         (memory, routed)
     }
 
-    /// A start gives the cell of the row. The lock is free during the start, as in `route`. A
-    /// failed start or a config error puts the ask back. Each asked row gets an item, so a row with
-    /// no item is resolved, and its ask entry goes away. A skip or a start ends the ask item of the
-    /// row.
+    /// Each asked row has an item. A row with no item is resolved and loses its ask entry. The lock
+    /// is free during the start, as in `route`.
     pub async fn answer(&self, key: &str, row: u64, action: Answer, note: &str) -> Result<Option<String>, String> {
         let no_ask = || format!("no pending ask for row {row}");
         let (start, ask, repo, config) = {
@@ -611,14 +613,6 @@ impl Daemon {
                 Ok(None)
             }
             Answer::Start => {
-                let ctx = ExecuteContext {
-                    repo: &repo,
-                    key,
-                    workspaces: self.workspaces.as_ref(),
-                    config: &config,
-                    dirs: &self.dirs,
-                    spawn_retry: &|_| {},
-                };
                 // A config error is no failed start: the ask stays, with no `start-failed` line.
                 let new_start = match new_start(&config, &start, note) {
                     Ok(new_start) => new_start,
@@ -628,8 +622,8 @@ impl Daemon {
                         return Err(cell);
                     }
                 };
-                match run_start(&ctx, &start.route, &new_start) {
-                    Ok(cell) => {
+                match run_start(self.workspaces.as_ref(), &repo, &start.route, &new_start) {
+                    Ok((cell, _)) => {
                         self.lock().await.store.remove_ask_item(key, &start);
                         Ok(Some(cell))
                     }

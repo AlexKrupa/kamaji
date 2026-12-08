@@ -921,8 +921,10 @@ git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'typo' --harness fake
 check "given harness in stack mode: exit 1" 1 "$code"
 check "given harness in stack mode: no branch" no "$(has_branch ABC-0/typo)"
+check "given harness in stack mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
 run p ABC-0 'typo' --split --harness fake
 check "given harness in split mode: exit 1" 1 "$code"
+check "given harness in split mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
 check "given harness in split mode: no branch" no "$(has_branch ABC-0/typo)"
 
 # Existing mode with no --harness: the harness of the only integration. No lookup of the pane.
@@ -958,14 +960,14 @@ check "existing with --skill and spaces in the args: exit 0" 0 "$code"
 check "existing with --skill and spaces in the args: the adapter gets one argument" \
   "SKILL <review-pr> <https://x/1 focus on the API>" "$(cat "$MOCK_PROMPT")"
 fresh_repo
-fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'typo' --skill review-pr https://g/mr/5
 check "given skill in stack mode: exit 1" 1 "$code"
+check "given skill in stack mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
 run p ABC-0 'typo' --split --skill review-pr https://g/mr/5
 check "given skill in split mode: exit 1" 1 "$code"
+check "given skill in split mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
 
-# New mode with no pane: the skill line is the first prompt, and the only integration is the harness.
 fresh_repo
 MOCK_NO_PANE=1 run 'not a prompt' ABC-0 'route flaky mr 12' --placeholder ABC-0 \
   --skill review-pr https://g/mr/12

@@ -15,8 +15,8 @@
 # is the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
 # "<ticket-id>: ", "<ticket-id> ") of the title go.
 # In new and stack mode, the agent in the multiplexer pane of this script gives the harness of the
-# new agent. In new mode with no --split, --harness HARNESS gives it, and with no pane agent the
-# harness of the only integration gives it.
+# new agent. In new mode with no --split, --harness HARNESS gives it, and with no multiplexer pane
+# the harness of the only integration gives it.
 # In existing mode, --harness HARNESS gives it, else the harness of the only integration. Existing
 # mode has no pane lookup. bin/agent-lib.sh finds the integration of that harness, and its adapter
 # gives the agent arguments. In existing mode and in new mode with no --split, --skill SKILL ARGS

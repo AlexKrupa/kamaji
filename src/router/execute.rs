@@ -124,13 +124,14 @@ pub async fn execute(
                         continue;
                     }
                 };
-                let result = run_start(ctx, &start.route, &new_start);
-                if result.is_ok() {
+                let result = run_start(ctx.workspaces, ctx.repo, &start.route, &new_start);
+                if let Ok((_, branch)) = &result {
                     routing.started.extend(pair);
+                    if let Ok(branches) = open {
+                        branches.push(branch.clone());
+                    }
                 }
-                if let (Ok(_), Ok(branches)) = (&result, open) {
-                    branches.push(new_branch(&new_start.placeholder, &start.title));
-                }
+                let result = result.map(|(cell, _)| cell);
                 lines.extend(route_result(ctx, &mut routing, row, &start, result).map(LogLine::StartFailed));
             }
             Action::Dismiss => {
@@ -166,21 +167,48 @@ pub async fn execute(
     (routing, lines)
 }
 
+/// With no live hub, each route start of a watch is an ask: the next hub session decides.
+pub fn queue(decisions: &[Decision], config: &Config) -> Routing {
+    let mut routing = Routing::default();
+    for decision in decisions {
+        let Action::StartRoute(start) = &decision.action else {
+            continue;
+        };
+        let text = config
+            .routes
+            .get(&start.route)
+            .and_then(|route| route.ask.clone())
+            .unwrap_or_else(|| format!("No hub session ran when route {} matched. Start it?", start.route));
+        let ask = Ask {
+            route: start.route.clone(),
+            text,
+            workspaces: Vec::new(),
+            error: None,
+        };
+        routing.asks.insert(decision.row, ask);
+        routing
+            .started
+            .extend(start.number.map(|number| (start.route.clone(), number)));
+    }
+    routing
+}
+
 /// `debug` asks always, because its prompt needs the findings of the hub agent. Another route with
 /// an ask asks only with an open workspace of the route, or with no list of the workspaces.
 fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String>) -> Option<Ask> {
     // With no placeholder id, no answer can start the agent.
     config.ticket.placeholder.as_ref()?;
     let text = config.routes.get(&start.route)?.ask.clone()?;
-    let pattern = match start.route.as_str() {
-        "debug" => "*/debug-*".to_string(),
-        name => format!("*/route-{name}-*"),
+    // `-mr-` and `-pipeline-` keep a route `a` from matching the workspaces of a route `a-b`.
+    let patterns = match start.route.as_str() {
+        "debug" => vec!["*/debug-*".to_string()],
+        name => vec![format!("*/route-{name}-mr-*"), format!("*/route-{name}-pipeline-*")],
     };
     let (workspaces, error): (Vec<String>, _) = match open {
         Ok(branches) => (
             branches
                 .iter()
-                .filter(|branch| glob_matches(&pattern, branch))
+                .filter(|branch| patterns.iter().any(|pattern| glob_matches(pattern, branch)))
                 .cloned()
                 .collect(),
             None,
@@ -194,17 +222,6 @@ fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String
         workspaces,
         error,
     })
-}
-
-/// The branch that `work-start.sh` makes from the title, with no length limit.
-fn new_branch(placeholder: &str, title: &str) -> String {
-    let slug: Vec<String> = title
-        .to_lowercase()
-        .split(|char: char| !char.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect();
-    format!("{placeholder}/{}", slug.join("-"))
 }
 
 /// The error of a config that cannot start the route is the cell of the row.
@@ -233,16 +250,20 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str) -> Result<NewS
     })
 }
 
-pub fn run_start(ctx: &ExecuteContext<'_>, route: &str, new_start: &NewStart) -> Result<String, String> {
-    match tokio::task::block_in_place(|| ctx.workspaces.start_new(ctx.repo, new_start)) {
-        Ok(()) => Ok(format!("Route {route}: agent started")),
+/// Gives the cell and the branch of the started agent, or the cell of the failed start.
+pub fn run_start(
+    workspaces: &dyn Workspaces,
+    repo: &Path,
+    route: &str,
+    new_start: &NewStart,
+) -> Result<(String, String), String> {
+    match tokio::task::block_in_place(|| workspaces.start_new(repo, new_start)) {
+        Ok(branch) => Ok((format!("Route {route}: agent started"), branch)),
         Err(StartError::Busy) => Err(BUSY_CELL.to_string()),
         Err(StartError::Failed(text)) => Err(text),
     }
 }
 
-/// A started agent is an agent row. A failed start stays a pending item, with the error text as
-/// its cell, and gives a `start-failed` line.
 fn route_result(
     ctx: &ExecuteContext<'_>,
     routing: &mut Routing,
@@ -317,7 +338,6 @@ fn stale_agents(ctx: &ExecuteContext<'_>, routing: &mut Routing, branch: &str) {
 const BUSY_CELL: &str = "An agent works on the branch";
 
 struct Start {
-    /// The name of a built-in route.
     route: &'static str,
     number: u64,
     title: String,
@@ -325,7 +345,7 @@ struct Start {
     url: String,
 }
 
-/// The defaults have each built-in route, and a file can only change its fields.
+/// A config file can change the fields of a built-in route, but not remove it.
 fn built_in<'a>(config: &'a Config, name: &str) -> &'a Route {
     config.routes.get(name).expect("the defaults have each built-in route")
 }
@@ -635,7 +655,6 @@ mod tests {
         RouteStart {
             route: route.to_string(),
             number: None,
-            pipeline: Some(7),
             title: title.to_string(),
             pr_title: String::new(),
             branch: "main".to_string(),
@@ -658,7 +677,6 @@ mod tests {
         start_route_at(row, trunk_start("lint", "route lint pipeline 7"))
     }
 
-    /// The setup with a placeholder id and the route `lint`, which starts from a prompt.
     fn route_setup(name: &str, start: &str, ask: Option<&str>) -> Setup {
         let mut setup = Setup::new(name, start);
         setup.config.ticket.placeholder = Some("ABC-0".to_string());
@@ -807,7 +825,9 @@ mod tests {
         let context = setup.context();
         let start = trunk_start("lint", "route lint pipeline 7");
 
-        let cell = new_start(context.config, &start, " Flaky DB.").and_then(|new| run_start(&context, "lint", &new));
+        let cell = new_start(context.config, &start, " Flaky DB.")
+            .and_then(|new| run_start(context.workspaces, context.repo, "lint", &new))
+            .map(|(cell, _)| cell);
 
         assert_eq!(cell.as_deref(), Ok("Route lint: agent started"));
         assert_eq!(

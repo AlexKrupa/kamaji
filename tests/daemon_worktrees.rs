@@ -674,6 +674,38 @@ fn hub_rows_get_the_items_of_a_worktree_without_agent() {
 }
 
 #[test]
+fn route_match_of_a_worktree_without_agent_starts_from_the_main_checkout() {
+    let mut w = Watchd::new();
+    std::fs::write(
+        w.env.dir.join("config.toml"),
+        "[ticket]\nplaceholder = \"ABC-0\"\n\n[routes.fix]\nmatch = { comment = \"^/agent fix\" }\nskill = \"fix\"\n",
+    )
+    .unwrap();
+    let (wt, follow) = checked_worktree(&mut w);
+    let key = format!("app-{}", support::hash12(&wt));
+    wait_for(10, || pr_lines(&w, 12) > 0);
+    w.events("app", &[support::daemon::ev("todo", 5)]);
+    assert_eq!(w.watch_wait(&[]).code, 0);
+    let calls = || std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
+
+    let line = comment(12, "comment:1");
+    w.events(
+        &key,
+        &[format!("{},\"body\":\"/agent fix\"}}", &line[..line.len() - 1])],
+    );
+    let started = wait_for(10, || calls().contains("start_new"));
+    end(follow);
+
+    assert!(started, "{}", w.log());
+    assert!(
+        calls().contains(&format!("agent_branches {}\n", w.env.repo.display())),
+        "{}",
+        calls()
+    );
+    assert!(!calls().contains(&wt.display().to_string()), "{}", calls());
+}
+
+#[test]
 fn no_live_hub_no_routing() {
     let mut w = Watchd::new();
     let (wt, follow) = checked_worktree(&mut w);

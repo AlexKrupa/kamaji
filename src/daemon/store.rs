@@ -12,8 +12,7 @@ use crate::config::{ConfigCache, user_file};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::status;
 use crate::core::items::{
-    Item, Items, Owner, RowEvent, ask_item, assign_rows, daemon_item, move_items, prune_ended, prune_items,
-    prune_moved,
+    Item, Items, Owner, RowEvent, ask_item, assign_rows, daemon_item, move_items, prune_ended, prune_items, prune_moved,
 };
 use crate::core::role::Role;
 use crate::core::watches::{Session, SessionKey, Watch, add_ended};
@@ -970,7 +969,6 @@ impl Store {
         self.write_asks(key, &asks);
     }
 
-    /// An asked row of the hub with no item gets an ask item.
     pub fn add_ask_items(&self, key: &str, events: &[RowEvent], asks: &BTreeMap<u64, Ask>) {
         if asks.is_empty() {
             return;
@@ -1045,7 +1043,6 @@ impl Store {
         }
     }
 
-    /// Gives the start of the row one time.
     pub fn take_ask(&self, key: &str, row: u64) -> Option<(RouteStart, Ask)> {
         let mut asks = self.asks(key);
         let saved = asks.remove(&row)?;
@@ -1955,7 +1952,6 @@ mod tests {
         let start = |pipeline: u64| RouteStart {
             route: "debug".to_string(),
             number: None,
-            pipeline: Some(pipeline),
             title: format!("debug main pipeline {pipeline}"),
             pr_title: String::new(),
             branch: "main".to_string(),

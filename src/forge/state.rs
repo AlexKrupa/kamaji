@@ -58,6 +58,10 @@ pub struct HubState {
     /// the first check gives no event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<BTreeMap<String, Vec<String>>>,
+    /// The route labels of the config at the check. A label that joins them gives no event, so
+    /// that a new route does not start an agent for each MR that has the label already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_labels: Option<Vec<String>>,
 }
 
 /// The pending items of a merged or closed PR stay for this time after the end of the PR.

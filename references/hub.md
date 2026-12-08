@@ -13,7 +13,8 @@ manual watch command.
 ## Events
 
 A PR can have a live review watch, for example of a review agent or a bump agent. For that PR, the
-watch gives only the review request and the `opened` event. That agent reports the other events.
+watch gives only the review request, the `opened` event, and the `labels` event. That agent reports
+the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
 view of the watch shows them: `pull-blocked`, `note`, `reaction`, and the items of own worktrees.
@@ -29,10 +30,11 @@ items and removes them when GitLab shows that their cause is gone.
 
 For each result with exit `0`, do these steps:
 
-1. For each `trunk-failed` event, do "Auto-debug". Start no agent for an `opened` or `todo`
-   event. The daemon starts the review and bump agents (see "Review and bump agents"). Such an
-   event comes if the daemon cannot read the PR author. A new hub session also gets the pending
-   items of the hub. Each action gives a cell: the Proposal or result text of a row.
+1. For each `trunk-failed` event, do "Auto-debug". For each other event with `ask`, do "Ask of a
+   custom route". Start no agent for an `opened` or `todo` event with no `ask`. The daemon starts
+   the review and bump agents (see "Review and bump agents"). Such an event comes if the daemon
+   cannot read the PR author. A new hub session also gets the pending items of the hub. Each
+   action gives a cell: the Proposal or result text of a row.
 2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
    success. The view of the watch shows the rows. Then write one short line in the chat, or
    nothing. If a row needs a decision or a conversation, add it to Needs you, and write to the
@@ -84,15 +86,19 @@ The daemon retries each failed job of a trunk pipeline with a runner failure, 2 
 the view shows the results. The runner reasons are `runner_system_failure`,
 `stuck_or_timeout_failure`, `scheduler_failure`, and `api_failure`. A `trunk-failed` event has
 only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as
-a new `trunk-failed` event with only that job. The event has `ask`, because the `debug` route
-always asks. The daemon starts the debug agent in its own herdr workspace when you answer with
-`watchd route`. Do these steps for each `trunk-failed` event. The pipeline id is the last part of
-`url`. The row is the row of the event. Put it in `agent`. Each result below is its cell, or an
-`agent` row with `number` null if it comes after the report.
+a new `trunk-failed` event with only that job. With a placeholder id in the config
+(`ticket.placeholder`), the event has `ask`. The daemon starts the debug agent in its own herdr
+workspace when you answer with `watchd route`. With no placeholder id, the daemon gives the row the
+cell `No placeholder id in the watchd config, no debug agent`, and the watch gives no event. Do
+these steps for each `trunk-failed` event. The pipeline id is the last part of `url`. The row is the
+row of the event. Do not put it in `agent` before the answer, because the answer needs the pending
+item of the row. Each result below is its cell, or an `agent` row with `number` null if it comes
+after the report.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
-open workspaces of the route: `*/route-<name>-*`, or `*/debug-*` for `debug`). It has
-`error` in place of the branch list if the list failed. In that case, treat the incident as new.
+open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-pipeline-*`, or
+`*/debug-*` for `debug`). It has `error` in place of the branch list if the list failed. In that
+case, treat the incident as new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
    command for the logs of the failed jobs. `<jobs>` is the `jobs` list of the event.
@@ -106,7 +112,7 @@ open workspaces of the route: `*/route-<name>-*`, or `*/debug-*` for `debug`). I
 
    Do not wait for the result. When it comes, do step 2.
 2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
-   the open debug workspaces (`*/debug-<branch>-pipeline-*`).
+   the open debug workspaces (`*/debug-*`).
    - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
    - A debug workspace is open, and its branch ends with `-pipeline-<pipeline id>`, or `previous`
      of the event is not `success`: this is the same incident. Answer with `--action skip`. The
@@ -115,10 +121,13 @@ open workspaces of the route: `*/route-<name>-*`, or `*/debug-*` for `debug`). I
      "Answer the ask". The result is also `The debug agent of <old branch> is stale`. Do not close
      the old workspace, because it can contain changes.
 
-An event with `ask` of another route (a custom route) has no triage. Follow the `text` of the ask
-with its `workspaces`, then answer with "Answer the ask". A `--note` fills `{note}` in the `args`
-or `prompt` of the route. A custom route asks only if one of its workspaces is open, or if `error`
-is set (then `workspaces` is empty).
+### Ask of a custom route
+
+An event with `ask` of another route (a custom route) has no triage. A match while no hub session
+ran also comes as an ask, with the `text` `No hub session ran when route <name> matched. Start it?`
+if the route has no `ask`. Follow the `text` of the ask with its `workspaces`, then answer with
+"Answer the ask". A `--note` fills `{note}` in the `args` or `prompt` of the route. A custom route
+also asks if one of its workspaces is open, or if `error` is set (then `workspaces` is empty).
 
 ### Answer the ask
 
@@ -126,12 +135,12 @@ Run the command "Answer an ask" of the forge file, in the repo:
 
 - A new incident: `watchd route --row <row> --action start --note "<triage lines>"`. The note is
   the triage lines of all jobs. The daemon starts the debug agent and gives it the note. Exit `0`:
-  the command prints the cell, for example `Route debug: agent started`. Use it as the cell. Other
-  errors: exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can
+  the command prints the cell, for example `Route debug: agent started`. Use it as the cell. An
+  error: exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can
   answer it again.
 - The same incident: `watchd route --row <row> --action skip`. It prints nothing. The cell is
   `A debug agent has this incident`.
 
-If the daemon has no placeholder id (`ticket.placeholder`), it starts no agent. The command exits
-`1` and prints `No placeholder id in the watchd config, no debug agent` on stderr, with no
+If the config loses the placeholder id before the answer, the daemon starts no agent. The command
+exits `1` and prints `No placeholder id in the watchd config, no debug agent` on stderr, with no
 `start-failed` line. That text is the cell. The ask stays.

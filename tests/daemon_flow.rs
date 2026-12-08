@@ -471,7 +471,6 @@ fn hub_with_config(config: &str) -> Watchd {
     w
 }
 
-/// The `route` field of each event line of a trunk failure.
 fn trunk_failed_routes(w: &Watchd) -> Vec<String> {
     let text = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
     text.lines()
@@ -516,7 +515,6 @@ fn pending_ask_reaches_a_new_hub_session() {
     );
 }
 
-/// The row of the ask of a trunk failure, with the ask pending.
 fn asked_row(w: &Watchd) -> String {
     let first = w.wait();
     let event: serde_json::Value = serde_json::from_str(first.out.lines().next().unwrap_or_default()).unwrap();
@@ -757,7 +755,6 @@ fn the_stderr_of_the_daemon_goes_to_its_log() {
     assert!(w.log().lines().any(|line| line == error), "{}", w.log());
 }
 
-/// A route that starts an agent for each MR that gets the label `flaky-test`.
 const FLAKY_ROUTE: &str =
     "\n[routes.flaky]\nmatch = { label = \"flaky-test\" }\nskill = \"fix-flaky\"\nargs = \"{url}\"\n";
 
@@ -809,15 +806,16 @@ fn second_label_in_one_round_asks() {
         serde_json::json!(["ABC-0/route-flaky-mr-12"])
     );
     assert_eq!(new_starts(&w).len(), 1, "{:?}", new_starts(&w));
-    let started = std::fs::read_to_string(w.watchd.join("routes/app.json")).unwrap_or_default();
-    assert_eq!(started, r#"[["flaky",12],["flaky",13]]"#);
+    w.events("app", &[flaky_label(12), flaky_label(13)]);
+    w.managed_rounds(2);
+    assert_eq!(new_starts(&w).len(), 1, "{:?}", new_starts(&w));
 }
 
 /// A trunk failure with a `detekt` job for the route `lint` and a `test` job for `debug`.
 const TRUNK_LINT_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main","jobs":["detekt","test"],"failed":[{"id":11,"name":"detekt","failure_reason":"script_failure"},{"id":12,"name":"test","failure_reason":"script_failure"}]}"#;
 
 #[test]
-fn trunk_row_with_a_route_start_asks_with_the_debug_start() {
+fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
     let w = hub_with_config("\n[routes.lint]\nmatch = { trunk-job = \"detekt*\" }\nprompt = \"Fix lint {url}\"\n");
     w.events("app", &[TRUNK_LINT_FAILED.to_string()]);
     let row = asked_row(&w);
@@ -826,18 +824,29 @@ fn trunk_row_with_a_route_start_asks_with_the_debug_start() {
 
     assert_eq!(run.code, 0, "{}", run.err);
     let starts = new_starts(&w);
-    assert_eq!(starts.len(), 2, "{starts:?}");
-    assert_eq!(
-        starts[0],
-        "start_new route lint pipeline 88 prompt Fix lint u/-/pipelines/88"
-    );
+    assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(
-        starts[1].starts_with("start_new debug main pipeline 88 prompt Find why the trunk pipeline"),
+        starts[0].starts_with("start_new debug main pipeline 88 prompt Find why the trunk pipeline"),
         "{starts:?}"
     );
 }
 
-/// The events of the hub inbox, with their rows.
+#[test]
+fn trunk_pipeline_with_only_jobs_of_a_route_starts_the_route() {
+    let w = hub_with_config("\n[routes.lint]\nmatch = { trunk-job = \"detekt*\" }\nprompt = \"Fix lint {url}\"\n");
+    let detekt_only = TRUNK_LINT_FAILED
+        .replace(r#","test"]"#, "]")
+        .replace(r#",{"id":12,"name":"test","failure_reason":"script_failure"}"#, "");
+
+    w.events("app", &[detekt_only]);
+
+    assert!(wait_for(10, || new_starts(&w).len() == 1), "{}", w.log());
+    assert_eq!(
+        new_starts(&w),
+        ["start_new route lint pipeline 88 prompt Fix lint u/-/pipelines/88"]
+    );
+}
+
 fn hub_inbox(w: &Watchd) -> Vec<serde_json::Value> {
     w.state()["inbox"]["app"].as_array().cloned().unwrap_or_default()
 }
@@ -846,8 +855,10 @@ fn hub_inbox(w: &Watchd) -> Vec<serde_json::Value> {
 fn watched_worktree(w: &Watchd) -> (String, std::path::PathBuf) {
     let worktree = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
-    w.env
-        .git(&w.env.repo, &["worktree", "add", "-q", "-b", "b", worktree.to_str().unwrap()]);
+    w.env.git(
+        &w.env.repo,
+        &["worktree", "add", "-q", "-b", "b", worktree.to_str().unwrap()],
+    );
     let mut watch = w.watch_command(&["--pr", "5"]);
     watch.current_dir(&worktree);
     assert_eq!(w.run(watch).code, 0);
@@ -865,10 +876,41 @@ fn label_on_a_watched_mr_starts_the_route_and_does_not_wake_the_author() {
 
     assert_eq!(new_starts(&w), ["start_new route flaky mr 5 fix-flaky u/5"]);
     assert_eq!(w.inbox_of(&author), "");
-    let started = std::fs::read_to_string(w.watchd.join("routes/app.json")).unwrap_or_default();
-    assert_eq!(started, r#"[["flaky",5]]"#);
+    w.events("app", &[flaky_label(5)]);
+    w.managed_rounds(2);
+    assert_eq!(new_starts(&w), ["start_new route flaky mr 5 fix-flaky u/5"]);
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
-    assert!(calls.contains(&format!("agent_branches {}\n", w.env.repo.display())), "{calls}");
+    assert!(
+        calls.contains(&format!("agent_branches {}\n", w.env.repo.display())),
+        "{calls}"
+    );
+    assert!(!calls.contains(&worktree.display().to_string()), "{calls}");
+}
+
+#[test]
+fn hub_check_gets_the_labels_of_the_label_routes() {
+    let w = hub_with_config(FLAKY_ROUTE);
+
+    let checked = wait_for(10, || w.args().contains("--route-label flaky-test"));
+
+    assert!(checked, "{}", w.args());
+}
+
+#[test]
+fn own_comment_on_a_watched_mr_starts_the_route_and_does_not_wake_the_author() {
+    let w = hub_with_config(
+        "\n[routes.fix]\nmatch = { comment = \"^/agent fix\", author = \"me\" }\nskill = \"fix\"\nargs = \"{url}\"\n",
+    );
+    let (author, worktree) = watched_worktree(&w);
+    let comment = r#"{"kind":"own-comment","number":5,"title":"Fix login","url":"u/5","actor":"me","detail":"/agent fix","branch":"b","body":"/agent fix"}"#;
+
+    w.events(&author, &[comment.to_string()]);
+    assert!(wait_for(10, || new_starts(&w).len() == 1), "{}", w.log());
+    w.managed_rounds(2);
+
+    assert_eq!(new_starts(&w), ["start_new route fix mr 5 fix u/5"]);
+    assert_eq!(w.inbox_of(&author), "");
+    let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
     assert!(!calls.contains(&worktree.display().to_string()), "{calls}");
 }
 
@@ -888,7 +930,7 @@ fn label_on_a_watched_mr_and_on_the_hub_starts_one_agent() {
 }
 
 #[test]
-fn label_on_a_watched_mr_with_no_hub_wakes_the_author() {
+fn label_on_a_watched_mr_with_no_hub_waits_for_the_next_hub_session() {
     let w = Watchd::new();
     std::fs::write(
         w.env.dir.join("config.toml"),
@@ -897,16 +939,25 @@ fn label_on_a_watched_mr_with_no_hub_wakes_the_author() {
     .unwrap();
     let author = w.author_key();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    let items = || std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
 
     w.events(&author, &[flaky_label(5)]);
-    let rows_file = w.watchd.join(format!("items/{author}.rows"));
-    let delivered = wait_for(10, || {
-        std::fs::read_to_string(&rows_file).is_ok_and(|text| text.contains("flaky-test"))
-    });
+    let queued = wait_for(10, || items().contains("ask:flaky:5"));
     w.managed_rounds(2);
+    let hub = w.watch_wait(&[]);
+    let event = hub
+        .out
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|event| event["kind"] == "labels")
+        .unwrap_or_default();
+    let answer = w.client(&["route", "--row", &event["row"].to_string(), "--action", "start"]);
 
-    assert!(delivered, "{}", w.log());
-    assert_eq!(new_starts(&w), Vec::<String>::new());
+    assert!(queued, "{}", w.log());
+    assert_eq!(w.inbox_of(&author), "");
+    assert_eq!(event["ask"]["route"], "flaky", "{}", hub.out);
+    assert_eq!(answer.code, 0, "{}", answer.err);
+    assert_eq!(new_starts(&w), ["start_new route flaky mr 5 fix-flaky u/5"]);
 }
 
 #[test]
@@ -925,7 +976,10 @@ fn ask_of_a_watched_mr_goes_to_the_hub_inbox() {
     assert_eq!(inbox.len(), 1, "{inbox:?}");
     assert_eq!(inbox[0]["number"], 5);
     assert_eq!(inbox[0]["ask"]["route"], "flaky");
-    assert_eq!(inbox[0]["ask"]["workspaces"], serde_json::json!(["ABC-0/route-flaky-mr-12"]));
+    assert_eq!(
+        inbox[0]["ask"]["workspaces"],
+        serde_json::json!(["ABC-0/route-flaky-mr-12"])
+    );
     let asks: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(w.watchd.join("asks/app.json")).unwrap_or_default())
             .unwrap_or_default();

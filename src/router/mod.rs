@@ -47,7 +47,6 @@ pub enum Action {
 pub struct RouteStart {
     pub route: String,
     pub number: Option<u64>,
-    pub pipeline: Option<u64>,
     /// The title of the workspace, which also gives the branch name.
     pub title: String,
     /// The value of `{title}`: empty for a pipeline.
@@ -78,7 +77,7 @@ pub struct Facts {
 pub struct Routing {
     pub input: ReportInput,
     pub handled: Vec<u64>,
-    /// The inbox event of the row has the ask, so the file of the handled rows does not keep it.
+    /// Not in the file of the handled rows, because the inbox event of the row has the ask.
     #[serde(skip)]
     pub asks: BTreeMap<u64, Ask>,
     /// The route and PR of each route start or ask, for the hub state.
@@ -194,12 +193,17 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
 }
 
 /// The first custom route by name with a `label` or `comment` match of the event. A label event
-/// has the detail `+<label>`, and `author` is the author of the comment.
+/// has the detail `+<label>`, or a list such as `+a, -b` for a watched MR, and `author` is the
+/// author of the comment.
 pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| {
         let matches = match route.matcher()? {
             Matcher::Label(label) => {
-                event.kind == EventKind::Labels && event.detail.strip_prefix('+') == Some(label.as_str())
+                event.kind == EventKind::Labels
+                    && event
+                        .detail
+                        .split(", ")
+                        .any(|change| change.strip_prefix('+') == Some(label.as_str()))
             }
             Matcher::Comment { regex, author } => {
                 event.body.as_deref().is_some_and(|body| regex.is_match(body))
@@ -226,7 +230,6 @@ fn route_action(
         HubMode::Auto => Action::StartRoute(RouteStart {
             route: route.to_string(),
             number: Some(number),
-            pipeline: None,
             title: format!("route {route} mr {number}"),
             pr_title: event.title.clone().unwrap_or_default(),
             branch: event.branch.clone(),
@@ -444,7 +447,6 @@ fn pipeline_id(event: &Event) -> Option<u64> {
         .ok()
 }
 
-/// The first custom route by name with a `trunk-job` match of the job name.
 fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| match route.matcher()? {
         Matcher::TrunkJob(glob) => glob_matches(&glob, job).then_some(name),
@@ -452,20 +454,16 @@ fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     })
 }
 
-/// The custom routes of the jobs that the runner retry does not take, and whether a job is left
-/// for `debug`.
-fn job_routes<'a>(failed: &[FailedJob], routes: &'a Routes) -> (BTreeSet<&'a str>, bool) {
-    let mut taken = BTreeSet::new();
-    let mut left = false;
-    for job in failed.iter().filter(|job| !is_runner_failure(job)) {
-        match job_route(&job.name, routes) {
-            Some(route) => {
-                taken.insert(route);
-            }
-            None => left = true,
-        }
-    }
-    (taken, left)
+/// The custom route of a pipeline: the route of each failed job that the runner retry does not
+/// take. Jobs of two routes, or a job of no route, can have one cause, so the pipeline goes to
+/// `debug` and its triage.
+fn pipeline_route<'a>(failed: &[FailedJob], routes: &'a Routes) -> Option<&'a str> {
+    let mut job_routes = failed
+        .iter()
+        .filter(|job| !is_runner_failure(job))
+        .map(|job| job_route(&job.name, routes));
+    let first = job_routes.next()??;
+    job_routes.all(|route| route == Some(first)).then_some(first)
 }
 
 fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
@@ -482,30 +480,27 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
             url: event.url.clone(),
         })
         .collect();
-    let (taken, left) = job_routes(failed, routes);
-    let start = |route: &str, title: String| {
-        Action::StartRoute(RouteStart {
+    let has_jobs = failed.iter().any(|job| !is_runner_failure(job));
+    if has_jobs || actions.is_empty() {
+        let (route, title) = match pipeline_route(failed, routes) {
+            Some(route) => (route, format!("route {route} pipeline {pipeline}")),
+            None => ("debug", format!("debug {} pipeline {pipeline}", event.branch)),
+        };
+        actions.push(Action::StartRoute(RouteStart {
             route: route.to_string(),
             number: None,
-            pipeline: Some(pipeline),
             title,
             pr_title: String::new(),
             branch: event.branch.clone(),
             url: event.url.clone(),
-        })
-    };
-    for route in taken {
-        actions.push(start(route, format!("route {route} pipeline {pipeline}")));
-    }
-    if actions.is_empty() || left {
-        actions.push(start("debug", format!("debug {} pipeline {pipeline}", event.branch)));
+        }));
     }
     actions
 }
 
 fn manual_trunk_failed_action(event: &Event, routes: &Routes) -> Action {
     let failed = event.failed.as_deref().unwrap_or_default();
-    match job_routes(failed, routes).0.first() {
+    match pipeline_route(failed, routes) {
         Some(route) => matched_cell(route),
         None => Action::Dismiss,
     }
@@ -533,14 +528,14 @@ fn worktree_item_action(facts: &Facts) -> Action {
 
 /// The agent gets the jobs of `debug`: no runner retry and no custom route. A handled row keeps all
 /// jobs, for the view.
-pub fn narrow(events: &mut [RowEvent], handled: &[u64], routes: &Routes) {
+pub fn narrow(events: &mut [RowEvent], handled: &[u64]) {
     let to_agent =
         |routed: &&mut RowEvent| routed.event.kind == EventKind::TrunkFailed && !handled.contains(&routed.row);
     for routed in events.iter_mut().filter(to_agent) {
         let Some(failed) = routed.event.failed.as_mut() else {
             continue;
         };
-        failed.retain(|job| !is_runner_failure(job) && job_route(&job.name, routes).is_none());
+        failed.retain(|job| !is_runner_failure(job));
         let names: Vec<String> = failed.iter().map(|job| job.name.clone()).collect();
         if let Some(jobs) = routed.event.jobs.as_mut() {
             jobs.retain(|name| names.contains(name));
@@ -888,7 +883,6 @@ mod tests {
         let debug = Action::StartRoute(RouteStart {
             route: "debug".to_string(),
             number: None,
-            pipeline: Some(7),
             title: "debug main pipeline 7".to_string(),
             pr_title: String::new(),
             branch: "main".to_string(),
@@ -896,7 +890,7 @@ mod tests {
         });
         assert_eq!(actions, [(3, retry(build)), (3, retry(test)), (3, debug)]);
         let mut agent = events.to_vec();
-        narrow(&mut agent, &[], &Routes::default());
+        narrow(&mut agent, &[]);
         assert_eq!(agent[0].event.jobs, Some(vec!["lint".to_string()]));
         assert_eq!(agent[0].event.failed, Some(vec![lint]));
     }
@@ -1098,7 +1092,6 @@ mod tests {
         Action::StartRoute(RouteStart {
             route: route.to_string(),
             number: Some(12),
-            pipeline: None,
             title: format!("route {route} mr 12"),
             pr_title: "Fix login".to_string(),
             branch: "ABC-3/login".to_string(),
@@ -1109,6 +1102,13 @@ mod tests {
     #[test]
     fn label_event_starts_the_route() {
         let events = [label_event("+flaky-test", 1)];
+
+        assert_eq!(actions(&events, &flaky()), [(1, mr_start("flaky", "https://g/pr/12"))]);
+    }
+
+    #[test]
+    fn label_in_a_list_of_changes_starts_the_route() {
+        let events = [label_event("+a, +flaky-test, -b", 1)];
 
         assert_eq!(actions(&events, &flaky()), [(1, mr_start("flaky", "https://g/pr/12"))]);
     }
@@ -1183,7 +1183,6 @@ mod tests {
         let start = RouteStart {
             route: "lint".to_string(),
             number: Some(5),
-            pipeline: None,
             title: "route lint mr 5".to_string(),
             pr_title: "Add foo".to_string(),
             branch: "ABC-1/foo".to_string(),
@@ -1213,39 +1212,44 @@ mod tests {
         with_routes(vec![("lint", detekt)])
     }
 
+    fn trunk_start(route: &str, title: &str) -> Action {
+        Action::StartRoute(RouteStart {
+            route: route.to_string(),
+            number: None,
+            title: title.to_string(),
+            pr_title: String::new(),
+            branch: "main".to_string(),
+            url: "https://g/-/pipelines/7".to_string(),
+        })
+    }
+
     #[test]
-    fn trunk_job_route_takes_its_jobs() {
-        let facts = lint_jobs();
-        let runner = failed_job(11, "detekt-ios", "runner_system_failure");
+    fn trunk_job_route_takes_a_pipeline_with_only_its_jobs() {
+        let runner = failed_job(11, "test", "runner_system_failure");
+        let events = [trunk_failed(vec![
+            runner.clone(),
+            failed_job(12, "detekt", "script_failure"),
+            failed_job(13, "detekt-ios", "script_failure"),
+        ])];
+
+        assert_eq!(
+            actions(&events, &lint_jobs()),
+            [(3, retry(runner)), (3, trunk_start("lint", "route lint pipeline 7"))]
+        );
+    }
+
+    #[test]
+    fn pipeline_with_jobs_of_a_route_and_other_jobs_goes_to_debug() {
         let detekt = failed_job(12, "detekt", "script_failure");
         let test = failed_job(13, "test", "script_failure");
-        let events = [trunk_failed(vec![runner.clone(), detekt, test.clone()])];
+        let events = [trunk_failed(vec![detekt.clone(), test.clone()])];
 
-        let actions = actions(&events, &facts);
+        let actions = actions(&events, &lint_jobs());
 
-        let start = |route: &str, title: &str| {
-            Action::StartRoute(RouteStart {
-                route: route.to_string(),
-                number: None,
-                pipeline: Some(7),
-                title: title.to_string(),
-                pr_title: String::new(),
-                branch: "main".to_string(),
-                url: "https://g/-/pipelines/7".to_string(),
-            })
-        };
-        assert_eq!(
-            actions,
-            [
-                (3, retry(runner)),
-                (3, start("lint", "route lint pipeline 7")),
-                (3, start("debug", "debug main pipeline 7"))
-            ]
-        );
+        assert_eq!(actions, [(3, trunk_start("debug", "debug main pipeline 7"))]);
         let mut agent = events.to_vec();
-        narrow(&mut agent, &[], &facts.routes);
-        assert_eq!(agent[0].event.jobs, Some(vec!["test".to_string()]));
-        assert_eq!(agent[0].event.failed, Some(vec![test]));
+        narrow(&mut agent, &[]);
+        assert_eq!(agent[0].event.failed, Some(vec![detekt, test]));
     }
 
     #[test]

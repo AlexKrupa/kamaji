@@ -9,8 +9,9 @@ pub trait Workspaces: Send + Sync {
     /// Starts an agent on the existing branch, in its own workspace.
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError>;
 
-    /// Creates a branch from the placeholder name and starts an agent on it, in its own workspace.
-    fn start_new(&self, repo: &Path, start: &NewStart) -> Result<(), StartError>;
+    /// Starts an agent on a new branch with the placeholder name, in its own workspace, and gives
+    /// the branch.
+    fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError>;
 
     /// The branch of each agent in the linked worktrees of the repo.
     fn agent_branches(&self, repo: &Path) -> Result<Vec<String>, String>;
@@ -44,13 +45,12 @@ pub struct ScriptWorkspaces {
 }
 
 impl ScriptWorkspaces {
-    /// A skill launch adds its arguments, and a prompt launch writes the prompt to stdin.
     fn run_launch<'a>(
         &self,
         mut args: Vec<&'a std::ffi::OsStr>,
         launch: &'a Launch,
         repo: &Path,
-    ) -> Result<(), StartError> {
+    ) -> Result<String, StartError> {
         match launch {
             Launch::Skill {
                 skill,
@@ -65,17 +65,21 @@ impl ScriptWorkspaces {
         }
     }
 
-    fn run_work_start(&self, args: &[&std::ffi::OsStr], repo: &Path, stdin: Option<&str>) -> Result<(), StartError> {
+    fn run_work_start(
+        &self,
+        args: &[&std::ffi::OsStr],
+        repo: &Path,
+        stdin: Option<&str>,
+    ) -> Result<String, StartError> {
         self.run_skill_script("work/work-start.sh", args, repo, stdin)
-            .map(|_| ())
             .map_err(|(code, text)| match code {
                 Some(BUSY_EXIT_CODE) => StartError::Busy,
                 _ => StartError::Failed(text),
             })
     }
 
-    /// Writes `stdin` to the script (none: empty input). Gives the stdout text, or on failure the exit code (none for a signal or a failed spawn)
-    /// with the stderr text.
+    /// Writes `stdin` to the script (none: empty input). Gives the stdout text, or on failure the
+    /// exit code (none for a signal or a failed spawn) with the stderr text.
     fn run_skill_script(
         &self,
         script: &str,
@@ -107,7 +111,7 @@ impl ScriptWorkspaces {
             .spawn()
             .map_err(failed)?;
         if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            // A script that exits before it reads everything closes the pipe. Its exit code reports it.
+            // A script that exits before it reads all input closes the pipe. Its exit code reports it.
             let _ = std::io::Write::write_all(&mut pipe, text.as_bytes());
         }
         let output = child.wait_with_output().map_err(failed)?;
@@ -129,17 +133,21 @@ impl Workspaces for ScriptWorkspaces {
             start.branch.as_ref(),
             "--no-track".as_ref(),
         ];
-        self.run_launch(args, &start.launch, repo)
+        self.run_launch(args, &start.launch, repo).map(|_| ())
     }
 
-    fn start_new(&self, repo: &Path, start: &NewStart) -> Result<(), StartError> {
+    fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError> {
         let args: Vec<&std::ffi::OsStr> = vec![
             start.placeholder.as_ref(),
             start.title.as_ref(),
             "--placeholder".as_ref(),
             start.placeholder.as_ref(),
         ];
-        self.run_launch(args, &start.launch, repo)
+        let output = self.run_launch(args, &start.launch, repo)?;
+        serde_json::from_str::<serde_json::Value>(&output)
+            .ok()
+            .and_then(|json| json["branch"].as_str().map(str::to_string))
+            .ok_or_else(|| StartError::Failed(format!("work-start.sh printed no branch: {output}")))
     }
 
     fn agent_branches(&self, repo: &Path) -> Result<Vec<String>, String> {
@@ -188,7 +196,6 @@ impl FakeWorkspaces {
     }
 }
 
-/// `<skill> <args>`, or `prompt <prompt>`.
 #[cfg(feature = "test-support")]
 fn launch_text(launch: &Launch) -> String {
     match launch {
@@ -204,9 +211,10 @@ impl Workspaces for FakeWorkspaces {
         self.start_result()
     }
 
-    fn start_new(&self, _repo: &Path, start: &NewStart) -> Result<(), StartError> {
+    fn start_new(&self, _repo: &Path, start: &NewStart) -> Result<String, StartError> {
         self.call(&format!("start_new {} {}", start.title, launch_text(&start.launch)));
         self.start_result()
+            .map(|()| format!("{}/{}", start.placeholder, start.title.replace(' ', "-")))
     }
 
     /// The file `<dir>/branches` gives one branch on each line, and the file `<dir>/branches-error`
@@ -239,14 +247,16 @@ mod tests {
     use super::*;
 
     /// The `work/work-start.sh` of the folder writes its arguments to `<folder>/args`, one on each
-    /// line, writes the stderr text, and exits with the code.
+    /// line, and its stdin to `<folder>/stdin`. It prints a branch, writes the stderr text, and
+    /// exits with the code.
     fn scripts(name: &str, code: i32, stderr: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("work")).unwrap();
         let script = folder.join("work/work-start.sh");
         let text = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$(dirname \"$0\")/../args\"\necho '{stderr}' >&2\nexit {code}\n"
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$(dirname \"$0\")/../args\"\ncat >\"$(dirname \"$0\")/../stdin\"\n\
+             echo '{{\"branch\": \"route-x-1/route-x-mr-1\"}}'\necho '{stderr}' >&2\nexit {code}\n"
         );
         std::fs::write(&script, text).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -354,10 +364,12 @@ mod tests {
         let skill_args = std::fs::read_to_string(folder.join("args")).unwrap();
         let prompt = workspaces.start_new(&folder, &new_start(Launch::Prompt("do it".to_string())));
         let prompt_args = std::fs::read_to_string(folder.join("args")).unwrap();
+        let prompt_stdin = std::fs::read_to_string(folder.join("stdin")).unwrap();
         let _ = std::fs::remove_dir_all(&folder);
 
-        assert_eq!(skill, Ok(()));
-        assert_eq!(prompt, Ok(()));
+        assert_eq!(skill, Ok("route-x-1/route-x-mr-1".to_string()));
+        assert_eq!(prompt, Ok("route-x-1/route-x-mr-1".to_string()));
+        assert_eq!(prompt_stdin, "do it");
         assert_eq!(
             skill_args,
             "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--skill\nreview-pr\nu\n"

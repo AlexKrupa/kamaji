@@ -446,7 +446,10 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         .iter()
         .map(|pr| (pr.iid.to_string(), route_labels_of(pr, &input.route_labels)))
         .collect();
-    let label_events = old.map_or_else(Vec::new, |old| labels_events(input, old.labels.as_ref(), &labels));
+    let label_events = old.map_or_else(Vec::new, |old| {
+        let known = old.route_labels.as_deref().unwrap_or(&input.route_labels);
+        labels_events(input, old.labels.as_ref(), known, &labels)
+    });
     let state = HubState {
         todos: input.todos.iter().map(|todo| todo.id).collect(),
         opened: Some(opened.iter().map(|pr| pr.iid).collect()),
@@ -458,6 +461,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         waiting,
         ended,
         labels: Some(labels),
+        route_labels: Some(input.route_labels.clone()),
     };
     let events = match old {
         Some(old) => hub_events(input, old, &by, &notes_by, &reactions_by, &opened)
@@ -581,10 +585,12 @@ fn route_labels_of(pr: &RestMr, route_labels: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// No saved labels, no events: the first check only saves.
+/// No saved labels, no events: the first check only saves. A label that is not in `known`, the
+/// route labels of the last check, also only saves.
 fn labels_events(
     input: &HubInput,
     old: Option<&BTreeMap<String, Vec<String>>>,
+    known: &[String],
     new: &BTreeMap<String, Vec<String>>,
 ) -> Vec<Event> {
     let Some(old) = old else {
@@ -597,7 +603,7 @@ fn labels_events(
             let saved = old.get(&pr.iid.to_string());
             new[&pr.iid.to_string()]
                 .iter()
-                .filter(move |label| !saved.is_some_and(|saved| saved.contains(label)))
+                .filter(move |label| known.contains(label) && !saved.is_some_and(|saved| saved.contains(label)))
                 .map(move |label| {
                     Event::new(
                         EventKind::Labels,
@@ -925,6 +931,21 @@ mod tests {
             state.labels,
             Some(BTreeMap::from([(9.to_string(), vec!["fix-me".to_string()])]))
         );
+    }
+
+    #[test]
+    fn hub_gives_no_labels_event_for_a_label_that_joins_the_routes() {
+        let old: HubState =
+            serde_json::from_value(json!({"todos": [], "labels": {"9": []}, "route_labels": []})).unwrap();
+        let input = labels_input(&["fix-me"], vec![labeled_pr(9, &["fix-me"])]);
+
+        let (state, events) = hub_compare(&input, Some(&old), &[]);
+        let readded = labels_input(&["fix-me"], vec![labeled_pr(9, &[])]);
+        let (state, _) = hub_compare(&readded, Some(&state), &[]);
+        let (_, later) = hub_compare(&input, Some(&state), &[]);
+
+        assert!(events.is_empty());
+        assert_eq!(later.len(), 1);
     }
 
     #[test]

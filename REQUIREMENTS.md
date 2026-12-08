@@ -1106,61 +1106,70 @@ from a design spec that the user approved.
   config error.
 - W28.5 (spec) The built-in route `debug` has a `prompt`, `ask`, and `notify = false`. Its prompt
   is the debug prompt of the hub. A failed trunk job that is not a runner failure starts this route,
-  with the title `debug <branch> pipeline <id>` and a new branch from `ticket.placeholder`.
-- W28.6 (spec) The route `debug` always asks. The event goes to the hub inbox as a `trunk-failed`
-  event with `ask`: `route`, `text`, and `workspaces`, the branches of the open `*/debug-*`
-  workspaces. If the list of workspaces failed, `ask` has `error` with the error text in place of
-  the branches.
+  with the title `debug <branch> pipeline <id>` and a new branch from `ticket.placeholder`, if no
+  custom route takes the pipeline (W28.15).
+- W28.6 (spec) With `ticket.placeholder` in the config, the route `debug` always asks. The event
+  goes to the hub inbox as a `trunk-failed` event with `ask`: `route`, `text`, and `workspaces`, the
+  branches of the open `*/debug-*` workspaces. If the list of workspaces failed, `ask` has `error`
+  with the error text in place of the branches.
 - W28.7 (spec) `watchd route --row <row> --action start|skip [--note <text>] [--repo PATH]` answers
   an ask. `--pr` and `--row` exclude each other. `watchd route --pr <number> --action
-  bump|review|none` stays.
+  bump|review|none` sets the route of a PR.
 - W28.8 (spec) `start` makes the daemon start the agent of the route, with the note as `{note}`.
   The command prints the cell (`Route debug: agent started`) and exits 0. If the start fails, it
   prints the cell on stderr and exits 1, and the ask stays for a retry.
 - W28.9 (spec) `skip` removes the ask and prints nothing. `--note` is ignored.
 - W28.10 (spec) An unknown row, a row that is resolved, or a row with an answer exits 1, and the
   error text has the row number.
-- W28.11 (spec) With no `ticket.placeholder`, the daemon starts no agent and writes no
-  `start-failed` line. The command prints the cell `No placeholder id in the watchd config, no
-  <name> agent` on stderr and exits 1, and the ask stays.
+- W28.11 (spec) With no `ticket.placeholder`, the daemon asks no question. The row is a handled row
+  with the cell `No placeholder id in the watchd config, no <name> agent`, and the hub agent gets no
+  event. If the config loses the placeholder id before the answer, the daemon starts no agent and
+  writes no `start-failed` line. The command prints the cell `No placeholder id in the watchd
+  config, no <name> agent` on stderr and exits 1, and the ask stays.
 - W28.12 (spec) A failed start, or exit code 5, writes a `start-failed` line (W10.26). The cell is
   the stderr text, and the row stays pending (W8.25).
 - W28.13 (spec) A pending ask is in a file of the state folder (`asks/KEY.json`). It survives a
   restart of the daemon. A new hub session gets the ask again with its pending event (W8.5).
-- W28.14 (spec) A custom route has `match` with exactly one kind: `label`, `comment`
-  (a regex that is searched in the full body of a note, where `^` and `$` anchor it, with an
-  optional `author` that is the exact author of the note), or `trunk-job` (a glob with `*` only).
+- W28.14 (spec) A custom route has `match` with exactly one kind: `label`, `comment` (a regex that
+  is searched in the full body of a note, where `^` and `$` anchor it, with an optional `author`
+  that is the exact author of the note), or `trunk-job` (a glob with `*` only).
   `match` is not allowed on `review`, `bump`, and `debug`. A custom route name has only
   `[a-z0-9-]`. These are config errors: no `match`, a `match` on a built-in route, a bad name, two
   kinds, `author` without `comment`, a bad regex (the error names `routes.<name>.match`), and `ask`
   with a `trunk-job` match.
 - W28.15 (spec) Custom routes match before the built-in actions. With two matching custom routes,
-  the first name in alphabetical order wins. After the runner retries, each failed trunk job goes to
-  the first custom route whose glob matches. `debug` gets the jobs that no custom route matches.
+  the first name in alphabetical order wins. A failed trunk pipeline starts one agent. After the
+  runner retries, it goes to a custom route only if the glob of that route matches each failed job.
+  Else it goes to `debug` with all failed jobs.
 - W28.16 (spec) The hub check reads the labels of the newest 100 open MRs, also MRs with a review
   watch. A route label that appears gives a `labels` event (`+<label>`). A label that stays gives
-  none. The first check only saves the labels.
-- W28.17 (spec) Own notes are no hub events. An own comment matches a comment route only on an MR
-  that a session watches.
+  none. The first check only saves the labels. A label that joins the route labels of the config
+  also only saves. A new route starts no agent for the MRs that have its label already.
+- W28.17 (spec) The hub check reads the notes of the MRs that the user commented on in the last 14
+  days. Own notes are no hub events. A comment of another person matches only on those MRs and on
+  watched MRs. An own comment matches a comment route only on an MR that a session watches. A
+  comment route with no `author` matches the comments of each user.
 - W28.18 (spec) Each MR and route pair starts one agent. The pairs are in `routes/KEY.json` of the
   state folder and survive a restart. The daemon reserves a pair before the start and frees it after
   a failed start. A label that is removed and added again starts no second agent. An ask also
   reserves its pair: after `skip`, no later match starts that route for the MR.
 - W28.19 (spec) With a live hub in `auto` mode, a matched event of a watch starts the route from the
   main repo of the hub, on a new branch from the trunk, and does not wake the watch agent. An ask
-  goes to the hub inbox. With no live hub, or in `manual` mode, a comment event goes to the watch
-  as before, and a `labels` event is an Info row of the watch. A failed start on a watch row is a
-  handled row with the error cell.
+  goes to the hub inbox. With no live hub, a matched event of a watch is an ask with the daemon item
+  `ask:<route>:<number>` (W28.20), and the next hub session gets it. In `manual` mode, a comment
+  event goes to the watch, and a `labels` event is an Info row of the watch. A failed start on a
+  watch row is a handled row with the error cell.
 - W28.20 (spec) An asked row with no hub item gets the daemon item `ask:<route>:<number>`. `watchd
   route --row` finds it by this item, and a new hub session gets it again. `skip` and a successful
   `start` remove the item.
-  A custom route with `ask` asks only if a `*/route-<name>-*` workspace is open, or if the list of
-  workspaces failed (`error` set, `workspaces` empty). Else it starts at once. `debug` always asks.
-  With no `ticket.placeholder` there is no ask.
 - W28.21 (spec) In manual mode, a matched route starts no agent and asks no question. The cell of
   the row is `Route <name> matched`.
 - W28.22 (spec) For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are
   those of the MR. For `trunk-job` and `debug`, `{url}` is the pipeline URL and `{branch}` is the
   trunk. `{number}` and `{title}` are empty.
 - W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> pipeline <id>`, and
-  `debug <branch> pipeline <id>`. The branch patterns are `*/route-<name>-*` and `*/debug-*`.
+  `debug <branch> pipeline <id>`. The branch patterns are `*/route-<name>-mr-*`,
+  `*/route-<name>-pipeline-*`, and `*/debug-*`.
+- W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
+  list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With no
+  `ticket.placeholder` there is no ask (W28.11).

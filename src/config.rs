@@ -78,7 +78,7 @@ pub struct Route {
     pub matcher: Option<Match>,
     /// Exactly one of `skill` and `prompt`.
     pub skill: Option<String>,
-    /// A template. Only with `skill`. A missing value is an empty text.
+    /// A template, only with `skill`, and an empty text if missing.
     pub args: Option<String>,
     /// A template for the first prompt of the agent.
     pub prompt: Option<String>,
@@ -89,7 +89,7 @@ pub struct Route {
     pub notify: bool,
 }
 
-/// Exactly one of `label`, `comment`, and `trunk-job`. `author` only with `comment`.
+/// Exactly one of `label`, `comment`, and `trunk-job`, and `author` only with `comment`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Match {
@@ -113,31 +113,13 @@ pub enum Matcher {
     TrunkJob(String),
 }
 
-impl PartialEq for Matcher {
-    fn eq(&self, other: &Matcher) -> bool {
-        match (self, other) {
-            (Matcher::Label(left), Matcher::Label(right)) => left == right,
-            (Matcher::TrunkJob(left), Matcher::TrunkJob(right)) => left == right,
-            (
-                Matcher::Comment {
-                    regex: left,
-                    author: left_author,
-                },
-                Matcher::Comment {
-                    regex: right,
-                    author: right_author,
-                },
-            ) => left.as_str() == right.as_str() && left_author == right_author,
-            (Matcher::Label(_) | Matcher::Comment { .. } | Matcher::TrunkJob(_), _) => false,
-        }
-    }
-}
-
 impl Match {
     fn kind(&self) -> Result<Matcher, String> {
         let author = self.author.clone();
         match (&self.label, &self.comment, &self.trunk_job) {
-            (Some(_), _, _) | (_, _, Some(_)) if author.is_some() => Err("author needs a comment".to_string()),
+            (Some(_), None, None) | (None, None, Some(_)) if author.is_some() => {
+                Err("author needs a comment".to_string())
+            }
             (Some(label), None, None) => Ok(Matcher::Label(label.clone())),
             (None, None, Some(job)) => Ok(Matcher::TrunkJob(job.clone())),
             (None, Some(comment), None) => regex::Regex::new(comment)
@@ -148,7 +130,6 @@ impl Match {
     }
 }
 
-/// The values of the template variables `url`, `number`, `title`, `branch`, and `note`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Vars<'a> {
     pub url: &'a str,
@@ -276,12 +257,30 @@ fn layer(base: toml::Table, path: &Path) -> Result<toml::Table, ConfigError> {
 fn merge(mut base: toml::Table, top: toml::Table) -> toml::Table {
     for (key, value) in top {
         let value = match (base.remove(&key), value) {
-            (Some(toml::Value::Table(below)), toml::Value::Table(above)) => toml::Value::Table(merge(below, above)),
+            (Some(toml::Value::Table(below)), toml::Value::Table(above)) => toml::Value::Table(match key.as_str() {
+                "routes" => merge_routes(below, above),
+                _ => merge(below, above),
+            }),
             (_, value) => value,
         };
         base.insert(key, value);
     }
     base
+}
+
+/// A built-in route takes each field of the file on top. A custom route of the file on top
+/// replaces the route below, because two match kinds or both `skill` and `prompt` are an error.
+fn merge_routes(mut below: toml::Table, above: toml::Table) -> toml::Table {
+    for (name, route) in above {
+        let route = match (below.remove(&name), route) {
+            (Some(toml::Value::Table(old)), toml::Value::Table(new)) if BUILT_IN_ROUTES.contains(&name.as_str()) => {
+                toml::Value::Table(merge(old, new))
+            }
+            (_, route) => route,
+        };
+        below.insert(name, route);
+    }
+    below
 }
 
 fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
@@ -296,9 +295,10 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
             (Some(_), true) => return Err(error(&key, ConfigError::new(path, "a built-in route has no match"))),
             (None, false) => return Err(error(&key, ConfigError::new(path, "needs a match"))),
             (Some(matcher), false) => {
-                if !name
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                if name.is_empty()
+                    || !name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
                 {
                     return Err(error(&key, ConfigError::new(path, "the name has only a-z, 0-9, and -")));
                 }
@@ -606,6 +606,45 @@ mod tests {
     }
 
     #[test]
+    fn empty_custom_route_name_is_an_error() {
+        let text = project_error(
+            "empty-name",
+            "[routes.\"\"]\nskill = \"fix\"\nmatch = { label = \"x\" }\n",
+        );
+
+        assert!(text.contains("the name has only a-z, 0-9, and -"), "{text}");
+    }
+
+    #[test]
+    fn two_kinds_with_author_is_not_an_author_error() {
+        let text = project_error(
+            "two-kinds-author",
+            "[routes.flaky]\nskill = \"fix\"\nmatch = { label = \"x\", trunk-job = \"y\", author = \"a\" }\n",
+        );
+
+        assert!(text.contains("needs exactly one of"), "{text}");
+    }
+
+    #[test]
+    fn project_route_replaces_user_route() {
+        let dir = scratch("route-replace");
+        let repo = repo(&dir);
+        let user = dir.join("user.toml");
+        write(&user, "[routes.flaky]\nskill = \"fix\"\nmatch = { label = \"x\" }\n");
+        write(
+            &repo.join(".watchd.toml"),
+            "[routes.flaky]\nprompt = \"Fix {url}\"\nmatch = { comment = \"^/fix\" }\n",
+        );
+
+        let config = load_from(&user, &repo).unwrap();
+
+        let flaky = config.routes.get("flaky").unwrap();
+        assert_eq!(flaky.skill, None);
+        assert_eq!(flaky.prompt.as_deref(), Some("Fix {url}"));
+        assert!(matches!(flaky.matcher(), Some(Matcher::Comment { .. })));
+    }
+
+    #[test]
     fn built_in_route_with_a_match_is_an_error() {
         let text = project_error("built-in-match", "[routes.bump]\nmatch = { label = \"x\" }\n");
 
@@ -669,12 +708,12 @@ mod tests {
         let config = load_from(&dir.join("user.toml"), &repo).unwrap();
 
         let matchers: Vec<Option<Matcher>> = config.routes.custom().map(|(_, route)| route.matcher()).collect();
-        assert_eq!(matchers[0], Some(Matcher::Label("l".to_string())));
+        assert!(matches!(&matchers[0], Some(Matcher::Label(label)) if label == "l"));
         assert!(matches!(
             &matchers[1],
             Some(Matcher::Comment { regex, author: Some(author) }) if regex.as_str() == "^/fix" && author == "me"
         ));
-        assert_eq!(matchers[2], Some(Matcher::TrunkJob("detekt*".to_string())));
+        assert!(matches!(&matchers[2], Some(Matcher::TrunkJob(job)) if job == "detekt*"));
     }
 
     #[test]
