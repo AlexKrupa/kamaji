@@ -90,8 +90,8 @@ pub struct HubInput {
     pub reactions: Vec<NoteReactions>,
     /// The reactions to the open notes of the last check.
     pub open_reactions: Vec<NoteReactions>,
-    /// The newest finished pipeline of the trunk.
-    pub trunk_pipeline: Option<RestPipeline>,
+    /// The newest finished pipelines of the trunk, the newest id first.
+    pub trunk_pipelines: Vec<RestPipeline>,
     /// The open PRs of the user.
     pub own: Vec<RestMr>,
     /// The PRs of the pending items of the hub, for the end time of the merged or closed PRs.
@@ -171,7 +171,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
     let pid = project.id;
     let old: Option<HubState> = state::load(&ctx.state)?;
     let since = utc_date(now_seconds() - 14 * 86400);
-    let (todos, opened, events, trunk_pipeline, own) = tokio::join!(
+    let (todos, opened, events, trunk_pipelines, own) = tokio::join!(
         api_pages::<Todo>(ctx.call(&[&format!(
             "todos?project_id={pid}&type=MergeRequest&state=pending&per_page=100"
         )])),
@@ -184,7 +184,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
             "--paginate",
         ])),
         api_pages::<RestPipeline>(ctx.call(&[&format!(
-            "projects/{pid}/pipelines?ref={}&scope=finished&per_page=1",
+            "projects/{pid}/pipelines?ref={}&scope=finished&per_page={TRUNK_WINDOW}",
             uri_encode(&project.default_branch)
         )])),
         api_pages::<RestMr>(ctx.call(&[&format!(
@@ -292,7 +292,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
         notes,
         reactions,
         open_reactions,
-        trunk_pipeline: trunk_pipeline?.into_iter().next(),
+        trunk_pipelines: trunk_pipelines?,
         own,
         item_prs,
         route_labels: ctx.args.route_labels.clone(),
@@ -334,7 +334,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         }
     }
     let opened: Vec<&RestMr> = input.opened.iter().filter(|pr| pr.author.username != me).collect();
-    let new_pipeline = input.trunk_pipeline.as_ref().map(|pipeline| PipelineState {
+    let new_pipeline = input.trunk_pipelines.first().map(|pipeline| PipelineState {
         id: pipeline.id,
         status: pipeline.status.clone(),
     });
@@ -455,6 +455,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         opened: Some(opened.iter().map(|pr| pr.iid).collect()),
         prs,
         trunk_pipeline: Some(trunk_pipeline),
+        trunk_seen: Some(trunk_seen(input, old)),
         status,
         present,
         own_prs: input.own.iter().map(|pr| OwnPr { number: pr.iid }).collect(),
@@ -476,6 +477,37 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         None => Vec::new(),
     };
     (state, events)
+}
+
+/// The count of finished trunk pipelines of one fetch. A pipeline that finishes after this count
+/// of newer pipelines gives no event.
+const TRUNK_WINDOW: usize = 20;
+
+/// The known trunk pipeline ids and the lowest id that can give an event. `None` for a first check.
+fn old_trunk_seen(old: &HubState) -> Option<(Vec<u64>, u64)> {
+    match (&old.trunk_seen, &old.trunk_pipeline) {
+        (Some(seen), _) => Some((seen.clone(), seen.iter().min().copied().unwrap_or(0))),
+        // A state from before `trunk_seen`: the saved pipeline id is the lower limit.
+        (None, Some(saved)) => {
+            let id = saved.as_ref().map_or(0, |saved| saved.id);
+            Some((vec![id], id))
+        }
+        (None, None) => None,
+    }
+}
+
+/// A retried pipeline leaves the fetch while it runs. It stays known until the window passes it,
+/// so that its second failure gives no event.
+fn trunk_seen(input: &HubInput, old: Option<&HubState>) -> Vec<u64> {
+    let known = old.and_then(old_trunk_seen).map(|(seen, _)| seen).unwrap_or_default();
+    let window = input.trunk_pipelines.iter().map(|pipeline| pipeline.id);
+    let Some(lowest) = window.clone().min() else {
+        return known;
+    };
+    let mut seen: Vec<u64> = known.into_iter().chain(window).filter(|id| *id >= lowest).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    seen
 }
 
 fn hub_events(
@@ -514,11 +546,18 @@ fn hub_events(
             });
         }
     }
-    if let (Some(old_pipeline), Some(pipeline)) = (&old.trunk_pipeline, &input.trunk_pipeline) {
-        let saved_id = old_pipeline.as_ref().map_or(0, |saved| saved.id);
-        if pipeline.id > saved_id && pipeline.status == "failed" {
+    if let Some((seen, lowest)) = old_trunk_seen(old) {
+        let saved = old.trunk_pipeline.clone().flatten();
+        let failed = input.trunk_pipelines.iter().enumerate().rev().filter(|(_, pipeline)| {
+            pipeline.status == "failed" && pipeline.id >= lowest && !seen.contains(&pipeline.id)
+        });
+        for (index, pipeline) in failed {
+            let previous = match input.trunk_pipelines.get(index + 1) {
+                Some(lower) => Some(lower.status.clone()),
+                None => saved.as_ref().map(|saved| saved.status.clone()),
+            };
             events.push(Event {
-                previous: Some(old_pipeline.as_ref().map(|saved| saved.status.clone())),
+                previous: Some(previous),
                 item: Some(format!("trunk-failed:{}", input.trunk)),
                 ..Event::new(
                     EventKind::TrunkFailed,
@@ -1008,13 +1047,113 @@ mod tests {
         assert_eq!(state.labels, Some(BTreeMap::from([(9.to_string(), Vec::new())])));
     }
 
+    /// The pipelines in the order of GitLab: the newest id first.
+    fn pipelines_input(pipelines: &[(u64, &str)]) -> HubInput {
+        let mut input = input(json!([]));
+        input.trunk_pipelines = pipelines
+            .iter()
+            .map(|(id, status)| RestPipeline {
+                id: *id,
+                status: status.to_string(),
+                web_url: format!("https://p/{id}"),
+            })
+            .collect();
+        input
+    }
+
+    fn trunk_details(events: &[Event]) -> Vec<(String, Option<Option<String>>)> {
+        events
+            .iter()
+            .filter(|event| event.kind == EventKind::TrunkFailed)
+            .map(|event| (event.detail.clone(), event.previous.clone()))
+            .collect()
+    }
+
+    fn previous(status: &str) -> Option<Option<String>> {
+        Some(Some(status.to_string()))
+    }
+
+    #[test]
+    fn hub_two_failed_trunk_pipelines_in_one_check_give_two_events() {
+        let (state, _) = hub_compare(&pipelines_input(&[(70, "success")]), Some(&HubState::default()), &[]);
+
+        let input = pipelines_input(&[(73, "failed"), (72, "success"), (71, "failed"), (70, "success")]);
+        let (_, events) = hub_compare(&input, Some(&state), &[]);
+
+        assert_eq!(
+            trunk_details(&events),
+            vec![
+                ("pipeline 71 failed".to_string(), previous("success")),
+                ("pipeline 73 failed".to_string(), previous("success")),
+            ]
+        );
+    }
+
+    #[test]
+    fn hub_trunk_pipeline_that_finishes_after_a_higher_id_gives_an_event() {
+        let (state, _) = hub_compare(
+            &pipelines_input(&[(71, "success"), (69, "success")]),
+            Some(&HubState::default()),
+            &[],
+        );
+
+        let input = pipelines_input(&[(71, "success"), (70, "failed"), (69, "success")]);
+        let (state, events) = hub_compare(&input, Some(&state), &[]);
+
+        assert_eq!(
+            trunk_details(&events),
+            vec![("pipeline 70 failed".to_string(), previous("success"))]
+        );
+        assert_eq!(
+            state.trunk_pipeline,
+            Some(Some(PipelineState {
+                id: 71,
+                status: "success".to_string()
+            }))
+        );
+    }
+
+    #[test]
+    fn hub_retried_trunk_pipeline_that_fails_again_gives_no_event() {
+        let first = pipelines_input(&[(72, "failed"), (71, "success")]);
+        let (state, _) = hub_compare(&first, Some(&HubState::default()), &[]);
+        let (state, _) = hub_compare(&pipelines_input(&[(71, "success")]), Some(&state), &[]);
+
+        let (_, events) = hub_compare(&pipelines_input(&[(72, "failed"), (71, "success")]), Some(&state), &[]);
+
+        assert!(trunk_details(&events).is_empty());
+    }
+
+    #[test]
+    fn hub_trunk_state_of_the_older_format_reports_the_ids_above_the_saved_id() {
+        let old: HubState =
+            serde_json::from_value(json!({"todos": [], "trunk_pipeline": {"id": 72, "status": "success"}})).unwrap();
+
+        let input = pipelines_input(&[(74, "failed"), (73, "failed"), (72, "success"), (71, "failed")]);
+        let (_, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert_eq!(
+            trunk_details(&events),
+            vec![
+                ("pipeline 73 failed".to_string(), previous("success")),
+                ("pipeline 74 failed".to_string(), previous("failed")),
+            ]
+        );
+    }
+
+    #[test]
+    fn hub_first_trunk_check_gives_no_event() {
+        let (state, events) = hub_compare(&pipelines_input(&[(71, "failed")]), Some(&HubState::default()), &[]);
+
+        assert!(trunk_details(&events).is_empty());
+        assert_eq!(state.trunk_seen, Some(vec![71]));
+    }
+
     #[test]
     fn hub_trunk_pipeline_below_saved_id_gives_no_event() {
         let old: HubState =
             serde_json::from_value(json!({"todos": [], "trunk_pipeline": {"id": 72, "status": "success"}})).unwrap();
-        let mut input = input(json!([]));
-        input.trunk_pipeline =
-            serde_json::from_value(json!({"id": 69, "status": "failed", "web_url": "https://p/69"})).unwrap();
+        let input = pipelines_input(&[(69, "failed")]);
         let (state, events) = hub_compare(&input, Some(&old), &[]);
         assert!(events.is_empty());
         assert_eq!(

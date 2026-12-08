@@ -25,14 +25,15 @@
 //!   reaction        a new reaction on a comment of the user       a reaction of the user
 //!   labels          a new --route-label on an open PR (detail:    none
 //!                   +label). The first check saves the labels
-//!   trunk-failed    a new failed trunk pipeline                   a pipeline id below the saved
-//!                                                                 id, for example during a job
-//!                                                                 retry
+//!   trunk-failed    a new failed trunk pipeline, of the newest    a known pipeline, for example
+//!                   20 finished, also one that finishes after a   during a job retry, and a
+//!                   pipeline with a higher id                     pipeline below the known ids
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the review watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
-//! not give it. trunk-failed: number and title are null, previous is the status of the saved
-//! trunk pipeline or null, and jobs are the names of the failed jobs.
+//! not give it. trunk-failed: number and title are null, previous is the status of the next
+//! lower fetched pipeline, else of the saved trunk pipeline, else null, and jobs are the names of
+//! the failed jobs.
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
 //!

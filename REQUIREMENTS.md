@@ -192,8 +192,9 @@ from a design spec that the user approved.
   failure.
 - W5.23 (spec) The `trunk-failed` event has the field `previous` with the status of the previous
   finished trunk pipeline, or null if there is none.
-- W5.24 (spec) The daemon reports `trunk-failed` only for a pipeline id above the saved id, and a
-  job retry does not report an older failed pipeline again.
+- W5.24 (spec) The daemon reports `trunk-failed` one time for each failed trunk pipeline: also for
+  two pipelines that finish between two checks, and for a pipeline that finishes after a pipeline
+  with a higher id. A job retry does not report a failed pipeline again.
 - W5.25 The first check of an open PR of an author watch reports a failed head pipeline and a merge
   conflict, and it reports no other change. A pipeline that failed before the watch started wakes
   the author.

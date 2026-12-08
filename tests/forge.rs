@@ -366,7 +366,7 @@ fn trunk_pipeline() -> &'static Checks {
         env.fixture("pipelines", &failed_pipeline(70, "failed"));
         env.clear_calls();
         let out = env.run(&[]).out;
-        c.check("trunk pipeline: ref and scope", "api projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=1",
+        c.check("trunk pipeline: ref and scope", "api projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20",
             env.calls_with("api projects/7/pipelines"));
         c.check("state with no trunk pipeline: no events", "", out);
         env.fixture("pipelines", &failed_pipeline(71, "failed"));
