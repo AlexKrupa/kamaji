@@ -16,7 +16,7 @@ const FAKE_GLAB: &str = r##"#!/bin/sh
 # One write for each line: calls in parallel append to one log, and printf writes a long line in
 # parts.
 perl -e 'syswrite STDOUT, "@ARGV\n"' -- "$@" >>"$MOCK_LOG"
-if [ "$1" = auth ]; then [ -z "${MOCK_NOAUTH:-}" ]; exit; fi
+if [ "$1" = auth ]; then [ -z "${MOCK_NOAUTH:-}" ] && exit; echo "$MOCK_NOAUTH" >&2; exit 1; fi
 [ "$1" = api ] || { echo "unexpected glab call: $*" >&2; exit 2; }
 if [ -n "${MOCK_FAIL:-}" ]; then
   case "$2" in $MOCK_FAIL)

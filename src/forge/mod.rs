@@ -106,6 +106,7 @@ use serde::de::DeserializeOwned;
 use self::event::{Event, EventKind, FailedJob};
 use crate::core::role::Role;
 use crate::glab;
+use crate::interval::is_network_error;
 use crate::key::{digits, watch_key};
 use crate::paths::StateDirs;
 
@@ -297,7 +298,8 @@ impl Forge for Gitlab {
     }
 }
 
-/// The checks of one PR wait for each other, so that the PR has one fetch in a forge round.
+/// The checks of one PR wait for each other, so that the PR has one fetch in a forge round. The
+/// checks of the round also share one successful auth check.
 pub struct PrCache {
     pub dir: PathBuf,
     locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -347,14 +349,7 @@ pub async fn preflight(
     };
     let state = dirs.forge_state(&key);
     std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;
-    let authenticated = glab::run(&repo, &["auth", "status"])
-        .await
-        .is_ok_and(|out| out.status.success());
-    if !authenticated {
-        return Err(ForgeError::Permanent(
-            "glab is not authenticated, run: glab auth login".to_string(),
-        ));
-    }
+    authenticate(&repo, cache.as_deref()).await?;
     if args.reset {
         let _ = std::fs::remove_file(&state);
     }
@@ -370,6 +365,44 @@ pub async fn preflight(
         project_ref,
         cache,
     })
+}
+
+/// One success holds for the whole round: parallel `glab auth status` calls can fail for a moment
+/// while glab is logged in. A failure is not permanent, and the next check runs `glab auth status`
+/// again.
+async fn authenticate(repo: &Path, cache: Option<&PrCache>) -> Result<(), ForgeError> {
+    const MARKER: &str = "authenticated";
+    let _check = match cache {
+        Some(cache) => Some(cache.lock(MARKER).await),
+        None => None,
+    };
+    let marker = cache.map(|cache| cache.dir.join(MARKER));
+    if marker.as_ref().is_some_and(|file| file.exists()) {
+        return Ok(());
+    }
+    let output = glab::run(repo, &["auth", "status"])
+        .await
+        .map_err(|error| ForgeError::Other(format!("glab auth status: {error}")))?;
+    if output.status.success() {
+        if let Some(file) = &marker {
+            let _ = std::fs::write(file, "");
+        }
+        return Ok(());
+    }
+    let text = [&output.stdout, &output.stderr]
+        .iter()
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().replace('\n', " "))
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let message = match text.is_empty() {
+        true => format!("glab auth status: {}", output.status),
+        false => format!("glab auth status: {text}"),
+    };
+    match is_network_error(&message) {
+        true => Err(ForgeError::Network(message)),
+        false => Err(ForgeError::Other(message)),
+    }
 }
 
 fn on_path(program: &str) -> bool {

@@ -222,10 +222,12 @@ fn hub_basics() -> &'static Checks {
         env.remove_env("MOCK_FAIL");
         env.remove_env("MOCK_FAIL_MSG");
 
-        env.set_env("MOCK_NOAUTH", "1");
+        env.set_env("MOCK_NOAUTH", "No token found");
         let run = env.run(&[]);
-        c.check("glab not authenticated: exit 5", 5, run.code);
-        c.check("glab not authenticated: message", "watchd: glab is not authenticated, run: glab auth login", run.err);
+        c.check("failed auth check: exit 1", 1, run.code);
+        c.check("failed auth check: message", "watchd: glab auth status: No token found", run.err);
+        env.set_env("MOCK_NOAUTH", "dial tcp: i/o timeout");
+        c.check("failed auth check with network text: exit 4", 4, env.run(&[]).code);
         env.remove_env("MOCK_NOAUTH");
 
         let app2 = env.dir.join("app2");
@@ -465,6 +467,7 @@ fn author_basics() -> &'static Checks {
         env.run(&["--pr", "5"]);
         env.run(&["--reset", "--pr", "5"]);
         c.check("PR cache: second fetch reads the cache", 1, iid_calls(&env));
+        c.check("PR cache: one auth check", 1, env.calls_with("auth ").lines().count());
         c.check(
             "PR cache: file written",
             "yes",
@@ -1425,13 +1428,18 @@ fn other_error_message() {
 }
 
 #[test]
-fn glab_not_authenticated_exit_5() {
-    hub_basics().assert("glab not authenticated: exit 5");
+fn failed_auth_check_exit_1() {
+    hub_basics().assert("failed auth check: exit 1");
 }
 
 #[test]
-fn glab_not_authenticated_message() {
-    hub_basics().assert("glab not authenticated: message");
+fn failed_auth_check_message() {
+    hub_basics().assert("failed auth check: message");
+}
+
+#[test]
+fn failed_auth_check_with_network_text_exit_4() {
+    hub_basics().assert("failed auth check with network text: exit 4");
 }
 
 #[test]
@@ -1607,6 +1615,11 @@ fn author_own_state_file() {
 #[test]
 fn pr_cache_second_fetch_reads_the_cache() {
     author_basics().assert("PR cache: second fetch reads the cache");
+}
+
+#[test]
+fn pr_cache_one_auth_check() {
+    author_basics().assert("PR cache: one auth check");
 }
 
 #[test]

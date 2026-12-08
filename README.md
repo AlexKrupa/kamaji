@@ -287,6 +287,9 @@ flowchart TB
     its key. A network error does not count. Two cases make a network error: the text matches a
     pattern in `src/interval.rs`, or `nc` cannot reach port 443 of the GitLab host. For example,
     `glab auth status` fails with no network text during an outage.
+  - Auth check: each check runs `glab auth status` before its API calls, and the checks of one
+    forge round share one success. A failed auth check is an other error with the text of glab,
+    not a permanent error: parallel calls can fail for a moment while glab is logged in.
 - Events: the events of a key with a watch go to its inbox, also while its session is away. The
   events of a key with no watch go to the hub as pending items.
 - Ended PRs: the hub check gets the PRs of the items of the hub (`--item-pr`), and it saves the

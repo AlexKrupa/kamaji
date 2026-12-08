@@ -144,6 +144,9 @@ from a design spec that the user approved.
 - W4.15 A watch has no deadline.
 - W4.16 An error while the GitLab host is unreachable is a network error, also with no network text,
   for example a failed auth check. It ends no watch.
+- W4.17 A failed auth check while the host answers is not a permanent error: it ends a watch only
+  after 5 errors in a row, and the error text has the text of glab.
+- W4.18 The checks of one forge round of a repo share one successful auth check.
 
 ## W5 Events
 
