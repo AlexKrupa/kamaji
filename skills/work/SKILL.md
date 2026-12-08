@@ -53,16 +53,20 @@ let's analyze the case from this conversation
 
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is
    context for the new work. Else, find the branch in the message:
-   - A GitLab PR, pipeline, or job URL, or a PR reference `!<number>`: run
+   - A GitLab PR URL or a PR reference `!<number>`: run
      `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is
      `source_branch` in the JSON, and the PR title is `title`. If the script fails, report its
      stderr and stop.
+   - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR.
+     If it exits with `2` and `no open MR for branch '<ref>'`, the pipeline has no PR, and the
+     branch is `<ref>`. On another failure, report its stderr and stop.
    - A branch name, for example `feature/foo`: the branch exists if
      `git show-ref --verify refs/heads/<name>` or `git ls-remote --exit-code --heads origin <name>`
      finds it.
    - Else, there is no existing branch.
-   - If the branch is the current branch (`git branch --show-current`), there is no existing
-     branch. The URL or name in the message is context for the new work.
+   - If the branch is the current branch (`git branch --show-current`) or the trunk
+     (`git symbolic-ref --short refs/remotes/origin/HEAD` without `origin/`), there is no
+     existing branch. The URL or name in the message is context for the new work.
 2. Ticket id. In the repo, run `watchd config get ticket.placeholder` and
    `watchd config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
    second prints the URL template of a ticket, with `{id}` in place of the ticket id, for example
