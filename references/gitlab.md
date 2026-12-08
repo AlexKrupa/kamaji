@@ -15,6 +15,7 @@ of the daemon, on PATH.
 | Daemon status                         | `watchd status`                                                                                                                      |
 | Config value                          | `watchd config get <key>`, for example `ticket.placeholder` or `ticket.url`                                                          |
 | Route action                          | `watchd route --pr <number> --action <bump\|review\|none>`                                                                           |
+| Answer an ask                         | `watchd route --row <row> --action <start\|skip> [--note <text>]`                                                                    |
 | Report                                | `printf '%s' '<json>' \| watchd report <flags of the watch command>`                                                                 |
 | Rows                                  | `watchd rows <flags of the watch command>`                                                                                           |
 | PR details: branches, author, labels  | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url>`                                                                              |

@@ -1,7 +1,7 @@
 //! The config of watchd: built-in defaults, then the user file, then the project file of the repo.
 //! A project value replaces the user value for each key.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -22,8 +22,21 @@ skill = "bump"
 args = "{url}"
 notify = true
 
+[routes.debug]
+prompt = """Find why the trunk pipeline {url} fails, and fix it.
+
+Findings of a first triage. Use them as a start, and make sure that they are correct:
+{note}
+
+You have approval to commit the fix. Then finish the branch as the global instructions
+tell: `review-me` in auto mode, then `draft-pr`."""
+ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
+notify = false
+
 [ticket]
 "#;
+
+const BUILT_IN_ROUTES: [&str; 3] = ["review", "bump", "debug"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,30 +51,143 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Routes {
-    pub review: Route,
-    pub bump: Route,
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Routes(pub BTreeMap<String, Route>);
+
+impl Routes {
+    pub fn get(&self, name: &str) -> Option<&Route> {
+        self.0.get(name)
+    }
+
+    /// The routes that are not built in, in name order.
+    pub fn custom(&self) -> impl Iterator<Item = (&str, &Route)> {
+        self.0
+            .iter()
+            .filter(|(name, _)| !BUILT_IN_ROUTES.contains(&name.as_str()))
+            .map(|(name, route)| (name.as_str(), route))
+    }
 }
 
 /// The agent that the hub starts for a route action.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
-    pub skill: String,
-    /// A template with the variables `url`, `number`, `title`, and `branch`.
-    pub args: String,
+    /// Required for a custom route, not allowed on a built-in route.
+    #[serde(rename = "match")]
+    pub matcher: Option<Match>,
+    /// Exactly one of `skill` and `prompt`.
+    pub skill: Option<String>,
+    /// A template. Only with `skill`. A missing value is an empty text.
+    pub args: Option<String>,
+    /// A template for the first prompt of the agent.
+    pub prompt: Option<String>,
+    /// The text of the question to the hub agent before the start.
+    pub ask: Option<String>,
     /// The followers show one notification for the start of the agent.
+    #[serde(default)]
     pub notify: bool,
 }
 
+/// Exactly one of `label`, `comment`, and `trunk-job`. `author` only with `comment`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Match {
+    /// An MR label that appears.
+    pub label: Option<String>,
+    /// A regex for the body of a comment.
+    pub comment: Option<String>,
+    /// The exact author of the comment.
+    pub author: Option<String>,
+    /// A glob for the name of a failed trunk job.
+    pub trunk_job: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Matcher {
+    Label(String),
+    Comment {
+        regex: regex::Regex,
+        author: Option<String>,
+    },
+    TrunkJob(String),
+}
+
+impl PartialEq for Matcher {
+    fn eq(&self, other: &Matcher) -> bool {
+        match (self, other) {
+            (Matcher::Label(left), Matcher::Label(right)) => left == right,
+            (Matcher::TrunkJob(left), Matcher::TrunkJob(right)) => left == right,
+            (
+                Matcher::Comment {
+                    regex: left,
+                    author: left_author,
+                },
+                Matcher::Comment {
+                    regex: right,
+                    author: right_author,
+                },
+            ) => left.as_str() == right.as_str() && left_author == right_author,
+            (Matcher::Label(_) | Matcher::Comment { .. } | Matcher::TrunkJob(_), _) => false,
+        }
+    }
+}
+
+impl Match {
+    fn kind(&self) -> Result<Matcher, String> {
+        let author = self.author.clone();
+        match (&self.label, &self.comment, &self.trunk_job) {
+            (Some(_), _, _) | (_, _, Some(_)) if author.is_some() => Err("author needs a comment".to_string()),
+            (Some(label), None, None) => Ok(Matcher::Label(label.clone())),
+            (None, None, Some(job)) => Ok(Matcher::TrunkJob(job.clone())),
+            (None, Some(comment), None) => regex::Regex::new(comment)
+                .map(|regex| Matcher::Comment { regex, author })
+                .map_err(|error| format!("comment: {error}")),
+            _ => Err("needs exactly one of label, comment, and trunk-job".to_string()),
+        }
+    }
+}
+
+/// The values of the template variables `url`, `number`, `title`, `branch`, and `note`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vars<'a> {
+    pub url: &'a str,
+    pub number: &'a str,
+    pub title: &'a str,
+    pub branch: &'a str,
+    pub note: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Launch {
+    Skill { skill: String, args: String },
+    Prompt(String),
+}
+
 impl Route {
-    pub fn fill_args(&self, url: &str, number: &str, title: &str, branch: &str) -> Result<String, ConfigError> {
-        fill(
-            &self.args,
-            &[("url", url), ("number", number), ("title", title), ("branch", branch)],
-        )
+    /// Valid after `parse`.
+    pub fn matcher(&self) -> Option<Matcher> {
+        self.matcher.as_ref()?.kind().ok()
+    }
+
+    pub fn launch(&self, vars: &Vars) -> Result<Launch, ConfigError> {
+        let values = [
+            ("url", vars.url),
+            ("number", vars.number),
+            ("title", vars.title),
+            ("branch", vars.branch),
+            ("note", vars.note),
+        ];
+        match (&self.skill, &self.prompt) {
+            (Some(skill), None) => Ok(Launch::Skill {
+                skill: skill.clone(),
+                args: fill(self.args.as_deref().unwrap_or_default(), &values)?,
+            }),
+            (None, Some(_)) if self.args.is_some() => Err(ConfigError::new(Path::new(""), "args needs a skill")),
+            (None, Some(prompt)) => Ok(Launch::Prompt(fill(prompt, &values)?)),
+            (Some(_), Some(_)) => Err(ConfigError::new(Path::new(""), "skill and prompt are both set")),
+            (None, None) => Err(ConfigError::new(Path::new(""), "needs a skill or a prompt")),
+        }
     }
 }
 
@@ -163,10 +289,33 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
         .try_into()
         .map_err(|error: toml::de::Error| ConfigError::new(path, error.message()))?;
     let error = |key: &str, error: ConfigError| ConfigError::new(path, format!("{key}: {}", error.text));
-    for (name, route) in [("review", &config.routes.review), ("bump", &config.routes.bump)] {
-        route
-            .fill_args("", "", "", "")
-            .map_err(|text| error(&format!("routes.{name}.args"), text))?;
+    for (name, route) in &config.routes.0 {
+        let key = format!("routes.{name}");
+        let built_in = BUILT_IN_ROUTES.contains(&name.as_str());
+        match (&route.matcher, built_in) {
+            (Some(_), true) => return Err(error(&key, ConfigError::new(path, "a built-in route has no match"))),
+            (None, false) => return Err(error(&key, ConfigError::new(path, "needs a match"))),
+            (Some(matcher), false) => {
+                if !name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                {
+                    return Err(error(&key, ConfigError::new(path, "the name has only a-z, 0-9, and -")));
+                }
+                let kind = matcher
+                    .kind()
+                    .map_err(|text| error(&format!("{key}.match"), ConfigError::new(path, text)))?;
+                // One trunk row has one ask, and `debug` always asks for the jobs left.
+                if let (Matcher::TrunkJob(_), Some(_)) = (kind, &route.ask) {
+                    return Err(error(
+                        &key,
+                        ConfigError::new(path, "ask is not allowed with a trunk-job match"),
+                    ));
+                }
+            }
+            (None, true) => {}
+        }
+        route.launch(&Vars::default()).map_err(|text| error(&key, text))?;
     }
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
@@ -183,6 +332,25 @@ fn toml_error(error: &toml::de::Error, text: &str) -> String {
         }
         None => error.message().trim_end().to_string(),
     }
+}
+
+/// `*` matches any text, also an empty one.
+pub fn glob_matches(pattern: &str, text: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = text.strip_prefix(parts.next().unwrap_or_default()) else {
+        return false;
+    };
+    let mut middle: Vec<&str> = parts.collect();
+    let Some(last) = middle.pop() else {
+        return rest.is_empty();
+    };
+    for part in middle {
+        let Some(index) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[index + part.len()..];
+    }
+    rest.ends_with(last)
 }
 
 /// A `{` with no `}` stays as it is.
@@ -309,11 +477,12 @@ mod tests {
 
         let config = load_from(&dir.join("user.toml"), &repo).unwrap();
 
-        assert_eq!(config.routes.review.skill, "review-pr");
-        assert_eq!(config.routes.bump.skill, "bump");
-        assert_eq!(config.routes.bump.args, "{url}");
-        assert!(config.routes.review.notify);
-        assert!(config.routes.bump.notify);
+        let (review, bump) = (config.routes.get("review").unwrap(), config.routes.get("bump").unwrap());
+        assert_eq!(review.skill.as_deref(), Some("review-pr"));
+        assert_eq!(bump.skill.as_deref(), Some("bump"));
+        assert_eq!(bump.args.as_deref(), Some("{url}"));
+        assert!(review.notify);
+        assert!(bump.notify);
         assert_eq!(config.ticket.url, None);
     }
 
@@ -330,8 +499,9 @@ mod tests {
 
         let config = load_from(&user, &repo).unwrap();
 
-        assert_eq!(config.routes.review.args, "{url} b");
-        assert_eq!(config.routes.review.skill, "review-pr");
+        let review = config.routes.get("review").unwrap();
+        assert_eq!(review.args.as_deref(), Some("{url} b"));
+        assert_eq!(review.skill.as_deref(), Some("review-pr"));
         assert_eq!(config.ticket.placeholder.as_deref(), Some("ABC-0"));
     }
 
@@ -376,6 +546,214 @@ mod tests {
         assert!(text.contains("nope"), "{text}");
     }
 
+    fn project_error(name: &str, text: &str) -> String {
+        let dir = scratch(name);
+        let repo = repo(&dir);
+        write(&repo.join(".watchd.toml"), text);
+
+        load_from(&dir.join("user.toml"), &repo).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn defaults_have_the_debug_route() {
+        let config = Config::default();
+
+        let debug = config.routes.get("debug").unwrap();
+
+        let prompt = debug.prompt.as_deref().unwrap();
+        assert!(prompt.contains("{url}") && prompt.contains("{note}"), "{prompt}");
+        assert!(debug.ask.is_some());
+        assert!(!debug.notify);
+        assert_eq!(debug.skill, None);
+    }
+
+    #[test]
+    fn route_with_skill_and_prompt_is_an_error() {
+        let text = project_error("both", "[routes.review]\nprompt = \"x\"\n");
+
+        assert!(text.contains("routes.review"), "{text}");
+    }
+
+    #[test]
+    fn route_with_neither_skill_nor_prompt_is_an_error() {
+        let text = project_error("neither", "[routes.flaky]\nnotify = true\n");
+
+        assert!(text.contains("routes.flaky"), "{text}");
+    }
+
+    #[test]
+    fn args_without_skill_is_an_error() {
+        let text = project_error("args", "[routes.debug]\nargs = \"x\"\n");
+
+        assert!(text.contains("routes.debug"), "{text}");
+    }
+
+    #[test]
+    fn custom_route_needs_a_match() {
+        let text = project_error("no-match", "[routes.flaky]\nskill = \"fix\"\n");
+
+        assert!(text.contains("routes.flaky"), "{text}");
+    }
+
+    #[test]
+    fn custom_route_name_with_other_characters_is_an_error() {
+        let text = project_error(
+            "bad-name",
+            "[routes.Flaky_test]\nskill = \"fix\"\nmatch = { label = \"x\" }\n",
+        );
+
+        assert!(text.contains("routes.Flaky_test"), "{text}");
+    }
+
+    #[test]
+    fn built_in_route_with_a_match_is_an_error() {
+        let text = project_error("built-in-match", "[routes.bump]\nmatch = { label = \"x\" }\n");
+
+        assert!(text.contains("routes.bump"), "{text}");
+    }
+
+    #[test]
+    fn match_with_two_kinds_is_an_error() {
+        let text = project_error(
+            "two-kinds",
+            "[routes.flaky]\nskill = \"fix\"\nmatch = { label = \"x\", trunk-job = \"y\" }\n",
+        );
+
+        assert!(text.contains("routes.flaky.match"), "{text}");
+    }
+
+    #[test]
+    fn author_without_comment_is_an_error() {
+        let text = project_error(
+            "author",
+            "[routes.flaky]\nskill = \"fix\"\nmatch = { label = \"x\", author = \"a\" }\n",
+        );
+
+        assert!(text.contains("routes.flaky.match"), "{text}");
+    }
+
+    #[test]
+    fn bad_regex_is_an_error() {
+        let text = project_error(
+            "regex",
+            "[routes.flaky]\nskill = \"fix\"\nmatch = { comment = \"(\" }\n",
+        );
+
+        assert!(text.contains("routes.flaky.match"), "{text}");
+    }
+
+    #[test]
+    fn trunk_job_route_with_ask_is_an_error() {
+        let text = project_error(
+            "trunk-job-ask",
+            "[routes.lint]\nskill = \"fix\"\nask = \"Same?\"\nmatch = { trunk-job = \"detekt*\" }\n",
+        );
+
+        assert!(
+            text.contains("routes.lint: ask is not allowed with a trunk-job match"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn match_kinds_parse() {
+        let dir = scratch("kinds");
+        let repo = repo(&dir);
+        write(
+            &repo.join(".watchd.toml"),
+            "[routes.a]\nskill = \"s\"\nmatch = { label = \"l\" }\n\
+             [routes.b]\nskill = \"s\"\nmatch = { comment = \"^/fix\", author = \"me\" }\n\
+             [routes.c]\nskill = \"s\"\nmatch = { trunk-job = \"detekt*\" }\n",
+        );
+
+        let config = load_from(&dir.join("user.toml"), &repo).unwrap();
+
+        let matchers: Vec<Option<Matcher>> = config.routes.custom().map(|(_, route)| route.matcher()).collect();
+        assert_eq!(matchers[0], Some(Matcher::Label("l".to_string())));
+        assert!(matches!(
+            &matchers[1],
+            Some(Matcher::Comment { regex, author: Some(author) }) if regex.as_str() == "^/fix" && author == "me"
+        ));
+        assert_eq!(matchers[2], Some(Matcher::TrunkJob("detekt*".to_string())));
+    }
+
+    #[test]
+    fn custom_routes_come_in_name_order() {
+        let dir = scratch("order");
+        let repo = repo(&dir);
+        write(
+            &repo.join(".watchd.toml"),
+            "[routes.zed]\nskill = \"s\"\nmatch = { label = \"z\" }\n\
+             [routes.alpha]\nskill = \"s\"\nmatch = { label = \"a\" }\n",
+        );
+
+        let config = load_from(&dir.join("user.toml"), &repo).unwrap();
+
+        let names: Vec<&str> = config.routes.custom().map(|(name, _)| name).collect();
+        assert_eq!(names, ["alpha", "zed"]);
+    }
+
+    #[test]
+    fn glob_matches_star() {
+        assert!(glob_matches("detekt*", "detekt-main"));
+        assert!(!glob_matches("detekt*", "lint"));
+        assert!(glob_matches("*", "anything"));
+        assert!(glob_matches("*/debug-*", "x/debug-a-1"));
+        assert!(!glob_matches("a*b", "a"));
+    }
+
+    #[test]
+    fn project_prompt_replaces_the_debug_prompt() {
+        let dir = scratch("debug-prompt");
+        let repo = repo(&dir);
+        write(&repo.join(".watchd.toml"), "[routes.debug]\nprompt = \"Fix {url}\"\n");
+
+        let config = load_from(&dir.join("user.toml"), &repo).unwrap();
+
+        let debug = config.routes.get("debug").unwrap();
+        assert_eq!(debug.prompt.as_deref(), Some("Fix {url}"));
+        assert_eq!(debug.ask, Config::default().routes.get("debug").unwrap().ask);
+    }
+
+    #[test]
+    fn launch_fills_note() {
+        let route = Config::default().routes.get("debug").unwrap().clone();
+
+        let launch = route.launch(&Vars {
+            url: "https://g/p/1",
+            note: "job a: flaky",
+            ..Vars::default()
+        });
+
+        let Ok(Launch::Prompt(prompt)) = launch else {
+            panic!("{launch:?}");
+        };
+        assert!(
+            prompt.contains("https://g/p/1") && prompt.contains("job a: flaky"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn launch_fills_skill_args() {
+        let route = Config::default().routes.get("bump").unwrap().clone();
+
+        let launch = route
+            .launch(&Vars {
+                url: "u",
+                ..Vars::default()
+            })
+            .unwrap();
+
+        assert_eq!(
+            launch,
+            Launch::Skill {
+                skill: "bump".to_string(),
+                args: "u".to_string()
+            }
+        );
+    }
+
     #[test]
     fn fill_replaces_variables() {
         assert_eq!(fill("{url} x", &[("url", "u")]).unwrap(), "u x");
@@ -411,7 +789,7 @@ mod tests {
 
         let second = cache.get(&repo);
 
-        assert_eq!(first.routes.review.args, "{url} b");
+        assert_eq!(first.routes.get("review").unwrap().args.as_deref(), Some("{url} b"));
         assert_eq!(second, first);
         let errors = errors.lock().unwrap();
         assert_eq!(errors.len(), 1, "{errors:?}");

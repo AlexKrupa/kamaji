@@ -96,7 +96,7 @@ defaults give the keys that neither file sets. A missing file is the same as an 
 unknown key or an unknown template variable is an error.
 
 ```toml
-# The agent that the hub starts for each route action, and its notification.
+# The agent that the hub starts for each route, and its notification.
 [routes.review]
 skill = "review-pr"
 args = "{url}"      # Variables: {url}, {number}, {title}, {branch}
@@ -107,12 +107,44 @@ skill = "bump"
 args = "{url}"
 notify = true
 
+# The debug agent of a failed trunk job. The built-in default also has a `prompt`, which `{note}`
+# fills with the note of the answer to the ask. A `prompt` takes the place of `skill`.
+[routes.debug]
+ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
+notify = false
+
+# A custom route: the match decides when it starts. Name: `[a-z0-9-]` only.
+[routes.flaky]
+skill = "fix-flaky"
+args = "{url}"
+ask = "Is a flaky-test agent open for this MR?"  # Optional. Not with a `trunk-job` match
+match = { label = "flaky" }                      # Or { comment = "^/fix", author = "anna" }
+                                                 # Or { trunk-job = "detekt*" }
+
 # No defaults
 [ticket]
 url = "https://acme.atlassian.net/browse/{id}"  # The ticket link of a branch. Variable: {id}
 placeholder = "ABC-0"                           # The ticket id of work with no ticket yet
 ```
 
+- Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
+  and `debug`. Any other name is a custom route. A route has exactly one of `skill` (with
+  optional `args`) or `prompt`: `args` is not allowed with `prompt`. `ask` is an optional text for
+  the hub agent (see "Router"), and `notify` is as above. Variables of `args` and `prompt`: `{url}`,
+  `{number}`, `{title}`, `{branch}`, `{note}`. A value in a file replaces only that field of a
+  built-in route.
+  - For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are those of the
+    MR. For `trunk-job` and `debug`, `{url}` is the pipeline URL and `{branch}` is the trunk.
+    `{number}` and `{title}` are empty.
+- Match: a custom route needs `match` with exactly one kind. A built-in route does not allow
+  `match`. A name has only `[a-z0-9-]`.
+  - `label`: the MR gets this label.
+  - `comment`: a regex that is searched in the full body of a note (`^` and `$` anchor it). The
+    optional `author` must be the exact author of the note.
+  - `trunk-job`: a glob with `*` only, for the name of a failed trunk job.
+- Config errors of routes: no `match`, a `match` on a built-in route, a bad name, two kinds in one
+  `match`, `author` without `comment`, a bad regex (the error names `routes.<name>.match`), and
+  `ask` with a `trunk-job` match.
 - The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
   skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
 - The daemon reads the files at each hub round of a repo, and again only after a change of the
@@ -271,15 +303,64 @@ flowchart TB
   value of its route. The lock is free during the agent starts. An agent start runs
   `work/work-start.sh <title> --branch <branch> --no-track --skill <skill> <args>` in the skill
   folder `$WATCHD_SCRIPTS`, else `~/.config/agents/skills/`. The skill and the args come from
-  `routes.review` or `routes.bump` of the config (see "Config"). The integration gives the harness
-  and the prompt that runs the skill. Exit code 5 is a branch that is open in a workspace already.
-  A failed or busy start writes a `start-failed` line to the event log, after the route line. A
-  failed trunk job with a runner failure gets 2 retries at most, in a task of its own. A handled
-  event does not go to the hub inbox. If a forge round has only handled events, the daemon writes
-  the rows of the hub report, and the view shows them. Else all events go to the inbox, and the
-  client gets only the events that the router did not handle. The next hub report also shows the
-  handled rows. In the manual mode of `/hub` (`watchd watch --manual`), the router starts no agent
-  and retries no job: see the table below.
+  `routes.review` or `routes.bump` of the config (see "Config"). The `debug` route starts a new
+  branch in the new mode of `work-start.sh` with `--placeholder <ticket.placeholder>`, and gives its
+  `prompt` on stdin in place of a skill. The integration gives the harness and the prompt that runs
+  a skill. Exit code 5 is a branch that is open in a workspace already. A failed or busy start
+  writes a `start-failed` line to the event log, after the route line. Its `action` is the route
+  name, and its `number` is null for a start with no PR. A failed trunk job with a runner failure
+  gets 2 retries at most, in a task of its own. A handled event does not go to the hub inbox. If a
+  forge round has only handled events, the daemon writes the rows of the hub report, and the view
+  shows them. Else all events go to the inbox, and the client gets only the events that the router
+  did not handle. The next hub report also shows the handled rows. In the manual mode of `/hub`
+  (`watchd watch --manual`), the router starts no agent and retries no job: see the table below.
+- Ask: a failed trunk job with another failure gives a `RetryJob` for a runner job, else a start of
+  the `debug` route. `debug` always asks. The event goes to the hub inbox as a `trunk-failed` event
+  with `ask`: `route`, `text`, `workspaces` (the branches of the open `*/debug-*` workspaces), and
+  `error` only if the list of workspaces failed. The row is pending. The agent answers with
+  `watchd route --row <row> --action start|skip [--note <text>] [--repo PATH]`:
+  - `start`: the daemon starts the agent of the route with the note as `{note}`. On success, it
+    prints the cell (`Route debug: agent started`) and exits 0. On failure, it writes a
+    `start-failed` line, prints the cell on stderr, and exits 1. The ask stays for a retry. A start
+    with no `ticket.placeholder` (or another config error) writes no `start-failed` line. The
+    command prints the cell `No placeholder id in the watchd config, no debug agent` on stderr and
+    exits 1, and the ask stays, so the agent can answer again after the config is fixed.
+  - `skip`: removes the ask, and prints nothing. `--note` is ignored.
+  - An unknown row, a resolved row, or a row with an answer exits 1, and the error text has the row
+    number. `--pr` and `--row` exclude each other.
+  - Pending asks are in `asks/KEY.json` of the state folder, so they survive a restart. A new hub
+    session gets the ask again with its pending event.
+  - A custom route with `ask` gives the same flow, but it asks only if a `*/route-<name>-*`
+    workspace is open, or if the list of workspaces failed. Else it starts at once. With no
+    `ticket.placeholder` there is no ask. Its event has `ask` with the `route`, the `text`, and
+    `workspaces`, the branches of the open `*/route-<name>-*` workspaces (empty if `error` is set).
+    The daemon saves an asked row that has no hub item as the daemon item `ask:<route>:<number>` of
+    the hub items, so `watchd route --row` finds it and a new hub session gets it again. `skip` and
+    a successful `start` remove the item.
+
+- Custom routes (see "Config" for `match`): `src/router/` matches an event against the custom
+  routes before the built-in actions.
+  - Order: with two matching custom routes, the first name in alphabetical order wins. After the
+    runner retries, each failed trunk job goes to the first custom route whose `trunk-job` glob
+    matches. `debug` gets the jobs that no custom route matches.
+  - Labels: the hub check reads the labels of the newest 100 open MRs, also MRs with a review
+    watch. A route label that appears gives a `labels` event (`+<label>`). A label that stays gives
+    none. The first check only saves the labels.
+  - Comments: the own notes of the user are no hub events. Thus an own comment matches a comment
+    route only on an MR that a session watches.
+  - One start per MR and route: the daemon saves each pair in `routes/KEY.json` of the state
+    folder, so the pairs survive a restart. It reserves a pair before the start and frees it after
+    a failed start. A label that is removed and added again does not start a second agent for the
+    same MR. An ask also reserves its pair: after `skip`, no later match starts that route for
+    the MR.
+  - Watched MRs: with a live hub in `auto` mode, a matched event of a watch starts the route from
+    the main repo of the hub, on a new branch from the trunk, and does not wake the watch agent. An
+    ask goes to the hub inbox. With no live hub, or in `manual` mode, a comment event goes to the
+    watch as before. A `labels` event is an Info row of the watch. A failed start on a watch row
+    is a handled row with the error cell.
+  - Start: the title is `route <name> mr <number>` or `route <name> pipeline <id>`. The branch has
+    the pattern `*/route-<name>-*`.
+  - `manual` mode: no start and no ask. The row cell is `Route <name> matched`.
 
   Automatic actions of the hub:
 
@@ -289,7 +370,8 @@ flowchart TB
   | Bump PR that requests the review of the user | Bump agent | The same row as a review request |
   | Bump PR with no review request | Bump agent | No row |
   | Failed trunk job, runner failure | Retry, 2 times at most | No row, no retry |
-  | Failed trunk job, other failure | The hub agent runs a triage, then starts a debug agent | No row, and the hub agent gets no event |
+  | Failed trunk job, other failure | The hub agent runs a triage, then answers the ask of the `debug` route, and the daemon starts the debug agent | No row, and the hub agent gets no event |
+  | Event that matches a custom route | The route starts its agent, or asks the hub agent first if its `ask` applies | Pending row with the cell `Route <name> matched`. No agent |
   | To-dos, mentions, comments on PRs of other people, `pull-blocked`, items of own worktrees | Rows | Rows |
 
 - Wake sets: for the events that go to a live author or review agent, `src/core/filter.rs` gives the
@@ -346,6 +428,7 @@ the worktree. A review key also has `-review-NUMBER` at the end.
 | `watchd/inbox/KEY.jsonl` | Events that no waiter took yet |
 | `watchd/inbox/KEY.routing` | The report fields of the handled rows in the inbox, for the next hub report |
 | `watchd/items/KEY.json` | The pending items of the key |
+| `watchd/asks/KEY.json` | The pending asks of the key, by row |
 | `watchd/items/KEY.rows` | The rows of the newest report of the key as JSON, for each role. After each check, the daemon removes the Needs you rows with no pending item, and the rows of an ended PR with no pending item. The view of the key reads them, with the PR state of `watchd/forge/KEY.json`, or of `watchd/forge/SLUG-own.json` for the hub. |
 | `watchd/items/KEY.retries` | The retry count of each failed job of the hub, as `<pipeline id>:<job name>` |
 | `watchd/forge/KEY.json` | The forge state: what GitLab showed at the last check |

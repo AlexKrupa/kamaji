@@ -85,6 +85,16 @@ impl StateDirs {
         self.watchd.join(format!("items/{key}.retries"))
     }
 
+    /// The route start of each row with an ask to the agent and no answer.
+    pub fn asks(&self, key: &str) -> PathBuf {
+        self.watchd.join(format!("asks/{key}.json"))
+    }
+
+    /// The route and PR of each route start or ask of the hub, so that a PR starts a route one time.
+    pub fn started_routes(&self, key: &str) -> PathBuf {
+        self.watchd.join(format!("routes/{key}.json"))
+    }
+
     /// The rows of the newest report of the key as JSON, for the view.
     pub fn rows(&self, key: &str) -> PathBuf {
         self.watchd.join(format!("items/{key}.rows"))

@@ -54,6 +54,10 @@ pub struct HubState {
     /// The end time of each merged or closed PR of the check, as Unix time.
     #[serde(default)]
     pub ended: BTreeMap<u64, i64>,
+    /// The route labels on each open MR. Absent before the first check with the field, so that
+    /// the first check gives no event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// The pending items of a merged or closed PR stay for this time after the end of the PR.

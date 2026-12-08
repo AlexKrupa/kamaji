@@ -1,13 +1,14 @@
 //! The hub router: `decide` is a pure fixed rule for each event, and `execute` runs the side effects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::{Matcher, Routes, glob_matches};
 use crate::core::items::RowEvent;
 use crate::core::watches::HubMode;
-use crate::forge::event::{Event, EventKind, FailedJob};
+use crate::forge::event::{Ask, Event, EventKind, FailedJob};
 use crate::report::ReportInput;
 
 pub mod execute;
@@ -33,11 +34,26 @@ pub enum Action {
         pipeline: u64,
         url: String,
     },
+    StartRoute(RouteStart),
     ReportOnly {
         cell: Option<String>,
     },
     Dismiss,
     AskAgent,
+}
+
+/// The start of a route agent on a new branch from the trunk.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RouteStart {
+    pub route: String,
+    pub number: Option<u64>,
+    pub pipeline: Option<u64>,
+    /// The title of the workspace, which also gives the branch name.
+    pub title: String,
+    /// The value of `{title}`: empty for a pipeline.
+    pub pr_title: String,
+    pub branch: String,
+    pub url: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +68,9 @@ pub struct Facts {
     /// The events are items of an own worktree with no agent.
     pub worktree: bool,
     pub hub_mode: HubMode,
+    pub routes: Routes,
+    /// The route and PR of each route start or ask of the hub.
+    pub started: BTreeSet<(String, u64)>,
 }
 
 /// The report fields of the rows that the agent does not get.
@@ -59,6 +78,12 @@ pub struct Facts {
 pub struct Routing {
     pub input: ReportInput,
     pub handled: Vec<u64>,
+    /// The inbox event of the row has the ask, so the file of the handled rows does not keep it.
+    #[serde(skip)]
+    pub asks: BTreeMap<u64, Ask>,
+    /// The route and PR of each route start or ask, for the hub state.
+    #[serde(skip)]
+    pub started: Vec<(String, u64)>,
 }
 
 /// The review report of each PR of the events: the first `*-pr-<number>-*.md` file of the folder.
@@ -117,36 +142,104 @@ impl Routing {
                 add: std::mem::take(&mut self.input.add),
             },
             handled,
+            ..Routing::default()
         }
     }
 }
 
+/// A custom route matches before the built-in actions, so its events do not count for them.
 pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
+    let matched: Vec<Option<(&str, u64)>> = events
+        .iter()
+        .map(|routed| Some((match_route(&routed.event, &facts.routes)?, routed.event.number?)))
+        .collect();
+    let built_in: Vec<&RowEvent> = events
+        .iter()
+        .zip(&matched)
+        .filter(|(_, route)| route.is_none())
+        .map(|(routed, _)| routed)
+        .collect();
     let mut prs: BTreeMap<u64, PrRound> = BTreeMap::new();
-    for number in events.iter().filter_map(|routed| routed.event.number) {
+    for number in built_in.iter().filter_map(|routed| routed.event.number) {
         prs.entry(number).or_insert_with(|| {
-            let of_pr: Vec<&RowEvent> = events
+            let of_pr: Vec<&RowEvent> = built_in
                 .iter()
                 .filter(|routed| routed.event.number == Some(number))
+                .copied()
                 .collect();
             pr_round(&of_pr, facts)
         });
     }
     let no_pr = PrRound::default();
-    events
-        .iter()
-        .flat_map(|routed| {
-            let pr = routed
-                .event
-                .number
-                .and_then(|number| prs.get(&number))
-                .unwrap_or(&no_pr);
-            actions_of(routed, pr, facts).into_iter().map(|action| Decision {
-                row: routed.row,
-                action,
-            })
-        })
-        .collect()
+    let mut started = facts.started.clone();
+    let mut decisions = Vec::new();
+    for (routed, route) in events.iter().zip(matched) {
+        let actions = match route {
+            Some((route, number)) => vec![route_action(&routed.event, route, number, facts.hub_mode, &mut started)],
+            None => {
+                let pr = routed
+                    .event
+                    .number
+                    .and_then(|number| prs.get(&number))
+                    .unwrap_or(&no_pr);
+                actions_of(routed, pr, facts)
+            }
+        };
+        decisions.extend(actions.into_iter().map(|action| Decision {
+            row: routed.row,
+            action,
+        }));
+    }
+    decisions
+}
+
+/// The first custom route by name with a `label` or `comment` match of the event. A label event
+/// has the detail `+<label>`, and `author` is the author of the comment.
+pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
+    routes.custom().find_map(|(name, route)| {
+        let matches = match route.matcher()? {
+            Matcher::Label(label) => {
+                event.kind == EventKind::Labels && event.detail.strip_prefix('+') == Some(label.as_str())
+            }
+            Matcher::Comment { regex, author } => {
+                event.body.as_deref().is_some_and(|body| regex.is_match(body))
+                    && author.is_none_or(|author| author == event.actor)
+            }
+            Matcher::TrunkJob(_) => false,
+        };
+        matches.then_some(name)
+    })
+}
+
+/// Each PR starts each route one time: `started` has the pairs of the hub state and of the round.
+fn route_action(
+    event: &Event,
+    route: &str,
+    number: u64,
+    hub_mode: HubMode,
+    started: &mut BTreeSet<(String, u64)>,
+) -> Action {
+    if !started.insert((route.to_string(), number)) {
+        return Action::ReportOnly { cell: None };
+    }
+    match hub_mode {
+        HubMode::Auto => Action::StartRoute(RouteStart {
+            route: route.to_string(),
+            number: Some(number),
+            pipeline: None,
+            title: format!("route {route} mr {number}"),
+            pr_title: event.title.clone().unwrap_or_default(),
+            branch: event.branch.clone(),
+            url: event.url.clone(),
+        }),
+        HubMode::Manual => matched_cell(route),
+    }
+}
+
+fn matched_cell(route: &str) -> Action {
+    Action::ReportOnly {
+        cell: Some(format!("Route {route} matched")),
+    }
 }
 
 /// One agent at most for each PR in a forge round.
@@ -237,8 +330,9 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
         (EventKind::Todo, HubMode::Auto) => todo_action(routed, pr, facts),
         (EventKind::Todo, HubMode::Manual) => manual_todo_action(routed, facts),
         (EventKind::Opened, HubMode::Auto) => opened_action(routed, pr),
-        (EventKind::TrunkFailed, HubMode::Auto) => return trunk_failed_actions(&routed.event),
-        (EventKind::Opened | EventKind::TrunkFailed, HubMode::Manual) => Action::Dismiss,
+        (EventKind::TrunkFailed, HubMode::Auto) => return trunk_failed_actions(&routed.event, &facts.routes),
+        (EventKind::TrunkFailed, HubMode::Manual) => manual_trunk_failed_action(&routed.event, &facts.routes),
+        (EventKind::Opened, HubMode::Manual) => Action::Dismiss,
         (EventKind::PullBlocked, HubMode::Auto | HubMode::Manual) => pull_blocked_action(),
         (EventKind::Note, HubMode::Auto | HubMode::Manual) => note_action(),
         (EventKind::Reaction, HubMode::Auto | HubMode::Manual) => reaction_action(),
@@ -350,7 +444,31 @@ fn pipeline_id(event: &Event) -> Option<u64> {
         .ok()
 }
 
-fn trunk_failed_actions(event: &Event) -> Vec<Action> {
+/// The first custom route by name with a `trunk-job` match of the job name.
+fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
+    routes.custom().find_map(|(name, route)| match route.matcher()? {
+        Matcher::TrunkJob(glob) => glob_matches(&glob, job).then_some(name),
+        Matcher::Label(_) | Matcher::Comment { .. } => None,
+    })
+}
+
+/// The custom routes of the jobs that the runner retry does not take, and whether a job is left
+/// for `debug`.
+fn job_routes<'a>(failed: &[FailedJob], routes: &'a Routes) -> (BTreeSet<&'a str>, bool) {
+    let mut taken = BTreeSet::new();
+    let mut left = false;
+    for job in failed.iter().filter(|job| !is_runner_failure(job)) {
+        match job_route(&job.name, routes) {
+            Some(route) => {
+                taken.insert(route);
+            }
+            None => left = true,
+        }
+    }
+    (taken, left)
+}
+
+fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
     let (Some(failed), Some(pipeline)) = (event.failed.as_deref(), pipeline_id(event)) else {
         return vec![Action::AskAgent];
     };
@@ -364,10 +482,33 @@ fn trunk_failed_actions(event: &Event) -> Vec<Action> {
             url: event.url.clone(),
         })
         .collect();
-    if actions.is_empty() || !failed.iter().all(is_runner_failure) {
-        actions.push(Action::AskAgent);
+    let (taken, left) = job_routes(failed, routes);
+    let start = |route: &str, title: String| {
+        Action::StartRoute(RouteStart {
+            route: route.to_string(),
+            number: None,
+            pipeline: Some(pipeline),
+            title,
+            pr_title: String::new(),
+            branch: event.branch.clone(),
+            url: event.url.clone(),
+        })
+    };
+    for route in taken {
+        actions.push(start(route, format!("route {route} pipeline {pipeline}")));
+    }
+    if actions.is_empty() || left {
+        actions.push(start("debug", format!("debug {} pipeline {pipeline}", event.branch)));
     }
     actions
+}
+
+fn manual_trunk_failed_action(event: &Event, routes: &Routes) -> Action {
+    let failed = event.failed.as_deref().unwrap_or_default();
+    match job_routes(failed, routes).0.first() {
+        Some(route) => matched_cell(route),
+        None => Action::Dismiss,
+    }
 }
 
 fn pull_blocked_action() -> Action {
@@ -390,15 +531,16 @@ fn worktree_item_action(facts: &Facts) -> Action {
     }
 }
 
-/// A handled row keeps all jobs, for the view.
-pub fn narrow(events: &mut [RowEvent], handled: &[u64]) {
+/// The agent gets the jobs of `debug`: no runner retry and no custom route. A handled row keeps all
+/// jobs, for the view.
+pub fn narrow(events: &mut [RowEvent], handled: &[u64], routes: &Routes) {
     let to_agent =
         |routed: &&mut RowEvent| routed.event.kind == EventKind::TrunkFailed && !handled.contains(&routed.row);
     for routed in events.iter_mut().filter(to_agent) {
         let Some(failed) = routed.event.failed.as_mut() else {
             continue;
         };
-        failed.retain(|job| !is_runner_failure(job));
+        failed.retain(|job| !is_runner_failure(job) && job_route(&job.name, routes).is_none());
         let names: Vec<String> = failed.iter().map(|job| job.name.clone()).collect();
         if let Some(jobs) = routed.event.jobs.as_mut() {
             jobs.retain(|name| names.contains(name));
@@ -429,7 +571,7 @@ pub fn routing(decisions: &[Decision]) -> Routing {
                 routing.handled.push(row);
             }
             Action::AskAgent => asked.push(row),
-            Action::StartReview { .. } | Action::StartBump { .. } => {}
+            Action::StartReview { .. } | Action::StartBump { .. } | Action::StartRoute(_) => {}
         }
     }
     // A row with a question for the agent is not handled, also with a retry.
@@ -444,6 +586,7 @@ pub fn routing(decisions: &[Decision]) -> Routing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Match, Route};
 
     fn routed(kind: EventKind, row: u64) -> RowEvent {
         RowEvent {
@@ -734,19 +877,26 @@ mod tests {
     }
 
     #[test]
-    fn trunk_failed_retries_runner_jobs_and_asks_for_the_rest() {
+    fn trunk_failure_with_other_jobs_starts_the_debug_route() {
         let build = failed_job(11, "build", "runner_system_failure");
         let lint = failed_job(12, "lint", "script_failure");
         let test = failed_job(13, "test", "stuck_or_timeout_failure");
         let events = [trunk_failed(vec![build.clone(), lint.clone(), test.clone()])];
 
-        let decisions = decide(&events, &Facts::default());
+        let actions = actions(&events, &Facts::default());
 
-        let actions: Vec<(u64, Action)> = decisions.iter().map(|d| (d.row, d.action.clone())).collect();
-        assert_eq!(actions, [(3, retry(build)), (3, retry(test)), (3, Action::AskAgent)]);
-        assert!(routing(&decisions).handled.is_empty());
+        let debug = Action::StartRoute(RouteStart {
+            route: "debug".to_string(),
+            number: None,
+            pipeline: Some(7),
+            title: "debug main pipeline 7".to_string(),
+            pr_title: String::new(),
+            branch: "main".to_string(),
+            url: "https://g/-/pipelines/7".to_string(),
+        });
+        assert_eq!(actions, [(3, retry(build)), (3, retry(test)), (3, debug)]);
         let mut agent = events.to_vec();
-        narrow(&mut agent, &[]);
+        narrow(&mut agent, &[], &Routes::default());
         assert_eq!(agent[0].event.jobs, Some(vec!["lint".to_string()]));
         assert_eq!(agent[0].event.failed, Some(vec![lint]));
     }
@@ -852,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_trunk_failed_is_dismissed() {
+    fn trunk_failure_in_manual_mode_is_dismissed() {
         let runner = [trunk_failed(vec![failed_job(11, "build", "api_failure")])];
         let script = [trunk_failed(vec![failed_job(12, "test", "script_failure")])];
 
@@ -865,5 +1015,274 @@ mod tests {
         let events = [pr_event(EventKind::Todo, "mentioned", Some("anna"), 1)];
 
         assert_eq!(actions(&events, &manual()), [(1, Action::ReportOnly { cell: None })]);
+    }
+
+    fn route(matcher: Match) -> Route {
+        Route {
+            matcher: Some(matcher),
+            skill: Some("fix".to_string()),
+            args: None,
+            prompt: None,
+            ask: None,
+            notify: true,
+        }
+    }
+
+    fn label_match(label: &str) -> Match {
+        Match {
+            label: Some(label.to_string()),
+            comment: None,
+            author: None,
+            trunk_job: None,
+        }
+    }
+
+    fn comment_match(regex: &str, author: &str) -> Match {
+        Match {
+            label: None,
+            comment: Some(regex.to_string()),
+            author: Some(author.to_string()),
+            trunk_job: None,
+        }
+    }
+
+    fn with_routes(routes: Vec<(&str, Match)>) -> Facts {
+        let routes = routes
+            .into_iter()
+            .map(|(name, matcher)| (name.to_string(), route(matcher)))
+            .collect();
+        Facts {
+            routes: Routes(routes),
+            ..Facts::default()
+        }
+    }
+
+    fn flaky() -> Facts {
+        with_routes(vec![("flaky", label_match("flaky-test"))])
+    }
+
+    fn label_event(detail: &str, row: u64) -> RowEvent {
+        RowEvent {
+            event: Event::new(
+                EventKind::Labels,
+                Some(12),
+                Some("Fix login"),
+                "https://g/pr/12",
+                "bob",
+                detail,
+                "ABC-3/login",
+            ),
+            row,
+        }
+    }
+
+    fn comment_event(kind: EventKind, body: &str, actor: &str, row: u64) -> RowEvent {
+        RowEvent {
+            event: Event {
+                body: Some(body.to_string()),
+                ..Event::new(
+                    kind,
+                    Some(12),
+                    Some("Fix login"),
+                    "https://g/pr/12#note_9",
+                    actor,
+                    body,
+                    "ABC-3/login",
+                )
+            },
+            row,
+        }
+    }
+
+    fn mr_start(route: &str, url: &str) -> Action {
+        Action::StartRoute(RouteStart {
+            route: route.to_string(),
+            number: Some(12),
+            pipeline: None,
+            title: format!("route {route} mr 12"),
+            pr_title: "Fix login".to_string(),
+            branch: "ABC-3/login".to_string(),
+            url: url.to_string(),
+        })
+    }
+
+    #[test]
+    fn label_event_starts_the_route() {
+        let events = [label_event("+flaky-test", 1)];
+
+        assert_eq!(actions(&events, &flaky()), [(1, mr_start("flaky", "https://g/pr/12"))]);
+    }
+
+    #[test]
+    fn removed_label_starts_nothing() {
+        let events = [label_event("-flaky-test", 1)];
+
+        assert_eq!(actions(&events, &flaky()), [(1, Action::AskAgent)]);
+    }
+
+    #[test]
+    fn started_pair_starts_nothing() {
+        let facts = Facts {
+            started: BTreeSet::from([("flaky".to_string(), 12)]),
+            ..flaky()
+        };
+        let events = [label_event("+flaky-test", 1)];
+
+        assert_eq!(actions(&events, &facts), [(1, Action::ReportOnly { cell: None })]);
+    }
+
+    #[test]
+    fn second_match_of_a_pair_in_one_round_starts_nothing() {
+        let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "alexkrupa"))]);
+        let events = [
+            comment_event(EventKind::Note, "/agent fix-lint", "alexkrupa", 1),
+            comment_event(EventKind::Note, "/agent fix-lint again", "alexkrupa", 2),
+        ];
+
+        assert_eq!(
+            actions(&events, &facts),
+            [
+                (1, mr_start("lint", "https://g/pr/12#note_9")),
+                (2, Action::ReportOnly { cell: None })
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_route_matches_the_body_and_author() {
+        let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "alexkrupa"))]);
+        let events = [comment_event(
+            EventKind::Note,
+            "/agent fix-lint\n\nThe detekt job fails.",
+            "alexkrupa",
+            1,
+        )];
+
+        assert_eq!(
+            actions(&events, &facts),
+            [(1, mr_start("lint", "https://g/pr/12#note_9"))]
+        );
+    }
+
+    #[test]
+    fn comment_route_with_another_author_starts_nothing() {
+        let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "alexkrupa"))]);
+        let events = [comment_event(EventKind::Note, "/agent fix-lint", "anna", 1)];
+
+        assert_eq!(actions(&events, &facts), [(1, Action::ReportOnly { cell: None })]);
+    }
+
+    #[test]
+    fn custom_route_wins_over_a_review_request() {
+        let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "anna"))]);
+        let mut request = released(pr_event(EventKind::Todo, "review_requested", Some("bob"), 1));
+        request.event.body = Some("/agent fix-lint".to_string());
+
+        let actions = actions(&[request], &facts);
+
+        let start = RouteStart {
+            route: "lint".to_string(),
+            number: Some(5),
+            pipeline: None,
+            title: "route lint mr 5".to_string(),
+            pr_title: "Add foo".to_string(),
+            branch: "ABC-1/foo".to_string(),
+            url: "https://g/pr/5".to_string(),
+        };
+        assert_eq!(actions, [(1, Action::StartRoute(start))]);
+    }
+
+    #[test]
+    fn first_custom_route_by_name_wins() {
+        let facts = with_routes(vec![
+            ("beta", label_match("flaky-test")),
+            ("alpha", label_match("flaky-test")),
+        ]);
+        let events = [label_event("+flaky-test", 1)];
+
+        assert_eq!(actions(&events, &facts), [(1, mr_start("alpha", "https://g/pr/12"))]);
+    }
+
+    fn lint_jobs() -> Facts {
+        let detekt = Match {
+            label: None,
+            comment: None,
+            author: None,
+            trunk_job: Some("detekt*".to_string()),
+        };
+        with_routes(vec![("lint", detekt)])
+    }
+
+    #[test]
+    fn trunk_job_route_takes_its_jobs() {
+        let facts = lint_jobs();
+        let runner = failed_job(11, "detekt-ios", "runner_system_failure");
+        let detekt = failed_job(12, "detekt", "script_failure");
+        let test = failed_job(13, "test", "script_failure");
+        let events = [trunk_failed(vec![runner.clone(), detekt, test.clone()])];
+
+        let actions = actions(&events, &facts);
+
+        let start = |route: &str, title: &str| {
+            Action::StartRoute(RouteStart {
+                route: route.to_string(),
+                number: None,
+                pipeline: Some(7),
+                title: title.to_string(),
+                pr_title: String::new(),
+                branch: "main".to_string(),
+                url: "https://g/-/pipelines/7".to_string(),
+            })
+        };
+        assert_eq!(
+            actions,
+            [
+                (3, retry(runner)),
+                (3, start("lint", "route lint pipeline 7")),
+                (3, start("debug", "debug main pipeline 7"))
+            ]
+        );
+        let mut agent = events.to_vec();
+        narrow(&mut agent, &[], &facts.routes);
+        assert_eq!(agent[0].event.jobs, Some(vec!["test".to_string()]));
+        assert_eq!(agent[0].event.failed, Some(vec![test]));
+    }
+
+    #[test]
+    fn manual_trunk_job_match_gives_the_matched_cell() {
+        let facts = Facts {
+            hub_mode: HubMode::Manual,
+            ..lint_jobs()
+        };
+        let events = [trunk_failed(vec![failed_job(12, "detekt", "script_failure")])];
+
+        assert_eq!(
+            actions(&events, &facts),
+            [(
+                3,
+                Action::ReportOnly {
+                    cell: Some("Route lint matched".to_string())
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn manual_mode_gives_the_matched_cell() {
+        let facts = Facts {
+            hub_mode: HubMode::Manual,
+            ..flaky()
+        };
+        let events = [label_event("+flaky-test", 1)];
+
+        assert_eq!(
+            actions(&events, &facts),
+            [(
+                1,
+                Action::ReportOnly {
+                    cell: Some("Route flaky matched".to_string())
+                }
+            )]
+        );
     }
 }

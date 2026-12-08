@@ -84,10 +84,15 @@ The daemon retries each failed job of a trunk pipeline with a runner failure, 2 
 the view shows the results. The runner reasons are `runner_system_failure`,
 `stuck_or_timeout_failure`, `scheduler_failure`, and `api_failure`. A `trunk-failed` event has
 only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as
-a new `trunk-failed` event with only that job. For the jobs of the event, the hub starts a debug
-agent in its own herdr workspace. Do these steps for each `trunk-failed` event. The pipeline id is
-the last part of `url`. The row is the row of the event. Put it in `agent`. Each
-result below is its cell, or an `agent` row with `number` null if it comes after the report.
+a new `trunk-failed` event with only that job. The event has `ask`, because the `debug` route
+always asks. The daemon starts the debug agent in its own herdr workspace when you answer with
+`watchd route`. Do these steps for each `trunk-failed` event. The pipeline id is the last part of
+`url`. The row is the row of the event. Put it in `agent`. Each result below is its cell, or an
+`agent` row with `number` null if it comes after the report.
+
+`ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
+open workspaces of the route: `*/route-<name>-*`, or `*/debug-*` for `debug`). It has
+`error` in place of the branch list if the list failed. In that case, treat the incident as new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
    command for the logs of the failed jobs. `<jobs>` is the `jobs` list of the event.
@@ -100,36 +105,33 @@ result below is its cell, or an `agent` row with `number` null if it comes after
    ```
 
    Do not wait for the result. When it comes, do step 2.
-2. One debug workspace covers all jobs of one incident. Find the open debug workspace: a line of
-   `hub-status.sh` in the hub skill folder with a branch that matches
-   `*/debug-<branch>-pipeline-*`.
-   - No debug workspace is open: start one (see "Debug workspace").
+2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
+   the open debug workspaces (`*/debug-<branch>-pipeline-*`).
+   - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
    - A debug workspace is open, and its branch ends with `-pipeline-<pipeline id>`, or `previous`
-     of the event is not `success`: this is the same incident. Start no workspace. The result is
-     `A debug agent has this incident`. The user tells that agent about the new jobs.
-   - A debug workspace is open, and `previous` is `success`: this is a new incident. Start a new
-     workspace. The result is also `The debug agent of <old branch> is stale`. Do not close the
-     old workspace, because it can contain changes.
+     of the event is not `success`: this is the same incident. Answer with `--action skip`. The
+     result is `A debug agent has this incident`. The user tells that agent about the new jobs.
+   - A debug workspace is open, and `previous` is `success`: this is a new incident. Answer with
+     "Answer the ask". The result is also `The debug agent of <old branch> is stale`. Do not close
+     the old workspace, because it can contain changes.
 
-### Debug workspace
+An event with `ask` of another route (a custom route) has no triage. Follow the `text` of the ask
+with its `workspaces`, then answer with "Answer the ask". A `--note` fills `{note}` in the `args`
+or `prompt` of the route. A custom route asks only if one of its workspaces is open, or if `error`
+is set (then `workspaces` is empty).
 
-1. Get the placeholder id with `watchd config get ticket.placeholder` in the repo. If it prints
-   nothing, start no agent. The result is `No placeholder id in the watchd config, no debug
-   agent`.
-2. Run this command, with the triage lines of all jobs:
+### Answer the ask
 
-   ```sh
-   <skill folder>/../work/work-start.sh <placeholder> 'debug <branch> pipeline <id>' \
-     --placeholder <placeholder> <<'PROMPT'
-   Find why the trunk pipeline <url> fails, and fix it.
+Run the command "Answer an ask" of the forge file, in the repo:
 
-   Findings of a first triage. Use them as a start, and make sure that they are correct:
-   <triage lines>
+- A new incident: `watchd route --row <row> --action start --note "<triage lines>"`. The note is
+  the triage lines of all jobs. The daemon starts the debug agent and gives it the note. Exit `0`:
+  the command prints the cell, for example `Route debug: agent started`. Use it as the cell. Other
+  errors: exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can
+  answer it again.
+- The same incident: `watchd route --row <row> --action skip`. It prints nothing. The cell is
+  `A debug agent has this incident`.
 
-   You have approval to commit the fix. Then finish the branch as the global instructions
-   tell: `review-me` in auto mode, then `draft-pr`.
-   PROMPT
-   ```
-
-3. Exit `0`: the result is `Debug agent started`. Other errors: the result is the stderr text,
-   word for word.
+If the daemon has no placeholder id (`ticket.placeholder`), it starts no agent. The command exits
+`1` and prints `No placeholder id in the watchd config, no debug agent` on stderr, with no
+`start-failed` line. That text is the cell. The ask stays.

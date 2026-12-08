@@ -37,6 +37,8 @@ pub struct RestMr {
     pub source_branch: String,
     pub web_url: String,
     pub author: Username,
+    #[serde(default)]
+    pub labels: Vec<String>,
     pub merged_at: Option<String>,
     pub closed_at: Option<String>,
 }
@@ -94,6 +96,8 @@ pub struct HubInput {
     pub own: Vec<RestMr>,
     /// The PRs of the pending items of the hub, for the end time of the merged or closed PRs.
     pub item_prs: Vec<RestMr>,
+    /// The MR labels of the custom routes.
+    pub route_labels: Vec<String>,
     pub now: i64,
 }
 
@@ -291,6 +295,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
         trunk_pipeline: trunk_pipeline?.into_iter().next(),
         own,
         item_prs,
+        route_labels: ctx.args.route_labels.clone(),
         now: now_seconds(),
     };
     let (new_state, events) = hub_compare(&input, old.as_ref(), &ctx.args.skip_prs);
@@ -436,6 +441,12 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
             .collect(),
         None => Vec::new(),
     };
+    let labels: BTreeMap<String, Vec<String>> = input
+        .opened
+        .iter()
+        .map(|pr| (pr.iid.to_string(), route_labels_of(pr, &input.route_labels)))
+        .collect();
+    let label_events = old.map_or_else(Vec::new, |old| labels_events(input, old.labels.as_ref(), &labels));
     let state = HubState {
         todos: input.todos.iter().map(|todo| todo.id).collect(),
         opened: Some(opened.iter().map(|pr| pr.iid).collect()),
@@ -446,12 +457,14 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         own_prs: input.own.iter().map(|pr| OwnPr { number: pr.iid }).collect(),
         waiting,
         ended,
+        labels: Some(labels),
     };
     let events = match old {
         Some(old) => hub_events(input, old, &by, &notes_by, &reactions_by, &opened)
             .into_iter()
+            .chain(label_events)
             .filter(|event| match event.kind {
-                EventKind::Opened | EventKind::TrunkFailed => true,
+                EventKind::Opened | EventKind::TrunkFailed | EventKind::Labels => true,
                 EventKind::Todo if event.detail == "review_requested" => true,
                 _ => !event.number.is_some_and(|number| reviewed.contains(&number)),
             })
@@ -524,6 +537,7 @@ fn hub_events(
             if note.id > old_pr.last_note_id && !note.is_system() && note.author.username != me {
                 events.push(Event {
                     item: Some(format!("note:{}", note.id)),
+                    body: Some(note.body.clone()),
                     ..Event::new(
                         EventKind::Note,
                         Some(pr.iid),
@@ -557,6 +571,46 @@ fn hub_events(
         }
     }
     events
+}
+
+fn route_labels_of(pr: &RestMr, route_labels: &[String]) -> Vec<String> {
+    pr.labels
+        .iter()
+        .filter(|label| route_labels.contains(label))
+        .cloned()
+        .collect()
+}
+
+/// No saved labels, no events: the first check only saves.
+fn labels_events(
+    input: &HubInput,
+    old: Option<&BTreeMap<String, Vec<String>>>,
+    new: &BTreeMap<String, Vec<String>>,
+) -> Vec<Event> {
+    let Some(old) = old else {
+        return Vec::new();
+    };
+    input
+        .opened
+        .iter()
+        .flat_map(|pr| {
+            let saved = old.get(&pr.iid.to_string());
+            new[&pr.iid.to_string()]
+                .iter()
+                .filter(move |label| !saved.is_some_and(|saved| saved.contains(label)))
+                .map(move |label| {
+                    Event::new(
+                        EventKind::Labels,
+                        Some(pr.iid),
+                        Some(&pr.title),
+                        &pr.web_url,
+                        &pr.author.username,
+                        &format!("+{label}"),
+                        &pr.source_branch,
+                    )
+                })
+        })
+        .collect()
 }
 
 fn todo_event(todo: &Todo) -> Event {
@@ -811,6 +865,126 @@ mod tests {
         let (state, _) = hub_compare(&input, Some(&old), &[]);
 
         assert_eq!(state.present, vec!["note:301"]);
+    }
+
+    fn labeled_pr(number: u64, labels: &[&str]) -> serde_json::Value {
+        json!({"iid": number, "title": "Fix bar", "state": "opened", "updated_at": "t1",
+               "source_branch": "ABC-2/bar", "web_url": format!("{URL}/{number}"),
+               "author": {"username": "bob"}, "labels": labels})
+    }
+
+    fn labels_input(route_labels: &[&str], prs: Vec<serde_json::Value>) -> HubInput {
+        let mut input = input(json!([]));
+        input.route_labels = route_labels.iter().map(|label| label.to_string()).collect();
+        input.opened = serde_json::from_value(json!(prs)).unwrap();
+        input
+    }
+
+    fn saved_labels(labels: serde_json::Value) -> HubState {
+        serde_json::from_value(json!({"todos": [], "labels": labels})).unwrap()
+    }
+
+    #[test]
+    fn comment_event_has_the_full_body() {
+        let body = "x".repeat(300);
+        let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
+            "prs": {"9": {"updated_at": "t1", "last_note_id": 300, "open_notes": []}}}))
+        .unwrap();
+        let mut input = input(json!([]));
+        let pr = json!({"iid": 9, "title": "Fix bar", "state": "opened", "updated_at": "t2",
+                        "source_branch": "ABC-2/bar", "web_url": format!("{URL}/9"),
+                        "author": {"username": "bob"}});
+        input.watched = serde_json::from_value(json!([pr])).unwrap();
+        input.notes = vec![(
+            9,
+            serde_json::from_value(json!([
+            {"id": 301, "system": false, "body": body, "author": {"username": "anna"}}]))
+            .unwrap(),
+        )];
+
+        let (_, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert_eq!(events[0].body.as_deref(), Some(body.as_str()));
+        assert_eq!(events[0].detail.chars().count(), 100);
+    }
+
+    #[test]
+    fn hub_gives_a_labels_event_for_a_new_route_label() {
+        let old = saved_labels(json!({"9": []}));
+        let input = labels_input(&["fix-me"], vec![labeled_pr(9, &["fix-me", "other"])]);
+
+        let (state, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert_eq!(
+            lines(&events),
+            vec![format!(
+                r#"{{"kind":"labels","number":9,"title":"Fix bar","url":"{URL}/9","actor":"bob","detail":"+fix-me","branch":"ABC-2/bar"}}"#
+            )]
+        );
+        assert_eq!(
+            state.labels,
+            Some(BTreeMap::from([(9.to_string(), vec!["fix-me".to_string()])]))
+        );
+    }
+
+    #[test]
+    fn hub_gives_a_labels_event_for_a_skipped_mr() {
+        let old = saved_labels(json!({"9": []}));
+        let input = labels_input(&["fix-me"], vec![labeled_pr(9, &["fix-me"])]);
+
+        let (_, events) = hub_compare(&input, Some(&old), &[9]);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].detail, "+fix-me");
+    }
+
+    #[test]
+    fn hub_gives_no_labels_event_for_a_label_that_stays() {
+        let old = saved_labels(json!({"9": ["fix-me"]}));
+        let input = labels_input(&["fix-me"], vec![labeled_pr(9, &["fix-me"])]);
+
+        let (_, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn hub_gives_a_labels_event_for_a_route_label_added_again() {
+        let old = saved_labels(json!({"9": ["fix-me"]}));
+        let removed = labels_input(&["fix-me"], vec![labeled_pr(9, &[])]);
+        let (state, events) = hub_compare(&removed, Some(&old), &[]);
+        assert!(events.is_empty());
+
+        let added = labels_input(&["fix-me"], vec![labeled_pr(9, &["fix-me"])]);
+        let (_, events) = hub_compare(&added, Some(&state), &[]);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].detail, "+fix-me");
+    }
+
+    #[test]
+    fn hub_first_check_gives_no_labels_event() {
+        let old = HubState::default();
+        let input = labels_input(&["fix-me"], vec![labeled_pr(9, &["fix-me"])]);
+
+        let (state, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert!(events.is_empty());
+        assert_eq!(
+            state.labels,
+            Some(BTreeMap::from([(9.to_string(), vec!["fix-me".to_string()])]))
+        );
+    }
+
+    #[test]
+    fn hub_ignores_labels_with_no_route() {
+        let old = saved_labels(json!({"9": []}));
+        let input = labels_input(&["fix-me"], vec![labeled_pr(9, &["other"])]);
+
+        let (state, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert!(events.is_empty());
+        assert_eq!(state.labels, Some(BTreeMap::from([(9.to_string(), Vec::new())])));
     }
 
     #[test]

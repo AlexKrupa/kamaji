@@ -72,6 +72,11 @@ pub struct Event {
     pub draft: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waited: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+    /// The full text of a comment. `detail` has its short form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +84,18 @@ pub struct FailedJob {
     pub id: u64,
     pub name: String,
     pub failure_reason: Option<String>,
+}
+
+/// The question of a route to the hub agent before the start of its agent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ask {
+    pub route: String,
+    pub text: String,
+    /// The branches of the open workspaces of the route.
+    pub workspaces: Vec<String>,
+    /// The error of the workspace list, in place of the branches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Gives `Some(None)` for a `null` field, so that `null` and absent stay different.
@@ -124,6 +141,8 @@ impl Event {
             failed: None,
             draft: None,
             waited: None,
+            ask: None,
+            body: None,
         }
     }
 }

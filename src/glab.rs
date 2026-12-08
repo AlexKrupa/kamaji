@@ -5,6 +5,7 @@ use std::process::{Output, Stdio};
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
+use crate::config::glob_matches;
 use crate::interval::is_network_error;
 
 static LIMIT: Semaphore = Semaphore::const_new(8);
@@ -117,16 +118,8 @@ pub fn permission_for(path: &str) -> &'static str {
     ];
     PERMISSIONS
         .iter()
-        .find(|(pattern, _)| glob(pattern.as_bytes(), path.as_bytes()))
+        .find(|(pattern, _)| glob_matches(pattern, path))
         .map_or("Project (group or project boundary)", |(_, permission)| permission)
-}
-
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|start| glob(rest, &text[start..])),
-        Some((first, rest)) => text.first() == Some(first) && glob(rest, &text[1..]),
-    }
 }
 
 #[cfg(test)]

@@ -46,6 +46,7 @@ case "$1 $2" in
   "agent prompt")
     printf '%s' "$4" >"$MOCK_PROMPT"; echo '{}' ;;
   "pane current")
+    if [ -n "${MOCK_NO_PANE:-}" ]; then echo "no pane" >&2; exit 1; fi
     echo '{"result":{"pane":{"pane_id":"wL:p1"}}}' ;;
   "agent get")
     if [ -n "${MOCK_SESSION_FAIL:-}" ] && [ -f "$MOCK_LOG.got" ]; then
@@ -916,9 +917,13 @@ MOCK_HARNESS=plain run p ABC-5 --branch ABC-5/review-me --harness none
 check "given unknown harness: exit 1" 1 "$code"
 check "given unknown harness: message" "work-start: no integration for harness 'none'" "$err"
 fresh_repo
-run p ABC-0 'typo' --harness fake
-check "given harness in new mode: exit 1" 1 "$code"
-check "given harness in new mode: no branch" no "$(has_branch ABC-0/typo)"
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+cwd="$d/linked" run p ABC-0 'typo' --harness fake
+check "given harness in stack mode: exit 1" 1 "$code"
+check "given harness in stack mode: no branch" no "$(has_branch ABC-0/typo)"
+run p ABC-0 'typo' --split --harness fake
+check "given harness in split mode: exit 1" 1 "$code"
+check "given harness in split mode: no branch" no "$(has_branch ABC-0/typo)"
 
 # Existing mode with no --harness: the harness of the only integration. No lookup of the pane.
 fresh_repo
@@ -953,7 +958,29 @@ check "existing with --skill and spaces in the args: exit 0" 0 "$code"
 check "existing with --skill and spaces in the args: the adapter gets one argument" \
   "SKILL <review-pr> <https://x/1 focus on the API>" "$(cat "$MOCK_PROMPT")"
 fresh_repo
-run p ABC-0 'typo' --skill review-pr https://g/mr/5
-check "given skill in new mode: exit 1" 1 "$code"
+fresh_repo
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+cwd="$d/linked" run p ABC-0 'typo' --skill review-pr https://g/mr/5
+check "given skill in stack mode: exit 1" 1 "$code"
+run p ABC-0 'typo' --split --skill review-pr https://g/mr/5
+check "given skill in split mode: exit 1" 1 "$code"
+
+# New mode with no pane: the skill line is the first prompt, and the only integration is the harness.
+fresh_repo
+MOCK_NO_PANE=1 run 'not a prompt' ABC-0 'route flaky mr 12' --placeholder ABC-0 \
+  --skill review-pr https://g/mr/12
+check "new mode accepts --skill with no pane: exit 0" 0 "$code"
+check "new mode accepts --skill with no pane: branch" "ABC-0/route-flaky-mr-12" \
+  "$(jq -r .branch <<<"$out")"
+check "new mode accepts --skill with no pane: the prompt is the adapter skill line" \
+  "SKILL <review-pr> <https://g/mr/12>" "$(cat "$MOCK_PROMPT")"
+fresh_repo
+MOCK_NO_PANE=1 run p ABC-0 'route flaky mr 12' --placeholder ABC-0
+check "new mode uses the default harness with no pane: exit 0" 0 "$code"
+check "new mode uses the default harness with no pane: branch" "ABC-0/route-flaky-mr-12" \
+  "$(jq -r .branch <<<"$out")"
+check "new mode uses the default harness with no pane: agent of that harness started" \
+  "herdr agent start abc-0-route-flaky-mr-12-wt-p1 --kind fake --pane wT:p1 -- --fake-name route flaky mr 12" \
+  "$(grep '^herdr agent start' "$MOCK_LOG")"
 
 exit $fail

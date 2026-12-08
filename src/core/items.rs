@@ -72,24 +72,38 @@ pub fn assign_rows(items: &mut Items, events: Vec<Event>, now: i64) -> Vec<RowEv
             }
             None => {
                 let row = items.next;
-                items.items.push(Item {
-                    n: row,
-                    item: key,
-                    owner: Owner::Daemon,
-                    number: event.number,
-                    title: event.title.clone(),
-                    url: Some(event.url.clone()),
-                    what: None,
-                    result: None,
-                    since: Some(now),
-                    event: Some(event.clone()),
-                });
+                items.items.push(daemon_item(row, key, &event, now));
                 items.next += 1;
                 routed.push(RowEvent { event, row });
             }
         }
     }
     routed
+}
+
+pub fn daemon_item(n: u64, key: String, event: &Event, now: i64) -> Item {
+    Item {
+        n,
+        item: key,
+        owner: Owner::Daemon,
+        number: event.number,
+        title: event.title.clone(),
+        url: Some(event.url.clone()),
+        what: None,
+        result: None,
+        since: Some(now),
+        event: Some(event.clone()),
+    }
+}
+
+/// The item of an asked row that has no item of the forge. `watchd route --row` and the next hub
+/// session find the ask by its row, and only an item keeps a row.
+pub fn ask_item(route: &str, number: u64) -> String {
+    format!("ask:{route}:{number}")
+}
+
+fn is_ask_item(key: &str) -> bool {
+    key.starts_with("ask:")
 }
 
 pub fn is_pull_item(key: &str) -> bool {
@@ -135,7 +149,10 @@ pub fn prune_ended(items: &mut Items, ended: &BTreeMap<u64, i64>, now: i64) {
 
 pub fn prune_moved(items: &mut Items, prs: &[u64], present: &[String]) {
     items.items.retain(|item| {
-        let moved = item.owner == Owner::Daemon && !is_hub_item(&item.item) && !is_pull_item(&item.item);
+        let moved = item.owner == Owner::Daemon
+            && !is_hub_item(&item.item)
+            && !is_pull_item(&item.item)
+            && !is_ask_item(&item.item);
         !(moved && item.number.is_some_and(|number| prs.contains(&number))) || present.contains(&item.item)
     });
 }
@@ -189,6 +206,18 @@ mod tests {
 
         let keys: Vec<&str> = items.items.iter().map(|item| item.item.as_str()).collect();
         assert_eq!(keys, ["comment:1"]);
+    }
+
+    #[test]
+    fn prune_moved_keeps_the_ask_items() {
+        let mut items = Items::default();
+        let key = ask_item("flaky", 5);
+        assign_rows(&mut items, vec![event(EventKind::Labels, Some(&key))], 100);
+
+        prune_moved(&mut items, &[5], &[]);
+
+        let keys: Vec<&str> = items.items.iter().map(|item| item.item.as_str()).collect();
+        assert_eq!(keys, [key.as_str()]);
     }
 
     #[test]

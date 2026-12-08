@@ -2,11 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::config::Launch;
 use crate::paths::home;
 
 pub trait Workspaces: Send + Sync {
     /// Starts an agent on the existing branch, in its own workspace.
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError>;
+
+    /// Creates a branch from the placeholder name and starts an agent on it, in its own workspace.
+    fn start_new(&self, repo: &Path, start: &NewStart) -> Result<(), StartError>;
 
     /// The branch of each agent in the linked worktrees of the repo.
     fn agent_branches(&self, repo: &Path) -> Result<Vec<String>, String>;
@@ -15,9 +19,13 @@ pub trait Workspaces: Send + Sync {
 pub struct AgentStart {
     pub title: String,
     pub branch: String,
-    /// The first prompt of the agent runs this skill with the args.
-    pub skill: String,
-    pub args: String,
+    pub launch: Launch,
+}
+
+pub struct NewStart {
+    pub placeholder: String,
+    pub title: String,
+    pub launch: Launch,
 }
 
 #[derive(Debug, PartialEq)]
@@ -36,13 +44,44 @@ pub struct ScriptWorkspaces {
 }
 
 impl ScriptWorkspaces {
-    /// Gives the stdout text, or on failure the exit code (none for a signal or a failed spawn)
+    /// A skill launch adds its arguments, and a prompt launch writes the prompt to stdin.
+    fn run_launch<'a>(
+        &self,
+        mut args: Vec<&'a std::ffi::OsStr>,
+        launch: &'a Launch,
+        repo: &Path,
+    ) -> Result<(), StartError> {
+        match launch {
+            Launch::Skill {
+                skill,
+                args: skill_args,
+            } => {
+                args.push("--skill".as_ref());
+                args.push(skill.as_ref());
+                args.push(skill_args.as_ref());
+                self.run_work_start(&args, repo, None)
+            }
+            Launch::Prompt(prompt) => self.run_work_start(&args, repo, Some(prompt)),
+        }
+    }
+
+    fn run_work_start(&self, args: &[&std::ffi::OsStr], repo: &Path, stdin: Option<&str>) -> Result<(), StartError> {
+        self.run_skill_script("work/work-start.sh", args, repo, stdin)
+            .map(|_| ())
+            .map_err(|(code, text)| match code {
+                Some(BUSY_EXIT_CODE) => StartError::Busy,
+                _ => StartError::Failed(text),
+            })
+    }
+
+    /// Writes `stdin` to the script (none: empty input). Gives the stdout text, or on failure the exit code (none for a signal or a failed spawn)
     /// with the stderr text.
     fn run_skill_script(
         &self,
         script: &str,
         args: &[&std::ffi::OsStr],
         folder: &Path,
+        stdin: Option<&str>,
     ) -> Result<String, (Option<i32>, String)> {
         let path = self.scripts.join(script);
         let mut command = std::process::Command::new(&path);
@@ -54,13 +93,24 @@ impl ScriptWorkspaces {
                 command.env_remove(&name);
             }
         }
-        let output = command
+        let failed = |error: std::io::Error| (None, format!("{}: {error}", path.display()));
+        let mut child = command
             .env("MUX_REPO", folder)
             .args(args)
             .current_dir(folder)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(|error| (None, format!("{}: {error}", path.display())))?;
+            .stdin(match stdin {
+                Some(_) => std::process::Stdio::piped(),
+                None => std::process::Stdio::null(),
+            })
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            // A script that exits before it reads everything closes the pipe. Its exit code reports it.
+            let _ = std::io::Write::write_all(&mut pipe, text.as_bytes());
+        }
+        let output = child.wait_with_output().map_err(failed)?;
         match output.status.success() {
             true => Ok(String::from_utf8_lossy(&output.stdout).to_string()),
             false => Err((
@@ -73,26 +123,28 @@ impl ScriptWorkspaces {
 
 impl Workspaces for ScriptWorkspaces {
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError> {
-        let args = [
+        let args: Vec<&std::ffi::OsStr> = vec![
             start.title.as_ref(),
             "--branch".as_ref(),
             start.branch.as_ref(),
             "--no-track".as_ref(),
-            "--skill".as_ref(),
-            start.skill.as_ref(),
-            start.args.as_ref(),
         ];
-        self.run_skill_script("work/work-start.sh", &args, repo)
-            .map(|_| ())
-            .map_err(|(code, text)| match code {
-                Some(BUSY_EXIT_CODE) => StartError::Busy,
-                _ => StartError::Failed(text),
-            })
+        self.run_launch(args, &start.launch, repo)
+    }
+
+    fn start_new(&self, repo: &Path, start: &NewStart) -> Result<(), StartError> {
+        let args: Vec<&std::ffi::OsStr> = vec![
+            start.placeholder.as_ref(),
+            start.title.as_ref(),
+            "--placeholder".as_ref(),
+            start.placeholder.as_ref(),
+        ];
+        self.run_launch(args, &start.launch, repo)
     }
 
     fn agent_branches(&self, repo: &Path) -> Result<Vec<String>, String> {
         let text = self
-            .run_skill_script("hub/hub-status.sh", &["--repo".as_ref(), repo.as_os_str()], repo)
+            .run_skill_script("hub/hub-status.sh", &["--repo".as_ref(), repo.as_os_str()], repo, None)
             .map_err(|(_, text)| text)?;
         // The fields: pane id, status, branch, cwd, title.
         Ok(text
@@ -120,13 +172,13 @@ impl FakeWorkspaces {
             let _ = std::io::Write::write_all(&mut log, format!("{line}\n").as_bytes());
         }
     }
-}
 
-#[cfg(feature = "test-support")]
-impl Workspaces for FakeWorkspaces {
     /// The file `<dir>/start` gives the result: `ok` (also with no file), `busy`, or an error text.
-    fn start_agent(&self, _repo: &Path, start: &AgentStart) -> Result<(), StartError> {
-        self.call(&format!("start_agent {} {} {}", start.branch, start.skill, start.args));
+    /// The file `<dir>/start-sleep` gives the seconds of the start.
+    fn start_result(&self) -> Result<(), StartError> {
+        if let Ok(seconds) = std::fs::read_to_string(self.dir.join("start-sleep")) {
+            std::thread::sleep(std::time::Duration::from_secs(seconds.trim().parse().unwrap_or(0)));
+        }
         let result = std::fs::read_to_string(self.dir.join("start")).unwrap_or_default();
         match result.trim() {
             "" | "ok" => Ok(()),
@@ -134,10 +186,36 @@ impl Workspaces for FakeWorkspaces {
             text => Err(StartError::Failed(text.to_string())),
         }
     }
+}
 
-    /// The file `<dir>/branches` gives one branch on each line.
+/// `<skill> <args>`, or `prompt <prompt>`.
+#[cfg(feature = "test-support")]
+fn launch_text(launch: &Launch) -> String {
+    match launch {
+        Launch::Skill { skill, args } => format!("{skill} {args}"),
+        Launch::Prompt(prompt) => format!("prompt {prompt}"),
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Workspaces for FakeWorkspaces {
+    fn start_agent(&self, _repo: &Path, start: &AgentStart) -> Result<(), StartError> {
+        self.call(&format!("start_agent {} {}", start.branch, launch_text(&start.launch)));
+        self.start_result()
+    }
+
+    fn start_new(&self, _repo: &Path, start: &NewStart) -> Result<(), StartError> {
+        self.call(&format!("start_new {} {}", start.title, launch_text(&start.launch)));
+        self.start_result()
+    }
+
+    /// The file `<dir>/branches` gives one branch on each line, and the file `<dir>/branches-error`
+    /// gives the error text of a failed list.
     fn agent_branches(&self, repo: &Path) -> Result<Vec<String>, String> {
         self.call(&format!("agent_branches {}", repo.display()));
+        if let Ok(error) = std::fs::read_to_string(self.dir.join("branches-error")) {
+            return Err(error);
+        }
         let text = std::fs::read_to_string(self.dir.join("branches")).unwrap_or_default();
         Ok(text.lines().map(str::to_string).collect())
     }
@@ -180,8 +258,10 @@ mod tests {
         let start = AgentStart {
             title: "Add foo".to_string(),
             branch: "ABC-1/foo".to_string(),
-            skill: "review-pr".to_string(),
-            args: "https://g/pr/5 focus on the API".to_string(),
+            launch: Launch::Skill {
+                skill: "review-pr".to_string(),
+                args: "https://g/pr/5 focus on the API".to_string(),
+            },
         };
         let busy = scripts("busy", 5, "work-start: ABC-1/foo is open in workspace w1 already");
         let failed = scripts("failed", 1, "work-start: not a git repo: /x");
@@ -230,5 +310,58 @@ mod tests {
             .filter(|line| line.starts_with("HERDR_") || line.starts_with("REX_"))
             .collect();
         assert_eq!(leaked, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn run_skill_script_passes_stdin() {
+        let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-stdin", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("work")).unwrap();
+        let script = folder.join("work/cat.sh");
+        std::fs::write(&script, "#!/bin/sh\ncat\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let workspaces = ScriptWorkspaces {
+            scripts: folder.clone(),
+        };
+
+        let with_text = workspaces.run_skill_script("work/cat.sh", &[], &folder, Some("first prompt"));
+        let without = workspaces.run_skill_script("work/cat.sh", &[], &folder, None);
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert_eq!(with_text, Ok("first prompt".to_string()));
+        assert_eq!(without, Ok(String::new()));
+    }
+
+    #[test]
+    fn start_new_passes_the_placeholder_and_the_launch() {
+        let folder = scripts("new", 0, "");
+        let workspaces = ScriptWorkspaces {
+            scripts: folder.clone(),
+        };
+        let new_start = |launch| NewStart {
+            placeholder: "route-x-1".to_string(),
+            title: "route x mr 1".to_string(),
+            launch,
+        };
+
+        let skill = workspaces.start_new(
+            &folder,
+            &new_start(Launch::Skill {
+                skill: "review-pr".to_string(),
+                args: "u".to_string(),
+            }),
+        );
+        let skill_args = std::fs::read_to_string(folder.join("args")).unwrap();
+        let prompt = workspaces.start_new(&folder, &new_start(Launch::Prompt("do it".to_string())));
+        let prompt_args = std::fs::read_to_string(folder.join("args")).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert_eq!(skill, Ok(()));
+        assert_eq!(prompt, Ok(()));
+        assert_eq!(
+            skill_args,
+            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--skill\nreview-pr\nu\n"
+        );
+        assert_eq!(prompt_args, "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n");
     }
 }

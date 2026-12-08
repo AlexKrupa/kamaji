@@ -18,7 +18,7 @@ use crate::key::{digits, repo_slug, watch_key, worktree_top};
 use crate::local::{git, repo_of, shared_refs};
 use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
-use crate::protocol::{Envelope, Request, Response, StatusReport, WatchRequest, receive, send};
+use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, WatchRequest, receive, send};
 use crate::view::{ArtifactBranch, view_text};
 
 fn die(message: &str) -> i32 {
@@ -376,9 +376,12 @@ fn deliver(response: Response) -> i32 {
             1
         }
         Response::Replaced => 0,
-        Response::Status(_) | Response::Ok | Response::Report { .. } | Response::State(_) | Response::View { .. } => {
-            die("unexpected answer of the daemon")
-        }
+        Response::Status(_)
+        | Response::Ok
+        | Response::Report { .. }
+        | Response::Cell { .. }
+        | Response::State(_)
+        | Response::View { .. } => die("unexpected answer of the daemon"),
     }
 }
 
@@ -492,6 +495,8 @@ pub async fn artifact(args: Vec<String>) -> i32 {
 pub async fn route(args: Vec<String>) -> i32 {
     let mut repo = None;
     let mut number = None;
+    let mut row = None;
+    let mut note = None;
     let mut action = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -503,6 +508,14 @@ pub async fn route(args: Vec<String>) -> i32 {
             "--pr" => match pr_number(args.next()) {
                 Some(parsed) => number = Some(parsed),
                 None => return die("--pr needs a PR number"),
+            },
+            "--row" => match args.next().and_then(|text| text.parse::<u64>().ok()) {
+                Some(parsed) => row = Some(parsed),
+                None => return die("--row needs a row number"),
+            },
+            "--note" => match args.next() {
+                Some(text) => note = Some(text),
+                None => return die("--note needs a text"),
             },
             "--action" => match args.next() {
                 Some(value) => action = Some(value),
@@ -517,12 +530,20 @@ pub async fn route(args: Vec<String>) -> i32 {
             _ => return die(&format!("unexpected argument: {arg}")),
         }
     }
-    let Some(number) = number else {
-        return die("route needs --pr");
-    };
     let action_text = action.unwrap_or_default();
-    let Some(action) = RouteAction::parse(&action_text) else {
-        return die(&format!("unknown action: {action_text}"));
+    let unknown = || die(&format!("unknown action: {action_text}"));
+    let choice = match (number, row) {
+        (Some(_), Some(_)) => return die("give one of --pr and --row"),
+        (None, None) => return die("route needs --pr or --row"),
+        (Some(number), None) => match (RouteAction::parse(&action_text), &note) {
+            (_, Some(_)) => return die("--note needs --row"),
+            (Some(action), None) => RouteChoice::Action(number, action),
+            (None, None) => return unknown(),
+        },
+        (None, Some(row)) => match (Answer::parse(&action_text), &note) {
+            (Some(answer), _) => RouteChoice::Answer(row, answer),
+            (None, _) => return unknown(),
+        },
     };
     let target = match target(&WatchArgs {
         repo,
@@ -532,12 +553,32 @@ pub async fn route(args: Vec<String>) -> i32 {
         Err(message) => return die(&message),
     };
     let client = StateDirs::for_client(&target.top);
-    let request = Request::Route {
-        key: target.key,
-        number,
-        action,
-    };
-    ask_ok(&client, &request).await
+    let key = target.key;
+    match choice {
+        RouteChoice::Action(number, action) => ask_ok(&client, &Request::Route { key, number, action }).await,
+        RouteChoice::Answer(row, action) => {
+            let note = note.unwrap_or_default();
+            match ask(&client, &Request::Answer { key, row, action, note }, true).await {
+                Ok(Response::Cell { text }) => {
+                    println!("{text}");
+                    0
+                }
+                Ok(Response::Ok) => 0,
+                Ok(Response::Error { text }) if action == Answer::Start => {
+                    eprintln!("{text}");
+                    1
+                }
+                Ok(Response::Error { text }) => die(&text),
+                Ok(_) => die("unexpected answer of the daemon"),
+                Err(message) => die(&message),
+            }
+        }
+    }
+}
+
+enum RouteChoice {
+    Action(u64, RouteAction),
+    Answer(u64, Answer),
 }
 
 /// The view of the target as text, for the agent. With no view, nothing.

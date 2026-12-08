@@ -1,5 +1,6 @@
 //! Usage: watchd check [--repo PATH] [--reset] [--review] [--pr NUMBER]... [--skip-pr NUMBER]...
 //!                     [--item-pr NUMBER]...
+//!                     [--route-label LABEL]...
 //!        watchd check --lookup BRANCH [--repo PATH]
 //! One check of the forge. It prints one JSON line for each new event: kind, number, title,
 //! url, actor, detail, branch. With no state file, the check only saves the state. A value that the
@@ -9,6 +10,8 @@
 //! --skip-pr: hub role, a PR with a review watch.
 //! --item-pr: hub role, a PR with a pending item of the hub. The state saves the end time of a
 //! merged or closed PR.
+//! --route-label: hub role, an MR label of a custom route. A route label that appears on an open
+//! MR gives a labels event.
 //! --lookup: print the open PR of BRANCH, with no check.
 //! WATCHD_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the
 //! PR reads it. Two clones with the same directory name share one DIR.
@@ -20,10 +23,12 @@
 //!   note            a new comment on a PR of a different          a comment of the user, a system
 //!                   person that the user commented on (14 days)   note
 //!   reaction        a new reaction on a comment of the user       a reaction of the user
+//!   labels          a new --route-label on an open PR (detail:    none
+//!                   +label). The first check saves the labels
 //!   trunk-failed    a new failed trunk pipeline                   a pipeline id below the saved
 //!                                                                 id, for example during a job
 //!                                                                 retry
-//! A PR of --skip-pr gives only the review_requested to-do item and the opened event. The agent of
+//! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels event. The agent of
 //! the review watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
 //! not give it. trunk-failed: number and title are null, previous is the status of the saved
@@ -112,6 +117,8 @@ pub struct CheckArgs {
     pub prs: Vec<u64>,
     pub skip_prs: Vec<u64>,
     pub item_prs: Vec<u64>,
+    /// Hub role, the MR labels of the custom routes.
+    pub route_labels: Vec<String>,
     /// With no key, the repo and the role give the key of the forge state.
     pub key: Option<String>,
     pub lookup: Option<String>,
@@ -134,6 +141,9 @@ impl CheckArgs {
                 "--item-pr" => parsed
                     .item_prs
                     .push(pr_number(args.next()).ok_or("--item-pr needs a PR number")?),
+                "--route-label" => parsed
+                    .route_labels
+                    .push(args.next().ok_or("--route-label needs a label")?),
                 "--review" => parsed.review = true,
                 "--lookup" => parsed.lookup = Some(args.next().ok_or("--lookup needs a branch")?),
                 "--reset" => parsed.reset = true,
@@ -658,6 +668,17 @@ mod tests {
             "group/sub/app"
         );
         assert_eq!(uri_encode("group/sub app"), "group%2Fsub%20app");
+    }
+
+    #[test]
+    fn forge_args_collect_the_route_labels() {
+        assert_eq!(
+            parse(&["--route-label", "a", "--route-label", "b"])
+                .unwrap()
+                .route_labels,
+            vec!["a", "b"]
+        );
+        assert_eq!(parse(&["--route-label"]).unwrap_err(), "--route-label needs a label");
     }
 
     #[test]

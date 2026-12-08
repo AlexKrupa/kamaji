@@ -5,19 +5,20 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{ConfigCache, user_file};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::status;
 use crate::core::items::{
-    Item, Items, Owner, RowEvent, assign_rows, move_items, prune_ended, prune_items, prune_moved,
+    Item, Items, Owner, RowEvent, ask_item, assign_rows, daemon_item, move_items, prune_ended, prune_items,
+    prune_moved,
 };
 use crate::core::role::Role;
 use crate::core::watches::{Session, SessionKey, Watch, add_ended};
 use crate::core::worktrees::{EndedWatch, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, stack_ended};
-use crate::forge::event::{Event, EventKind};
+use crate::forge::event::{Ask, Event, EventKind};
 use crate::forge::state::{PrsState, WorktreeStatus};
 use crate::key::{author_key, is_worktree_key, review_key};
 use crate::local::{git, repo_of};
@@ -26,7 +27,7 @@ use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, w
 use crate::platform::{local_time, now_seconds, process_alive, utc_timestamp};
 use crate::protocol::{DebugState, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
-use crate::router::Routing;
+use crate::router::{RouteStart, Routing};
 use crate::view::{ArtifactBranch, StoredArtifact, View, compose, compose_hub, is_one_per_branch};
 
 pub const ALL_ENDED: &str = "all PRs merged or closed";
@@ -43,6 +44,13 @@ const KEPT_ENTRIES: [&str; 5] = ["daemon.lock", "daemon.pid", "daemon.sock", "wa
 
 fn unreadable() -> String {
     "report: jq could not read the input or the state".to_string()
+}
+
+/// The start of a route with no answer to its ask, and the ask for the next hub session.
+#[derive(Serialize, Deserialize)]
+struct SavedAsk {
+    start: RouteStart,
+    ask: Ask,
 }
 
 pub struct Store {
@@ -154,7 +162,7 @@ impl Store {
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        for dir in ["watches", "sessions", "inbox", "items", "worktrees"] {
+        for dir in ["watches", "sessions", "inbox", "items", "worktrees", "asks", "routes"] {
             std::fs::create_dir_all(self.dirs.watchd.join(dir))?;
         }
         Ok(())
@@ -535,15 +543,18 @@ impl Store {
         taken
     }
 
+    /// An event with an ask that has no answer gets the ask again.
     pub fn pending_events(&self, key: &str) -> Vec<RowEvent> {
         let items: Items = self.read(&self.dirs.items(key)).unwrap_or_default();
+        let mut asks = self.asks(key);
         items
             .items
             .into_iter()
             .filter(|item| item.owner == Owner::Daemon)
             .filter_map(|item| {
+                let ask = asks.remove(&item.n).map(|saved| saved.ask);
                 Some(RowEvent {
-                    event: item.event?,
+                    event: Event { ask, ..item.event? },
                     row: item.n,
                 })
             })
@@ -826,7 +837,7 @@ impl Store {
             .map(|event| {
                 let mut line = event_line(&target.slug, &target.key, target.role, now, event.clone());
                 if routed_rows.insert(event.row) {
-                    line.route = routes.get(&event.row).copied();
+                    line.route = routes.get(&event.row).cloned();
                 }
                 LogLine::Event(Box::new(line))
             })
@@ -883,6 +894,13 @@ impl Store {
                         .filter(|row| !routing.handled.contains(row))
                         .chain(waiting)
                         .collect();
+                    let events: Vec<RowEvent> = events
+                        .into_iter()
+                        .map(|mut routed| {
+                            routed.event.ask = routing.asks.get(&routed.row).cloned();
+                            routed
+                        })
+                        .collect();
                     self.append_lines(&self.dirs.inbox(&key), &events);
                     let stale = saved.handled.iter().any(|row| waking.contains(row));
                     if stale || !routing.handled.is_empty() {
@@ -923,6 +941,145 @@ impl Store {
         if let Err(error) = write_atomic(&self.dirs.retries(key), &text) {
             self.log("", key, &format!("retry count not written: {error}"));
         }
+    }
+
+    fn asks(&self, key: &str) -> BTreeMap<u64, SavedAsk> {
+        let text = std::fs::read_to_string(self.dirs.asks(key)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn write_asks(&self, key: &str, asks: &BTreeMap<u64, SavedAsk>) {
+        let path = self.dirs.asks(key);
+        if asks.is_empty() {
+            remove(&path);
+            return;
+        }
+        let text = serde_json::to_string(asks).expect("the asks serialize");
+        if let Err(error) = write_atomic(&path, &text) {
+            self.log("", key, &format!("asks not written: {error}"));
+        }
+    }
+
+    pub fn save_ask(&self, key: &str, row: u64, start: &RouteStart, ask: &Ask) {
+        let mut asks = self.asks(key);
+        let saved = SavedAsk {
+            start: start.clone(),
+            ask: ask.clone(),
+        };
+        asks.insert(row, saved);
+        self.write_asks(key, &asks);
+    }
+
+    /// An asked row of the hub with no item gets an ask item.
+    pub fn add_ask_items(&self, key: &str, events: &[RowEvent], asks: &BTreeMap<u64, Ask>) {
+        if asks.is_empty() {
+            return;
+        }
+        let path = self.dirs.items(key);
+        let Ok(Some(mut items)) = self.read_json::<Items>(&path) else {
+            return;
+        };
+        let count = items.items.len();
+        for routed in events {
+            let (Some(ask), Some(number)) = (asks.get(&routed.row), routed.event.number) else {
+                continue;
+            };
+            if items.items.iter().any(|item| item.n == routed.row) {
+                continue;
+            }
+            let key = ask_item(&ask.route, number);
+            let event = Event {
+                item: Some(key.clone()),
+                ..routed.event.clone()
+            };
+            items.items.push(daemon_item(routed.row, key, &event, now_seconds()));
+        }
+        if items.items.len() > count {
+            self.save_items(&path, &items);
+        }
+    }
+
+    /// The hub agent answers the asks of a watch: each asked row gets a hub row with an ask item,
+    /// and its event goes to the hub inbox. Returns the hub row of each asked row.
+    pub fn ask_hub(&self, slug: &str, events: &[RowEvent], routing: &Routing) -> BTreeMap<u64, u64> {
+        let path = self.dirs.items(slug);
+        let mut items = match self.read_json::<Items>(&path) {
+            Ok(items) => items.unwrap_or_default(),
+            Err(_) => {
+                self.log(slug, slug, "asks lost: the items file of the hub is not readable");
+                return BTreeMap::new();
+            }
+        };
+        let mut rows = Vec::new();
+        let mut asked = Vec::new();
+        for routed in events {
+            let (Some(ask), Some(number)) = (routing.asks.get(&routed.row), routed.event.number) else {
+                continue;
+            };
+            if rows.contains(&routed.row) {
+                continue;
+            }
+            rows.push(routed.row);
+            asked.push(Event {
+                item: Some(ask_item(&ask.route, number)),
+                ..routed.event.clone()
+            });
+        }
+        let hub_events = assign_rows(&mut items, asked, now_seconds());
+        self.save_items(&path, &items);
+        let mut hub_rows = BTreeMap::new();
+        let mut inbox = Vec::new();
+        for (row, mut hub) in rows.into_iter().zip(hub_events) {
+            hub_rows.insert(row, hub.row);
+            hub.event.ask = routing.asks.get(&row).cloned();
+            inbox.push(hub);
+        }
+        self.append_lines(&self.dirs.inbox(slug), &inbox);
+        hub_rows
+    }
+
+    /// An item of the forge stays: the forge ends it.
+    pub fn remove_ask_item(&self, key: &str, start: &RouteStart) {
+        if let Some(number) = start.number {
+            self.remove_item(key, &ask_item(&start.route, number));
+        }
+    }
+
+    /// Gives the start of the row one time.
+    pub fn take_ask(&self, key: &str, row: u64) -> Option<(RouteStart, Ask)> {
+        let mut asks = self.asks(key);
+        let saved = asks.remove(&row)?;
+        self.write_asks(key, &asks);
+        Some((saved.start, saved.ask))
+    }
+
+    pub fn started_routes(&self, key: &str) -> BTreeSet<(String, u64)> {
+        let text = std::fs::read_to_string(self.dirs.started_routes(key)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn mark_started(&self, key: &str, route: &str, number: u64) {
+        let mut started = self.started_routes(key);
+        started.insert((route.to_string(), number));
+        self.write_started(key, &started);
+    }
+
+    pub fn unmark_started(&self, key: &str, route: &str, number: u64) {
+        let mut started = self.started_routes(key);
+        started.remove(&(route.to_string(), number));
+        self.write_started(key, &started);
+    }
+
+    fn write_started(&self, key: &str, started: &BTreeSet<(String, u64)>) {
+        let text = serde_json::to_string(started).expect("the started routes serialize");
+        if let Err(error) = write_atomic(&self.dirs.started_routes(key), &text) {
+            self.log("", key, &format!("started routes not written: {error}"));
+        }
+    }
+
+    pub fn has_row(&self, key: &str, row: u64) -> bool {
+        let items: Option<Items> = self.read(&self.dirs.items(key));
+        items.is_some_and(|items| items.items.iter().any(|item| item.n == row))
     }
 
     pub fn routing(&self, key: &str) -> Routing {
@@ -1784,6 +1941,42 @@ mod tests {
 
         assert!(text.contains("router cell 1"), "{text}");
         assert_eq!(store.routing("app").handled, [3]);
+    }
+
+    #[test]
+    fn take_ask_gives_the_saved_start_one_time() {
+        let base = std::env::temp_dir().join(format!("watchd-store-{}-asks", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store::new(StateDirs {
+            watchd: base.join("watchd"),
+            forge: base.join("watchd/forge"),
+        });
+        store.ensure_dirs().unwrap();
+        let start = |pipeline: u64| RouteStart {
+            route: "debug".to_string(),
+            number: None,
+            pipeline: Some(pipeline),
+            title: format!("debug main pipeline {pipeline}"),
+            pr_title: String::new(),
+            branch: "main".to_string(),
+            url: format!("u/-/pipelines/{pipeline}"),
+        };
+        let ask = Ask {
+            route: "debug".to_string(),
+            text: "Find the cause.".to_string(),
+            workspaces: Vec::new(),
+            error: None,
+        };
+        store.save_ask("app", 3, &start(7), &ask);
+        store.save_ask("app", 4, &start(8), &ask);
+
+        let first = store.take_ask("app", 3);
+        let again = store.take_ask("app", 3);
+
+        assert_eq!(first, Some((start(7), ask.clone())));
+        assert_eq!(again, None);
+        assert_eq!(store.take_ask("app", 4), Some((start(8), ask)));
+        assert_eq!(store.take_ask("other", 4), None);
     }
 
     #[test]

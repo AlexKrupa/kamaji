@@ -54,6 +54,13 @@ pub enum Request {
         number: u64,
         action: RouteAction,
     },
+    /// The answer of the hub agent to the pending ask of a row.
+    Answer {
+        key: String,
+        row: u64,
+        action: Answer,
+        note: String,
+    },
     Report {
         key: String,
         role: Role,
@@ -73,6 +80,23 @@ pub enum Request {
         target: String,
         branch: ArtifactBranch,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Answer {
+    Start,
+    Skip,
+}
+
+impl Answer {
+    pub fn parse(text: &str) -> Option<Answer> {
+        match text {
+            "start" => Some(Answer::Start),
+            "skip" => Some(Answer::Skip),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,6 +143,10 @@ pub enum Response {
     Status(StatusReport),
     Ok,
     Report {
+        text: String,
+    },
+    /// The cell of the started agent row.
+    Cell {
         text: String,
     },
     State(Box<DebugState>),

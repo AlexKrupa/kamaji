@@ -63,7 +63,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The route action of an opened event of the hub: --pr NUMBER --action bump|review|none [--repo PATH].
+    /// The route action of an opened event of the hub: --pr NUMBER --action bump|review|none [--repo PATH]. The answer to an ask: --row ROW --action start|skip [--note TEXT] [--repo PATH].
     #[command(disable_help_flag = true)]
     Route {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

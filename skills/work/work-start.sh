@@ -3,6 +3,8 @@
 #        work-start.sh tops
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
 #          [--split] [-- <agent flags>...]
+#        work-start.sh [<ticket-id>] <slug-text> [--placeholder ID] [--harness HARNESS]
+#          [--skill SKILL ARGS] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID] [--pr URL]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
 #          [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]
@@ -13,11 +15,13 @@
 # is the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
 # "<ticket-id>: ", "<ticket-id> ") of the title go.
 # In new and stack mode, the agent in the multiplexer pane of this script gives the harness of the
-# new agent.
+# new agent. In new mode with no --split, --harness HARNESS gives it, and with no pane agent the
+# harness of the only integration gives it.
 # In existing mode, --harness HARNESS gives it, else the harness of the only integration. Existing
 # mode has no pane lookup. bin/agent-lib.sh finds the integration of that harness, and its adapter
-# gives the agent arguments. In existing mode, --skill SKILL ARGS gives the first prompt in place of
-# stdin: the adapter line that runs the skill SKILL with ARGS, one argument.
+# gives the agent arguments. In existing mode and in new mode with no --split, --skill SKILL ARGS
+# gives the first prompt in place of stdin: the adapter line that runs the skill SKILL with ARGS,
+# one argument.
 # Mode "new" (main worktree): creates the branch from trunk (origin/HEAD) after a fast-forward, or
 # from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
 # agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
@@ -143,8 +147,10 @@ if [[ -n $existing ]]; then
 else
   # One positional argument is the slug text.
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
-  [[ -n $text && -z $reset_local$no_track$harness$skill ]] \
+  [[ -n $text && -z $reset_local$no_track ]] \
     || die "usage: work-start.sh [<ticket-id>] <slug-text> [--base REF] [-- <agent flags>...]"
+  [[ -z $harness$skill || ( -z $split && $(mode_of) == new ) ]] \
+    || die "--harness and --skill need the new mode with no --split"
   slug=$(short_slug "$text" 40)
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
   if [[ -z $ticket ]]; then branch=$slug title=$text
@@ -164,7 +170,10 @@ pane=""
 handoff_needed=""
 if [[ -z $existing && ( -n $split || $(mode_of) == stack ) ]]; then handoff_needed=1; fi
 if [[ -z $harness || -n $handoff_needed ]]; then
-  pane=$("$bin/mux.sh" pane-current) || die "cannot find the multiplexer pane of this session"
+  if ! pane=$("$bin/mux.sh" pane-current); then
+    [[ -z $handoff_needed ]] || die "cannot find the multiplexer pane of this session"
+    harness=$(agent_default_harness) || exit 1
+  fi
 fi
 [[ -n $harness ]] || harness=$(harness "$pane") || exit 1
 adapter=$(agent_adapter "$harness") || exit 1

@@ -119,6 +119,10 @@ impl Line {
         self.add("item", json!(item))
     }
 
+    fn body(self, body: &str) -> Line {
+        self.add("body", json!(body))
+    }
+
     fn you_commented(self, you_commented: bool) -> Line {
         self.add("you_commented", json!(you_commented))
     }
@@ -256,7 +260,7 @@ fn hub_notes() -> &'static Checks {
             {"id": 101, "system": false, "body": "Please\nrename this", "author": {"username": "anna"}},
             {"id": 100, "system": false, "body": "old", "author": {"username": "bob"}}]).to_string());
         c.check("new note from a different user",
-            u(r#"{"kind":"note","number":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"note:101"}"#),
+            u(r#"{"kind":"note","number":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"note:101","body":"Please\nrename this"}"#),
             env.run(&[]).out);
 
         env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar")]).to_string());
@@ -616,7 +620,8 @@ fn author_comments() -> &'static Checks {
                 Line::sev("comment", 5, "anna", "Why not X?")
                     .note(101)
                     .at("app/Foo.kt", 42)
-                    .item("thread:d100"),
+                    .item("thread:d100")
+                    .body("Why\nnot X?"),
                 Line::sev("unaddressed", 5, "anna", "Why not X?")
                     .note(101)
                     .item("thread:d100")
@@ -638,7 +643,7 @@ fn author_comments() -> &'static Checks {
         );
         c.check(
             "author: own reply",
-            Line::sev("own-comment", 5, "me", "Because Y.").note(102),
+            Line::sev("own-comment", 5, "me", "Because Y.").note(102).body("Because Y."),
             env.run(&["--pr", "5"]).out,
         );
         discussions(
@@ -654,11 +659,15 @@ fn author_comments() -> &'static Checks {
         c.check(
             "author: resolved thread and system note: no unaddressed line for them",
             lines(&[
-                Line::sev("comment", 5, "bob", "Done?").note(103).at("app/Foo.kt", 42),
+                Line::sev("comment", 5, "bob", "Done?")
+                    .note(103)
+                    .at("app/Foo.kt", 42)
+                    .body("Done?"),
                 Line::sev("comment", 5, "bob", "Typo")
                     .note(104)
                     .at("app/Foo.kt", 42)
-                    .item("thread:d104"),
+                    .item("thread:d104")
+                    .body("Typo"),
                 Line::sev("unaddressed", 5, "bob", "Typo")
                     .note(104)
                     .at("app/Foo.kt", 42)
@@ -873,7 +882,8 @@ fn author_pages() -> &'static Checks {
             lines(&[
                 Line::sev("comment", 5, "bob", "On page 2")
                     .note(121)
-                    .item("thread:d121"),
+                    .item("thread:d121")
+                    .body("On page 2"),
                 Line::sev("unaddressed", 5, "anna", "old")
                     .note(120)
                     .item("thread:d120")
@@ -1050,7 +1060,10 @@ fn review_threads() -> &'static Checks {
         c.check(
             "review: unaddressed has you_commented for threads with a note from the user",
             lines(&[
-                Line::sev("comment", 5, "bob", "Because.").note(142).item("thread:d140"),
+                Line::sev("comment", 5, "bob", "Because.")
+                    .note(142)
+                    .item("thread:d140")
+                    .body("Because."),
                 Line::sev("unaddressed", 5, "bob", "Because.")
                     .note(142)
                     .at("app/Foo.kt", 42)

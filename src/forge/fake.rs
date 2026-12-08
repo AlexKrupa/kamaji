@@ -50,6 +50,9 @@ fn arguments(args: &CheckArgs) -> Vec<String> {
     for pr in &args.item_prs {
         flags.extend(["--item-pr".to_string(), pr.to_string()]);
     }
+    for label in &args.route_labels {
+        flags.extend(["--route-label".to_string(), label.clone()]);
+    }
     flags
 }
 

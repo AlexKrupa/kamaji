@@ -768,7 +768,10 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
             EventKind::Comment
         };
         let comment = at(
-            event(kind, pr, &note.author, &short(&note.body), Some(&note.url)),
+            Event {
+                body: Some(note.body.clone()),
+                ..event(kind, pr, &note.author, &short(&note.body), Some(&note.url))
+            },
             &note.position,
         );
         let unaddressed = pr.unaddressed.iter().any(|thread| thread.discussion == note.discussion);
@@ -1279,6 +1282,18 @@ mod tests {
     }
 
     #[test]
+    fn comment_event_has_the_full_body() {
+        let (old, _) = compare(&pr(|_| {}), None);
+        let body = "y".repeat(300);
+        let comment = thread("d1", None, vec![note(1, "anna", &body, Value::Null)]);
+
+        let (_, events) = compare(&pr(|m| m["discussions"]["nodes"] = json!([comment])), Some(&old));
+
+        assert_eq!(events[0].body.as_deref(), Some(body.as_str()));
+        assert_eq!(events[0].detail.chars().count(), 100);
+    }
+
+    #[test]
     fn comment_on_unaddressed_thread_has_path_line_and_item_in_order() {
         let first = note(1, "anna", "Old", Value::Null);
         let (old, _) = compare(
@@ -1292,7 +1307,7 @@ mod tests {
         );
         assert_eq!(
             lines(&events)[0],
-            r#"{"kind":"comment","number":5,"title":"T","url":"u#note_2","actor":"anna","detail":"Why?","branch":"b","path":"a.kt","line":3,"item":"thread:d1"}"#
+            r#"{"kind":"comment","number":5,"title":"T","url":"u#note_2","actor":"anna","detail":"Why?","branch":"b","path":"a.kt","line":3,"item":"thread:d1","body":"Why?"}"#
         );
     }
 

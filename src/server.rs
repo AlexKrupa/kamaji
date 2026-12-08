@@ -181,6 +181,11 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             daemon.changed.notify_waiters();
             Response::Ok
         }
+        Request::Answer { key, row, action, note } => match daemon.answer(&key, row, action, &note).await {
+            Ok(Some(text)) => Response::Cell { text },
+            Ok(None) => Response::Ok,
+            Err(text) => Response::Error { text },
+        },
         Request::Report { key, role, prs, input } => match daemon.lock().await.store.report(&key, role, &prs, &input) {
             Ok(text) => Response::Report { text },
             Err(text) => Response::Error { text },
@@ -214,6 +219,7 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::Status
         | Request::Role { .. }
         | Request::Route { .. }
+        | Request::Answer { .. }
         | Request::Artifact { .. }
         | Request::View { .. }
         | Request::Report { .. }

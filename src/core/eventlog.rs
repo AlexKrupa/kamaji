@@ -62,9 +62,10 @@ pub struct EventLine {
 }
 
 /// The agent start of the row of an event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct EventRoute {
-    pub action: RouteAction,
+    /// The name of the route.
+    pub action: String,
     /// The followers show one notification for the start.
     pub notify: bool,
 }
@@ -111,8 +112,10 @@ pub struct StartFailedLine {
     pub time: i64,
     pub slug: String,
     pub key: String,
-    pub number: u64,
-    pub action: RouteAction,
+    /// `None` for a start with no PR.
+    pub number: Option<u64>,
+    /// The name of the route.
+    pub action: String,
     pub title: String,
     /// The last line of the error text that is not empty: the reason of a failed script.
     pub error: String,
@@ -229,8 +232,8 @@ pub fn route_line(now: i64, key: &str, number: u64, action: RouteAction) -> Rout
 pub fn start_failed_line(
     now: i64,
     key: &str,
-    number: u64,
-    action: RouteAction,
+    number: Option<u64>,
+    action: &str,
     title: &str,
     error: &str,
 ) -> StartFailedLine {
@@ -241,7 +244,7 @@ pub fn start_failed_line(
         slug: key.to_string(),
         key: key.to_string(),
         number,
-        action,
+        action: action.to_string(),
         title: title.to_string(),
         error: error
             .lines()
@@ -302,7 +305,7 @@ mod tests {
         let mut line = event_line("app", "app", Role::Hub, 100, routed(EventKind::Todo, None));
         let plain = serde_json::to_value(&line).unwrap();
         line.route = Some(EventRoute {
-            action: RouteAction::Review,
+            action: "review".to_string(),
             notify: true,
         });
 
@@ -320,8 +323,8 @@ mod tests {
         let line = start_failed_line(
             1000,
             "app",
-            61,
-            RouteAction::Review,
+            Some(61),
+            "review",
             "Fix login",
             "An agent works on the branch",
         );
@@ -336,7 +339,7 @@ mod tests {
     fn start_failed_error_is_the_last_line_that_is_not_empty() {
         let error = "hint: a warning of git\nwork-start: cannot update ABC-1/x\n\n";
 
-        let line = start_failed_line(1000, "app", 61, RouteAction::Review, "Fix login", error);
+        let line = start_failed_line(1000, "app", Some(61), "review", "Fix login", error);
 
         assert_eq!(line.error, "work-start: cannot update ABC-1/x");
     }
