@@ -21,7 +21,7 @@ impl HubMode {
     }
 }
 
-pub const DEFAULT_MAX_INTERVAL_SECONDS: u64 = 600;
+pub const DEFAULT_MAX_INTERVAL_SECONDS: u64 = 120;
 
 pub fn default_max_interval_seconds() -> u64 {
     DEFAULT_MAX_INTERVAL_SECONDS

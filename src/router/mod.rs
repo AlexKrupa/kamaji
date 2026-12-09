@@ -337,6 +337,7 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
         (EventKind::TrunkFailed, HubMode::Manual) => manual_trunk_failed_action(&routed.event, &facts.routes),
         (EventKind::Opened, HubMode::Manual) => Action::Dismiss,
         (EventKind::PullBlocked, HubMode::Auto | HubMode::Manual) => pull_blocked_action(),
+        (EventKind::Notice, HubMode::Auto | HubMode::Manual) => notice_action(),
         (EventKind::Note, HubMode::Auto | HubMode::Manual) => note_action(),
         (EventKind::Reaction, HubMode::Auto | HubMode::Manual) => reaction_action(),
         (
@@ -507,6 +508,10 @@ fn manual_trunk_failed_action(event: &Event, routes: &Routes) -> Action {
 }
 
 fn pull_blocked_action() -> Action {
+    Action::ReportOnly { cell: None }
+}
+
+fn notice_action() -> Action {
     Action::ReportOnly { cell: None }
 }
 
@@ -911,6 +916,23 @@ mod tests {
             action_of(routed(EventKind::PullBlocked, 1)),
             [Action::ReportOnly { cell: None }]
         );
+    }
+
+    #[test]
+    fn notice_is_report_only() {
+        for hub_mode in [HubMode::Auto, HubMode::Manual] {
+            let facts = Facts {
+                hub_mode,
+                ..Facts::default()
+            };
+
+            let actions: Vec<Action> = decide(&[routed(EventKind::Notice, 1)], &facts)
+                .into_iter()
+                .map(|decision| decision.action)
+                .collect();
+
+            assert_eq!(actions, [Action::ReportOnly { cell: None }]);
+        }
     }
 
     #[test]

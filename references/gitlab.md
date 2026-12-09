@@ -10,7 +10,7 @@ of the daemon, on PATH.
 | Watch command, author                 | `watchd watch --session <id>` in the worktree of the MRs                                                                             |
 | Watch command, review                 | `watchd watch --session <id> --review --reset --pr <number>`                                                                         |
 | Watch command, chosen kinds           | `--events <kind>,<kind>` after the flags of the watch command                                                                        |
-| Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 10                                                         |
+| Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 2                                                          |
 | Unwatch                               | `watchd unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command                                           |
 | Daemon status                         | `watchd status`                                                                                                                      |
 | Config value                          | `watchd config get <key>`, for example `ticket.placeholder` or `ticket.url`                                                          |

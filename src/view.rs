@@ -472,6 +472,7 @@ fn row_kind(kind: EventKind) -> &'static str {
         EventKind::Opened => "PR",
         EventKind::Reaction => "reaction",
         EventKind::PullBlocked => "pull",
+        EventKind::Notice => "notice",
         EventKind::Draft
         | EventKind::Ready
         | EventKind::Title

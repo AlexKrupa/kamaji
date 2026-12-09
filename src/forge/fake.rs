@@ -9,12 +9,17 @@
 //!
 //! A job retry reads the new job from `retry-<id>.json` and adds `retry <id>` to `args`. A job
 //! status call takes the first line of `job-<id>.json`, and the last line stays.
+//!
+//! A summary fetch reads the `Summary` of `summary.json`. Else, `summary.err` gives an error: its
+//! first line is `network` or `off`, and the other lines are the text. With neither file, the
+//! summary is empty. The call adds `summary <prs>` to `args`, and ` self-test` with `self_test`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::event::Event;
-use super::{CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache};
+use super::summary::{Summary, SummaryArgs, SummaryError};
+use super::{CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, SummaryFuture};
 use crate::key::watch_key;
 
 pub struct FakeForge {
@@ -152,6 +157,32 @@ impl Forge for FakeForge {
     fn job(&self, _repo: PathBuf, job_id: u64) -> JobFuture<'_> {
         Box::pin(async move { self.job_of(&format!("job-{job_id}.json")) })
     }
+
+    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
+        Box::pin(async move {
+            let mut line = std::iter::once("summary".to_string())
+                .chain(args.prs.iter().map(u64::to_string))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if args.self_test {
+                line.push_str(" self-test");
+            }
+            self.log(&line);
+            if let Ok(text) = std::fs::read_to_string(self.dir.join("summary.json")) {
+                return serde_json::from_str(&text)
+                    .map_err(|error| SummaryError::Off(format!("summary.json: {error}")));
+            }
+            let Ok(text) = std::fs::read_to_string(self.dir.join("summary.err")) else {
+                return Ok(Summary::default());
+            };
+            let (kind, text) = text.split_once('\n').unwrap_or((&text, ""));
+            let text = text.trim_end().to_string();
+            match kind.trim() {
+                "network" => Err(SummaryError::Network(text)),
+                _ => Err(SummaryError::Off(text)),
+            }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -237,5 +268,53 @@ mod tests {
         assert!(matches!(first, Err(ForgeError::Permanent(text)) if text == "watchd: HTTP 403\n"));
         assert!(matches!(second, Err(ForgeError::Network(_))));
         assert!(matches!(third, Ok(events) if events.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn fake_forge_gives_the_summary_of_its_files() {
+        let (dir, repo) = scratch("summary");
+        let forge = FakeForge {
+            dir: dir.join("events"),
+            forge_dir: dir.join("forge"),
+        };
+        let args = |prs: Vec<u64>, self_test: bool| SummaryArgs {
+            repo: repo.clone(),
+            prs,
+            hub: true,
+            self_test,
+        };
+
+        let empty = forge.summary(args(vec![], false)).await.unwrap();
+        std::fs::write(dir.join("events/summary.err"), "network\ndial tcp: no such host\n").unwrap();
+        let network = forge.summary(args(vec![4], false)).await;
+        std::fs::write(dir.join("events/summary.err"), "off\nno project data\n").unwrap();
+        let off = forge.summary(args(vec![4], false)).await;
+        let summary = Summary {
+            me: "me".to_string(),
+            project_ref: "group%2Fapp".to_string(),
+            labels_seen: true,
+            ..Summary::default()
+        };
+        std::fs::write(
+            dir.join("events/summary.json"),
+            serde_json::to_string(&summary).unwrap(),
+        )
+        .unwrap();
+        let read = forge.summary(args(vec![1, 2], true)).await.unwrap();
+
+        assert!(empty.prs.is_empty() && empty.opened.is_none() && empty.project_ref.is_empty());
+        assert_eq!(
+            network.map(|_| ()),
+            Err(SummaryError::Network("dial tcp: no such host".to_string()))
+        );
+        assert_eq!(off.map(|_| ()), Err(SummaryError::Off("no project data".to_string())));
+        assert_eq!(
+            (read.me.as_str(), read.project_ref.as_str(), read.labels_seen),
+            ("me", "group%2Fapp", true)
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("events/args")).unwrap(),
+            "summary\nsummary 4\nsummary 4\nsummary 1 2 self-test\n"
+        );
     }
 }

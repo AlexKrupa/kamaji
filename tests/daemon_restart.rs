@@ -109,7 +109,7 @@ fn new_binary_client() -> &'static Checks {
         let fresh = w.state()["forge"]["app"]["todo"].is_null();
         c.check(
             "a new binary: the watch keeps its flags, and the forge state stays",
-            "600 no",
+            "120 no",
             format!("{} {}", watch["max_interval_seconds"], yes_no(fresh)),
         );
         c

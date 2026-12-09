@@ -28,6 +28,8 @@
 //!   trunk-failed    a new failed trunk pipeline, of the newest    a known pipeline, for example
 //!                   20 finished, also one that finishes after a   during a job retry, and a
 //!                   pipeline with a higher id                     pipeline below the known ids
+//!   notice          a free-text detail from watchd, not from the   none
+//!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the review watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
@@ -98,6 +100,7 @@ pub mod hub;
 pub mod lookup;
 pub mod prs;
 pub mod state;
+pub mod summary;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -105,6 +108,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 
 use self::event::{Event, EventKind, FailedJob};
+use self::summary::{Summary, SummaryArgs, SummaryError};
 use crate::core::role::Role;
 use crate::glab;
 use crate::interval::is_network_error;
@@ -223,6 +227,8 @@ pub type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Even
 
 pub type LookupFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Option<u64>, ForgeError>> + Send + 'a>>;
 
+pub type SummaryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Summary, SummaryError>> + Send + 'a>>;
+
 pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus, ForgeError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -242,6 +248,9 @@ pub trait Forge: Send + Sync {
     fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
+
+    /// One summary fetch of the project of the repo, for GraphQL mode.
+    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_>;
 }
 
 fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
@@ -297,13 +306,34 @@ impl Forge for Gitlab {
             .await
         })
     }
+
+    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
+        Box::pin(async move {
+            let Some(remote) = tokio::task::block_in_place(|| remote_url(&args.repo)) else {
+                return Err(SummaryError::Off(format!("no git remote in {}", args.repo.display())));
+            };
+            let project = project_of_url(&remote);
+            summary::fetch_summary(&args.repo, &project, &uri_encode(&project), &args).await
+        })
+    }
 }
 
 /// The checks of one PR wait for each other, so that the PR has one fetch in a forge round. The
-/// checks of the round also share one successful auth check.
+/// checks of the round also share one successful auth check. In GraphQL mode, the cache also has
+/// the summary of the round.
 pub struct PrCache {
     pub dir: PathBuf,
     locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    round: Option<SummaryRound>,
+    mismatch: std::sync::OnceLock<String>,
+}
+
+struct SummaryRound {
+    summary: Summary,
+    /// A full round fetches the PR detail of each PR from REST.
+    full: bool,
+    /// The folder of the detail cache files.
+    details: PathBuf,
 }
 
 impl PrCache {
@@ -311,7 +341,25 @@ impl PrCache {
         PrCache {
             dir,
             locks: std::sync::Mutex::default(),
+            round: None,
+            mismatch: std::sync::OnceLock::new(),
         }
+    }
+
+    pub fn with_summary(dir: PathBuf, summary: Summary, full: bool, details: PathBuf) -> PrCache {
+        PrCache {
+            round: Some(SummaryRound { summary, full, details }),
+            ..PrCache::new(dir)
+        }
+    }
+
+    /// The first reason of the round to switch the repo to REST mode.
+    pub fn mismatch(&self) -> Option<String> {
+        self.mismatch.get().cloned()
+    }
+
+    fn record_mismatch(&self, reason: String) {
+        let _ = self.mismatch.set(reason);
     }
 
     pub async fn lock(&self, name: &str) -> tokio::sync::OwnedMutexGuard<()> {

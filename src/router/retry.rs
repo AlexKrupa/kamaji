@@ -218,10 +218,7 @@ mod tests {
         fn new(name: &str, timeout: Duration) -> Setup {
             let base = std::env::temp_dir().join(format!("watchd-retry-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&base);
-            let store = Store::new(StateDirs {
-                watchd: base.join("watchd"),
-                forge: base.join("watchd/forge"),
-            });
+            let store = Store::new(StateDirs::from_base(&base));
             store.ensure_dirs().unwrap();
             let fake = base.join("fake");
             std::fs::create_dir_all(&fake).unwrap();

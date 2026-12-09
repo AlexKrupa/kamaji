@@ -773,11 +773,11 @@ mod tests {
         };
         let needs = Err("--max-interval needs minutes".to_string());
 
-        assert_eq!(parse(&[]), Ok(600));
+        assert_eq!(parse(&[]), Ok(120));
         assert_eq!(parse(&["--max-interval", "30"]), Ok(1800));
         assert_eq!(parse(&["--max-interval", "0"]), needs);
         assert_eq!(parse(&["--max-interval", "1m"]), needs);
-        assert_eq!(parse(&["--interval", "120"]), Ok(600));
+        assert_eq!(parse(&["--interval", "120"]), Ok(120));
     }
 
     fn parse_events(flags: &[&str]) -> Result<Vec<EventKind>, String> {

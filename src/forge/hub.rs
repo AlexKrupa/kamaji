@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::event::{Event, EventKind, short};
 use super::prs::{GqlEmoji, Username};
@@ -28,7 +28,7 @@ pub struct TodoTarget {
     pub draft: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RestMr {
     pub iid: u64,
     pub title: String,
@@ -171,14 +171,27 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
     let pid = project.id;
     let old: Option<HubState> = state::load(&ctx.state)?;
     let since = utc_date(now_seconds() - 14 * 86400);
+    let summary_opened = ctx
+        .cache
+        .as_ref()
+        .and_then(|cache| cache.round.as_ref())
+        .and_then(|round| round.summary.opened.clone());
     let (todos, opened, events, trunk_pipelines, own) = tokio::join!(
         api_pages::<Todo>(ctx.call(&[&format!(
             "todos?project_id={pid}&type=MergeRequest&state=pending&per_page=100"
         )])),
         // A PR older than the newest 100 is not new.
-        api_pages::<RestMr>(ctx.call(&[&format!(
-            "projects/{pid}/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100"
-        )])),
+        async {
+            match summary_opened {
+                Some(opened) => Ok(opened),
+                None => {
+                    api_pages::<RestMr>(ctx.call(&[&format!(
+                        "projects/{pid}/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100"
+                    )]))
+                    .await
+                }
+            }
+        },
         api_pages::<UserEvent>(ctx.call(&[
             &format!("users/{}/events?target_type=note&after={since}&per_page=100", user.id),
             "--paginate",
@@ -677,8 +690,12 @@ fn todo_event(todo: &Todo) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::prs::tests::fake_glab;
+    use crate::forge::summary::Summary;
+    use crate::forge::{CheckArgs, PrCache};
     use crate::platform::utc_timestamp;
     use serde_json::json;
+    use std::sync::Arc;
 
     const URL: &str = "https://gitlab.example.com/group/sub/app/-/merge_requests";
 
@@ -709,6 +726,50 @@ mod tests {
             .iter()
             .map(|event| serde_json::to_string(event).unwrap())
             .collect()
+    }
+
+    /// One hub check with a summary that has the open-MR list. It gives the events and the
+    /// `glab` calls of the project lists.
+    async fn summary_check(opened: serde_json::Value) -> (Vec<Event>, String) {
+        let dir = fake_glab().join("hubsummary");
+        std::fs::create_dir_all(dir.join("round")).unwrap();
+        let project = json!({"id": 9105, "default_branch": "main"});
+        std::fs::write(dir.join("projects_hubsummary.json"), project.to_string()).unwrap();
+        let calls = fake_glab().join("9105/args");
+        let _ = std::fs::remove_file(&calls);
+        let summary = Summary {
+            opened: Some(serde_json::from_value(opened).unwrap()),
+            ..Summary::default()
+        };
+        let ctx = CheckContext {
+            args: CheckArgs::default(),
+            repo: dir.clone(),
+            state: dir.join("state.json"),
+            project: "hubsummary".to_string(),
+            project_ref: "hubsummary".to_string(),
+            cache: Some(Arc::new(PrCache::with_summary(
+                dir.join("round"),
+                summary,
+                false,
+                dir.join("details"),
+            ))),
+        };
+        let events = check_hub(&ctx).await.unwrap();
+        (events, std::fs::read_to_string(calls).unwrap_or_default())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn check_hub_reads_the_open_list_from_the_summary() {
+        summary_check(json!([])).await;
+        let opened = json!([{"iid": 8, "title": "Add", "state": "opened", "updated_at": null,
+            "source_branch": "b8", "web_url": "u8", "author": {"username": "anna"},
+            "merged_at": null, "closed_at": null}]);
+
+        let (events, calls) = summary_check(opened).await;
+
+        let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, vec![EventKind::Opened]);
+        assert!(!calls.contains("merge_requests?state=opened"), "{calls}");
     }
 
     #[test]

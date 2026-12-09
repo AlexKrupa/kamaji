@@ -23,6 +23,7 @@ use crate::core::watches::HubMode;
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
+use crate::forge::summary::{SummaryArgs, SummaryError, prune_details};
 use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, split_remote};
 use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_worktree_key, repo_slug};
@@ -134,6 +135,12 @@ pub struct Memory {
     /// The number of the connected waiter of each session.
     pub waiters: HashMap<String, u64>,
     pub next_waiter: u64,
+    /// The slugs in REST mode until the daemon restarts, with `graphql = true` in the config.
+    graphql_off: HashSet<String>,
+    /// The forge rounds of each slug since the daemon start.
+    round_index: HashMap<String, u64>,
+    /// The slugs with a self-test that saw a label.
+    self_tested: HashSet<String>,
 }
 
 struct ManagedTask {
@@ -156,6 +163,9 @@ impl Memory {
             managed: HashMap::new(),
             waiters: HashMap::new(),
             next_waiter: 0,
+            graphql_off: HashSet::new(),
+            round_index: HashMap::new(),
+            self_tested: HashSet::new(),
         }
     }
 
@@ -781,6 +791,15 @@ impl Daemon {
         true
     }
 
+    /// One event for the hub, with no item: nothing closes it. The caller logs.
+    pub async fn notice(self: &Arc<Self>, slug: &str, repo: &Path, text: &str) {
+        let event = Event::new(EventKind::Notice, None, None, "", "", text, "");
+        let memory = self.lock().await;
+        let (memory, _) = self.route(memory, &hub_target(slug, repo), vec![event]).await;
+        drop(memory);
+        self.changed.notify_waiters();
+    }
+
     /// One pending item while the fast-forward is blocked: an unchanged reason sends no new event.
     /// Returns true if the trunk branch moved.
     async fn pull(self: &Arc<Self>, slug: &str, repo: &Path, trunk: &str) -> bool {
@@ -813,14 +832,7 @@ impl Daemon {
                     item: Some(item),
                     ..Event::new(EventKind::PullBlocked, None, None, "", "", &text, trunk)
                 };
-                let hub = Target {
-                    key: slug.to_string(),
-                    slug: slug.to_string(),
-                    role: Role::Hub,
-                    repo: repo.to_path_buf(),
-                    prs: Vec::new(),
-                };
-                let (memory, _) = self.route(memory, &hub, vec![event]).await;
+                let (memory, _) = self.route(memory, &hub_target(slug, repo), vec![event]).await;
                 drop(memory);
                 self.changed.notify_waiters();
                 return false;
@@ -910,11 +922,62 @@ impl Daemon {
         }
     }
 
+    /// In GraphQL mode, the cache has the summary of the round. A failed summary fetch gives the
+    /// REST cache: the round runs in REST mode.
+    async fn round_cache(self: &Arc<Self>, repo: &Path, slug: &str, targets: &[Target], dir: PathBuf) -> PrCache {
+        let (graphql, full, self_tested) = {
+            let memory = self.lock().await;
+            let graphql =
+                !memory.graphql_off.contains(slug) && block_in_place(|| memory.store.config.get(repo)).forge.graphql;
+            let round_index = memory.round_index.get(slug).copied().unwrap_or(0);
+            (graphql, round_index % 5 == 0, memory.self_tested.contains(slug))
+        };
+        // A round with no target makes no forge call.
+        if !graphql || targets.is_empty() {
+            return PrCache::new(dir);
+        }
+        let hub = targets.iter().any(|target| target.role == Role::Hub);
+        let mut prs: Vec<u64> = targets.iter().flat_map(|target| target.prs.iter().copied()).collect();
+        prs.sort_unstable();
+        prs.dedup();
+        let args = SummaryArgs {
+            repo: repo.to_path_buf(),
+            prs: prs.clone(),
+            hub,
+            self_test: hub && !self_tested,
+        };
+        match self.forge.summary(args).await {
+            Ok(summary) => {
+                block_in_place(|| prune_details(&self.dirs.details, &summary.project_ref, &prs));
+                if summary.labels_seen {
+                    self.lock().await.self_tested.insert(slug.to_string());
+                }
+                PrCache::with_summary(dir, summary, full, self.dirs.details.clone())
+            }
+            Err(SummaryError::Network(_)) => PrCache::new(dir),
+            Err(SummaryError::Off(reason)) => {
+                self.graphql_off(slug, repo, &reason).await;
+                PrCache::new(dir)
+            }
+        }
+    }
+
+    /// The repo stays in REST mode until the daemon restarts. The first switch of the slug gives
+    /// the log line and the `notice` event.
+    async fn graphql_off(self: &Arc<Self>, slug: &str, repo: &Path, reason: &str) {
+        if !self.lock().await.graphql_off.insert(slug.to_string()) {
+            return;
+        }
+        self.log(slug, "", &format!("graphql off: {reason}"));
+        let text = format!("GraphQL off: {reason}. watchd uses REST until the daemon restarts.");
+        self.notice(slug, repo, &text).await;
+    }
+
     async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str) -> CheckEnd {
         let (targets, skip) = self.round_targets(repo, slug).await;
         let round = std::env::temp_dir().join(format!("watchd-round-{}-{slug}-{}", std::process::id(), now_seconds()));
         let _ = std::fs::create_dir_all(&round);
-        let cache = Arc::new(PrCache::new(round.clone()));
+        let cache = Arc::new(self.round_cache(repo, slug, &targets, round.clone()).await);
         let mut checks = tokio::task::JoinSet::new();
         for target in targets.iter().cloned() {
             let (daemon, skip, cache) = (self.clone(), skip.clone(), cache.clone());
@@ -931,7 +994,11 @@ impl Daemon {
             }
         }
         let _ = std::fs::remove_dir_all(&round);
+        if let Some(reason) = cache.mismatch() {
+            self.graphql_off(slug, repo, &reason).await;
+        }
         let mut memory = self.lock().await;
+        *memory.round_index.entry(slug.to_string()).or_default() += 1;
         // No check takes the poke of a key with no target: the forge round is its answer.
         memory
             .pokes
@@ -939,6 +1006,16 @@ impl Daemon {
         memory.last_round.insert(slug.to_string(), now_seconds());
         self.log(slug, "", &format!("round done: {} target(s)", targets.len()));
         end
+    }
+}
+
+fn hub_target(slug: &str, repo: &Path) -> Target {
+    Target {
+        key: slug.to_string(),
+        slug: slug.to_string(),
+        role: Role::Hub,
+        repo: repo.to_path_buf(),
+        prs: Vec::new(),
     }
 }
 
@@ -1274,10 +1351,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let fake = base.join("fake");
         std::fs::create_dir_all(&fake).unwrap();
-        let dirs = StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        };
+        let dirs = StateDirs::from_base(&base);
         let forge = crate::forge::fake::FakeForge {
             dir: fake.clone(),
             forge_dir: dirs.forge.clone(),

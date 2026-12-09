@@ -26,7 +26,7 @@ fn hub_client() -> &'static Checks {
         let watch = w.watch_of("app");
         c.check(
             "watch: file",
-            format!("app app hub [] 600 {}", w.session_id()),
+            format!("app app hub [] 120 {}", w.session_id()),
             format!(
                 "{} {} {} {} {} {}",
                 watch["key"].as_str().unwrap_or_default(),
@@ -1068,4 +1068,132 @@ fn failed_start_keeps_the_ask_item_and_the_ask() {
     assert!(items.contains("ask:flaky:13"), "{items}");
     let asks = std::fs::read_to_string(w.watchd.join("asks/app.json")).unwrap_or_default();
     assert!(asks.contains("route flaky mr 13"), "{asks}");
+}
+
+const GRAPHQL_ON: &str = "[forge]\ngraphql = true\n";
+
+/// A summary of the fake forge with no PRs, for the project `p`.
+fn summary_json(labels_seen: bool) -> String {
+    format!(r#"{{"me":"me","project_ref":"p","prs":{{}},"opened":[],"labels_seen":{labels_seen}}}"#)
+}
+
+/// A live hub in a repo with GraphQL mode on, and the text of `summary.err` if any.
+fn graphql_hub(summary_err: Option<&str>) -> Watchd {
+    let w = Watchd::new();
+    std::fs::write(w.env.repo.join(".watchd.toml"), GRAPHQL_ON).unwrap();
+    if let Some(text) = summary_err {
+        std::fs::write(w.events.join("summary.err"), text).unwrap();
+    }
+    live_hub(&w);
+    w
+}
+
+fn summary_lines(w: &Watchd) -> Vec<String> {
+    w.args()
+        .lines()
+        .filter(|line| line.starts_with("summary"))
+        .map(str::to_string)
+        .collect()
+}
+
+const FALLBACK: &str = "GraphQL off: no project data. watchd uses REST until the daemon restarts.";
+
+#[test]
+fn graphql_round_calls_summary_once() {
+    let w = graphql_hub(None);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    w.managed_rounds(1);
+    w.clear_args();
+
+    w.managed_rounds(3);
+
+    let args = w.args();
+    let rounds: Vec<&str> = args.split("summary").skip(1).collect();
+    assert!(rounds.len() >= 3, "{args}");
+    for round in &rounds[..rounds.len() - 1] {
+        assert_eq!(round.lines().skip(1).count(), 2, "{args}");
+    }
+    assert_eq!(summary_lines(&w)[0], "summary 5 self-test", "{args}");
+}
+
+#[test]
+fn summary_off_switches_to_rest_with_a_notice() {
+    let w = graphql_hub(Some("off\nno project data\n"));
+    assert!(wait_for(10, || rows(&w).contains(FALLBACK)), "{}", w.log());
+    w.clear_args();
+
+    w.managed_rounds(2);
+
+    assert_eq!(rows(&w).matches(FALLBACK).count(), 1, "{}", rows(&w));
+    assert_eq!(w.log_count("graphql off: no project data"), 1, "{}", w.log());
+    assert_eq!(summary_lines(&w), Vec::<String>::new());
+    assert!(w.args().contains("--repo"), "{}", w.args());
+}
+
+#[test]
+fn summary_network_error_keeps_graphql() {
+    let w = graphql_hub(Some("network\nconnection refused\n"));
+    w.managed_rounds(1);
+    w.clear_args();
+
+    w.managed_rounds(2);
+
+    assert!(!summary_lines(&w).is_empty(), "{}", w.args());
+    assert!(w.args().contains("--repo"), "{}", w.args());
+    assert!(!rows(&w).contains("GraphQL off"), "{}", rows(&w));
+    assert_eq!(w.log_count("graphql off"), 0, "{}", w.log());
+}
+
+#[test]
+fn pr_in_no_target_loses_its_detail_file() {
+    let w = Watchd::new();
+    std::fs::write(w.env.repo.join(".watchd.toml"), GRAPHQL_ON).unwrap();
+    std::fs::write(w.events.join("summary.json"), summary_json(false)).unwrap();
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    let details = w.watchd.join("details");
+    std::fs::create_dir_all(&details).unwrap();
+    for name in ["p-5.json", "p-9.json", "q-9.json", "p-9.txt"] {
+        std::fs::write(details.join(name), "{}").unwrap();
+    }
+
+    w.managed_rounds(2);
+
+    let mut names: Vec<String> = std::fs::read_dir(&details)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["p-5.json", "p-9.txt", "q-9.json"]);
+}
+
+#[test]
+fn graphql_off_by_default_calls_no_summary() {
+    let w = Watchd::new();
+    live_hub(&w);
+
+    w.managed_rounds(2);
+
+    assert_eq!(summary_lines(&w), Vec::<String>::new());
+    assert!(w.args().contains("--repo"), "{}", w.args());
+}
+
+#[test]
+fn self_test_runs_again_until_labels_are_seen() {
+    let w = Watchd::new();
+    std::fs::write(w.env.repo.join(".watchd.toml"), GRAPHQL_ON).unwrap();
+    std::fs::write(w.events.join("summary.json"), summary_json(false)).unwrap();
+    live_hub(&w);
+    w.managed_rounds(2);
+    let unseen = summary_lines(&w);
+
+    std::fs::write(w.events.join("summary.json"), summary_json(true)).unwrap();
+    w.managed_rounds(2);
+    w.clear_args();
+    w.managed_rounds(1);
+
+    assert!(unseen.len() >= 2, "{unseen:?}");
+    assert!(unseen.iter().all(|line| line == "summary self-test"), "{unseen:?}");
+    let seen = summary_lines(&w);
+    assert!(!seen.is_empty(), "{}", w.args());
+    assert!(seen.iter().all(|line| line == "summary"), "{seen:?}");
 }

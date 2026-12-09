@@ -121,6 +121,9 @@ ask = "Is a flaky-test agent open for this MR?"  # Optional
 match = { label = "flaky" }                      # Or { comment = "^/fix", author = "anna" }
                                                  # Or { trunk-job = "detekt*" }
 
+[forge]
+graphql = false  # Try one GraphQL summary fetch per round, with a REST fallback
+
 # No defaults
 [ticket]
 url = "https://acme.atlassian.net/browse/{id}"  # The ticket link of a branch. Variable: {id}
@@ -254,11 +257,31 @@ flowchart TB
   the fast-forward are off: a fetch over SSH can ask to unlock the SSH agent. Then the loop pauses
   for the interval: 120 seconds with a live agent of the repo, 900 seconds with none. After each
   quiet round (no event, no move of trunk, no failed check), the interval doubles, up to the
-  smallest `--max-interval` of the live agents (default: 10 minutes). A cap below 120 seconds is the
-  whole interval. A watch from before `--max-interval` gets the default cap, and the client ignores
-  the old `--interval` flag. A `wait` of a session sets the interval back to 120 seconds, or to the
-  shorter cap. A poke sets the interval back too, and ends it early. After a network error or a
-  system sleep, the loop waits for the network.
+  smallest `--max-interval` of the live agents (default: 2 minutes). With a cap of 120 seconds or
+  less, the interval is the cap and does not double. A watch from before `--max-interval` gets the
+  default cap, and the client ignores the old `--interval` flag. A running watch keeps its stored
+  cap. A `wait` of a session sets the interval back to 120 seconds, or to the shorter cap. A poke
+  sets the interval back too, and ends it early. After a network error or a system sleep, the loop
+  waits for the network.
+- Summary fetch: with `[forge] graphql = true`, a forge round with a target starts with one
+  `glab api graphql` call (`src/forge/summary.rs`). It gives the PR summary of each watched PR and,
+  with a hub target, the open-PR list for the hub check. The daemon reads the key from the config of
+  the repo in each round. A round with no target makes no summary fetch.
+- PR detail and detail cache: the PR summary is fresh in each round. The PR detail is the REST PR,
+  the discussions, and the emoji. It is in one file for each PR, `details/PROJECT-NUMBER.json`
+  (`src/forge/prs.rs`, `PrCache`), with the `updatedAt` and `userNotesCount` of the PR summary. If
+  both are the same as in the file, the check uses the file and makes no REST detail call. The
+  daemon deletes the file of a PR that is in no target of the round.
+- Full round: the first forge round of a repo after a daemon start, then every 5th round. It
+  fetches the PR detail of every PR again, because a reaction or a resolved thread does not change
+  `updatedAt`.
+- GraphQL fallback: these cases switch a repo to REST mode until the daemon restarts: a summary
+  fetch with a non-network error, a response with `errors`, `null` data, or a `null` project, a PR
+  count that differs from the request, a `null` `userNotesCount` or author, a `userNotesCount` that
+  differs from the REST PR, and a self-test that finds different open-PR lists. The self-test runs
+  in the first round with a hub target, and again until one open PR has a label. A network error
+  keeps GraphQL mode, and the round runs in REST mode. A switch writes the log line
+  `graphql off: <reason>` and one `notice` event.
 - Targets: each review link, and the PRs of each worktree and of each live author agent. A repo
   with a hub agent also has the project target and the own open PRs with no worktree (key
   `<slug>-own`). An away hub session counts until its watch ends. A PR is in one author or own
@@ -412,7 +435,7 @@ the `changed` signal, and the waiting connections read the files again.
 | `src/report.rs` | The Markdown text of `watchd report` |
 | `src/view.rs` | The view of a watch key for `watchd follow` and `watchd rows`: the branches in stack order, their PR status, rows, and artifacts, and the common artifacts |
 | `src/core/` | Logic with no input or output: watches, pending items, event log lines, worktree state and targets, the event kinds, status values, and wake sets of each role (`filter.rs`) |
-| `src/forge/` | The GitLab checks. `hub.rs` watches the project. `prs.rs` watches the PRs of a worktree or a review. `lookup.rs` finds the open PR of a branch. The module doc of `mod.rs` has the table of events. |
+| `src/forge/` | The GitLab checks. `hub.rs` watches the project. `prs.rs` watches the PRs of a worktree or a review. `summary.rs` makes the summary fetch. `lookup.rs` finds the open PR of a branch. The module doc of `mod.rs` has the table of events. |
 | `src/router/` | Selects the action of each hub event |
 | `src/workspaces.rs` | The skill scripts of the agent starts and the agent list |
 | `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls |
@@ -448,6 +471,7 @@ the worktree. A review key also has `-review-NUMBER` at the end.
 | `watchd/items/KEY.rows` | The rows of the newest report of the key as JSON, for each role. After each check, the daemon removes the Needs you rows with no pending item, and the rows of an ended PR with no pending item. The view of the key reads them, with the PR state of `watchd/forge/KEY.json`, or of `watchd/forge/SLUG-own.json` for the hub. |
 | `watchd/items/KEY.retries` | The retry count of each failed job of the hub, as `<pipeline id>:<job name>` |
 | `watchd/forge/KEY.json` | The forge state: what GitLab showed at the last check |
+| `watchd/details/PROJECT-NUMBER.json` | The detail cache: the PR detail of one PR (see "Inside the daemon"). `PROJECT` is the project ref of the PR. |
 
 ## Single instance and restart
 

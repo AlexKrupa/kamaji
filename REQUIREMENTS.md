@@ -101,7 +101,8 @@ from a design spec that the user approved.
 - W3.8 (spec) After each quiet round, the interval doubles, up to the cap. A quiet round has no
   event and no move of trunk. A forge round with a failed check keeps the interval.
 - W3.9 The cap of a repo is the smallest `--max-interval` of its live agents, in minutes. The
-  default cap is 10 minutes. A cap below 120 s is the whole interval.
+  default cap is 2 minutes. With a cap of 120 s or less, the interval is the cap and does not
+  double. A running watch keeps its stored cap.
 - W3.10 A `wait` of a session sets the interval of its repos back to 120 s. The next forge round
   starts 120 s after the last forge round. A poke also sets the interval back to 120 s. Each forge
   round checks all targets of the repo.
@@ -117,6 +118,26 @@ from a design spec that the user approved.
 - W3.16 GitLab is the only data source and forge, and the design stays open to a second forge
   such as GitHub.
 - W3.17 The source abstraction comes with the first extra data source.
+- W3.18 With `[forge] graphql = true`, a forge round with at least one target makes one summary
+  fetch: one `glab api graphql` call for the repo. It gives the PR summary of each watched PR and,
+  with a hub target, the open-PR list for the hub check. A round with no target makes no summary
+  fetch. The daemon reads the key from the config of the repo in each round. With `graphql = false`
+  (the default), the daemon makes no summary fetch and keeps no detail cache.
+- W3.19 The PR detail is the REST PR, the discussions, the PR emoji, and the note emoji. In GraphQL
+  mode, the check reuses the PR detail from the detail cache when the `updatedAt` and the
+  `userNotesCount` of the PR summary are the same as in the cache file and the round is not a full
+  round. Else it makes the REST calls and writes the file. The daemon deletes the file of a PR that
+  is in no target of the round.
+- W3.20 A full round fetches the PR detail of every PR. The first forge round of a repo after a
+  daemon start is a full round, then every 5th round.
+- W3.21 These cases switch a repo to REST mode until the daemon restarts: a summary fetch that
+  fails with a non-network error; a response with GraphQL `errors`, `null` data, or a `null`
+  project; a PR count that differs from the request; a `null` `userNotesCount` or author; a
+  `userNotesCount` that differs from the REST PR; and a self-test that finds different open-PR
+  lists. The self-test compares the GraphQL and REST lists in the first round with a hub target. It
+  runs again until one open PR has a label. A network error does not switch the mode: the round
+  runs in REST mode. A switch writes the log line `graphql off: <reason>` and one `notice` event
+  with the text `GraphQL off: <reason>. watchd uses REST until the daemon restarts.`
 
 ## W4 Errors, sleep, and network
 
@@ -207,6 +228,9 @@ from a design spec that the user approved.
   status is `ci_must_pass`. A merged results or merge train pipeline is a pipeline of the head.
 - W5.28 (spec) A `no-pipeline` event comes only if the head is the same as at the last check, and
   only once for each head. GitLab creates the pipeline of a push after the push.
+- W5.29 A `notice` event has a free-text detail from watchd, not from the forge. It goes to the hub
+  only. It has no item: it is one event, and nothing closes it. The router reports it and sends it
+  to no route.
 
 ## W6 Watches
 

@@ -27,6 +27,7 @@ pub enum EventKind {
     NoPipeline,
     Resolved,
     PullBlocked,
+    Notice,
 }
 
 /// The field order is the order that readers expect. An `Option<Option<_>>` field is absent for

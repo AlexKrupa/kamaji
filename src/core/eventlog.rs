@@ -167,7 +167,8 @@ pub fn sound(routed: &RowEvent) -> Sound {
         | EventKind::Comment
         | EventKind::Conflict
         | EventKind::NoPipeline
-        | EventKind::PullBlocked => Sound::Request,
+        | EventKind::PullBlocked
+        | EventKind::Notice => Sound::Request,
         EventKind::Pipeline if event.jobs.is_some() => Sound::Request,
         EventKind::Pipeline
         | EventKind::Opened

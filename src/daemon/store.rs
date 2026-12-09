@@ -1675,10 +1675,7 @@ mod tests {
     fn record_of_an_unknown_format_is_removed_with_a_log_line() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-format", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         std::fs::write(store.dirs.watch("app"), r#"{"version": 9, "key": "app"}"#).unwrap();
 
@@ -1743,10 +1740,7 @@ mod tests {
     fn sidebar_has_the_status_of_the_role() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-sidebar", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         for (key, role) in [("app-1-review-5", Role::Review), ("app-2", Role::Author)] {
             let watch = Watch {
@@ -1779,10 +1773,7 @@ mod tests {
     fn views_have_the_main_worktree_and_the_session_of_the_watch() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-views", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let hub = Watch {
             key: "app".to_string(),
@@ -1858,10 +1849,7 @@ mod tests {
     fn put_back_inbox_puts_the_events_before_the_newer_lines() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-put-back", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let line = |row| {
             format!(
@@ -1882,10 +1870,7 @@ mod tests {
     fn put_back_error_gives_the_error_to_the_next_wait_of_the_session() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-put-back-error", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let ended = SessionKey {
             key: "app".to_string(),
@@ -1906,10 +1891,7 @@ mod tests {
     fn report_has_the_handled_rows_of_its_delivery_and_keeps_the_others() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-routing", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let todo = |row: u64| RowEvent {
             event: Event::new(
@@ -1944,10 +1926,7 @@ mod tests {
     fn take_ask_gives_the_saved_start_one_time() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-asks", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let start = |pipeline: u64| RouteStart {
             route: "debug".to_string(),
@@ -1979,10 +1958,7 @@ mod tests {
     fn sweep_removes_the_rows_file_of_an_ended_worktree_key() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-sweep-rows", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let key = "app-0123456789ab";
         store.report(key, Role::Author, &[], &ReportInput::default()).unwrap();
@@ -1998,10 +1974,7 @@ mod tests {
     fn report_writes_the_rows_file() {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-rows", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let input = ReportInput {
             add: vec![Add {
@@ -2210,10 +2183,7 @@ mod tests {
     fn artifact_store(name: &str) -> (Store, PathBuf) {
         let base = std::env::temp_dir().join(format!("watchd-store-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let store = Store::new(StateDirs {
-            watchd: base.join("watchd"),
-            forge: base.join("watchd/forge"),
-        });
+        let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let path = base.join("wt");
         store.write_worktree(&WorktreeState::new(

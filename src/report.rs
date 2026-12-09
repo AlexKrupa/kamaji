@@ -370,6 +370,7 @@ pub fn sentence(event: &Event) -> String {
         EventKind::Pushed => "New commits".to_string(),
         EventKind::Resolved => by(actor, "resolved your thread"),
         EventKind::PullBlocked => format!("Pull blocked: {detail}"),
+        EventKind::Notice => format!("Notice: {detail}"),
     }
 }
 
@@ -588,6 +589,13 @@ mod tests {
             sentence(&event),
             "Pull blocked: the main worktree has changes in tracked files"
         );
+    }
+
+    #[test]
+    fn notice_row_shows_the_detail() {
+        let event = Event::new(EventKind::Notice, None, None, "", "", "GraphQL off: x.", "");
+
+        assert_eq!(sentence(&event), "Notice: GraphQL off: x.");
     }
 
     #[test]

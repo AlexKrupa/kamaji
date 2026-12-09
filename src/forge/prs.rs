@@ -1,25 +1,39 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::event::{Event, EventKind, short};
 use super::state::{self, PipelineState, PrState, PrsState, WorktreeStatus};
-use super::{CheckContext, ForgeError, add_jobs, all_ok, api_json, api_pages};
+use super::summary::PrSummary;
+use super::{CheckContext, ForgeError, PrCache, SummaryRound, add_jobs, all_ok, api_json, api_pages};
 use crate::glab::{self, Task, permission_for};
 use crate::interval::is_network_error;
 use crate::platform::now_seconds;
 
-const MR_QUERY: &str = "query($path: ID!, $iid: String!) {
-  currentUser { username }
-  project(fullPath: $path) { mergeRequest(iid: $iid) {
-    iid title webUrl sourceBranch targetBranch state draft
+/// The GraphQL fields of `GqlMrBase`.
+macro_rules! mr_base_fields {
+    () => {
+        "iid title webUrl sourceBranch targetBranch state draft
     mergeUser { username }
     headPipeline { id status sha mergeRequestEventType }
     approvedBy { nodes { username } }
     detailedMergeStatus conflicts mergeable
-    mergeabilityChecks { identifier status }
+    mergeabilityChecks { identifier status }"
+    };
+}
+pub(crate) use mr_base_fields;
+
+const MR_QUERY: &str = concat!(
+    "query($path: ID!, $iid: String!) {
+  currentUser { username }
+  project(fullPath: $path) { mergeRequest(iid: $iid) {
+    ",
+    mr_base_fields!(),
+    "
   } }
-}";
+}"
+);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Username {
@@ -199,6 +213,78 @@ struct RestPosition {
     new_line: Option<u64>,
 }
 
+/// The PR detail: the REST data of a PR. In GraphQL mode, also the format of a detail cache file,
+/// with the `updatedAt` and `userNotesCount` of the summary at the fetch.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrDetail {
+    pub updated_at: String,
+    pub user_notes_count: u64,
+    pub description: String,
+    pub labels: Vec<String>,
+    pub diff_refs: Option<DiffRefs>,
+    pub award_emoji: Nodes<GqlEmoji>,
+    pub discussions: Nodes<GqlDiscussion>,
+}
+
+/// The REST calls of the PR detail, before the note URLs are known.
+struct RestDetail {
+    mr: RestMr,
+    discussions: Vec<RestDiscussion>,
+    pr_emoji: Vec<GqlEmoji>,
+    emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>>,
+}
+
+impl RestDetail {
+    fn notes_count(&self) -> u64 {
+        self.mr.user_notes_count.unwrap_or(0)
+    }
+
+    /// `url` is the URL of the PR. `updated_at` and `user_notes_count` are the summary values of
+    /// a detail cache file.
+    fn into_detail(self, url: &str, updated_at: String, user_notes_count: u64) -> PrDetail {
+        PrDetail {
+            updated_at,
+            user_notes_count,
+            description: self.mr.description.unwrap_or_default(),
+            labels: self.mr.labels.unwrap_or_default(),
+            diff_refs: self.mr.diff_refs.map(|refs| DiffRefs {
+                base_sha: refs.base_sha,
+                head_sha: refs.head_sha,
+            }),
+            award_emoji: Nodes { nodes: self.pr_emoji },
+            discussions: Nodes {
+                nodes: self
+                    .discussions
+                    .into_iter()
+                    .map(|discussion| gql_discussion(discussion, url, &self.emoji_by_note))
+                    .collect(),
+            },
+        }
+    }
+}
+
+fn mr_data(me: String, base: GqlMrBase, detail: PrDetail) -> MrData {
+    MrData {
+        current_user: Username { username: me },
+        project: MrProject {
+            merge_request: GqlMr {
+                base,
+                description: detail.description,
+                labels: detail.labels,
+                diff_refs: detail.diff_refs,
+                award_emoji: detail.award_emoji,
+                discussions: detail.discussions,
+            },
+        },
+    }
+}
+
+fn write_json<T: Serialize>(file: &Path, value: &T) -> Result<(), ForgeError> {
+    let mut text = serde_json::to_string(value).expect("a PR serializes");
+    text.push('\n');
+    std::fs::write(file, text).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())))
+}
+
 pub async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let name = format!("{}-{iid}.json", ctx.project_ref);
     let _fetch = match &ctx.cache {
@@ -211,20 +297,87 @@ pub async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError
     {
         return serde_json::from_str(&text).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())));
     }
-    let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
+    let summary = ctx.cache.as_deref().and_then(|cache| {
+        let round = cache.round.as_ref()?;
+        Some((cache, round, round.summary.prs.get(&iid)?))
+    });
+    let data = match summary {
+        Some((cache, round, pr)) => summary_pr(ctx, iid, cache, round, pr, &name).await?,
+        None => rest_pr(ctx, iid).await?,
+    };
+    if let Some(file) = &cached {
+        write_json(file, &data)?;
+    }
+    Ok(data)
+}
+
+/// GraphQL mode: the MR fields come from the summary, and the PR detail from the detail cache
+/// unless the PR changed or the round is full.
+async fn summary_pr(
+    ctx: &CheckContext,
+    iid: u64,
+    cache: &PrCache,
+    round: &SummaryRound,
+    pr: &PrSummary,
+    name: &str,
+) -> Result<MrData, ForgeError> {
+    let file = round.details.join(name);
+    let saved = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<PrDetail>(&text).ok())
+        .filter(|detail| detail.updated_at == pr.updated_at && detail.user_notes_count == pr.user_notes_count);
+    let detail = match saved {
+        Some(detail) if !round.full => detail,
+        _ => {
+            let rest = rest_detail(ctx, iid, rest_fetch(ctx, iid).await).await?;
+            if rest.notes_count() != pr.user_notes_count {
+                cache.record_mismatch(format!("notes count differs from REST on !{iid}"));
+            }
+            let detail = rest.into_detail(&pr.base.web_url, pr.updated_at.clone(), pr.user_notes_count);
+            std::fs::create_dir_all(&round.details)
+                .map_err(|error| ForgeError::Other(format!("{}: {error}", round.details.display())))?;
+            write_json(&file, &detail)?;
+            detail
+        }
+    };
+    Ok(mr_data(round.summary.me.clone(), pr.base.clone(), detail))
+}
+
+async fn rest_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let query = format!("query={MR_QUERY}");
     let path = format!("path={}", ctx.project);
     let iid_field = format!("iid={iid}");
     let graphql_args = ["api", "graphql", "-f", &query, "-f", &path, "-f", &iid_field];
-    let (graphql, rest, discussions, pr_emoji) = tokio::join!(
-        glab::run(&ctx.repo, &graphql_args),
+    let (graphql, fetched) = tokio::join!(glab::run(&ctx.repo, &graphql_args), rest_fetch(ctx, iid));
+    let (me, base) = graphql_pr(graphql, ctx, iid)?;
+    let detail = rest_detail(ctx, iid, fetched)
+        .await?
+        .into_detail(&base.web_url, String::new(), 0);
+    Ok(mr_data(me, base, detail))
+}
+
+type RestFetch = (
+    Result<RestMr, ForgeError>,
+    Result<Vec<RestDiscussion>, ForgeError>,
+    Result<Vec<GqlEmoji>, ForgeError>,
+);
+
+/// The REST MR, its discussions, and the PR emoji.
+async fn rest_fetch(ctx: &CheckContext, iid: u64) -> RestFetch {
+    let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
+    tokio::join!(
         api_json::<RestMr>(ctx.call(&[&mr_path])),
         api_pages::<RestDiscussion>(ctx.call(&[&format!("{mr_path}/discussions?per_page=100"), "--paginate"])),
         api_pages::<GqlEmoji>(ctx.call(&[&format!("{mr_path}/award_emoji?per_page=100")])),
-    );
-    let (me, base) = graphql_pr(graphql, ctx, iid)?;
-    let (rest, discussions) = (rest?, discussions?);
-    let count = rest.user_notes_count.unwrap_or(0);
+    )
+}
+
+/// The first error of `fetched` in call order wins. With no error, the note emoji calls follow.
+async fn rest_detail(ctx: &CheckContext, iid: u64, fetched: RestFetch) -> Result<RestDetail, ForgeError> {
+    let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
+    let (mr, discussions, pr_emoji) = fetched;
+    let (mr, discussions) = (mr?, discussions?);
+    let count = mr.user_notes_count.unwrap_or(0);
     let all_system = discussions
         .iter()
         .flat_map(|d| &d.notes)
@@ -254,34 +407,12 @@ pub async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError
         .into_iter()
         .zip(all_ok(glab::parallel(calls).await)?)
         .collect();
-    let url = base.web_url.clone();
-    let data = MrData {
-        current_user: Username { username: me },
-        project: MrProject {
-            merge_request: GqlMr {
-                base,
-                description: rest.description.unwrap_or_default(),
-                labels: rest.labels.unwrap_or_default(),
-                diff_refs: rest.diff_refs.map(|refs| DiffRefs {
-                    base_sha: refs.base_sha,
-                    head_sha: refs.head_sha,
-                }),
-                award_emoji: Nodes { nodes: pr_emoji },
-                discussions: Nodes {
-                    nodes: discussions
-                        .into_iter()
-                        .map(|discussion| gql_discussion(discussion, &url, &emoji_by_note))
-                        .collect(),
-                },
-            },
-        },
-    };
-    if let Some(file) = &cached {
-        let mut text = serde_json::to_string(&data).expect("a PR serializes");
-        text.push('\n');
-        std::fs::write(file, text).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())))?;
-    }
-    Ok(data)
+    Ok(RestDetail {
+        mr,
+        discussions,
+        pr_emoji,
+        emoji_by_note,
+    })
 }
 
 /// On a GraphQL error, `glab` exits 1 with the body on stdout. A new try gives the same error, but not for a
@@ -1072,13 +1203,14 @@ pub async fn check_prs(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::forge::{CheckArgs, CheckContext};
+    use crate::forge::summary::{PrSummary, Summary};
+    use crate::forge::{CheckArgs, CheckContext, PrCache};
     use serde_json::{Value, json};
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
+    use std::sync::{Arc, OnceLock};
 
     fn pr(patch: impl FnOnce(&mut Value)) -> MrData {
         let mut data = json!({"currentUser": {"username": "me"}, "project": {"mergeRequest": {
@@ -1545,7 +1677,11 @@ mod tests {
         assert!(!is_labels_note("changed ~7 label"));
     }
 
-    fn fake_glab() -> &'static Path {
+    /// For a call with the files `<name>.out` or `<name>.err` in the folder of its project, where
+    /// `<name>` is `graphql` or `rest`, the fake prints them, and with `.err` it exits 1. A REST
+    /// call with the file `<route>.json`, where `<route>` is the path with no query and `_` for
+    /// `/`, prints that file first.
+    pub(in crate::forge) fn fake_glab() -> &'static Path {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         DIR.get_or_init(|| {
             let dir = std::env::temp_dir().join(format!("watchd-glab-{}", std::process::id()));
@@ -1562,9 +1698,20 @@ ls "$base/$tag/live" | wc -l >>"$base/$tag/counts"
 if [ "$tag" = slow ]; then exec sleep 30; fi
 sleep 0.2
 rm -f "$base/$tag/live/$$"
+printf '%s\n' "$@" >>"$base/$tag/args"
+name=rest; [ "$2" = graphql ] && name=graphql
+route=$(printf '%s' "$2" | cut -d'?' -f1 | tr / _)
+if [ -f "$base/$tag/$route.json" ]; then cat "$base/$tag/$route.json"; exit 0; fi
+if [ -f "$base/$tag/$name.out" ] || [ -f "$base/$tag/$name.err" ]; then
+  cat "$base/$tag/$name.out" 2>/dev/null
+  [ -f "$base/$tag/$name.err" ] || exit 0
+  cat "$base/$tag/$name.err" >&2
+  exit 1
+fi
 case "$2" in
   graphql) printf '{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{"iid":"%s","title":"T","webUrl":"u","sourceBranch":"b","state":"opened","draft":false,"mergeUser":null,"headPipeline":null,"approvedBy":{"nodes":[]},"detailedMergeStatus":"MERGEABLE","conflicts":false,"mergeable":true}}}}\n' "$iid" ;;
-  */discussions*|*/award_emoji*) echo '[]' ;;
+  */discussions*|*/award_emoji*|*\?*) echo '[]' ;;
+  user) echo '{"id":1,"username":"me"}' ;;
   *) echo '{}' ;;
 esac
 "#
@@ -1593,6 +1740,131 @@ esac
             project_ref: project.to_string(),
             cache: None,
         }
+    }
+
+    fn serve(project: &str, route: &str, body: Value) {
+        let dir = fake_glab().join(project);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.json", route.replace('/', "_"))), body.to_string()).unwrap();
+    }
+
+    fn summary(updated_at: &str, notes: u64, pipeline: Value) -> Summary {
+        let base = json!({"iid": "5", "title": "T", "webUrl": "u", "sourceBranch": "b",
+            "state": "opened", "draft": false, "mergeUser": null, "headPipeline": pipeline,
+            "approvedBy": {"nodes": []}, "detailedMergeStatus": "MERGEABLE", "conflicts": false,
+            "mergeable": true});
+        let pr = PrSummary {
+            base: serde_json::from_value(base).unwrap(),
+            updated_at: updated_at.to_string(),
+            user_notes_count: notes,
+        };
+        Summary {
+            me: "me".to_string(),
+            prs: BTreeMap::from([(5, pr)]),
+            ..Summary::default()
+        }
+    }
+
+    /// One check of PR 5 with a summary, in a new round. It gives the events, the round cache, and
+    /// the `glab` calls of the check.
+    async fn summary_check(project: &str, summary: Summary, full: bool) -> (Vec<Event>, Arc<PrCache>, String) {
+        let mut ctx = context(project, vec![5]);
+        let round = ctx.repo.join("round");
+        let _ = std::fs::remove_dir_all(&round);
+        std::fs::create_dir_all(&round).unwrap();
+        let calls = ctx.repo.join("args");
+        let _ = std::fs::remove_file(&calls);
+        let cache = Arc::new(PrCache::with_summary(round, summary, full, ctx.repo.join("details")));
+        ctx.cache = Some(cache.clone());
+        let events = check_prs(&ctx).await.unwrap();
+        (events, cache, std::fs::read_to_string(calls).unwrap_or_default())
+    }
+
+    fn rest_comment() -> Value {
+        json!([{"id": "d1", "notes": [{"id": 11, "body": "Hi", "system": false,
+            "author": {"username": "anna"}, "position": null, "resolvable": false}]}])
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unchanged_pr_makes_no_rest_detail_call() {
+        summary_check("unchanged", summary("t1", 0, Value::Null), false).await;
+
+        let (_, _, calls) = summary_check("unchanged", summary("t1", 0, Value::Null), false).await;
+
+        assert!(!calls.contains("discussions"), "{calls}");
+        assert!(!calls.contains("graphql"), "{calls}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_updated_at_fetches_the_detail_again() {
+        summary_check("updated", summary("t1", 0, Value::Null), false).await;
+
+        let (_, _, calls) = summary_check("updated", summary("t2", 0, Value::Null), false).await;
+
+        assert!(calls.contains("discussions"), "{calls}");
+        assert!(!calls.contains("graphql"), "{calls}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_notes_count_fetches_the_detail_again() {
+        summary_check("notes", summary("t1", 0, Value::Null), false).await;
+        serve(
+            "notes",
+            "projects/notes/merge_requests/5",
+            json!({"user_notes_count": 1}),
+        );
+        serve("notes", "projects/notes/merge_requests/5/discussions", rest_comment());
+
+        let (events, cache, calls) = summary_check("notes", summary("t1", 1, Value::Null), false).await;
+
+        assert!(calls.contains("discussions"), "{calls}");
+        assert_eq!(events[0].kind, EventKind::Comment, "{events:?}");
+        assert_eq!(cache.mismatch(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn full_round_fetches_the_detail_again() {
+        summary_check("full", summary("t1", 0, Value::Null), false).await;
+        let reaction = json!([{"name": "tada", "user": {"username": "anna"}}]);
+        serve("full", "projects/full/merge_requests/5/award_emoji", reaction);
+
+        let (events, _, _) = summary_check("full", summary("t1", 0, Value::Null), true).await;
+
+        let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, vec![EventKind::Reaction]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pipeline_change_uses_the_summary() {
+        summary_check("pipeline", summary("t1", 0, Value::Null), false).await;
+        let failed = json!({"id": "gid://gitlab/Ci::Pipeline/7", "status": "FAILED"});
+
+        let (events, _, calls) = summary_check("pipeline", summary("t1", 0, failed), false).await;
+
+        let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, vec![EventKind::Pipeline]);
+        assert!(!calls.contains("discussions"), "{calls}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rest_notes_count_mismatch_is_recorded() {
+        summary_check("mismatch", summary("t1", 0, Value::Null), false).await;
+        serve(
+            "mismatch",
+            "projects/mismatch/merge_requests/5",
+            json!({"user_notes_count": 3}),
+        );
+        serve(
+            "mismatch",
+            "projects/mismatch/merge_requests/5/discussions",
+            rest_comment(),
+        );
+
+        let (events, cache, _) = summary_check("mismatch", summary("t1", 2, Value::Null), false).await;
+
+        let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, vec![EventKind::Comment]);
+        assert_eq!(cache.mismatch().as_deref(), Some("notes count differs from REST on !5"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -100,7 +100,8 @@ pub fn wakes(role: Role, event: &Event) -> bool {
         | EventKind::Mergeable
         | EventKind::Closed
         | EventKind::Unaddressed
-        | EventKind::PullBlocked => role == Role::Hub,
+        | EventKind::PullBlocked
+        | EventKind::Notice => role == Role::Hub,
     }
 }
 
@@ -211,6 +212,15 @@ mod tests {
 
     fn kinds_of(events: &[Event]) -> Vec<EventKind> {
         events.iter().map(|event| event.kind).collect()
+    }
+
+    #[test]
+    fn notice_goes_to_the_hub_only() {
+        let notice = event(EventKind::Notice);
+
+        assert_eq!(filter(Role::Hub, &[], vec![notice.clone()]), vec![notice.clone()]);
+        assert!(filter(Role::Author, &[], vec![notice.clone()]).is_empty());
+        assert!(filter(Role::Review, &[], vec![notice]).is_empty());
     }
 
     #[test]

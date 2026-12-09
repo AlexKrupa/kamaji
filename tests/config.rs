@@ -71,3 +71,36 @@ fn config_get_fails_for_unknown_key() {
     assert_eq!(run.code, 1);
     assert!(run.err.contains("unknown key: routes.nope.skill"), "{}", run.err);
 }
+
+#[test]
+fn forge_graphql_is_off_by_default() {
+    let env = TestEnv::new();
+
+    let run = config_get(&env, &env.repo, &["forge.graphql"]);
+
+    assert_eq!((run.code, run.out.as_str()), (0, "false"), "{}", run.err);
+}
+
+#[test]
+fn project_file_turns_on_forge_graphql() {
+    let env = TestEnv::new();
+    write_user_file(&env, "[forge]\ngraphql = false\n");
+    std::fs::write(env.repo.join(".watchd.toml"), "[forge]\ngraphql = true\n").unwrap();
+
+    let run = config_get(&env, &env.repo, &["forge.graphql"]);
+
+    assert_eq!((run.code, run.out.as_str()), (0, "true"), "{}", run.err);
+}
+
+#[test]
+fn unknown_forge_key_is_an_error() {
+    let env = TestEnv::new();
+    let project = env.repo.join(".watchd.toml");
+    std::fs::write(&project, "[forge]\ngraphq = true\n").unwrap();
+
+    let run = config_get(&env, &env.repo, &["forge.graphql"]);
+
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains(&project.display().to_string()), "{}", run.err);
+    assert!(run.err.contains("graphq"), "{}", run.err);
+}
