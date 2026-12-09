@@ -1,0 +1,25 @@
+[routes.review]
+skill = "review-pr"
+args = "{url}"
+notify = true
+
+[routes.bump]
+skill = "bump"
+args = "{url}"
+notify = true
+
+[routes.debug]
+prompt = """Find why the trunk pipeline {url} fails, and fix it.
+
+Findings of a first triage. Use them as a start, and make sure that they are correct:
+{note}
+
+You have approval to commit the fix. Then finish the branch as the global instructions
+tell: `review-me` in auto mode, then `draft-pr`."""
+ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
+notify = false
+
+[forge]
+graphql = true
+
+[ticket]
