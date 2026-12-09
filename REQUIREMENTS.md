@@ -122,22 +122,27 @@ from a design spec that the user approved.
   fetch: one `glab api graphql` call for the repo. It gives the PR summary of each watched PR and,
   with a hub target, the open-PR list for the hub check. A round with no target makes no summary
   fetch. The daemon reads the key from the config of the repo in each round. With `graphql = false`
-  (the default), the daemon makes no summary fetch and keeps no detail cache.
+  (the default), the daemon makes no summary fetch and writes no detail cache file.
 - W3.19 The PR detail is the REST PR, the discussions, the PR emoji, and the note emoji. In GraphQL
   mode, the check reuses the PR detail from the detail cache when the `updatedAt` and the
   `userNotesCount` of the PR summary are the same as in the cache file and the round is not a full
   round. Else it makes the REST calls and writes the file. The daemon deletes the file of a PR that
   is in no target of the round.
-- W3.20 A full round fetches the PR detail of every PR. The first forge round of a repo after a
-  daemon start is a full round, then every 5th round.
-- W3.21 These cases switch a repo to REST mode until the daemon restarts: a summary fetch that
-  fails with a non-network error; a response with GraphQL `errors`, `null` data, or a `null`
-  project; a PR count that differs from the request; a `null` `userNotesCount` or author; a
-  `userNotesCount` that differs from the REST PR; and a self-test that finds different open-PR
-  lists. The self-test compares the GraphQL and REST lists in the first round with a hub target. It
-  runs again until one open PR has a label. A network error does not switch the mode: the round
-  runs in REST mode. A switch writes the log line `graphql off: <reason>` and one `notice` event
-  with the text `GraphQL off: <reason>. watchd uses REST until the daemon restarts.`
+- W3.20 A full round fetches the PR detail of every PR. The first round in GraphQL mode after a
+  daemon start or after a round in REST mode is a full round, then every 5th round.
+- W3.21 These cases switch a repo to REST mode until the daemon restarts:
+  - a summary fetch that fails with an error that is not a network, auth, or rate-limit error
+  - a response with GraphQL `errors`, `null` data, or a `null` project
+  - a PR count that differs from the request
+  - a `null` `userNotesCount` or author
+  - a `userNotesCount` that differs from a REST PR with the same `updated_at`
+  - a self-test that finds other labels or another author on an open PR with the same `updatedAt`
+
+  The self-test compares the GraphQL and REST lists in the first round with a hub target. It runs
+  again until it compares the same list of open PRs and one open PR has a label. A network, auth,
+  or rate-limit error does not switch the mode: the round runs in REST mode. A switch writes the
+  log line `graphql off: <reason>` and one `notice` event with the text
+  `GraphQL off: <reason>. watchd uses REST until the daemon restarts.`
 
 ## W4 Errors, sleep, and network
 
@@ -325,8 +330,8 @@ from a design spec that the user approved.
   gets these items in its first delivery.
 - W8.6 The hub shows a pending item of an own worktree with no agent as one row, and it starts no
   agent for it.
-- W8.7 `pull-blocked`, to-do items, mentions, and items of own worktrees become report rows with no
-  agent.
+- W8.7 `pull-blocked`, `notice`, to-do items, mentions, and items of own worktrees become report
+  rows with no agent.
 - W8.8 The router runs in the daemon after each hub check, and agents also start between hub turns
   and the hub session does not stall.
 - W8.9 With no hub session open, the router starts no agent.

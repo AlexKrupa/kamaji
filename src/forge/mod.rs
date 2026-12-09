@@ -28,7 +28,7 @@
 //!   trunk-failed    a new failed trunk pipeline, of the newest    a known pipeline, for example
 //!                   20 finished, also one that finishes after a   during a job retry, and a
 //!                   pipeline with a higher id                     pipeline below the known ids
-//!   notice          a free-text detail from watchd, not from the   none
+//!   notice          a free-text detail from watchd, not from the  none
 //!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the review watch reports the other events.
@@ -313,7 +313,7 @@ impl Forge for Gitlab {
                 return Err(SummaryError::Off(format!("no git remote in {}", args.repo.display())));
             };
             let project = project_of_url(&remote);
-            summary::fetch_summary(&args.repo, &project, &uri_encode(&project), &args).await
+            summary::fetch_summary(&project, &uri_encode(&project), &args).await
         })
     }
 }
@@ -332,7 +332,6 @@ struct SummaryRound {
     summary: Summary,
     /// A full round fetches the PR detail of each PR from REST.
     full: bool,
-    /// The folder of the detail cache files.
     details: PathBuf,
 }
 
@@ -351,6 +350,11 @@ impl PrCache {
             round: Some(SummaryRound { summary, full, details }),
             ..PrCache::new(dir)
         }
+    }
+
+    /// The round runs in GraphQL mode.
+    pub fn has_summary(&self) -> bool {
+        self.round.is_some()
     }
 
     /// The first reason of the round to switch the repo to REST mode.

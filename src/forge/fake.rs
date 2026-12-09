@@ -13,6 +13,9 @@
 //! A summary fetch reads the `Summary` of `summary.json`. Else, `summary.err` gives an error: its
 //! first line is `network` or `off`, and the other lines are the text. With neither file, the
 //! summary is empty. The call adds `summary <prs>` to `args`, and ` self-test` with `self_test`.
+//!
+//! In a full round of GraphQL mode, a check adds ` --full` to its `args` line. A check records the
+//! first line of `mismatch` as the mismatch of the round.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -83,8 +86,12 @@ impl FakeForge {
         serde_json::from_str(first).map_err(|error| ForgeError::Other(format!("{file}: {error}")))
     }
 
-    async fn run(&self, args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
-        let line = arguments(&args).join(" ") + "\n";
+    async fn run(&self, args: CheckArgs, full: bool) -> Result<Vec<Event>, ForgeError> {
+        let mut flags = arguments(&args);
+        if full {
+            flags.push("--full".to_string());
+        }
+        let line = flags.join(" ") + "\n";
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -127,8 +134,12 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    fn check(&self, args: CheckArgs, _cache: Arc<PrCache>) -> CheckFuture<'_> {
-        Box::pin(self.run(args))
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
+        if let Some(reason) = take_first_line(&self.dir.join("mismatch")) {
+            cache.record_mismatch(reason);
+        }
+        let full = cache.round.as_ref().is_some_and(|round| round.full);
+        Box::pin(self.run(args, full))
     }
 
     /// The file `lookup-<branch>` gives the PR number. The call adds `lookup <branch>` to `args`.

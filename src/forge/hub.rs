@@ -728,7 +728,7 @@ mod tests {
             .collect()
     }
 
-    /// One hub check with a summary that has the open-MR list. It gives the events and the
+    /// One hub check with a summary that has the open-PR list. It gives the events and the
     /// `glab` calls of the project lists.
     async fn summary_check(opened: serde_json::Value) -> (Vec<Event>, String) {
         let dir = fake_glab().join("hubsummary");

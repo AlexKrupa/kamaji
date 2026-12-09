@@ -83,7 +83,7 @@ the GitLab-specific files use GitLab words.
 | PR summary | The fields of a PR that the summary fetch gives: pipeline, approvals, merge status, and mergeability checks. Fresh in each round. |
 | PR detail | The data of a PR that the summary fetch does not give: the REST PR (description, labels, diff refs, note count), the discussions, the PR emoji, and the note emoji. |
 | detail cache | One file for each PR in `watchd/details/`, with its PR detail and the `updatedAt` and `userNotesCount` of its PR summary. A check reuses it while both are the same. |
-| full round | A forge round that fetches the PR detail of every PR again: the first round of a repo after a daemon start, then every 5th round. |
+| full round | A forge round that fetches the PR detail of every PR again: the first round in GraphQL mode after a daemon start or after a round in REST mode, then every 5th round. |
 | interval | The pause between two forge rounds of a repo. It doubles after a quiet round, up to the cap (default 2 minutes) |
 | quiet round | A forge round with no event, no move of trunk, and no failed check |
 | poke | A request that starts a forge round now |
@@ -93,7 +93,7 @@ the GitLab-specific files use GitLab words.
 
 | Term | Definition |
 | --- | --- |
-| event | One change on the forge that a check finds. Its kind is an event kind. |
+| event | One change on the forge that a check finds, or a notice of watchd. Its kind is an event kind. |
 | notice | An event with a free-text detail for the hub, from watchd and not from the forge. It tells the user about an unusual case. |
 | inbox | The events of a key that no waiter took yet |
 | delivery | The daemon gives the inbox to the waiter. Then the harness wakes the agent. |

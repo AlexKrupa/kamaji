@@ -1,5 +1,5 @@
 //! The summary fetch: one `glab api graphql` call for each forge round of a repo. It gives the PR
-//! summaries of the watched PRs and, for the hub, the open-MR list. A response that GraphQL mode
+//! summaries of the watched PRs and, for the hub, the open-PR list. A response that GraphQL mode
 //! cannot use gives `SummaryError::Off` with the reason.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use super::hub::RestMr;
 use super::prs::{GqlMrBase, Nodes, Username, mr_base_fields};
 use super::{Call, ForgeError, api_pages};
 use crate::glab;
-use crate::platform::utc_seconds;
+use crate::platform::{first_line, utc_seconds};
 
 /// With an empty `iids` list, `mergeRequests` gives all MRs, thus `$watch` skips the field.
 const SUMMARY_QUERY: &str = concat!(
@@ -44,7 +44,7 @@ pub struct Summary {
     pub me: String,
     pub project_ref: String,
     pub prs: BTreeMap<u64, PrSummary>,
-    /// The open-MR list, only with `hub`.
+    /// The open-PR list, only with `hub`.
     pub opened: Option<Vec<RestMr>>,
     /// The self-test passed, and at least one open MR has a label.
     pub labels_seen: bool,
@@ -62,7 +62,7 @@ pub struct SummaryArgs {
     pub repo: PathBuf,
     pub prs: Vec<u64>,
     pub hub: bool,
-    /// With `hub`: compare the open-MR list with the REST list.
+    /// Compare the open-PR list with the REST list. Only with `hub`.
     pub self_test: bool,
 }
 
@@ -124,20 +124,10 @@ fn off(reason: impl Into<String>) -> SummaryError {
     SummaryError::Off(reason.into())
 }
 
-fn first_line(text: &str) -> &str {
-    text.trim().lines().next().unwrap_or_default()
-}
-
 /// `project` is the project path, and `project_ref` its encoded form for REST paths.
-pub async fn fetch_summary(
-    repo: &Path,
-    project: &str,
-    project_ref: &str,
-    args: &SummaryArgs,
-) -> Result<Summary, SummaryError> {
-    let mut iids = args.prs.clone();
-    iids.sort_unstable();
-    iids.dedup();
+pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs) -> Result<Summary, SummaryError> {
+    let repo = args.repo.as_path();
+    let iids = &args.prs;
     let iid_texts: Vec<String> = iids.iter().map(u64::to_string).collect();
     let query = format!("query={SUMMARY_QUERY}");
     let path = format!("path={project}");
@@ -158,14 +148,14 @@ pub async fn fetch_summary(
         "-F",
         &hub,
     ];
-    // The path of the open-MR list of `check_hub`.
+    // The same open-PR list call as `check_hub` makes.
     let rest_call = Call {
         dir: repo.to_path_buf(),
         args: vec![format!(
             "projects/{project_ref}/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100"
         )],
     };
-    let self_test = args.hub && args.self_test;
+    let self_test = args.self_test;
     let (output, rest) = tokio::join!(glab::run(repo, &graphql_args), async move {
         match self_test {
             true => Some(api_pages::<RestMr>(rest_call).await),
@@ -174,7 +164,7 @@ pub async fn fetch_summary(
     });
     let data = response_data(output)?;
     let project = data.project.ok_or_else(|| off("no project data"))?;
-    let prs = watched_prs(project.watched, &iids)?;
+    let prs = watched_prs(project.watched, iids)?;
     let opened = match args.hub {
         true => Some(opened_mrs(project.opened)?),
         false => None,
@@ -183,10 +173,10 @@ pub async fn fetch_summary(
     if let (Some(rest), Some(opened)) = (rest, &opened) {
         let rest = rest.map_err(|error| match error {
             ForgeError::Network(message) => SummaryError::Network(message),
-            error => off(format!("self-test failed: {}", first_line(error.message()))),
+            error => off(format!("self-test failed: {}", first_line(error.message().trim()))),
         })?;
-        compare(opened, &rest)?;
-        labels_seen = opened.iter().any(|mr| !mr.labels.is_empty());
+        let complete = compare(opened, &rest)?;
+        labels_seen = complete && opened.iter().any(|mr| !mr.labels.is_empty());
     }
     Ok(Summary {
         me: data.current_user.map(|user| user.username).unwrap_or_default(),
@@ -219,10 +209,17 @@ pub fn prune_details(dir: &Path, project_ref: &str, keep: &[u64]) {
 /// On a GraphQL error, `glab` exits 1 with the body on stdout.
 fn response_data(output: std::io::Result<std::process::Output>) -> Result<Data, SummaryError> {
     let output = output.map_err(|error| off(format!("query failed: {error}")))?;
-    if !output.status.success()
-        && let glab::ApiError::Network(message) = glab::classify("graphql", &output.stderr)
-    {
-        return Err(SummaryError::Network(message));
+    // An auth error or a rate limit can pass, so the round runs in REST mode and the next round
+    // tries GraphQL again.
+    if !output.status.success() {
+        match glab::classify("graphql", &output.stderr) {
+            glab::ApiError::Network(message) => return Err(SummaryError::Network(message)),
+            error @ glab::ApiError::Auth { .. } => return Err(SummaryError::Network(error.to_string())),
+            glab::ApiError::Other(message) if message.contains("HTTP 429") => {
+                return Err(SummaryError::Network(message));
+            }
+            glab::ApiError::Other(_) => {}
+        }
     }
     let response = serde_json::from_slice::<Response>(&output.stdout);
     if let Ok(Response {
@@ -230,11 +227,11 @@ fn response_data(output: std::io::Result<std::process::Output>) -> Result<Data, 
     }) = &response
         && let Some(error) = errors.first()
     {
-        return Err(off(format!("query failed: {}", first_line(&error.message))));
+        return Err(off(format!("query failed: {}", first_line(error.message.trim()))));
     }
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let text = match first_line(&stderr) {
+        let text = match first_line(stderr.trim()) {
             "" => output.status.to_string(),
             line => line.to_string(),
         };
@@ -304,19 +301,13 @@ fn opened_mrs(opened: Option<Nodes<Option<OpenedMr>>>) -> Result<Vec<RestMr>, Su
 }
 
 /// REST time stamps have milliseconds and GraphQL ones do not, and the two label orders can
-/// differ.
-fn compare(graphql: &[RestMr], rest: &[RestMr]) -> Result<(), SummaryError> {
+/// differ. An MR can change between the two calls: a different iid set or `updatedAt` gives an
+/// incomplete test (`false`), and the next round runs it again.
+fn compare(graphql: &[RestMr], rest: &[RestMr]) -> Result<bool, SummaryError> {
     let graphql: BTreeMap<u64, &RestMr> = graphql.iter().map(|mr| (mr.iid, mr)).collect();
     let rest: BTreeMap<u64, &RestMr> = rest.iter().map(|mr| (mr.iid, mr)).collect();
     let differ = |field: &str, iid: u64| off(format!("{field} differ from REST on !{iid}"));
-    let only_one = graphql
-        .keys()
-        .chain(rest.keys())
-        .filter(|iid| !(graphql.contains_key(iid) && rest.contains_key(iid)))
-        .min();
-    if let Some(iid) = only_one {
-        return Err(differ("iids", *iid));
-    }
+    let mut complete = graphql.keys().eq(rest.keys());
     let sorted = |labels: &[String]| {
         let mut labels = labels.to_vec();
         labels.sort();
@@ -324,17 +315,22 @@ fn compare(graphql: &[RestMr], rest: &[RestMr]) -> Result<(), SummaryError> {
     };
     let seconds = |mr: &RestMr| mr.updated_at.as_deref().and_then(utc_seconds);
     for (iid, mr) in &graphql {
-        let other = &rest[iid];
+        let Some(other) = rest.get(iid) else {
+            continue;
+        };
+        if seconds(mr) != seconds(other) {
+            complete = false;
+            continue;
+        }
         let fields = [
             ("labels", sorted(&mr.labels) == sorted(&other.labels)),
             ("author", mr.author.username == other.author.username),
-            ("updatedAt", seconds(mr) == seconds(other)),
         ];
         if let Some((field, _)) = fields.iter().find(|(_, same)| !same) {
             return Err(differ(field, *iid));
         }
     }
-    Ok(())
+    Ok(complete)
 }
 
 #[cfg(test)]
@@ -389,7 +385,7 @@ mod tests {
             hub: true,
             self_test,
         };
-        fetch_summary(&repo, project, project, &args).await
+        fetch_summary(project, project, &args).await
     }
 
     fn off(reason: &str) -> Result<(), SummaryError> {
@@ -486,6 +482,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn auth_error_and_rate_limit_are_not_off() {
+        let cases = [
+            ("summary-auth", "glab: HTTP 401 Unauthorized"),
+            ("summary-limit", "glab: HTTP 429 Too Many Requests"),
+        ];
+
+        for (project, stderr) in cases {
+            respond(project, "graphql", &Value::String(String::new()), Some(stderr));
+
+            let result = summary(project, vec![1], false).await;
+
+            assert!(matches!(result, Err(SummaryError::Network(_))), "{project}: {result:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn dropped_labels_turn_graphql_off() {
         respond(
             "summary-labels",
@@ -498,6 +510,73 @@ mod tests {
         let result = summary("summary-labels", vec![], true).await;
 
         assert_eq!(result.map(|_| ()), off("labels differ from REST on !3"));
+    }
+
+    #[tokio::test]
+    async fn open_mr_with_no_author_turns_graphql_off() {
+        let mut mr = opened(3, &[]);
+        mr["author"] = Value::Null;
+        respond("summary-author-null", "graphql", &response(vec![], vec![mr]), None);
+
+        let result = summary("summary-author-null", vec![], false).await;
+
+        assert_eq!(result.map(|_| ()), off("no author on !3"));
+    }
+
+    #[tokio::test]
+    async fn other_author_turns_graphql_off() {
+        let mut author = rest(3, &[]);
+        author["author"]["username"] = json!("bob");
+        respond(
+            "summary-author",
+            "graphql",
+            &response(vec![], vec![opened(3, &[])]),
+            None,
+        );
+        respond("summary-author", "rest", &json!([author]), None);
+
+        let result = summary("summary-author", vec![], true).await;
+
+        assert_eq!(result.map(|_| ()), off("author differ from REST on !3"));
+    }
+
+    #[tokio::test]
+    async fn mr_change_between_the_two_lists_leaves_the_self_test_open() {
+        let mut updated = rest(3, &["a"]);
+        updated["updated_at"] = json!("2026-12-01T10:05:00.000Z");
+        let cases = [("summary-iids", rest(4, &["a"])), ("summary-updated", updated)];
+
+        for (project, rest) in cases {
+            respond(project, "graphql", &response(vec![], vec![opened(3, &["a"])]), None);
+            respond(project, "rest", &json!([rest]), None);
+
+            let summary = summary(project, vec![], true).await.unwrap();
+
+            assert!(!summary.labels_seen, "{project}");
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_rest_list_in_the_self_test_turns_graphql_off() {
+        respond(
+            "summary-rest-fail",
+            "graphql",
+            &response(vec![], vec![opened(3, &[])]),
+            None,
+        );
+        respond(
+            "summary-rest-fail",
+            "rest",
+            &Value::String(String::new()),
+            Some("glab: 500 Internal Server Error"),
+        );
+
+        let result = summary("summary-rest-fail", vec![], true).await;
+
+        assert!(
+            matches!(&result, Err(SummaryError::Off(reason)) if reason.starts_with("self-test failed:")),
+            "{result:?}"
+        );
     }
 
     #[tokio::test]

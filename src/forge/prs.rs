@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -9,9 +8,9 @@ use super::summary::PrSummary;
 use super::{CheckContext, ForgeError, PrCache, SummaryRound, add_jobs, all_ok, api_json, api_pages};
 use crate::glab::{self, Task, permission_for};
 use crate::interval::is_network_error;
-use crate::platform::now_seconds;
+use crate::persist;
+use crate::platform::{now_seconds, utc_seconds};
 
-/// The GraphQL fields of `GqlMrBase`.
 macro_rules! mr_base_fields {
     () => {
         "iid title webUrl sourceBranch targetBranch state draft
@@ -181,6 +180,7 @@ struct RestMr {
     labels: Option<Vec<String>>,
     diff_refs: Option<RestDiffRefs>,
     user_notes_count: Option<u64>,
+    updated_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -216,14 +216,14 @@ struct RestPosition {
 /// The PR detail: the REST data of a PR. In GraphQL mode, also the format of a detail cache file,
 /// with the `updatedAt` and `userNotesCount` of the summary at the fetch.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PrDetail {
-    pub updated_at: String,
-    pub user_notes_count: u64,
-    pub description: String,
-    pub labels: Vec<String>,
-    pub diff_refs: Option<DiffRefs>,
-    pub award_emoji: Nodes<GqlEmoji>,
-    pub discussions: Nodes<GqlDiscussion>,
+struct PrDetail {
+    updated_at: String,
+    user_notes_count: u64,
+    description: String,
+    labels: Vec<String>,
+    diff_refs: Option<DiffRefs>,
+    award_emoji: Nodes<GqlEmoji>,
+    discussions: Nodes<GqlDiscussion>,
 }
 
 /// The REST calls of the PR detail, before the note URLs are known.
@@ -235,10 +235,6 @@ struct RestDetail {
 }
 
 impl RestDetail {
-    fn notes_count(&self) -> u64 {
-        self.mr.user_notes_count.unwrap_or(0)
-    }
-
     /// `url` is the URL of the PR. `updated_at` and `user_notes_count` are the summary values of
     /// a detail cache file.
     fn into_detail(self, url: &str, updated_at: String, user_notes_count: u64) -> PrDetail {
@@ -279,12 +275,6 @@ fn mr_data(me: String, base: GqlMrBase, detail: PrDetail) -> MrData {
     }
 }
 
-fn write_json<T: Serialize>(file: &Path, value: &T) -> Result<(), ForgeError> {
-    let mut text = serde_json::to_string(value).expect("a PR serializes");
-    text.push('\n');
-    std::fs::write(file, text).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())))
-}
-
 pub async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let name = format!("{}-{iid}.json", ctx.project_ref);
     let _fetch = match &ctx.cache {
@@ -306,12 +296,12 @@ pub async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError
         None => rest_pr(ctx, iid).await?,
     };
     if let Some(file) = &cached {
-        write_json(file, &data)?;
+        persist::write_json(file, &data).map_err(|error| ForgeError::Other(format!("{}: {error}", file.display())))?;
     }
     Ok(data)
 }
 
-/// GraphQL mode: the MR fields come from the summary, and the PR detail from the detail cache
+/// GraphQL mode: the PR fields come from the summary, and the PR detail from the detail cache
 /// unless the PR changed or the round is full.
 async fn summary_pr(
     ctx: &CheckContext,
@@ -330,13 +320,16 @@ async fn summary_pr(
         Some(detail) if !round.full => detail,
         _ => {
             let rest = rest_detail(ctx, iid, rest_fetch(ctx, iid).await).await?;
-            if rest.notes_count() != pr.user_notes_count {
+            // A note between the summary and the REST call changes both counts and `updated_at`.
+            let rest_seconds = rest.mr.updated_at.as_deref().and_then(utc_seconds);
+            let same_time = rest_seconds.is_some() && rest_seconds == utc_seconds(&pr.updated_at);
+            if same_time && rest.mr.user_notes_count.unwrap_or(0) != pr.user_notes_count {
                 cache.record_mismatch(format!("notes count differs from REST on !{iid}"));
             }
             let detail = rest.into_detail(&pr.base.web_url, pr.updated_at.clone(), pr.user_notes_count);
-            std::fs::create_dir_all(&round.details)
-                .map_err(|error| ForgeError::Other(format!("{}: {error}", round.details.display())))?;
-            write_json(&file, &detail)?;
+            // The cache only saves calls: a failed write costs a REST fetch in the next round.
+            let _ = std::fs::create_dir_all(&round.details);
+            let _ = persist::write_json(&file, &detail);
             detail
         }
     };
@@ -362,7 +355,6 @@ type RestFetch = (
     Result<Vec<GqlEmoji>, ForgeError>,
 );
 
-/// The REST MR, its discussions, and the PR emoji.
 async fn rest_fetch(ctx: &CheckContext, iid: u64) -> RestFetch {
     let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
     tokio::join!(
@@ -1846,25 +1838,39 @@ esac
         assert!(!calls.contains("discussions"), "{calls}");
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn rest_notes_count_mismatch_is_recorded() {
-        summary_check("mismatch", summary("t1", 0, Value::Null), false).await;
+    /// The second check of PR 5: the summary has 2 notes, and the REST PR has 3 notes and
+    /// `rest_updated_at`.
+    async fn notes_count_check(project: &str, rest_updated_at: &str) -> (Vec<Event>, Arc<PrCache>) {
+        let summary_updated_at = "2026-12-01T10:00:00Z";
+        summary_check(project, summary(summary_updated_at, 0, Value::Null), false).await;
         serve(
-            "mismatch",
-            "projects/mismatch/merge_requests/5",
-            json!({"user_notes_count": 3}),
+            project,
+            &format!("projects/{project}/merge_requests/5"),
+            json!({"user_notes_count": 3, "updated_at": rest_updated_at}),
         );
         serve(
-            "mismatch",
-            "projects/mismatch/merge_requests/5/discussions",
+            project,
+            &format!("projects/{project}/merge_requests/5/discussions"),
             rest_comment(),
         );
+        let (events, cache, _) = summary_check(project, summary(summary_updated_at, 2, Value::Null), false).await;
+        (events, cache)
+    }
 
-        let (events, cache, _) = summary_check("mismatch", summary("t1", 2, Value::Null), false).await;
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rest_notes_count_mismatch_is_recorded() {
+        let (events, cache) = notes_count_check("mismatch", "2026-12-01T10:00:00.123Z").await;
 
         let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
         assert_eq!(kinds, vec![EventKind::Comment]);
         assert_eq!(cache.mismatch().as_deref(), Some("notes count differs from REST on !5"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn notes_count_of_a_newer_rest_pr_is_no_mismatch() {
+        let (_, cache) = notes_count_check("mismatch-newer", "2026-12-01T10:00:07.000Z").await;
+
+        assert_eq!(cache.mismatch(), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -118,6 +118,10 @@ fn days_of(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+pub fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
+}
+
 /// The Unix time of an ISO 8601 time stamp such as `2026-10-26T07:33:20.123Z` or one with a
 /// `+02:00` offset.
 pub fn utc_seconds(text: &str) -> Option<i64> {

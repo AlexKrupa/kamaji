@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, MutexGuard, Notify, RwLock};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
-use self::store::{Store, first_line};
+use self::store::Store;
 use crate::config::Matcher;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
@@ -32,7 +32,7 @@ use crate::local::{
     list_worktrees, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::{StateDirs, home};
-use crate::platform::{full_wake, now_seconds, online, redirect_output};
+use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
 use crate::protocol::Answer;
 use crate::router::execute::{ExecuteContext, event_routes, execute, new_start, run_start};
 use crate::router::retry::Retry;
@@ -137,7 +137,7 @@ pub struct Memory {
     pub next_waiter: u64,
     /// The slugs in REST mode until the daemon restarts, with `graphql = true` in the config.
     graphql_off: HashSet<String>,
-    /// The forge rounds of each slug since the daemon start.
+    /// The GraphQL rounds of each slug since the daemon start or the last round in REST mode.
     round_index: HashMap<String, u64>,
     /// The slugs with a self-test that saw a label.
     self_tested: HashSet<String>,
@@ -792,7 +792,7 @@ impl Daemon {
     }
 
     /// One event for the hub, with no item: nothing closes it. The caller logs.
-    pub async fn notice(self: &Arc<Self>, slug: &str, repo: &Path, text: &str) {
+    async fn notice(self: &Arc<Self>, slug: &str, repo: &Path, text: &str) {
         let event = Event::new(EventKind::Notice, None, None, "", "", text, "");
         let memory = self.lock().await;
         let (memory, _) = self.route(memory, &hub_target(slug, repo), vec![event]).await;
@@ -932,7 +932,6 @@ impl Daemon {
             let round_index = memory.round_index.get(slug).copied().unwrap_or(0);
             (graphql, round_index % 5 == 0, memory.self_tested.contains(slug))
         };
-        // A round with no target makes no forge call.
         if !graphql || targets.is_empty() {
             return PrCache::new(dir);
         }
@@ -998,7 +997,12 @@ impl Daemon {
             self.graphql_off(slug, repo, &reason).await;
         }
         let mut memory = self.lock().await;
-        *memory.round_index.entry(slug.to_string()).or_default() += 1;
+        let round_index = memory.round_index.entry(slug.to_string()).or_default();
+        // A round in REST mode writes no detail file, so the next round in GraphQL mode is full.
+        *round_index = match cache.has_summary() {
+            true => *round_index + 1,
+            false => 0,
+        };
         // No check takes the poke of a key with no target: the forge round is its answer.
         memory
             .pokes

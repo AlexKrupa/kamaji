@@ -1098,22 +1098,74 @@ fn summary_lines(w: &Watchd) -> Vec<String> {
 
 const FALLBACK: &str = "GraphQL off: no project data. watchd uses REST until the daemon restarts.";
 
+/// For each round with a summary call: the round is full, from the `--full` of its check lines.
+fn full_rounds(w: &Watchd) -> Vec<bool> {
+    let mut rounds = Vec::new();
+    for line in w.args().lines() {
+        match (line.starts_with("summary"), rounds.last_mut()) {
+            (true, _) => rounds.push(false),
+            (false, Some(full)) => *full |= line.contains("--full"),
+            (false, None) => {}
+        }
+    }
+    rounds
+}
+
 #[test]
 fn graphql_round_calls_summary_once() {
     let w = graphql_hub(None);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     w.managed_rounds(1);
     w.clear_args();
+    let done = w.log_count("round done:");
 
     w.managed_rounds(3);
 
-    let args = w.args();
-    let rounds: Vec<&str> = args.split("summary").skip(1).collect();
-    assert!(rounds.len() >= 3, "{args}");
-    for round in &rounds[..rounds.len() - 1] {
-        assert_eq!(round.lines().skip(1).count(), 2, "{args}");
-    }
-    assert_eq!(summary_lines(&w)[0], "summary 5 self-test", "{args}");
+    let rounds = w.log_count("round done:") - done;
+    let summaries = summary_lines(&w);
+    assert!(summaries.len().abs_diff(rounds) <= 1, "{rounds} rounds: {}", w.args());
+    assert_eq!(summaries[0], "summary 5 self-test", "{}", w.args());
+}
+
+#[test]
+fn first_and_each_fifth_graphql_round_is_full() {
+    let w = graphql_hub(None);
+
+    w.managed_rounds(7);
+
+    let full = full_rounds(&w);
+    assert!(full.len() >= 7, "{}", w.args());
+    assert_eq!(full[..6], [true, false, false, false, false, true], "{}", w.args());
+}
+
+#[test]
+fn graphql_round_after_a_rest_round_is_full() {
+    let w = graphql_hub(Some("network\nconnection refused\n"));
+    w.managed_rounds(2);
+    let rest_rounds = summary_lines(&w).len();
+    std::fs::remove_file(w.events.join("summary.err")).unwrap();
+
+    w.managed_rounds(2);
+
+    let full = full_rounds(&w);
+    assert!(full.len() > rest_rounds, "{}", w.args());
+    assert!(full[..rest_rounds].iter().all(|full| !full), "{}", w.args());
+    assert!(full[rest_rounds], "{}", w.args());
+}
+
+#[test]
+fn mismatch_in_a_round_switches_to_rest_with_a_notice() {
+    let w = graphql_hub(None);
+    std::fs::write(w.events.join("mismatch"), "notes count differs from REST on !5\n").unwrap();
+    let fallback = "GraphQL off: notes count differs from REST on !5. watchd uses REST until the daemon restarts.";
+    assert!(wait_for(10, || rows(&w).contains(fallback)), "{}", w.log());
+    w.clear_args();
+
+    w.managed_rounds(2);
+
+    assert_eq!(rows(&w).matches(fallback).count(), 1, "{}", rows(&w));
+    assert_eq!(w.log_count("graphql off: notes count differs"), 1, "{}", w.log());
+    assert_eq!(summary_lines(&w), Vec::<String>::new());
 }
 
 #[test]

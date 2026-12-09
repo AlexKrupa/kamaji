@@ -17,7 +17,8 @@ watch gives only the review request, the `opened` event, and the `labels` event.
 the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
-view of the watch shows them: `pull-blocked`, `note`, `reaction`, and the items of own worktrees.
+view of the watch shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own
+worktrees.
 The next report also has their rows.
 
 A `trunk-failed` event is a failed pipeline of the trunk. Its `number` and `title` are null. Its

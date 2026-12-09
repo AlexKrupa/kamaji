@@ -23,7 +23,7 @@ use crate::key::{author_key, is_worktree_key, review_key};
 use crate::local::{git, repo_of};
 use crate::paths::{StateDirs, session_id};
 use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, write_atomic, write_json};
-use crate::platform::{local_time, now_seconds, process_alive, utc_timestamp};
+use crate::platform::{first_line, local_time, now_seconds, process_alive, utc_timestamp};
 use crate::protocol::{DebugState, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
 use crate::router::{RouteStart, Routing};
@@ -74,10 +74,6 @@ fn draft_titles(artifacts: &[StoredArtifact]) -> BTreeMap<String, String> {
             Some((artifact.branch.clone()?, title.trim().to_string()))
         })
         .collect()
-}
-
-pub fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or_default()
 }
 
 fn lines_of<T: Serialize>(values: &[T]) -> String {

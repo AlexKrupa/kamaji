@@ -149,7 +149,7 @@ placeholder = "ABC-0"                           # The ticket id of work with no 
   `match`, `author` without `comment`, and a bad regex (the error names `routes.<name>.match`).
 - The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
   skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
-- The daemon reads the files at each hub round of a repo, and again only after a change of the
+- The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.
 - `watchd config get <key> [--repo PATH]` prints one merged value, for example
@@ -269,19 +269,24 @@ flowchart TB
   the repo in each round. A round with no target makes no summary fetch.
 - PR detail and detail cache: the PR summary is fresh in each round. The PR detail is the REST PR,
   the discussions, and the emoji. It is in one file for each PR, `details/PROJECT-NUMBER.json`
-  (`src/forge/prs.rs`, `PrCache`), with the `updatedAt` and `userNotesCount` of the PR summary. If
-  both are the same as in the file, the check uses the file and makes no REST detail call. The
-  daemon deletes the file of a PR that is in no target of the round.
-- Full round: the first forge round of a repo after a daemon start, then every 5th round. It
-  fetches the PR detail of every PR again, because a reaction or a resolved thread does not change
-  `updatedAt`.
-- GraphQL fallback: these cases switch a repo to REST mode until the daemon restarts: a summary
-  fetch with a non-network error, a response with `errors`, `null` data, or a `null` project, a PR
-  count that differs from the request, a `null` `userNotesCount` or author, a `userNotesCount` that
-  differs from the REST PR, and a self-test that finds different open-PR lists. The self-test runs
-  in the first round with a hub target, and again until one open PR has a label. A network error
-  keeps GraphQL mode, and the round runs in REST mode. A switch writes the log line
-  `graphql off: <reason>` and one `notice` event.
+  (`src/forge/prs.rs`, `summary_pr`), with the `updatedAt` and `userNotesCount` of the PR
+  summary. If both are the same as in the file, the check uses the file and makes no REST detail
+  call. The daemon deletes the file of a PR that is in no target of the round.
+- Full round: the first round in GraphQL mode after a daemon start or after a round in REST mode,
+  then every 5th round. It fetches the PR detail of every PR again, because a reaction or a
+  resolved thread does not change `updatedAt`. A round in REST mode writes no detail cache file.
+- GraphQL fallback: these cases switch a repo to REST mode until the daemon restarts:
+  - a failed summary fetch with an error that is not a network, auth, or rate-limit error
+  - a response with `errors`, `null` data, or a `null` project
+  - a PR count that differs from the request
+  - a `null` `userNotesCount` or author
+  - a `userNotesCount` that differs from a REST PR with the same `updated_at`
+  - a self-test that finds other labels or another author on an open PR with the same `updatedAt`
+
+  The self-test runs in the first round with a hub target. It runs again until it compares the same
+  open-PR list and one open PR has a label. A network, auth, or rate-limit error keeps GraphQL mode,
+  and the round runs in REST mode. A switch writes the log line `graphql off: <reason>` and one
+  `notice` event.
 - Targets: each review link, and the PRs of each worktree and of each live author agent. A repo
   with a hub agent also has the project target and the own open PRs with no worktree (key
   `<slug>-own`). An away hub session counts until its watch ends. A PR is in one author or own
@@ -410,7 +415,7 @@ flowchart TB
   | Failed trunk job, runner failure | Retry, 2 times at most | No row, no retry |
   | Failed trunk job, other failure | The hub agent runs a triage, then answers the ask of the `debug` route, and the daemon starts the debug agent | No row, and the hub agent gets no event |
   | Event that matches a custom route | The route starts its agent, or asks the hub agent first if its `ask` applies | Pending row with the cell `Route <name> matched`. No agent |
-  | To-dos, mentions, comments on PRs of other people, `pull-blocked`, items of own worktrees | Rows | Rows |
+  | To-dos, mentions, comments on PRs of other people, `pull-blocked`, `notice`, items of own worktrees | Rows | Rows |
 
 - Wake sets: for the events that go to a live author or review agent, `src/core/filter.rs` gives the
   wake set of the role (author, review, or bump). The rows with no waking event are handled rows,
