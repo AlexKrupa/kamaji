@@ -1098,13 +1098,13 @@ fn summary_lines(w: &Watchd) -> Vec<String> {
 
 const FALLBACK: &str = "GraphQL off: no project data. watchd uses REST until the daemon restarts.";
 
-/// For each round with a summary call: the round is full, from the `--full` of its check lines.
+/// For each round with a summary call: the round is full, from the `full` lines of its checks.
 fn full_rounds(w: &Watchd) -> Vec<bool> {
     let mut rounds = Vec::new();
     for line in w.args().lines() {
         match (line.starts_with("summary"), rounds.last_mut()) {
             (true, _) => rounds.push(false),
-            (false, Some(full)) => *full |= line.contains("--full"),
+            (false, Some(full)) => *full |= line == "full",
             (false, None) => {}
         }
     }

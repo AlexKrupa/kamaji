@@ -14,7 +14,7 @@
 //! first line is `network` or `off`, and the other lines are the text. With neither file, the
 //! summary is empty. The call adds `summary <prs>` to `args`, and ` self-test` with `self_test`.
 //!
-//! In a full round of GraphQL mode, a check adds ` --full` to its `args` line. A check records the
+//! In a full round of GraphQL mode, a check adds a `full` line to `args` before its own line. A check records the
 //! first line of `mismatch` as the mismatch of the round.
 
 use std::path::{Path, PathBuf};
@@ -87,11 +87,10 @@ impl FakeForge {
     }
 
     async fn run(&self, args: CheckArgs, full: bool) -> Result<Vec<Event>, ForgeError> {
-        let mut flags = arguments(&args);
         if full {
-            flags.push("--full".to_string());
+            self.log("full");
         }
-        let line = flags.join(" ") + "\n";
+        let line = arguments(&args).join(" ") + "\n";
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
