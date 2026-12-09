@@ -1219,8 +1219,9 @@ fn pr_in_no_target_loses_its_detail_file() {
 }
 
 #[test]
-fn graphql_off_by_default_calls_no_summary() {
+fn graphql_false_calls_no_summary() {
     let w = Watchd::new();
+    std::fs::write(w.env.repo.join(".watchd.toml"), "[forge]\ngraphql = false\n").unwrap();
     live_hub(&w);
 
     w.managed_rounds(2);

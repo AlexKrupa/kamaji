@@ -118,11 +118,11 @@ from a design spec that the user approved.
 - W3.16 GitLab is the only data source and forge, and the design stays open to a second forge
   such as GitHub.
 - W3.17 The source abstraction comes with the first extra data source.
-- W3.18 With `[forge] graphql = true`, a forge round with at least one target makes one summary
-  fetch: one `glab api graphql` call for the repo. It gives the PR summary of each watched PR and,
-  with a hub target, the open-PR list for the hub check. A round with no target makes no summary
-  fetch. The daemon reads the key from the config of the repo in each round. With `graphql = false`
-  (the default), the daemon makes no summary fetch and writes no detail cache file.
+- W3.18 With `[forge] graphql = true` (the default), a forge round with at least one target makes
+  one summary fetch: one `glab api graphql` call for the repo. It gives the PR summary of each
+  watched PR and, with a hub target, the open-PR list for the hub check. A round with no target
+  makes no summary fetch. The daemon reads the key from the config of the repo in each round. With
+  `graphql = false`, the daemon makes no summary fetch and writes no detail cache file.
 - W3.19 The PR detail is the REST PR, the discussions, the PR emoji, and the note emoji. In GraphQL
   mode, the check reuses the PR detail from the detail cache when the `updatedAt` and the
   `userNotesCount` of the PR summary are the same as in the cache file and the round is not a full

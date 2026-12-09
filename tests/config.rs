@@ -73,23 +73,23 @@ fn config_get_fails_for_unknown_key() {
 }
 
 #[test]
-fn forge_graphql_is_off_by_default() {
+fn forge_graphql_is_on_by_default() {
     let env = TestEnv::new();
-
-    let run = config_get(&env, &env.repo, &["forge.graphql"]);
-
-    assert_eq!((run.code, run.out.as_str()), (0, "false"), "{}", run.err);
-}
-
-#[test]
-fn project_file_turns_on_forge_graphql() {
-    let env = TestEnv::new();
-    write_user_file(&env, "[forge]\ngraphql = false\n");
-    std::fs::write(env.repo.join(".watchd.toml"), "[forge]\ngraphql = true\n").unwrap();
 
     let run = config_get(&env, &env.repo, &["forge.graphql"]);
 
     assert_eq!((run.code, run.out.as_str()), (0, "true"), "{}", run.err);
+}
+
+#[test]
+fn project_file_turns_off_forge_graphql() {
+    let env = TestEnv::new();
+    write_user_file(&env, "[forge]\ngraphql = true\n");
+    std::fs::write(env.repo.join(".watchd.toml"), "[forge]\ngraphql = false\n").unwrap();
+
+    let run = config_get(&env, &env.repo, &["forge.graphql"]);
+
+    assert_eq!((run.code, run.out.as_str()), (0, "false"), "{}", run.err);
 }
 
 #[test]

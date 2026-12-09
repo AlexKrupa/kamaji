@@ -79,7 +79,7 @@ the GitLab-specific files use GitLab words.
 | local round | One git pass over all managed repos at each tick. No network. |
 | forge round | One pass of one repo: fetch, fast-forward of the main worktree, PR lookup, one check for each target |
 | check | One forge call for one target. It gives events. |
-| summary fetch | One `glab api graphql` call for the repo in a forge round. It gives the PR summaries and, with a hub target, the open-PR list. Only with `[forge] graphql = true`. |
+| summary fetch | One `glab api graphql` call for the repo in a forge round. It gives the PR summaries and, with a hub target, the open-PR list. Only with `[forge] graphql = true`, the default. |
 | PR summary | The fields of a PR that the summary fetch gives: pipeline, approvals, merge status, and mergeability checks. Fresh in each round. |
 | PR detail | The data of a PR that the summary fetch does not give: the REST PR (description, labels, diff refs, note count), the discussions, the PR emoji, and the note emoji. |
 | detail cache | One file for each PR in `watchd/details/`, with its PR detail and the `updatedAt` and `userNotesCount` of its PR summary. A check reuses it while both are the same. |

@@ -92,7 +92,8 @@ Two TOML files give the config of a repo (`src/config.rs`):
    personal: git ignores it.
 
 Both files have the same keys. A project value replaces the user value for each key. The built-in
-defaults give the keys that neither file sets. A missing file is the same as an empty file. An
+defaults in `defaults.toml` give the keys that neither file sets. The build puts that file into the
+binary, so a change needs `build.sh`. A missing file is the same as an empty file. An
 unknown key or an unknown template variable is an error.
 
 ```toml
@@ -122,7 +123,7 @@ match = { label = "flaky" }                      # Or { comment = "^/fix", autho
                                                  # Or { trunk-job = "detekt*" }
 
 [forge]
-graphql = false  # Try one GraphQL summary fetch per round, with a REST fallback
+graphql = true  # One GraphQL summary fetch per round, with a REST fallback
 
 # No defaults
 [ticket]
@@ -263,10 +264,10 @@ flowchart TB
   cap. A `wait` of a session sets the interval back to 120 seconds, or to the shorter cap. A poke
   sets the interval back too, and ends it early. After a network error or a system sleep, the loop
   waits for the network.
-- Summary fetch: with `[forge] graphql = true`, a forge round with a target starts with one
-  `glab api graphql` call (`src/forge/summary.rs`). It gives the PR summary of each watched PR and,
-  with a hub target, the open-PR list for the hub check. The daemon reads the key from the config of
-  the repo in each round. A round with no target makes no summary fetch.
+- Summary fetch: with `[forge] graphql = true` (the default), a forge round with a target starts
+  with one `glab api graphql` call (`src/forge/summary.rs`). It gives the PR summary of each
+  watched PR and, with a hub target, the open-PR list for the hub check. The daemon reads the key
+  from the config of the repo in each round. A round with no target makes no summary fetch.
 - PR detail and detail cache: the PR summary is fresh in each round. The PR detail is the REST PR,
   the discussions, and the emoji. It is in one file for each PR, `details/PROJECT-NUMBER.json`
   (`src/forge/prs.rs`, `summary_pr`), with the `updatedAt` and `userNotesCount` of the PR
