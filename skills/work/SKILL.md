@@ -162,8 +162,16 @@ let's analyze the case from this conversation
    ```
 
    If the user named a base, add `--base <ref>` before `--`. In new, split, and stack mode,
-   if step 2 found a placeholder id, add `--placeholder <id>` before `--`. With no ticket id,
-   leave out the ticket id: the slug text is the first argument.
+   if step 2 found a placeholder id, add `--placeholder <id>` before `--`. If the placeholder
+   id is the ticket id, it is also the first argument, and the branch gets its prefix:
+
+   ```sh
+   <skill folder>/work-start.sh ABC-0 'Fix flaky test' --placeholder ABC-0 -- --effort low <<'PROMPT'
+   <the user's message>
+   PROMPT
+   ```
+
+   With no ticket id, leave out the ticket id: the slug text is the first argument.
    Split mode: the new mode command with `--split` before `--`, and the summary on fd 3 as in
    stack mode. Stack mode: the same command with the ticket id, the slug text, and the options
    from step 6, and no `--base` and no `--` part. The summary goes on fd 3 in a second quoted
