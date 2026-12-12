@@ -55,9 +55,10 @@ several works use split mode, because stack mode replaces this session.
 
 - `existing`: the message names a branch that exists (step 1). The work opens that branch in its own
   worktree, with a new agent. This mode applies in the main worktree and in a linked worktree.
-- `split`: the message has `--split`, or its launch instructions ask for a split. The work starts as in `new` mode, also from a
-  linked worktree. This session stays as it is. It sends a handoff to the new agent. Use it for a
-  different issue that this session found, for example a flaky test on trunk.
+- `split`: the message has `--split`, or its launch instructions ask for a split. The work starts as
+  in `new` mode, also from a linked worktree. This session stays as it is. It sends a handoff to the
+  new agent. Use it for a different issue that this session found, for example a flaky test on
+  trunk.
 - Else, `work-start.sh mode` in the skill folder prints the mode:
   - `new` (main worktree): the work starts in a new worktree from trunk, with a new agent.
   - `stack` (linked worktree): the old work is done. The work starts on a new branch in this
@@ -100,8 +101,8 @@ several works use split mode, because stack mode replaces this session.
    the repo has a tracker but no ticket config. Step 8 then adds this line to the report:
    `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main
    checkout.`
-3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a branch, it is
-   existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
+3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a
+   branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
    there is output, ask the user: stack on the current branch, or on a top branch? If there is more
    than one top branch, ask which. Then end the turn and continue after the answer.
@@ -116,8 +117,9 @@ several works use split mode, because stack mode replaces this session.
      script.
 5. New, split, and existing mode:
    - Base, new and split mode only: `--from <remote ref>`, or "from <remote ref>" in the text,
-     for example "from `origin/release-1.2`". Use the ref as the user wrote it. If the user names a local
-     branch as the base, tell the user to run `/work` in the worktree of that branch, and stop.
+     for example "from `origin/release-1.2`". Use the ref as the user wrote it. If the user names a
+     local branch as the base, tell the user to run `/work` in the worktree of that branch, and
+     stop.
    - Model and effort: `--model` and `--effort`, or words in the text, for example "opus high"
      gives `--model opus --effort high`. The user can give only one of the two.
    - Effort: if the user gave none, pick it for each work from its task: the task text, and the
@@ -223,9 +225,9 @@ several works use split mode, because stack mode replaces this session.
    <the prompt>
    PROMPT
    ```
-8. Report the result of each work, then end the turn. The user fixes each error, so the turn has no more tool
-   calls after the report. The stale bump branch below is the only exception. Add the config line
-   of step 2 if step 2 asks for it.
+8. Report the result of each work, then end the turn. The user fixes each error, so the turn has no
+   more tool calls after the report. The stale bump branch below is the only exception. Add the
+   config line of step 2 if step 2 asks for it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
      branch can be from an older bump with the same branch name. Run `git fetch origin`. Find each
      dependency version that `git diff origin/<default>...<branch>` changes. If
