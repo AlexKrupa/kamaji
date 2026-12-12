@@ -7,7 +7,7 @@ use crate::platform::shasum12;
 pub struct StateDirs {
     pub watchd: PathBuf,
     pub forge: PathBuf,
-    /// The detail cache of GraphQL mode: one file `<project_ref>-<iid>.json` for each PR.
+    /// The detail cache: one file `<project_ref>-<iid>.json` for each PR.
     pub details: PathBuf,
 }
 

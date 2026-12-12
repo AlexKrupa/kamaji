@@ -11,17 +11,19 @@
 //! status call takes the first line of `job-<id>.json`, and the last line stays.
 //!
 //! A summary fetch reads the `Summary` of `summary.json`. Else, `summary.err` gives an error: its
-//! first line is `network` or `off`, and the other lines are the text. With neither file, the
-//! summary is empty. The call adds `summary <prs>` to `args`, and ` self-test` with `self_test`.
+//! first line is `network` or `other`, and the other lines are the text. With neither file, the
+//! summary is empty. The call adds `summary <prs>` to `args`. A failed summary fails each check of
+//! the round, and the check adds nothing to `args`.
 //!
-//! In a full round of GraphQL mode, a check adds a `full` line to `args` before its own line. A check records the
-//! first line of `mismatch` as the mismatch of the round.
+//! The file `notice` gives notice texts: a check takes its first line and records it in the round.
+//!
+//! In a full round, a check adds a `full` line to `args` before its own line.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::event::Event;
-use super::summary::{Summary, SummaryArgs, SummaryError};
+use super::summary::{Summary, SummaryArgs};
 use super::{CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, SummaryFuture};
 use crate::key::watch_key;
 
@@ -134,11 +136,13 @@ impl FakeForge {
 
 impl Forge for FakeForge {
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
-        if let Some(reason) = take_first_line(&self.dir.join("mismatch")) {
-            cache.record_mismatch(reason);
-        }
-        let full = cache.round.as_ref().is_some_and(|round| round.full);
-        Box::pin(self.run(args, full))
+        Box::pin(async move {
+            cache.summary()?;
+            if let Some(text) = take_first_line(&self.dir.join("notice")) {
+                cache.record_notice(text);
+            }
+            self.run(args, cache.full).await
+        })
     }
 
     /// The file `lookup-<branch>` gives the PR number. The call adds `lookup <branch>` to `args`.
@@ -170,17 +174,14 @@ impl Forge for FakeForge {
 
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
         Box::pin(async move {
-            let mut line = std::iter::once("summary".to_string())
+            let line = std::iter::once("summary".to_string())
                 .chain(args.prs.iter().map(u64::to_string))
                 .collect::<Vec<_>>()
                 .join(" ");
-            if args.self_test {
-                line.push_str(" self-test");
-            }
             self.log(&line);
             if let Ok(text) = std::fs::read_to_string(self.dir.join("summary.json")) {
                 return serde_json::from_str(&text)
-                    .map_err(|error| SummaryError::Off(format!("summary.json: {error}")));
+                    .map_err(|error| ForgeError::Other(format!("summary.json: {error}")));
             }
             let Ok(text) = std::fs::read_to_string(self.dir.join("summary.err")) else {
                 return Ok(Summary::default());
@@ -188,8 +189,8 @@ impl Forge for FakeForge {
             let (kind, text) = text.split_once('\n').unwrap_or((&text, ""));
             let text = text.trim_end().to_string();
             match kind.trim() {
-                "network" => Err(SummaryError::Network(text)),
-                _ => Err(SummaryError::Off(text)),
+                "network" => Err(ForgeError::Network(text)),
+                _ => Err(ForgeError::Other(text)),
             }
         })
     }
@@ -230,7 +231,12 @@ mod tests {
     }
 
     fn cache(dir: &Path) -> Arc<PrCache> {
-        Arc::new(PrCache::new(dir.join("cache")))
+        Arc::new(PrCache::with_summary(
+            dir.join("cache"),
+            Ok(Summary::default()),
+            false,
+            dir.join("details"),
+        ))
     }
 
     #[tokio::test]
@@ -287,22 +293,20 @@ mod tests {
             dir: dir.join("events"),
             forge_dir: dir.join("forge"),
         };
-        let args = |prs: Vec<u64>, self_test: bool| SummaryArgs {
+        let args = |prs: Vec<u64>| SummaryArgs {
             repo: repo.clone(),
             prs,
             hub: true,
-            self_test,
         };
 
-        let empty = forge.summary(args(vec![], false)).await.unwrap();
+        let empty = forge.summary(args(vec![])).await.unwrap();
         std::fs::write(dir.join("events/summary.err"), "network\ndial tcp: no such host\n").unwrap();
-        let network = forge.summary(args(vec![4], false)).await;
-        std::fs::write(dir.join("events/summary.err"), "off\nno project data\n").unwrap();
-        let off = forge.summary(args(vec![4], false)).await;
+        let network = forge.summary(args(vec![4])).await;
+        std::fs::write(dir.join("events/summary.err"), "other\nno project data\n").unwrap();
+        let other = forge.summary(args(vec![4])).await;
         let summary = Summary {
             me: "me".to_string(),
             project_ref: "group%2Fapp".to_string(),
-            labels_seen: true,
             ..Summary::default()
         };
         std::fs::write(
@@ -310,21 +314,18 @@ mod tests {
             serde_json::to_string(&summary).unwrap(),
         )
         .unwrap();
-        let read = forge.summary(args(vec![1, 2], true)).await.unwrap();
+        let read = forge.summary(args(vec![1, 2])).await.unwrap();
 
         assert!(empty.prs.is_empty() && empty.opened.is_none() && empty.project_ref.is_empty());
         assert_eq!(
             network.map(|_| ()),
-            Err(SummaryError::Network("dial tcp: no such host".to_string()))
+            Err(ForgeError::Network("dial tcp: no such host".to_string()))
         );
-        assert_eq!(off.map(|_| ()), Err(SummaryError::Off("no project data".to_string())));
-        assert_eq!(
-            (read.me.as_str(), read.project_ref.as_str(), read.labels_seen),
-            ("me", "group%2Fapp", true)
-        );
+        assert_eq!(other.map(|_| ()), Err(ForgeError::Other("no project data".to_string())));
+        assert_eq!((read.me.as_str(), read.project_ref.as_str()), ("me", "group%2Fapp"));
         assert_eq!(
             std::fs::read_to_string(dir.join("events/args")).unwrap(),
-            "summary\nsummary 4\nsummary 4\nsummary 1 2 self-test\n"
+            "summary\nsummary 4\nsummary 4\nsummary 1 2\n"
         );
     }
 }

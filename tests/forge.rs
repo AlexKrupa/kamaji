@@ -4,7 +4,10 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
-use support::{Checks, PIPELINES, TestEnv, URL, each, field, raw, read_json, yes_no};
+use support::{
+    Checks, PIPELINES, TestEnv, URL, counted, each, field, gql_calls, hub_mrs, hub_notes_gql, note_emoji, raw,
+    read_json, todos, yes_no,
+};
 
 fn u(text: &str) -> String {
     text.replace("$url", URL).replace("$pipelines", PIPELINES)
@@ -19,10 +22,23 @@ fn gql(env: &TestEnv, iid: u64, change: impl FnOnce(&mut Value)) {
     let mut pr = json!({"iid": iid.to_string(), "title": "Add foo", "webUrl": format!("{URL}/{iid}"),
         "sourceBranch": "ABC-1/foo", "state": "opened", "draft": false, "author": {"username": "me"},
         "mergeUser": null, "headPipeline": null, "approvedBy": {"nodes": []},
-        "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false});
+        "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false,
+        "updatedAt": "2026-12-01T10:00:00Z", "userNotesCount": 0});
     change(&mut pr);
-    let response = json!({"data": {"currentUser": {"username": "me"}, "project": {"mergeRequest": pr}}});
-    env.fixture(&format!("gql_{iid}"), &response.to_string());
+    env.fixture(&format!("gql_{iid}"), &pr.to_string());
+}
+
+/// The open-PR list of the summary, from `pr(..)` values.
+fn opened(env: &TestEnv, prs: &[Value]) {
+    let nodes: Vec<Value> = prs
+        .iter()
+        .map(|pr| {
+            json!({"iid": pr["iid"].to_string(), "title": pr["title"], "state": pr["state"],
+                "updatedAt": pr["updated_at"], "sourceBranch": pr["source_branch"], "webUrl": pr["web_url"],
+                "author": pr["author"], "labels": {"nodes": []}, "mergedAt": null, "closedAt": null})
+        })
+        .collect();
+    env.fixture("gql_opened", &Value::from(nodes).to_string());
 }
 
 fn plain(_: &mut Value) {}
@@ -187,9 +203,9 @@ fn hub_basics() -> &'static Checks {
         c.check("first check: no events", "", run.out);
         c.check("first check: state saved", "[]", field(&state, "todos"));
 
-        env.fixture("todos", &json!([{"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
+        todos(&env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Add foo", "source_branch": "ABC-1/foo"},
-            "target_url": format!("{URL}/5")}]).to_string());
+            "target_url": format!("{URL}/5")})]);
         c.check("new to-do item",
             u(r#"{"kind":"todo","number":5,"title":"Add foo","url":"$url/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false}"#),
             env.run(&[]).out);
@@ -197,17 +213,17 @@ fn hub_basics() -> &'static Checks {
             u(r#"{"kind":"todo","number":5,"title":"Add foo","url":"$url/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false,"waited":true}"#),
             env.run(&[]).out);
         c.check("released to-do item: no events", "", env.run(&[]).out);
-        env.fixture("todos", &json!([{"id": 12, "action_name": "assigned", "author": {"username": "me"},
+        todos(&env, &[json!({"id": 12, "action_name": "assigned", "author": {"username": "me"},
             "target": {"iid": 6, "title": "Add baz", "source_branch": "ABC-3/baz", "author": {"username": "me"}},
-            "target_url": format!("{URL}/6")}]).to_string());
+            "target_url": format!("{URL}/6")})]);
         c.check("assigned to own PR: no events", "", env.run(&[]).out);
 
-        env.set_env("MOCK_FAIL", "todos*");
+        env.set_env("MOCK_FAIL", "projects/7/pipelines*");
         env.set_env("MOCK_FAIL_MSG", "glab: 403 Forbidden (HTTP 403)");
         let run = env.run(&[]);
         c.check("HTTP 403: exit 5", 5, run.code);
         c.check("HTTP 403: message",
-            "watchd: HTTP 403 on todos?project_id=7&type=MergeRequest&state=pending&per_page=100. The token needs the Read permission for Todo (user boundary).",
+            "watchd: HTTP 403 on projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20. The token needs the Read permission for Pipeline (group or project boundary).",
             run.err);
         env.set_env("MOCK_FAIL_MSG", "dial tcp: i/o timeout");
         c.check("network error: exit 4", 4, env.run(&[]).code);
@@ -217,7 +233,7 @@ fn hub_basics() -> &'static Checks {
         c.check("other error: exit 1", 1, env.run(&[]).code);
         env.set_env("MOCK_FAIL_MSG", "HTTP 404 Not Found");
         c.check("other error: message",
-            "watchd: todos?project_id=7&type=MergeRequest&state=pending&per_page=100: HTTP 404 Not Found",
+            "watchd: projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20: HTTP 404 Not Found",
             env.run(&[]).err);
         env.remove_env("MOCK_FAIL");
         env.remove_env("MOCK_FAIL_MSG");
@@ -248,26 +264,28 @@ fn hub_notes() -> &'static Checks {
             {"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}},
             {"project_id": 8, "note": {"noteable_type": "MergeRequest", "noteable_iid": 4}},
             {"project_id": 7, "note": {"noteable_type": "Issue", "noteable_iid": 3}}]).to_string());
-        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t1", "bob", "ABC-2/bar")]).to_string());
-        env.fixture("notes_9", &json!([{"id": 100, "system": false, "body": "old", "author": {"username": "bob"}}]).to_string());
+        let merged = |updated_at: &str, notes: u64| {
+            counted(pr(9, "Fix bar", "merged", updated_at, "bob", "ABC-2/bar"), notes, 0)
+        };
+        hub_mrs(&env, &[merged("t1", 1)], &[]);
+        hub_notes_gql(&env, &[(9, vec![json!({"id": 100, "system": false, "body": "old", "author": {"username": "bob"}})])]);
         c.check("state with no prs: no events for old notes", "", env.run(&[]).out);
-        let commented = env.calls_with("api projects/7/merge_requests?state");
-        c.check("commented PRs: only PRs of this project",
-            "api projects/7/merge_requests?state=all&iids[]=9&per_page=100",
-            commented.lines().last().unwrap_or_default());
+        let mr_calls = gql_calls(&env, "HubMrs");
+        c.check("commented PRs: only PRs of this project", "1 true",
+            format!("{} {}", mr_calls.len(), mr_calls[0].contains(r#"iids=["9"]"#)));
 
-        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t2", "bob", "ABC-2/bar")]).to_string());
-        env.fixture("notes_9", &json!([
-            {"id": 102, "system": true, "body": "added 1 commit", "author": {"username": "anna"}},
-            {"id": 101, "system": false, "body": "Please\nrename this", "author": {"username": "anna"}},
-            {"id": 100, "system": false, "body": "old", "author": {"username": "bob"}}]).to_string());
+        hub_mrs(&env, &[merged("t2", 3)], &[]);
+        hub_notes_gql(&env, &[(9, vec![
+            json!({"id": 102, "system": true, "body": "added 1 commit", "author": {"username": "anna"}}),
+            json!({"id": 101, "system": false, "body": "Please\nrename this", "author": {"username": "anna"}}),
+            json!({"id": 100, "system": false, "body": "old", "author": {"username": "bob"}})])]);
         c.check("new note from a different user",
             u(r#"{"kind":"note","number":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"note:101","body":"Please\nrename this"}"#),
             env.run(&[]).out);
 
-        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar")]).to_string());
-        env.fixture("notes_9", &json!([{"id": 104, "system": false, "body": "x".repeat(300),
-            "author": {"username": "anna"}}]).to_string());
+        hub_mrs(&env, &[merged("t3", 4)], &[]);
+        hub_notes_gql(&env, &[(9, vec![json!({"id": 104, "system": false, "body": "x".repeat(300),
+            "author": {"username": "anna"}})])]);
         let out = env.run(&[]).out;
         c.check("long note: one line", 1, out.lines().count());
         c.check("long note: detail has 100 characters", 100,
@@ -275,24 +293,21 @@ fn hub_notes() -> &'static Checks {
 
         env.clear_calls();
         env.run(&[]);
-        c.check("same updated_at: no notes call", "",
-            env.calls().lines().filter(|line| line.contains("/notes?")).collect::<Vec<_>>().join("\n"));
+        c.check("same counts: no notes call", 0, gql_calls(&env, "HubNotes").len());
 
         env.fixture("events", &json!([
             {"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}},
             {"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 5}}]).to_string());
-        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar"),
-            pr(5, "Add foo", "opened", "t1", "me", "ABC-1/foo")]).to_string());
+        hub_mrs(&env, &[merged("t3", 4), pr(5, "Add foo", "opened", "t1", "me", "ABC-1/foo")], &[]);
         env.run(&[]);
-        env.fixture("commented", &json!([pr(9, "Fix bar", "merged", "t3", "bob", "ABC-2/bar"),
-            pr(5, "Add foo", "opened", "t2", "me", "ABC-1/foo")]).to_string());
-        env.fixture("notes_5", &json!([{"id": 105, "system": false, "body": "Why?", "author": {"username": "anna"}}]).to_string());
+        hub_mrs(&env, &[merged("t3", 4), counted(pr(5, "Add foo", "opened", "t2", "me", "ABC-1/foo"), 1, 0)], &[]);
+        hub_notes_gql(&env, &[(5, vec![json!({"id": 105, "system": false, "body": "Why?", "author": {"username": "anna"}})])]);
         let run = env.run(&[]);
         c.check("note on an own PR: no events", "", run.out);
 
-        env.fixture("todos", &json!([{"id": 13, "action_name": "mentioned", "author": {"username": "anna"},
+        todos(&env, &[json!({"id": 13, "action_name": "mentioned", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Add foo", "source_branch": "ABC-1/foo", "author": {"username": "me"}},
-            "target_url": format!("{URL}/5")}]).to_string());
+            "target_url": format!("{URL}/5")})]);
         c.check("to-do item on an own PR: no events", "", env.run(&[]).out);
         c
     })
@@ -312,22 +327,25 @@ fn hub_event_pages() -> &'static Checks {
             "events_p1",
             r#"[{"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 101}}]"#,
         );
+        let items: Vec<Value> = (1..=101)
+            .map(|iid| pr(iid, "Fix bar", "opened", "t1", "bob", "ABC-2/bar"))
+            .collect();
+        hub_mrs(&env, &items, &[]);
         env.clear_calls();
         env.run(&[]);
-        let mut calls: Vec<String> = env
-            .calls_with("api projects/7/merge_requests?state=all")
-            .lines()
-            .map(str::to_string)
-            .collect();
-        calls.sort();
-        let last = calls.last().cloned().unwrap_or_default();
-        let last = last
-            .rsplit_once("state=all&")
-            .map_or(last.clone(), |(_, rest)| rest.to_string());
+        let mut calls = gql_calls(&env, "HubMrs");
+        calls.sort_by_key(|call| call.contains(r#"iids=["101"]"#));
         c.check(
-            "commented PRs: all event pages, one call for each 100 PRs",
-            "2 iids[]=101&per_page=100",
-            format!("{} {last}", calls.len()),
+            "commented PRs: all event pages, one query for each 100 PRs",
+            "2 true 101",
+            format!(
+                "{} {} {}",
+                calls.len(),
+                calls.last().is_some_and(|call| call.contains(r#"iids=["101"]"#)),
+                read_json(&env.forge_state("app"))["prs"]
+                    .as_object()
+                    .map_or(0, |prs| prs.len())
+            ),
         );
         c
     })
@@ -340,14 +358,18 @@ fn hub_reactions() -> &'static Checks {
         let mut c = Checks::default();
         env.write_forge_state("app", EMPTY_HUB);
         env.fixture("events", r#"[{"project_id": 7, "note": {"id": 200, "noteable_type": "MergeRequest", "noteable_iid": 9}}]"#);
-        env.fixture("commented", &json!([pr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")]).to_string());
-        env.fixture("award_note_201", r#"[{"name": "eyes", "user": {"username": "anna"}}]"#);
+        hub_mrs(&env, &[pr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")], &[]);
+        note_emoji(&env, &[(201, vec![json!({"name": "eyes", "user": {"username": "anna"}})])]);
         env.run(&[]);
-        env.fixture("award_note_200", r#"[{"name": "tada", "user": {"username": "anna"}},
-            {"name": "eyes", "user": {"username": "me"}}]"#);
+        note_emoji(&env, &[
+            (200, vec![json!({"name": "tada", "user": {"username": "anna"}}),
+                json!({"name": "eyes", "user": {"username": "me"}})]),
+            (201, vec![json!({"name": "eyes", "user": {"username": "anna"}})])]);
         env.clear_calls();
         let out = env.run(&[]).out;
-        c.check("hub: reactions from REST, not GraphQL", "", env.calls_with("api graphql"));
+        c.check("hub: reactions from GraphQL", "0 1", format!("{} {}",
+            env.calls().lines().filter(|line| line.contains("award_emoji")).count(),
+            gql_calls(&env, "HubEmoji").len()));
         c.check("hub: reaction on an own comment, not own reactions or reactions on other comments",
             u(r#"{"kind":"reaction","number":9,"title":"Fix bar","url":"$url/9#note_200","actor":"anna","detail":":tada: on your comment","branch":"ABC-2/bar"}"#),
             out);
@@ -410,15 +432,15 @@ fn opened_prs() -> &'static Checks {
         let mut c = Checks::default();
         env.write_forge_state("app", EMPTY_HUB);
         let foo_bump = pr(20, "Update dependency foo to v2", "opened", "t1", "renovate-bot", "renovate/foo-2.x");
-        env.fixture("opened", &json!([foo_bump]).to_string());
+        opened(&env, std::slice::from_ref(&foo_bump));
         env.clear_calls();
         let out = env.run(&[]).out;
-        c.check("open PRs: newest first",
-            "api projects/7/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100",
-            env.calls_with("api projects/7/merge_requests?state=opened"));
+        c.check("open PRs: one summary call, no REST list", "1 0", format!("{} {}",
+            env.calls_with("api graphql -f query=query Summary(").lines().count(),
+            env.calls_with("api projects/7/merge_requests?state=opened").lines().count()));
         c.check("state with no open PRs: no events for open PRs", "", out);
-        env.fixture("opened", &json!([pr(22, "Add qux", "opened", "t1", "me", "ABC-4/qux"),
-            pr(21, "Update dependency bar to v3", "opened", "t1", "renovate-bot", "renovate/bar-3.x"), foo_bump]).to_string());
+        opened(&env, &[pr(22, "Add qux", "opened", "t1", "me", "ABC-4/qux"),
+            pr(21, "Update dependency bar to v3", "opened", "t1", "renovate-bot", "renovate/bar-3.x"), foo_bump]);
         c.check("new PR of a different user, not own PRs",
             u(r#"{"kind":"opened","number":21,"title":"Update dependency bar to v3","url":"$url/21","actor":"renovate-bot","detail":"opened","branch":"renovate/bar-3.x","author":"renovate-bot"}"#),
             env.run(&[]).out);
@@ -433,12 +455,12 @@ fn skip_pr() -> &'static Checks {
         let env = TestEnv::new();
         let mut c = Checks::default();
         env.write_forge_state("app", EMPTY_HUB);
-        env.fixture("commented", &json!([pr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")]).to_string());
+        hub_mrs(&env, &[pr(9, "Fix bar", "opened", "t1", "bob", "ABC-2/bar")], &[]);
         env.fixture("events", r#"[{"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}}]"#);
         env.run(&[]);
-        env.fixture("todos", &json!([todo_9(21, "mentioned"), todo_9(22, "review_requested")]).to_string());
-        env.fixture("commented", &json!([pr(9, "Fix bar", "opened", "t2", "bob", "ABC-2/bar")]).to_string());
-        env.fixture("notes_9", r#"[{"id": 301, "system": false, "body": "Odd", "author": {"username": "anna"}}]"#);
+        todos(&env, &[todo_9(21, "mentioned"), todo_9(22, "review_requested")]);
+        hub_mrs(&env, &[counted(pr(9, "Fix bar", "opened", "t2", "bob", "ABC-2/bar"), 1, 0)], &[]);
+        hub_notes_gql(&env, &[(9, vec![json!({"id": 301, "system": false, "body": "Odd", "author": {"username": "anna"}})])]);
         c.check("--skip-pr: only the review request and opened",
             u(r#"{"kind":"todo","number":9,"title":"Fix bar","url":"$url/9","actor":"anna","detail":"review_requested","branch":"ABC-2/bar","item":"todo:22","author":"bob","draft":false}"#),
             env.run(&["--skip-pr", "9"]).out);
@@ -452,7 +474,10 @@ fn author_basics() -> &'static Checks {
         let mut env = TestEnv::new();
         let mut c = Checks::default();
         let sstate = env.forge_state(&author_key(&env));
-        let iid_calls = |env: &TestEnv| env.calls().lines().filter(|line| line.ends_with(" iid=5")).count();
+        let detail_calls = |env: &TestEnv| {
+            let call = "api projects/group%2Fsub%2Fapp/merge_requests/5";
+            env.calls().lines().filter(|line| *line == call).count()
+        };
 
         gql(&env, 5, plain);
         env.clear_calls();
@@ -466,7 +491,7 @@ fn author_basics() -> &'static Checks {
         env.set_env("WATCHD_PR_CACHE", cache.to_str().unwrap());
         env.run(&["--pr", "5"]);
         env.run(&["--reset", "--pr", "5"]);
-        c.check("PR cache: second fetch reads the cache", 1, iid_calls(&env));
+        c.check("PR cache: second fetch reads the cache", 1, detail_calls(&env));
         c.check("PR cache: one auth check", 1, env.calls_with("auth ").lines().count());
         c.check(
             "PR cache: file written",
@@ -486,7 +511,7 @@ fn author_basics() -> &'static Checks {
         c.check(
             "PR cache: the PR of a different project is not read",
             1,
-            iid_calls(&env),
+            detail_calls(&env),
         );
         env.remove_env("WATCHD_PR_CACHE");
 
@@ -928,12 +953,12 @@ fn author_errors() -> &'static Checks {
 
         let run = env.run(&["--pr", "7"]);
         c.check("author: unknown PR: exit 5", 5, run.code);
-        c.check("author: unknown PR: message", "watchd: PR !7 not found in group/sub/app", run.err);
-        env.fixture("gql_5", r#"{"errors": [{"message": "Field 'awardEmoji' does not exist"}]}"#);
+        c.check("author: unknown PR: message", "watchd: graphql: !7 missing", run.err);
+        env.fixture("gql_Summary", r#"{"errors": [{"message": "Field 'awardEmoji' does not exist"}]}"#);
         let run = env.run(&["--pr", "5"]);
         c.check("author: GraphQL error: exit 5", 5, run.code);
         c.check("author: GraphQL error: message", "watchd: graphql: Field 'awardEmoji' does not exist", run.err);
-        env.fixture("gql_5", r#"{"errors": [{"message": "Internal server error"}]}"#);
+        env.fixture("gql_Summary", r#"{"errors": [{"message": "Internal server error"}]}"#);
         c.check("author: GraphQL server error: exit 4", 4, env.run(&["--pr", "5"]).code);
         c.check("author: bad PR: message", "watchd: --pr needs a PR number", env.run(&["--pr", "x"]).err);
         c.check("review: no --pr: message", "watchd: --review needs exactly one --pr", env.run(&["--review"]).err);
@@ -1197,7 +1222,7 @@ fn status() -> &'static Checks {
         );
 
         let env = TestEnv::new();
-        env.fixture("todos", &json!([todo_9(31, "review_requested")]).to_string());
+        todos(&env, &[todo_9(31, "review_requested")]);
         env.fixture("pipelines", &failed_pipeline(80, "failed"));
         env.run(&[]);
         c.check(
@@ -1223,10 +1248,10 @@ fn present() -> &'static Checks {
         let env = TestEnv::new();
         let state = env.forge_state("app");
         env.write_forge_state("app", EMPTY_HUB);
-        env.fixture("todos", &json!([todo_9(41, "mentioned")]).to_string());
+        todos(&env, &[todo_9(41, "mentioned")]);
         c.check("todo: item key", "todo:41", each(&env.run(&[]).out, "item"));
         c.check("todo: present", r#"["todo:41"]"#, field(&state, "present"));
-        env.fixture("todos", "[]");
+        todos(&env, &[]);
         env.run(&[]);
         c.check("todo done: not present", "[]", field(&state, "present"));
 
@@ -1238,11 +1263,15 @@ fn present() -> &'static Checks {
             r#"[{"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": 9}}]"#,
         );
         let notes = |updated_at: &str, notes: Value| {
-            env.fixture(
-                "commented",
-                &json!([pr(9, "Fix bar", "opened", updated_at, "bob", "ABC-2/bar")]).to_string(),
-            );
-            env.fixture("notes_9", &notes.to_string());
+            let notes_count = notes.as_array().map_or(0, |notes| notes.len() as u64);
+            let resolved = notes
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|note| note["resolved"] == true);
+            let mr = pr(9, "Fix bar", "opened", updated_at, "bob", "ABC-2/bar");
+            hub_mrs(&env, &[counted(mr, notes_count, resolved.count() as u64)], &[]);
+            hub_notes_gql(&env, &[(9, notes.as_array().cloned().unwrap_or_default())]);
             env.run(&[]).out
         };
         notes("t1", json!([hub_note(500, "anna", false)]));
@@ -1473,8 +1502,8 @@ fn long_note_detail_has_100_characters() {
 }
 
 #[test]
-fn same_updated_at_no_notes_call() {
-    hub_notes().assert("same updated_at: no notes call");
+fn same_counts_no_notes_call() {
+    hub_notes().assert("same counts: no notes call");
 }
 
 #[test]
@@ -1488,13 +1517,13 @@ fn to_do_item_on_an_own_pr_no_events() {
 }
 
 #[test]
-fn commented_prs_all_event_pages_one_call_for_each_100_prs() {
-    hub_event_pages().assert("commented PRs: all event pages, one call for each 100 PRs");
+fn more_than_100_commented_mrs_take_two_mr_queries() {
+    hub_event_pages().assert("commented PRs: all event pages, one query for each 100 PRs");
 }
 
 #[test]
-fn hub_reactions_from_rest_not_graphql() {
-    hub_reactions().assert("hub: reactions from REST, not GraphQL");
+fn hub_reactions_from_graphql() {
+    hub_reactions().assert("hub: reactions from GraphQL");
 }
 
 #[test]
@@ -1573,8 +1602,8 @@ fn trunk_failed_has_the_failed_jobs_with_id_and_reason() {
 }
 
 #[test]
-fn open_prs_newest_first() {
-    opened_prs().assert("open PRs: newest first");
+fn open_prs_one_summary_call_no_rest_list() {
+    opened_prs().assert("open PRs: one summary call, no REST list");
 }
 
 #[test]
@@ -2070,14 +2099,7 @@ fn unexpected_argument_message() {
 #[test]
 fn hub_check_saves_the_own_open_prs() {
     let env = TestEnv::new();
-    env.fixture(
-        "own",
-        &json!([
-            pr(12, "Add foo", "opened", "t1", "me", "ABC-1/foo"),
-            pr(14, "Fix bar", "opened", "t2", "me", "ABC-2/bar")
-        ])
-        .to_string(),
-    );
+    hub_mrs(&env, &[], &[12, 14]);
 
     let run = env.run(&[]);
 
@@ -2131,4 +2153,227 @@ fn forge_debug_run_does_not_change_the_state() {
     assert_eq!((first.code, first.out.as_str()), (0, event.as_str()), "{}", first.err);
     assert_eq!((again.code, again.out.as_str()), (0, event.as_str()), "{}", again.err);
     assert_eq!(std::fs::read(env.forge_state(&key)).unwrap(), saved);
+}
+
+#[test]
+fn pr_check_reads_the_summary() {
+    let env = TestEnv::new();
+    env.write_forge_state(
+        &author_key(&env),
+        r#"{"version": 5, "prs": {"5": {"state": "opened", "pipeline": {"id": 50, "status": "success"}}}}"#,
+    );
+    gql(&env, 5, pipeline(51, "SUCCESS"));
+    env.clear_calls();
+
+    let run = env.run(&["--pr", "5"]);
+
+    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed").to_string();
+    assert_eq!((run.code, run.out.as_str()), (0, event.as_str()), "{}", run.err);
+    let graphql = env.calls_with("api graphql");
+    assert_eq!(graphql.lines().count(), 1, "{}", env.calls());
+    assert!(graphql.starts_with("api graphql -f query=query Summary("), "{graphql}");
+    assert!(env.calls().contains(r#"-F iids=["5"]"#), "{}", env.calls());
+}
+
+#[test]
+fn summary_error_fails_the_check() {
+    let env = TestEnv::new();
+    gql(&env, 5, plain);
+    env.fixture(
+        "gql_Summary",
+        r#"{"data": null, "errors": [{"message": "Field 'x' does not exist"}]}"#,
+    );
+
+    let run = env.run(&["--pr", "5"]);
+
+    assert_eq!(
+        (run.code, run.err.as_str()),
+        (5, "watchd: graphql: Field 'x' does not exist")
+    );
+}
+
+#[test]
+fn hub_todos_come_from_graphql() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    todos(&env, &[todo_9(31, "review_requested")]);
+    env.clear_calls();
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(each(&run.out, "item"), "todo:31");
+    assert_eq!(env.calls_with("api todos?"), "");
+    assert_eq!(env.calls().matches("query=query HubTodos(").count(), 1);
+}
+
+#[test]
+fn todo_with_no_target_is_skipped() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    let deleted = json!({"id": 30, "action_name": "mentioned", "author": {"username": "anna"},
+        "target": null, "target_url": format!("{URL}/8")});
+    todos(&env, &[deleted, todo_9(31, "mentioned")]);
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(each(&run.out, "item"), "todo:31");
+}
+
+fn commented_9(env: &TestEnv, state: &str, updated_at: &str, notes: u64, resolved: u64) {
+    let mr = pr(9, "Fix bar", "opened", updated_at, state, "ABC-2/bar");
+    hub_mrs(env, &[counted(mr, notes, resolved)], &[]);
+}
+
+fn note_events(env: &TestEnv, iids: &[u64]) {
+    let events: Vec<Value> = iids
+        .iter()
+        .map(|iid| json!({"project_id": 7, "note": {"noteable_type": "MergeRequest", "noteable_iid": iid}}))
+        .collect();
+    env.fixture("events", &Value::from(events).to_string());
+}
+
+/// The `HubNotes` calls that have MR `iid` in their iids.
+fn notes_calls(env: &TestEnv, iid: u64) -> usize {
+    let iid = format!("\"{iid}\"");
+    gql_calls(env, "HubNotes")
+        .iter()
+        .filter(|call| call.contains(&iid))
+        .count()
+}
+
+#[test]
+fn resolve_with_the_same_updated_at_fetches_the_notes() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    note_events(&env, &[9]);
+    commented_9(&env, "bob", "t1", 2, 0);
+    env.run(&[]);
+    commented_9(&env, "bob", "t1", 2, 1);
+    env.clear_calls();
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(notes_calls(&env, 9), 1);
+}
+
+#[test]
+fn new_updated_at_with_the_same_counts_fetches_no_notes() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    note_events(&env, &[9]);
+    commented_9(&env, "bob", "t1", 2, 0);
+    env.run(&[]);
+    commented_9(&env, "bob", "t2", 2, 0);
+    env.clear_calls();
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(notes_calls(&env, 9), 0);
+}
+
+#[test]
+fn own_mr_gets_no_notes_call() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    note_events(&env, &[5]);
+    hub_mrs(&env, &[pr(5, "Add foo", "opened", "t1", "me", "ABC-1/foo")], &[]);
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(gql_calls(&env, "HubMrs")[0].contains(r#"iids=["5"]"#));
+    assert_eq!(notes_calls(&env, 5), 0);
+}
+
+#[test]
+fn state_with_no_counts_fetches_the_notes_once() {
+    let env = TestEnv::new();
+    env.write_forge_state(
+        "app",
+        r#"{"version": 5, "todos": [], "prs": {"9": {"updated_at": "t1", "last_note_id": 300}}}"#,
+    );
+    note_events(&env, &[9]);
+    commented_9(&env, "bob", "t1", 2, 0);
+    hub_notes_gql(
+        &env,
+        &[(9, vec![hub_note(301, "anna", false), hub_note(300, "anna", false)])],
+    );
+    env.clear_calls();
+
+    let first = env.run(&[]);
+    let calls = notes_calls(&env, 9);
+    env.clear_calls();
+    let second = env.run(&[]);
+
+    assert_eq!(each(&first.out, "item"), "note:301");
+    assert_eq!(calls, 1);
+    assert_eq!(second.out, "");
+    assert_eq!(notes_calls(&env, 9), 0);
+}
+
+#[test]
+fn hub_notes_come_from_graphql() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    note_events(&env, &[9]);
+    commented_9(&env, "bob", "t1", 1, 0);
+    hub_notes_gql(&env, &[(9, vec![hub_note(300, "bob", false)])]);
+    env.run(&[]);
+    commented_9(&env, "bob", "t2", 2, 0);
+    hub_notes_gql(
+        &env,
+        &[(9, vec![hub_note(301, "anna", false), hub_note(300, "bob", false)])],
+    );
+    env.clear_calls();
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(each(&run.out, "item"), "note:301");
+    assert_eq!(notes_calls(&env, 9), 1);
+    assert_eq!(env.calls_with("api projects/7/merge_requests/9/notes?"), "");
+}
+
+fn own_notes_9(env: &TestEnv, ids: std::ops::RangeInclusive<u64>) {
+    let events: Vec<Value> = ids
+        .map(|id| json!({"project_id": 7, "note": {"id": id, "noteable_type": "MergeRequest", "noteable_iid": 9}}))
+        .collect();
+    env.fixture("events", &Value::from(events).to_string());
+}
+
+#[test]
+fn thirty_one_notes_take_two_emoji_queries() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    own_notes_9(&env, 200..=230);
+    commented_9(&env, "bob", "t1", 0, 0);
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(gql_calls(&env, "HubEmoji").len(), 2);
+}
+
+#[test]
+fn deleted_note_gives_no_emoji_and_no_error() {
+    let env = TestEnv::new();
+    env.write_forge_state("app", EMPTY_HUB);
+    own_notes_9(&env, 301..=302);
+    commented_9(&env, "bob", "t1", 0, 0);
+    env.run(&[]);
+    env.fixture(
+        "gql_HubEmoji",
+        &json!({"data": {"n301": null,
+            "n302": {"awardEmoji": {"nodes": [{"name": "tada", "user": {"username": "anna"}}]}}}})
+        .to_string(),
+    );
+
+    let run = env.run(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(each(&run.out, "url"), format!("{URL}/9#note_302"));
 }

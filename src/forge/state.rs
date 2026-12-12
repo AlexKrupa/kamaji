@@ -87,6 +87,11 @@ pub struct HubPrState {
     pub open_notes: Vec<u64>,
     #[serde(default)]
     pub reactions: Option<Vec<String>>,
+    /// The counts of the last check. A change of one of them fetches the notes again.
+    #[serde(default)]
+    pub user_notes_count: Option<u64>,
+    #[serde(default)]
+    pub resolved_discussions_count: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -1070,22 +1070,20 @@ fn failed_start_keeps_the_ask_item_and_the_ask() {
     assert!(asks.contains("route flaky mr 13"), "{asks}");
 }
 
-const GRAPHQL_ON: &str = "[forge]\ngraphql = true\n";
-
 /// A summary of the fake forge with no PRs, for the project `p`.
-fn summary_json(labels_seen: bool) -> String {
-    format!(r#"{{"me":"me","project_ref":"p","prs":{{}},"opened":[],"labels_seen":{labels_seen}}}"#)
-}
+const SUMMARY_JSON: &str = r#"{"me":"me","project_ref":"p","prs":{},"opened":[]}"#;
 
-/// A live hub in a repo with GraphQL mode on, and the text of `summary.err` if any.
-fn graphql_hub(summary_err: Option<&str>) -> Watchd {
-    let w = Watchd::new();
-    std::fs::write(w.env.repo.join(".watchd.toml"), GRAPHQL_ON).unwrap();
-    if let Some(text) = summary_err {
-        std::fs::write(w.events.join("summary.err"), text).unwrap();
+/// The calls of each summary round: the summary line, then the lines of its checks.
+fn summary_rounds(w: &Watchd) -> Vec<Vec<String>> {
+    let mut rounds: Vec<Vec<String>> = Vec::new();
+    for line in w.args().lines() {
+        match (line.starts_with("summary"), rounds.last_mut()) {
+            (true, _) => rounds.push(Vec::new()),
+            (false, Some(round)) => round.push(line.to_string()),
+            (false, None) => {}
+        }
     }
-    live_hub(&w);
-    w
+    rounds
 }
 
 fn summary_lines(w: &Watchd) -> Vec<String> {
@@ -1096,24 +1094,10 @@ fn summary_lines(w: &Watchd) -> Vec<String> {
         .collect()
 }
 
-const FALLBACK: &str = "GraphQL off: no project data. watchd uses REST until the daemon restarts.";
-
-/// For each round with a summary call: the round is full, from the `full` lines of its checks.
-fn full_rounds(w: &Watchd) -> Vec<bool> {
-    let mut rounds = Vec::new();
-    for line in w.args().lines() {
-        match (line.starts_with("summary"), rounds.last_mut()) {
-            (true, _) => rounds.push(false),
-            (false, Some(full)) => *full |= line == "full",
-            (false, None) => {}
-        }
-    }
-    rounds
-}
-
 #[test]
-fn graphql_round_calls_summary_once() {
-    let w = graphql_hub(None);
+fn round_calls_summary_once() {
+    let w = Watchd::new();
+    live_hub(&w);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     w.managed_rounds(1);
     w.clear_args();
@@ -1124,83 +1108,57 @@ fn graphql_round_calls_summary_once() {
     let rounds = w.log_count("round done:") - done;
     let summaries = summary_lines(&w);
     assert!(summaries.len().abs_diff(rounds) <= 1, "{rounds} rounds: {}", w.args());
-    assert_eq!(summaries[0], "summary 5 self-test", "{}", w.args());
+    assert_eq!(summaries[0], "summary 5", "{}", w.args());
 }
 
 #[test]
-fn first_and_each_fifth_graphql_round_is_full() {
-    let w = graphql_hub(None);
+fn first_and_each_fifth_round_is_full() {
+    let w = Watchd::new();
+    live_hub(&w);
 
     w.managed_rounds(7);
 
-    let full = full_rounds(&w);
+    let full: Vec<bool> = summary_rounds(&w)
+        .iter()
+        .map(|round| round.first().is_some_and(|line| line == "full"))
+        .collect();
     assert!(full.len() >= 7, "{}", w.args());
     assert_eq!(full[..6], [true, false, false, false, false, true], "{}", w.args());
 }
 
 #[test]
-fn graphql_round_after_a_rest_round_is_full() {
-    let w = graphql_hub(Some("network\nconnection refused\n"));
+fn failed_summary_fails_the_round_and_the_next_round_tries_again() {
+    let w = Watchd::new();
+    live_hub(&w);
     w.managed_rounds(2);
-    let rest_rounds = summary_lines(&w).len();
+    w.clear_args();
+    std::fs::write(w.events.join("summary.err"), "network\nconnection refused\n").unwrap();
+    assert!(
+        wait_for(10, || w.log_count("network error: connection refused") > 0),
+        "{}",
+        w.log()
+    );
     std::fs::remove_file(w.events.join("summary.err")).unwrap();
 
     w.managed_rounds(2);
 
-    let full = full_rounds(&w);
-    assert!(full.len() > rest_rounds, "{}", w.args());
-    assert!(full[..rest_rounds].iter().all(|full| !full), "{}", w.args());
-    assert!(full[rest_rounds], "{}", w.args());
-}
-
-#[test]
-fn mismatch_in_a_round_switches_to_rest_with_a_notice() {
-    let w = graphql_hub(None);
-    std::fs::write(w.events.join("mismatch"), "notes count differs from REST on !5\n").unwrap();
-    let fallback = "GraphQL off: notes count differs from REST on !5. watchd uses REST until the daemon restarts.";
-    assert!(wait_for(10, || rows(&w).contains(fallback)), "{}", w.log());
-    w.clear_args();
-
-    w.managed_rounds(2);
-
-    assert_eq!(rows(&w).matches(fallback).count(), 1, "{}", rows(&w));
-    assert_eq!(w.log_count("graphql off: notes count differs"), 1, "{}", w.log());
-    assert_eq!(summary_lines(&w), Vec::<String>::new());
-}
-
-#[test]
-fn summary_off_switches_to_rest_with_a_notice() {
-    let w = graphql_hub(Some("off\nno project data\n"));
-    assert!(wait_for(10, || rows(&w).contains(FALLBACK)), "{}", w.log());
-    w.clear_args();
-
-    w.managed_rounds(2);
-
-    assert_eq!(rows(&w).matches(FALLBACK).count(), 1, "{}", rows(&w));
-    assert_eq!(w.log_count("graphql off: no project data"), 1, "{}", w.log());
-    assert_eq!(summary_lines(&w), Vec::<String>::new());
-    assert!(w.args().contains("--repo"), "{}", w.args());
-}
-
-#[test]
-fn summary_network_error_keeps_graphql() {
-    let w = graphql_hub(Some("network\nconnection refused\n"));
-    w.managed_rounds(1);
-    w.clear_args();
-
-    w.managed_rounds(2);
-
-    assert!(!summary_lines(&w).is_empty(), "{}", w.args());
-    assert!(w.args().contains("--repo"), "{}", w.args());
-    assert!(!rows(&w).contains("GraphQL off"), "{}", rows(&w));
+    let rounds = summary_rounds(&w);
+    let first_failed = rounds.iter().position(Vec::is_empty).unwrap_or(rounds.len());
+    let failed = rounds[first_failed..]
+        .iter()
+        .take_while(|round| round.is_empty())
+        .count();
+    let good = &rounds[first_failed + failed..];
+    assert!(failed > 0 && !good.is_empty(), "{}", w.args());
+    assert!(good.iter().all(|round| !round.is_empty()), "{}", w.args());
+    assert_eq!(good[0].first().map(String::as_str), Some("full"), "{}", w.args());
     assert_eq!(w.log_count("graphql off"), 0, "{}", w.log());
 }
 
 #[test]
 fn pr_in_no_target_loses_its_detail_file() {
     let w = Watchd::new();
-    std::fs::write(w.env.repo.join(".watchd.toml"), GRAPHQL_ON).unwrap();
-    std::fs::write(w.events.join("summary.json"), summary_json(false)).unwrap();
+    std::fs::write(w.events.join("summary.json"), SUMMARY_JSON).unwrap();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let details = w.watchd.join("details");
     std::fs::create_dir_all(&details).unwrap();
@@ -1219,34 +1177,24 @@ fn pr_in_no_target_loses_its_detail_file() {
 }
 
 #[test]
-fn graphql_false_calls_no_summary() {
+fn notice_of_a_round_is_sent_once() {
     let w = Watchd::new();
-    std::fs::write(w.env.repo.join(".watchd.toml"), "[forge]\ngraphql = false\n").unwrap();
     live_hub(&w);
+    let notice = w.events.join("notice");
+    std::fs::write(&notice, "No notes.\nNo notes.\n").unwrap();
 
+    assert!(
+        wait_for(10, || std::fs::read_to_string(&notice)
+            .unwrap_or_default()
+            .trim()
+            .is_empty()),
+        "{}",
+        w.log()
+    );
     w.managed_rounds(2);
 
-    assert_eq!(summary_lines(&w), Vec::<String>::new());
-    assert!(w.args().contains("--repo"), "{}", w.args());
-}
-
-#[test]
-fn self_test_runs_again_until_labels_are_seen() {
-    let w = Watchd::new();
-    std::fs::write(w.env.repo.join(".watchd.toml"), GRAPHQL_ON).unwrap();
-    std::fs::write(w.events.join("summary.json"), summary_json(false)).unwrap();
-    live_hub(&w);
-    w.managed_rounds(2);
-    let unseen = summary_lines(&w);
-
-    std::fs::write(w.events.join("summary.json"), summary_json(true)).unwrap();
-    w.managed_rounds(2);
-    w.clear_args();
-    w.managed_rounds(1);
-
-    assert!(unseen.len() >= 2, "{unseen:?}");
-    assert!(unseen.iter().all(|line| line == "summary self-test"), "{unseen:?}");
-    let seen = summary_lines(&w);
-    assert!(!seen.is_empty(), "{}", w.args());
-    assert!(seen.iter().all(|line| line == "summary"), "{seen:?}");
+    let log = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+    let events = log.lines().filter(|line| line.contains(r#""kind":"notice""#)).count();
+    assert_eq!(events, 1, "{log}");
+    assert_eq!(w.log_count("notice: No notes."), 1, "{}", w.log());
 }

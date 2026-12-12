@@ -19,7 +19,6 @@ const BUILT_IN_ROUTES: [&str; 3] = ["review", "bump", "debug"];
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub routes: Routes,
-    pub forge: ForgeConfig,
     pub ticket: Ticket,
 }
 
@@ -148,12 +147,6 @@ impl Route {
             (None, None) => Err(ConfigError::new(Path::new(""), "needs a skill or a prompt")),
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ForgeConfig {
-    pub graphql: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

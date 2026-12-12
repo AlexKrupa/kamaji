@@ -6,15 +6,15 @@ use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use support::daemon::{Watchd, end, norow, session, wait_for};
-use support::{Checks, URL};
+use support::{Checks, URL, counted, hub_mrs, hub_notes_gql, todos};
 
 fn gql(w: &Watchd, number: u64, change: impl FnOnce(&mut Value)) {
     let mut pr = json!({"iid": number.to_string(), "title": "Add foo", "webUrl": format!("{URL}/{number}"),
         "sourceBranch": "ABC-1/foo", "state": "opened", "draft": false, "mergeUser": null, "headPipeline": null,
-        "approvedBy": {"nodes": []}, "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false});
+        "approvedBy": {"nodes": []}, "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false,
+        "updatedAt": "2026-12-01T10:00:00Z", "userNotesCount": 0});
     change(&mut pr);
-    let response = json!({"data": {"currentUser": {"username": "me"}, "project": {"mergeRequest": pr}}});
-    w.env.fixture(&format!("gql_{number}"), &response.to_string());
+    w.env.fixture(&format!("gql_{number}"), &pr.to_string());
 }
 
 fn anna_note(id: u64) -> Value {
@@ -22,10 +22,10 @@ fn anna_note(id: u64) -> Value {
         "resolvable": true, "resolved": false, "resolved_by": null})
 }
 
-fn commented(updated_at: &str) -> String {
-    json!([{"iid": 5, "title": "Add foo", "state": "opened", "updated_at": updated_at, "source_branch": "ABC-1/foo",
-        "web_url": format!("{URL}/5"), "author": {"username": "bob"}}])
-    .to_string()
+fn commented(w: &Watchd, updated_at: &str, notes: u64) {
+    let mr = json!({"iid": 5, "title": "Add foo", "state": "opened", "updated_at": updated_at,
+        "source_branch": "ABC-1/foo", "web_url": format!("{URL}/5"), "author": {"username": "bob"}});
+    hub_mrs(&w.env, &[counted(mr, notes, 0)], &[]);
 }
 
 fn fields(out: &str, keys: &[&str]) -> String {
@@ -67,9 +67,9 @@ fn hub_todo() -> &'static Checks {
         let w = Watchd::with_gitlab_forge();
         let mut c = Checks::default();
         w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
-        w.env.fixture("todos", &json!([{"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
+        todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Add foo", "source_branch": "ABC-1/foo"},
-            "target_url": format!("{URL}/5")}]).to_string());
+            "target_url": format!("{URL}/5")})]);
         let run = w.watch_wait(&[]);
         c.check("e2e: real forge and fake glab give a todo event",
             format!(r#"0 {{"kind":"todo","number":5,"title":"Add foo","url":"{URL}/5","actor":"anna","detail":"review_requested","branch":"ABC-1/foo","item":"todo:11","draft":false}}"#),
@@ -85,9 +85,9 @@ fn hub_manual_todo() -> &'static Checks {
         let w = Watchd::with_gitlab_forge();
         let mut c = Checks::default();
         w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
-        w.env.fixture("todos", &json!([{"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
+        todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Bump foo", "source_branch": "renovate/foo", "author": {"username": "renovate-bot"}},
-            "target_url": format!("{URL}/5")}]).to_string());
+            "target_url": format!("{URL}/5")})]);
         assert_eq!(w.watch(&["--manual"]).code, 0);
         wait_for(10, || w.rounds_of("app") >= 1);
         let out = w.report("{}", &["--print", "--manual"]).out;
@@ -116,7 +116,7 @@ fn review_and_hub() -> &'static Checks {
             "events",
             r#"[{"project_id": 7, "note": {"id": 300, "noteable_type": "MergeRequest", "noteable_iid": 5}}]"#,
         );
-        w.env.fixture("commented", &commented("t1"));
+        commented(&w, "t1", 0);
         // Two sessions, so that the review client gets no hub event.
         let other = "session-hub";
         let harness = session();
@@ -125,12 +125,13 @@ fn review_and_hub() -> &'static Checks {
         let review = w.start(w.wait_command());
         let hub = w.start(w.as_session(w.wait_command(), other, harness.id()));
         wait_for(10, || w.rounds_of("app") >= 1 && w.rounds_of(&review_key) >= 1);
-        w.env.fixture("commented", &commented("t2"));
-        w.env.fixture("notes_5", &json!([anna_note(301)]).to_string());
+        commented(&w, "t2", 1);
+        hub_notes_gql(&w.env, &[(5, vec![anna_note(301)])]);
         w.env.fixture(
             "discussions_5",
             &json!([{"id": "d301", "individual_note": false, "notes": [anna_note(301)]}]).to_string(),
         );
+        gql(&w, 5, |pr| pr["userNotesCount"] = json!(1));
         let hub_rounds = w.rounds_of("app");
         let review = review.wait(10).unwrap();
         c.check(
@@ -201,7 +202,7 @@ fn shared_fetch() -> &'static Checks {
         command.current_dir(&app2);
         w.run(command);
         wait_for(10, || w.rounds_of(&second) >= 1 && w.rounds_of(&first) >= 2);
-        let fetches = w.env.calls().lines().filter(|line| line.ends_with(" iid=5")).count();
+        let fetches = w.env.calls_with("api graphql -f query=query Summary(").lines().count();
         c.check(
             "review and bump on the same PR: one fetch in each round",
             "2 2",

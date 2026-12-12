@@ -19,7 +19,4 @@ tell: `review-me` in auto mode, then `draft-pr`."""
 ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
 notify = false
 
-[forge]
-graphql = true
-
 [ticket]

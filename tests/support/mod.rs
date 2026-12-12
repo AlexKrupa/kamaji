@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const URL: &str = "https://gitlab.example.com/group/sub/app/-/merge_requests";
 pub const PIPELINES: &str = "https://gitlab.example.com/group/sub/app/-/pipelines";
@@ -26,11 +26,26 @@ if [ -n "${MOCK_FAIL:-}" ]; then
   esac
 fi
 if [ "$2" = graphql ]; then
-  iid=
-  for a; do case $a in iid=*) iid=${a#iid=} ;; esac; done
-  f="$MOCK_DIR/gql_$iid.json"
+  op=; iids='[]'
+  for a; do
+    case $a in
+      query=query\ *) op=${a#query=query }; op=${op%%[!A-Za-z0-9_]*} ;;
+      iids=*) iids=${a#iids=} ;;
+    esac
+  done
+  f="$MOCK_DIR/gql_$op.json"
   if [ ! -f "$f" ]; then
-    echo '{"data": {"currentUser": {"username": "me"}, "project": {"mergeRequest": null}}}'; exit
+    case "$op" in
+      Summary)
+        watched=$(printf '%s' "$iids" | jq -r '.[]' | while read -r iid; do
+          cat "$MOCK_DIR/gql_$iid.json" 2>/dev/null; done | jq -s -c .)
+        opened=$(cat "$MOCK_DIR/gql_opened.json" 2>/dev/null || echo '[]')
+        jq -n -c --argjson watched "$watched" --argjson opened "$opened" \
+          '{data: {currentUser: {username: "me"},
+            project: {watched: {nodes: $watched}, opened: {nodes: $opened}}}}' ;;
+      *) echo '{"data": {}}' ;;
+    esac
+    exit
   fi
   cat "$f"
   # Like glab: a response with errors also goes to stderr, and the exit code is 1.
@@ -45,7 +60,6 @@ case "$2" in
   todos\?*) f=todos ;;
   users/1/events\?*) f=events ;;
   projects/7/merge_requests\?author_username=*) f=own ;;
-  projects/7/merge_requests\?state=opened\&*) f=opened ;;
   projects/7/merge_requests\?*) f=commented ;;
   projects/*/merge_requests/*/notes/*/award_emoji\?*) f=award_note_$(echo "$2" | cut -d/ -f6) ;;
   projects/*/merge_requests/*/award_emoji\?*) f=award_pr_$iid ;;
@@ -352,4 +366,103 @@ pub fn field(path: &Path, key: &str) -> String {
 
 pub fn yes_no(path: &Path) -> &'static str {
     if path.exists() { "yes" } else { "no" }
+}
+
+/// The pending to-do items of the hub, from REST-shaped values. A `null` target gives a `null`
+/// `targetEntity`.
+pub fn todos(env: &TestEnv, todos: &[Value]) {
+    let nodes: Vec<Value> = todos
+        .iter()
+        .map(|todo| {
+            let target = &todo["target"];
+            let entity = match target.is_null() {
+                true => Value::Null,
+                false => json!({"iid": target["iid"].to_string(), "title": target["title"],
+                    "sourceBranch": target["source_branch"], "draft": target["draft"].as_bool().unwrap_or(false),
+                    "author": target["author"]}),
+            };
+            json!({"id": format!("gid://gitlab/Todo/{}", todo["id"]), "action": todo["action_name"],
+                "targetUrl": todo["target_url"], "author": todo["author"], "targetEntity": entity})
+        })
+        .collect();
+    let body = json!({"data": {"currentUser": {"todos": {"nodes": nodes}}}});
+    env.fixture("gql_HubTodos", &body.to_string());
+}
+
+/// The MR lists of the hub, from REST-shaped values: `items` for the commented MRs and the items
+/// of the hub, and `own` for the open MRs of the user. The counts are 0 unless a value has
+/// `user_notes_count` or `resolved_discussions_count`.
+pub fn hub_mrs(env: &TestEnv, items: &[Value], own: &[u64]) {
+    let items: Vec<Value> = items
+        .iter()
+        .map(|pr| {
+            json!({"iid": pr["iid"].to_string(), "title": pr["title"], "state": pr["state"],
+                "updatedAt": pr["updated_at"], "sourceBranch": pr["source_branch"], "webUrl": pr["web_url"],
+                "author": pr["author"], "labels": {"nodes": []}, "mergedAt": pr["merged_at"],
+                "closedAt": pr["closed_at"],
+                "userNotesCount": pr["user_notes_count"].as_u64().unwrap_or(0),
+                "resolvedDiscussionsCount": pr["resolved_discussions_count"].as_u64().unwrap_or(0)})
+        })
+        .collect();
+    let own: Vec<Value> = own.iter().map(|iid| json!({"iid": iid.to_string()})).collect();
+    let body = json!({"data": {"project": {"items": {"nodes": items}, "own": {"nodes": own}}}});
+    env.fixture("gql_HubMrs", &body.to_string());
+}
+
+/// A REST-shaped MR with the two counts of the hub.
+pub fn counted(mut pr: Value, notes: u64, resolved: u64) -> Value {
+    pr["user_notes_count"] = json!(notes);
+    pr["resolved_discussions_count"] = json!(resolved);
+    pr
+}
+
+/// The `glab` calls of the operation `op` in the call log, each as one text with its variables.
+pub fn gql_calls(env: &TestEnv, op: &str) -> Vec<String> {
+    let mut records: Vec<String> = Vec::new();
+    for line in env.calls().lines() {
+        match (
+            line.starts_with("api ") || line.starts_with("auth "),
+            records.last_mut(),
+        ) {
+            (false, Some(last)) => {
+                last.push('\n');
+                last.push_str(line);
+            }
+            _ => records.push(line.to_string()),
+        }
+    }
+    let markers = [format!("query=query {op}("), format!("query=query {op} ")];
+    records
+        .into_iter()
+        .filter(|record| markers.iter().any(|marker| record.contains(marker)))
+        .collect()
+}
+
+/// The newest notes of the MRs for `HubNotes`, from REST-shaped notes, in the given order.
+pub fn hub_notes_gql(env: &TestEnv, notes: &[(u64, Vec<Value>)]) {
+    let nodes: Vec<Value> = notes
+        .iter()
+        .map(|(iid, notes)| {
+            let notes: Vec<Value> = notes
+                .iter()
+                .map(|note| {
+                    json!({"id": format!("gid://gitlab/Note/{}", note["id"]),
+                        "system": note["system"].as_bool().unwrap_or(false), "body": note["body"],
+                        "author": note["author"], "resolved": note["resolved"].as_bool().unwrap_or(false)})
+                })
+                .collect();
+            json!({"iid": iid.to_string(), "notes": {"nodes": notes}})
+        })
+        .collect();
+    let body = json!({"data": {"project": {"mergeRequests": {"nodes": nodes}}}});
+    env.fixture("gql_HubNotes", &body.to_string());
+}
+
+/// The emoji of notes for `HubEmoji`, from REST-shaped emoji: one `n<id>` alias for each note.
+pub fn note_emoji(env: &TestEnv, emoji: &[(u64, Vec<Value>)]) {
+    let aliases: serde_json::Map<String, Value> = emoji
+        .iter()
+        .map(|(id, emoji)| (format!("n{id}"), json!({"awardEmoji": {"nodes": emoji}})))
+        .collect();
+    env.fixture("gql_HubEmoji", &json!({"data": aliases}).to_string());
 }

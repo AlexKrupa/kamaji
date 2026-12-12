@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::event::{Event, EventKind, short};
-use super::prs::{GqlEmoji, Username};
+use super::prs::{GqlEmoji, Nodes, Username, num};
 use super::state::{self, ENDED_KEEP_SECONDS, HubPrState, HubState, OwnPr, PipelineState, WorktreeStatus};
+use super::summary::{OpenedMr, graphql};
 use super::{CheckContext, ForgeError, add_jobs, all_ok, api_json, api_pages, uri_encode};
 use crate::glab::{self, Task};
 use crate::platform::{now_seconds, utc_date, utc_seconds};
@@ -28,6 +29,335 @@ pub struct TodoTarget {
     pub draft: bool,
 }
 
+/// Complexity score 34 of the limit 250. To measure it again, add `queryComplexity { score limit }`
+/// and run the query with a token that is not fine-grained: a fine-grained token gets `null`.
+const TODOS_QUERY: &str = "query HubTodos($pid: ID!) {
+  currentUser { todos(state: [pending], type: [MERGEREQUEST], projectId: [$pid], first: 100) { nodes {
+    id action targetUrl author { username }
+    targetEntity { ... on MergeRequest { iid title sourceBranch draft author { username } } }
+  } } }
+}";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TodosData {
+    current_user: Option<TodosUser>,
+}
+
+#[derive(Deserialize)]
+struct TodosUser {
+    todos: Nodes<GqlTodo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlTodo {
+    id: String,
+    action: String,
+    target_url: String,
+    author: Username,
+    target_entity: Option<GqlTodoTarget>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlTodoTarget {
+    iid: String,
+    title: String,
+    source_branch: String,
+    draft: bool,
+    author: Option<Username>,
+}
+
+impl GqlTodo {
+    /// A todo of a deleted MR has no target.
+    fn into_todo(self) -> Option<Todo> {
+        let target = self.target_entity?;
+        Some(Todo {
+            id: num(&self.id),
+            action_name: self.action,
+            author: self.author,
+            target: TodoTarget {
+                iid: num(&target.iid),
+                title: target.title,
+                source_branch: target.source_branch,
+                author: target.author,
+                draft: target.draft,
+            },
+            target_url: self.target_url,
+        })
+    }
+}
+
+async fn fetch_todos(ctx: &CheckContext, project_id: u64) -> Result<Vec<Todo>, ForgeError> {
+    let pid = format!("pid={project_id}");
+    let data: TodosData = graphql(&ctx.repo, TODOS_QUERY, &["-f", &pid]).await?;
+    let nodes = data.current_user.map(|user| user.todos.nodes).unwrap_or_default();
+    Ok(nodes.into_iter().filter_map(GqlTodo::into_todo).collect())
+}
+
+/// Complexity score 192 of the limit 250, for the first query of a check with 100 iids. `$withItems`
+/// skips `items` with no iids, because an empty `iids` list gives all MRs. `$withOwn` is only
+/// for the first query. To measure the score again, add `queryComplexity { score limit }` and run
+/// the query with a token that is not fine-grained: a fine-grained token gets `null`.
+const MRS_QUERY: &str =
+    "query HubMrs($path: ID!, $me: String!, $iids: [String!], $withItems: Boolean!, $withOwn: Boolean!) {
+  project(fullPath: $path) {
+    items: mergeRequests(iids: $iids, first: 100) @include(if: $withItems) { nodes {
+      iid title state updatedAt sourceBranch webUrl author { username } labels { nodes { title } }
+      mergedAt closedAt userNotesCount resolvedDiscussionsCount
+    } }
+    own: mergeRequests(authorUsername: $me, state: opened, first: 100) @include(if: $withOwn) { nodes { iid } }
+  }
+}";
+
+/// The MR iids that one `HubMrs` or `HubNotes` query takes.
+const MRS_PER_QUERY: usize = 100;
+
+#[derive(Deserialize)]
+struct MrsData {
+    project: Option<MrsProject>,
+}
+
+#[derive(Deserialize)]
+struct MrsProject {
+    items: Option<Nodes<Option<OpenedMr>>>,
+    own: Option<Nodes<OwnMr>>,
+}
+
+#[derive(Deserialize)]
+struct OwnMr {
+    iid: String,
+}
+
+/// The MRs of `iids`, and the open MRs of the user. One query for each 100 iids, and with no iids
+/// one query for the open MRs.
+async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Vec<RestMr>, Vec<u64>), ForgeError> {
+    let pages: Vec<&[u64]> = match iids.is_empty() {
+        true => vec![&[]],
+        false => iids.chunks(MRS_PER_QUERY).collect(),
+    };
+    let tasks: Vec<Task<Result<MrsData, ForgeError>>> = pages
+        .into_iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let repo = ctx.repo.clone();
+            let variables = [
+                "-f".to_string(),
+                format!("path={}", ctx.project),
+                "-f".to_string(),
+                format!("me={me}"),
+                "-F".to_string(),
+                format!("iids={}", iid_texts(page)),
+                "-F".to_string(),
+                format!("withItems={}", !page.is_empty()),
+                "-F".to_string(),
+                format!("withOwn={}", index == 0),
+            ];
+            Box::pin(async move {
+                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
+                graphql::<MrsData>(&repo, MRS_QUERY, &variables).await
+            }) as Task<_>
+        })
+        .collect();
+    let mut items = Vec::new();
+    let mut own = Vec::new();
+    for (index, data) in all_ok(glab::parallel(tasks).await)?.into_iter().enumerate() {
+        let Some(project) = data.project else {
+            continue;
+        };
+        let nodes = project.items.into_iter().flat_map(|items| items.nodes).flatten();
+        items.extend(nodes.filter_map(OpenedMr::into_rest));
+        if index == 0 {
+            own = project
+                .own
+                .into_iter()
+                .flat_map(|own| own.nodes)
+                .map(|mr| num(&mr.iid))
+                .collect();
+        }
+    }
+    Ok((items, own))
+}
+
+/// The `iids` variable: a JSON list of strings.
+fn iid_texts(iids: &[u64]) -> String {
+    let texts: Vec<String> = iids.iter().map(u64::to_string).collect();
+    serde_json::to_string(&texts).expect("strings serialize")
+}
+
+/// Complexity score 100 of the limit 250, for 100 iids. To measure the score again, add
+/// `queryComplexity { score limit }` and run the query with a token that is not fine-grained: a
+/// fine-grained token gets `null`.
+const NOTES_QUERY: &str = "query HubNotes($path: ID!, $iids: [String!]) {
+  project(fullPath: $path) { mergeRequests(iids: $iids, first: 100) { nodes {
+    iid notes(last: 50) { nodes { id system body author { username } resolved } }
+  } } }
+}";
+
+#[derive(Deserialize)]
+struct NotesData {
+    project: Option<NotesProject>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotesProject {
+    merge_requests: Nodes<Option<NotesMr>>,
+}
+
+#[derive(Deserialize)]
+struct NotesMr {
+    iid: String,
+    notes: Nodes<GqlNote>,
+}
+
+#[derive(Deserialize)]
+struct GqlNote {
+    id: String,
+    system: bool,
+    body: String,
+    author: Option<Username>,
+    resolved: Option<bool>,
+}
+
+impl GqlNote {
+    /// A note with no author is not in the list.
+    fn into_rest(self) -> Option<RestNote> {
+        Some(RestNote {
+            id: num(&self.id),
+            system: Some(self.system),
+            body: self.body,
+            author: self.author?,
+            resolved: self.resolved,
+        })
+    }
+}
+
+/// The newest 50 notes of each MR, in the order of the answer. One query for each 100 iids.
+async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<RestNote>)>, ForgeError> {
+    let tasks: Vec<Task<Result<NotesData, ForgeError>>> = iids
+        .chunks(MRS_PER_QUERY)
+        .map(|page| {
+            let repo = ctx.repo.clone();
+            let variables = [
+                "-f".to_string(),
+                format!("path={}", ctx.project),
+                "-F".to_string(),
+                format!("iids={}", iid_texts(page)),
+            ];
+            Box::pin(async move {
+                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
+                graphql::<NotesData>(&repo, NOTES_QUERY, &variables).await
+            }) as Task<_>
+        })
+        .collect();
+    let notes = all_ok(glab::parallel(tasks).await)?
+        .into_iter()
+        .filter_map(|data| data.project)
+        .flat_map(|project| project.merge_requests.nodes)
+        .flatten()
+        .map(|mr| {
+            (
+                num(&mr.iid),
+                mr.notes.nodes.into_iter().filter_map(GqlNote::into_rest).collect(),
+            )
+        })
+        .collect();
+    Ok(notes)
+}
+
+/// The notes of the changed MRs, one entry for each MR. An MR with `userNotesCount > 0` and no
+/// notes in the answer means that the token cannot read the notes: it gets the empty list and a
+/// notice.
+async fn changed_notes(ctx: &CheckContext, changed: &[&RestMr]) -> Result<Vec<(u64, Vec<RestNote>)>, ForgeError> {
+    let iids: Vec<u64> = changed.iter().map(|pr| pr.iid).collect();
+    let mut fetched = fetch_notes(ctx, &iids).await?;
+    let mut notes = Vec::new();
+    for pr in changed {
+        let position = fetched.iter().position(|(iid, _)| *iid == pr.iid);
+        let found = position
+            .map(|position| fetched.swap_remove(position).1)
+            .unwrap_or_default();
+        if found.is_empty() && pr.user_notes_count > Some(0) {
+            ctx.notice(format!(
+                "GraphQL gives no notes on !{}. The token needs the Work Item Read permission.",
+                pr.iid
+            ));
+        }
+        notes.push((pr.iid, found));
+    }
+    Ok(notes)
+}
+
+/// The notes that one `HubEmoji` query takes. Each note is an alias of about 6 of the complexity
+/// limit 250. To measure the score again, add `queryComplexity { score limit }` and run the query
+/// with a token that is not fine-grained: a fine-grained token gets `null`.
+const NOTES_PER_EMOJI_QUERY: usize = 30;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NoteEmoji {
+    award_emoji: Nodes<GqlEmoji>,
+}
+
+/// The notes of one answer, by alias.
+type EmojiPage = BTreeMap<String, Option<NoteEmoji>>;
+
+/// One `NoteReactions` for each pair of MR number and note id, in the order of `notes`. A deleted
+/// note is `null` and has no emoji.
+async fn fetch_note_emoji(ctx: &CheckContext, notes: &[(u64, u64)]) -> Result<Vec<NoteReactions>, ForgeError> {
+    let mut ids: Vec<u64> = notes.iter().map(|(_, id)| *id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let tasks: Vec<Task<Result<EmojiPage, ForgeError>>> = ids
+        .chunks(NOTES_PER_EMOJI_QUERY)
+        .map(|page| {
+            let repo = ctx.repo.clone();
+            let query = emoji_query(page);
+            Box::pin(async move { graphql(&repo, &query, &[]).await }) as Task<_>
+        })
+        .collect();
+    let mut by_alias = BTreeMap::new();
+    for page in all_ok(glab::parallel(tasks).await)? {
+        by_alias.extend(page);
+    }
+    Ok(notes
+        .iter()
+        .map(|(number, id)| NoteReactions {
+            number: *number,
+            id: *id,
+            emoji: by_alias
+                .get(&format!("n{id}"))
+                .into_iter()
+                .flatten()
+                .flat_map(|note| note.award_emoji.nodes.clone())
+                .collect(),
+        })
+        .collect())
+}
+
+fn emoji_query(ids: &[u64]) -> String {
+    let aliases: String = ids
+        .iter()
+        .map(|id| {
+            format!(
+                "  n{id}: note(id: \"gid://gitlab/Note/{id}\") {{ awardEmoji {{ nodes {{ name user {{ username }} }} }} }}\n"
+            )
+        })
+        .collect();
+    format!("query HubEmoji {{\n{aliases}}}")
+}
+
+/// A new note changes `userNotesCount`, and a resolve changes `resolvedDiscussionsCount`. A resolve
+/// does not change `updated_at`, thus it is no trigger. A state with no counts gives `true` once.
+fn notes_changed(pr: &RestMr, saved: Option<&HubPrState>) -> bool {
+    let Some(saved) = saved else {
+        return true;
+    };
+    saved.user_notes_count != pr.user_notes_count || saved.resolved_discussions_count != pr.resolved_discussions_count
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RestMr {
     pub iid: u64,
@@ -41,6 +371,10 @@ pub struct RestMr {
     pub labels: Vec<String>,
     pub merged_at: Option<String>,
     pub closed_at: Option<String>,
+    #[serde(default)]
+    pub user_notes_count: Option<u64>,
+    #[serde(default)]
+    pub resolved_discussions_count: Option<u64>,
 }
 
 impl RestMr {
@@ -85,15 +419,15 @@ pub struct HubInput {
     pub opened: Vec<RestMr>,
     /// The PRs that the user commented on.
     pub watched: Vec<RestMr>,
-    /// Only the PRs with a changed `updated_at` have notes.
+    /// Only the PRs of other authors with changed counts have notes.
     pub notes: Vec<(u64, Vec<RestNote>)>,
     pub reactions: Vec<NoteReactions>,
     /// The reactions to the open notes of the last check.
     pub open_reactions: Vec<NoteReactions>,
     /// The newest finished pipelines of the trunk, the newest id first.
     pub trunk_pipelines: Vec<RestPipeline>,
-    /// The open PRs of the user.
-    pub own: Vec<RestMr>,
+    /// The numbers of the open PRs of the user.
+    pub own: Vec<u64>,
     /// The PRs of the pending items of the hub, for the end time of the merged or closed PRs.
     pub item_prs: Vec<RestMr>,
     /// The MR labels of the custom routes.
@@ -162,6 +496,8 @@ impl UserEvent {
 /// The first error in the order of the calls wins, so that the error text does not depend on the
 /// timing.
 pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
+    // A PR older than the newest 100 is not new.
+    let opened = ctx.cache.summary()?.opened.clone().unwrap_or_default();
     let (user, project) = tokio::join!(
         api_json::<CurrentUser>(ctx.call(&["user"])),
         api_json::<Project>(ctx.call(&[&format!("projects/{}", ctx.project_ref)]))
@@ -171,27 +507,8 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
     let pid = project.id;
     let old: Option<HubState> = state::load(&ctx.state)?;
     let since = utc_date(now_seconds() - 14 * 86400);
-    let summary_opened = ctx
-        .cache
-        .as_ref()
-        .and_then(|cache| cache.round.as_ref())
-        .and_then(|round| round.summary.opened.clone());
-    let (todos, opened, events, trunk_pipelines, own) = tokio::join!(
-        api_pages::<Todo>(ctx.call(&[&format!(
-            "todos?project_id={pid}&type=MergeRequest&state=pending&per_page=100"
-        )])),
-        // A PR older than the newest 100 is not new.
-        async {
-            match summary_opened {
-                Some(opened) => Ok(opened),
-                None => {
-                    api_pages::<RestMr>(ctx.call(&[&format!(
-                        "projects/{pid}/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=100"
-                    )]))
-                    .await
-                }
-            }
-        },
+    let (todos, events, trunk_pipelines) = tokio::join!(
+        fetch_todos(ctx, pid),
         api_pages::<UserEvent>(ctx.call(&[
             &format!("users/{}/events?target_type=note&after={since}&per_page=100", user.id),
             "--paginate",
@@ -200,12 +517,8 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
             "projects/{pid}/pipelines?ref={}&scope=finished&per_page={TRUNK_WINDOW}",
             uri_encode(&project.default_branch)
         )])),
-        api_pages::<RestMr>(ctx.call(&[&format!(
-            "projects/{pid}/merge_requests?author_username={}&state=opened&per_page=100",
-            uri_encode(&me)
-        )])),
     );
-    let (todos, opened, events, own) = (todos?, opened?, events?, own?);
+    let (todos, events) = (todos?, events?);
 
     let commented: Vec<u64> = events
         .iter()
@@ -215,43 +528,16 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
     let mut numbers: Vec<u64> = commented.iter().chain(&ctx.args.item_prs).copied().collect();
     numbers.sort_unstable();
     numbers.dedup();
-    // 100 PRs is the size of one page.
-    let pages: Vec<Task<_>> = numbers
-        .chunks(100)
-        .map(|chunk| {
-            let filter: Vec<String> = chunk.iter().map(|number| format!("iids[]={number}")).collect();
-            let call = ctx.call(&[&format!(
-                "projects/{pid}/merge_requests?state=all&{}&per_page=100",
-                filter.join("&")
-            )]);
-            Box::pin(api_pages::<RestMr>(call)) as Task<_>
-        })
-        .collect();
-    let fetched: Vec<RestMr> = all_ok(glab::parallel(pages).await)?.into_iter().flatten().collect();
+    let (fetched, own) = fetch_hub_mrs(ctx, &me, &numbers).await?;
     let of =
         |numbers: &[u64]| -> Vec<RestMr> { fetched.iter().filter(|pr| numbers.contains(&pr.iid)).cloned().collect() };
     let (watched, item_prs) = (of(&commented), of(&ctx.args.item_prs));
 
-    // A new note changes `updated_at`.
-    let changed: Vec<u64> = watched
+    let changed: Vec<&RestMr> = watched
         .iter()
-        .filter(|pr| {
-            let saved = old.as_ref().and_then(|old| old.prs.get(&pr.iid.to_string()));
-            saved.and_then(|saved| saved.updated_at.as_ref()) != pr.updated_at.as_ref() || saved.is_none()
-        })
-        .map(|pr| pr.iid)
+        .filter(|pr| pr.author.username != me)
+        .filter(|pr| notes_changed(pr, old.as_ref().and_then(|old| old.prs.get(&pr.iid.to_string()))))
         .collect();
-    let notes_calls: Vec<Task<_>> = changed
-        .iter()
-        .map(|number| {
-            let call = ctx.call(&[&format!(
-                "projects/{pid}/merge_requests/{number}/notes?sort=desc&order_by=created_at&per_page=50"
-            )]);
-            Box::pin(api_pages::<RestNote>(call)) as Task<_>
-        })
-        .collect();
-    // GraphQL gives no reactions to a fine-grained token, thus each comment of the user gets one
-    // REST call.
     let others: Vec<u64> = watched
         .iter()
         .filter(|pr| pr.author.username != me)
@@ -270,32 +556,13 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
         .filter(|(number, _)| others.contains(number))
         .flat_map(|(number, pr)| pr.open_notes.iter().map(move |id| (number, *id)))
         .collect();
-    let emoji_calls = |notes: &[(u64, u64)]| -> Vec<Task<_>> {
-        notes
-            .iter()
-            .map(|(number, id)| {
-                let call = ctx.call(&[&format!(
-                    "projects/{pid}/merge_requests/{number}/notes/{id}/award_emoji?per_page=100"
-                )]);
-                Box::pin(api_pages::<GqlEmoji>(call)) as Task<_>
-            })
-            .collect()
-    };
-    let (notes, emoji, open_emoji) = tokio::join!(
-        glab::parallel(notes_calls),
-        glab::parallel(emoji_calls(&own_notes)),
-        glab::parallel(emoji_calls(&open_notes))
+    let (notes, own_reactions, open_reactions) = tokio::join!(
+        changed_notes(ctx, &changed),
+        fetch_note_emoji(ctx, &own_notes),
+        fetch_note_emoji(ctx, &open_notes)
     );
-    let notes = changed.into_iter().zip(all_ok(notes)?).collect();
-    let note_reactions = |notes: Vec<(u64, u64)>, emoji| -> Result<Vec<NoteReactions>, ForgeError> {
-        Ok(notes
-            .into_iter()
-            .zip(all_ok(emoji)?)
-            .map(|((number, id), emoji)| NoteReactions { number, id, emoji })
-            .collect())
-    };
-    let reactions = note_reactions(own_notes, emoji)?;
-    let open_reactions = note_reactions(open_notes, open_emoji)?;
+    let notes = notes?;
+    let (reactions, open_reactions) = (own_reactions?, open_reactions?);
     let input = HubInput {
         me,
         trunk: project.default_branch,
@@ -413,6 +680,8 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
                     .map(|r| r.key.clone())
                     .collect(),
             ),
+            user_notes_count: pr.user_notes_count,
+            resolved_discussions_count: pr.resolved_discussions_count,
         };
         prs.insert(pr.iid.to_string(), state);
     }
@@ -471,7 +740,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         trunk_seen: Some(trunk_seen(input, old)),
         status,
         present,
-        own_prs: input.own.iter().map(|pr| OwnPr { number: pr.iid }).collect(),
+        own_prs: input.own.iter().map(|number| OwnPr { number: *number }).collect(),
         waiting,
         ended,
         labels: Some(labels),
@@ -735,6 +1004,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("round")).unwrap();
         let project = json!({"id": 9105, "default_branch": "main"});
         std::fs::write(dir.join("projects_hubsummary.json"), project.to_string()).unwrap();
+        let todos = json!({"data": {"currentUser": {"todos": {"nodes": []}}}});
+        std::fs::create_dir_all(fake_glab().join("9105")).unwrap();
+        std::fs::write(fake_glab().join("9105/graphql.out"), todos.to_string()).unwrap();
+        let mrs = json!({"data": {"project": {"own": {"nodes": []}}}});
+        std::fs::write(dir.join("graphql.out"), mrs.to_string()).unwrap();
         let calls = fake_glab().join("9105/args");
         let _ = std::fs::remove_file(&calls);
         let summary = Summary {
@@ -747,12 +1021,12 @@ mod tests {
             state: dir.join("state.json"),
             project: "hubsummary".to_string(),
             project_ref: "hubsummary".to_string(),
-            cache: Some(Arc::new(PrCache::with_summary(
+            cache: Arc::new(PrCache::with_summary(
                 dir.join("round"),
-                summary,
+                Ok(summary),
                 false,
                 dir.join("details"),
-            ))),
+            )),
         };
         let events = check_hub(&ctx).await.unwrap();
         (events, std::fs::read_to_string(calls).unwrap_or_default())
@@ -770,6 +1044,93 @@ mod tests {
         let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
         assert_eq!(kinds, vec![EventKind::Opened]);
         assert!(!calls.contains("merge_requests?state=opened"), "{calls}");
+    }
+
+    fn counted_mr(notes: u64, resolved: u64) -> RestMr {
+        serde_json::from_value(
+            json!({"iid": 9, "title": "Fix bar", "state": "opened", "updated_at": "t1",
+            "source_branch": "ABC-2/bar", "web_url": format!("{URL}/9"), "author": {"username": "bob"},
+            "user_notes_count": notes, "resolved_discussions_count": resolved}),
+        )
+        .unwrap()
+    }
+
+    fn saved_counts(notes: Option<u64>, resolved: Option<u64>) -> HubPrState {
+        HubPrState {
+            user_notes_count: notes,
+            resolved_discussions_count: resolved,
+            ..HubPrState::default()
+        }
+    }
+
+    fn notes_context(project: &str) -> CheckContext {
+        let dir = fake_glab().join(project);
+        std::fs::create_dir_all(dir.join("round")).unwrap();
+        let no_notes = json!({"data": {"project": {"mergeRequests": {"nodes": []}}}});
+        std::fs::write(dir.join("graphql.out"), no_notes.to_string()).unwrap();
+        CheckContext {
+            args: CheckArgs::default(),
+            repo: dir.clone(),
+            state: dir.join("state.json"),
+            project: project.to_string(),
+            project_ref: project.to_string(),
+            cache: Arc::new(PrCache::with_summary(
+                dir.join("round"),
+                Ok(Summary::default()),
+                false,
+                dir.join("details"),
+            )),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn notes_count_with_no_notes_records_a_notice() {
+        let ctx = notes_context("hubnotice");
+
+        let notes = changed_notes(&ctx, &[&counted_mr(3, 0)]).await.unwrap();
+
+        assert_eq!(
+            notes.iter().map(|(iid, notes)| (*iid, notes.len())).collect::<Vec<_>>(),
+            vec![(9, 0)]
+        );
+        assert_eq!(
+            ctx.cache.notice().as_deref(),
+            Some("GraphQL gives no notes on !9. The token needs the Work Item Read permission.")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn zero_notes_count_with_no_notes_records_no_notice() {
+        let ctx = notes_context("hubnonotice");
+
+        changed_notes(&ctx, &[&counted_mr(0, 1)]).await.unwrap();
+
+        assert_eq!(ctx.cache.notice(), None);
+    }
+
+    #[test]
+    fn notes_changed_is_true_with_no_saved_state() {
+        assert!(notes_changed(&counted_mr(2, 0), None));
+    }
+
+    #[test]
+    fn notes_changed_is_false_for_the_same_counts() {
+        assert!(!notes_changed(&counted_mr(2, 1), Some(&saved_counts(Some(2), Some(1)))));
+    }
+
+    #[test]
+    fn notes_changed_is_true_for_a_different_notes_count() {
+        assert!(notes_changed(&counted_mr(3, 1), Some(&saved_counts(Some(2), Some(1)))));
+    }
+
+    #[test]
+    fn notes_changed_is_true_for_a_different_resolved_count() {
+        assert!(notes_changed(&counted_mr(2, 2), Some(&saved_counts(Some(2), Some(1)))));
+    }
+
+    #[test]
+    fn notes_changed_is_true_for_a_state_with_no_counts() {
+        assert!(notes_changed(&counted_mr(0, 0), Some(&saved_counts(None, None))));
     }
 
     #[test]

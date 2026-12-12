@@ -111,38 +111,32 @@ from a design spec that the user approved.
 - W3.12 (spec) At most 8 `glab` calls run at the same time for the daemon, and a cancelled call does
   not continue to run.
 - W3.13 The GitLab access works with a fine-grained token that has Read permission for User, Todo,
-  Event, Project, Merge Request, Work Item, and Pipeline, with no `read_api`.
+  Event, Project, Merge Request, Work Item, Pipeline, and Label, with no `read_api`.
 - W3.14 The error text of a 401 or 403 error on PR notes contains the Work Item permission.
 - W3.15 The check reads more than the oldest 100 discussions of a PR, and it sees new comments also
   on a PR with many system notes.
 - W3.16 GitLab is the only data source and forge, and the design stays open to a second forge
   such as GitHub.
 - W3.17 The source abstraction comes with the first extra data source.
-- W3.18 With `[forge] graphql = true` (the default), a forge round with at least one target makes
-  one summary fetch: one `glab api graphql` call for the repo. It gives the PR summary of each
-  watched PR and, with a hub target, the open-PR list for the hub check. A round with no target
-  makes no summary fetch. The daemon reads the key from the config of the repo in each round. With
-  `graphql = false`, the daemon makes no summary fetch and writes no detail cache file.
-- W3.19 The PR detail is the REST PR, the discussions, the PR emoji, and the note emoji. In GraphQL
-  mode, the check reuses the PR detail from the detail cache when the `updatedAt` and the
-  `userNotesCount` of the PR summary are the same as in the cache file and the round is not a full
-  round. Else it makes the REST calls and writes the file. The daemon deletes the file of a PR that
-  is in no target of the round.
-- W3.20 A full round fetches the PR detail of every PR. The first round in GraphQL mode after a
-  daemon start or after a round in REST mode is a full round, then every 5th round.
-- W3.21 These cases switch a repo to REST mode until the daemon restarts:
-  - a summary fetch that fails with an error that is not a network, auth, or rate-limit error
-  - a response with GraphQL `errors`, `null` data, or a `null` project
-  - a PR count that differs from the request
-  - a `null` `userNotesCount` or author
-  - a `userNotesCount` that differs from a REST PR with the same `updated_at`
-  - a self-test that finds other labels or another author on an open PR with the same `updatedAt`
-
-  The self-test compares the GraphQL and REST lists in the first round with a hub target. It runs
-  again until it compares the same list of open PRs and one open PR has a label. A network, auth,
-  or rate-limit error does not switch the mode: the round runs in REST mode. A switch writes the
-  log line `graphql off: <reason>` and one `notice` event with the text
-  `GraphQL off: <reason>. watchd uses REST until the daemon restarts.`
+- W3.18 A forge round with at least one target makes one summary fetch: one `glab api graphql` call
+  for the repo. It gives the PR summary of each watched PR and, with a hub target, the open-PR list
+  for the hub check. A round with no target makes no summary fetch. There is no `[forge]` key and
+  no REST mode.
+- W3.19 The PR detail is the REST PR, the discussions, the PR emoji, and the note emoji. The check
+  reuses the PR detail from the detail cache when the `updatedAt` and the `userNotesCount` of the PR
+  summary are the same as in the cache file and the round is not a full round. Else it makes the
+  REST calls and writes the file. The daemon deletes the file of a PR that is in no target of the
+  round.
+- W3.20 A full round fetches the PR detail of every PR. The first round after a daemon start is a
+  full round, then every 5th round.
+- W3.21 A failed summary fetch fails each check of the round with its error. A network error takes
+  the network path. The next round tries again.
+- W3.22 The hub check reads todos, MRs, notes, and note emoji with the GraphQL queries `HubTodos`,
+  `HubMrs`, `HubNotes`, and `HubEmoji`. Each query stays under the complexity limit of 250: at most
+  100 MRs for `HubMrs` and `HubNotes`, and at most 30 notes for `HubEmoji`.
+- W3.23 If an MR has `userNotesCount > 0` and the notes call gives no notes, the hub check goes on
+  with no notes for that MR and writes one `notice` event:
+  `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.`
 
 ## W4 Errors, sleep, and network
 
@@ -463,7 +457,7 @@ from a design spec that the user approved.
   comment, or the thread is resolved.
 - W9.7 A new comment from a different user in the thread opens the item again.
 - W9.8 At each hub check, the daemon reads the reactions of each pending note of other users, with
-  one REST call for each note, and removes the item of a note that the user reacted to.
+  `HubEmoji` GraphQL queries, and removes the item of a note that the user reacted to.
 - W9.9 A hub `todo` item stays pending until GitLab marks the to-do done.
 - W9.10 A hub `trunk-failed` item stays pending until a later pipeline of trunk passes.
 - W9.11 `reaction` and `opened` events never become pending hub items.

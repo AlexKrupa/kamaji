@@ -15,6 +15,7 @@
 //! --lookup: print the open PR of BRANCH, with no check.
 //! WATCHD_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the
 //! PR reads it. Two clones with the same directory name share one DIR.
+//! The check first fetches the GraphQL summary of its PRs, and of the open PRs for the hub role.
 //!
 //! The hub role (no --pr) watches the project of the repo, for the hub. Events:
 //!   kind            when                                          except
@@ -108,7 +109,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 
 use self::event::{Event, EventKind, FailedJob};
-use self::summary::{Summary, SummaryArgs, SummaryError};
+use self::summary::{Summary, SummaryArgs};
 use crate::core::role::Role;
 use crate::glab;
 use crate::interval::is_network_error;
@@ -180,7 +181,7 @@ pub fn pr_number(arg: Option<String>) -> Option<u64> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ForgeError {
     Permanent(String),
     Network(String),
@@ -220,14 +221,14 @@ pub struct CheckContext {
     pub state: PathBuf,
     pub project: String,
     pub project_ref: String,
-    pub cache: Option<Arc<PrCache>>,
+    pub cache: Arc<PrCache>,
 }
 
 pub type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Event>, ForgeError>> + Send + 'a>>;
 
 pub type LookupFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Option<u64>, ForgeError>> + Send + 'a>>;
 
-pub type SummaryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Summary, SummaryError>> + Send + 'a>>;
+pub type SummaryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Summary, ForgeError>> + Send + 'a>>;
 
 pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus, ForgeError>> + Send + 'a>>;
 
@@ -249,8 +250,16 @@ pub trait Forge: Send + Sync {
 
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 
-    /// One summary fetch of the project of the repo, for GraphQL mode.
+    /// One summary fetch of the project of the repo.
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_>;
+}
+
+async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {
+    let Some(remote) = tokio::task::block_in_place(|| remote_url(&args.repo)) else {
+        return Err(ForgeError::Other(format!("no git remote in {}", args.repo.display())));
+    };
+    let project = project_of_url(&remote);
+    summary::fetch_summary(&project, &uri_encode(&project), &args).await
 }
 
 fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
@@ -266,7 +275,7 @@ pub struct Gitlab {
 impl Forge for Gitlab {
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
         Box::pin(async move {
-            let result = match preflight(args, &self.dirs, Some(cache)).await {
+            let result = match preflight(args, &self.dirs, cache).await {
                 Ok(ctx) => run_check(&ctx).await,
                 Err(error) => Err(error),
             };
@@ -308,62 +317,46 @@ impl Forge for Gitlab {
     }
 
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
-        Box::pin(async move {
-            let Some(remote) = tokio::task::block_in_place(|| remote_url(&args.repo)) else {
-                return Err(SummaryError::Off(format!("no git remote in {}", args.repo.display())));
-            };
-            let project = project_of_url(&remote);
-            summary::fetch_summary(&project, &uri_encode(&project), &args).await
-        })
+        Box::pin(repo_summary(args))
     }
 }
 
-/// The checks of one PR wait for each other, so that the PR has one fetch in a forge round. The
-/// checks of the round also share one successful auth check. In GraphQL mode, the cache also has
-/// the summary of the round.
+/// The summary of a forge round, for its checks. The checks of one PR wait for each other, so that
+/// the PR has one fetch in the round. The checks of the round also share one successful auth check.
 pub struct PrCache {
     pub dir: PathBuf,
     locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    round: Option<SummaryRound>,
-    mismatch: std::sync::OnceLock<String>,
-}
-
-struct SummaryRound {
-    summary: Summary,
+    summary: Result<Summary, ForgeError>,
     /// A full round fetches the PR detail of each PR from REST.
     full: bool,
     details: PathBuf,
+    notice: std::sync::OnceLock<String>,
 }
 
 impl PrCache {
-    pub fn new(dir: PathBuf) -> PrCache {
+    pub fn with_summary(dir: PathBuf, summary: Result<Summary, ForgeError>, full: bool, details: PathBuf) -> PrCache {
         PrCache {
             dir,
             locks: std::sync::Mutex::default(),
-            round: None,
-            mismatch: std::sync::OnceLock::new(),
+            summary,
+            full,
+            details,
+            notice: std::sync::OnceLock::new(),
         }
     }
 
-    pub fn with_summary(dir: PathBuf, summary: Summary, full: bool, details: PathBuf) -> PrCache {
-        PrCache {
-            round: Some(SummaryRound { summary, full, details }),
-            ..PrCache::new(dir)
-        }
+    /// A failed summary fetch fails each check of the round.
+    pub fn summary(&self) -> Result<&Summary, ForgeError> {
+        self.summary.as_ref().map_err(ForgeError::clone)
     }
 
-    /// The round runs in GraphQL mode.
-    pub fn has_summary(&self) -> bool {
-        self.round.is_some()
+    /// The first notice text of the round.
+    pub fn notice(&self) -> Option<String> {
+        self.notice.get().cloned()
     }
 
-    /// The first reason of the round to switch the repo to REST mode.
-    pub fn mismatch(&self) -> Option<String> {
-        self.mismatch.get().cloned()
-    }
-
-    fn record_mismatch(&self, reason: String) {
-        let _ = self.mismatch.set(reason);
+    pub fn record_notice(&self, text: String) {
+        let _ = self.notice.set(text);
     }
 
     pub async fn lock(&self, name: &str) -> tokio::sync::OwnedMutexGuard<()> {
@@ -376,11 +369,7 @@ impl PrCache {
 }
 
 /// The order of the checks selects the error of a setup with more than one problem.
-pub async fn preflight(
-    args: CheckArgs,
-    dirs: &StateDirs,
-    cache: Option<Arc<PrCache>>,
-) -> Result<CheckContext, ForgeError> {
+pub async fn preflight(args: CheckArgs, dirs: &StateDirs, cache: Arc<PrCache>) -> Result<CheckContext, ForgeError> {
     let other = |message: String| ForgeError::Other(message);
     if !on_path("glab") {
         return Err(other("glab is not installed".to_string()));
@@ -402,7 +391,7 @@ pub async fn preflight(
     };
     let state = dirs.forge_state(&key);
     std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;
-    authenticate(&repo, cache.as_deref()).await?;
+    authenticate(&repo, &cache).await?;
     if args.reset {
         let _ = std::fs::remove_file(&state);
     }
@@ -423,23 +412,18 @@ pub async fn preflight(
 /// One success holds for the whole round: parallel `glab auth status` calls can fail for a moment
 /// while glab is logged in. A failure is not permanent, and the next check runs `glab auth status`
 /// again.
-async fn authenticate(repo: &Path, cache: Option<&PrCache>) -> Result<(), ForgeError> {
+async fn authenticate(repo: &Path, cache: &PrCache) -> Result<(), ForgeError> {
     const MARKER: &str = "authenticated";
-    let _check = match cache {
-        Some(cache) => Some(cache.lock(MARKER).await),
-        None => None,
-    };
-    let marker = cache.map(|cache| cache.dir.join(MARKER));
-    if marker.as_ref().is_some_and(|file| file.exists()) {
+    let _check = cache.lock(MARKER).await;
+    let marker = cache.dir.join(MARKER);
+    if marker.exists() {
         return Ok(());
     }
     let output = glab::run(repo, &["auth", "status"])
         .await
         .map_err(|error| ForgeError::Other(format!("glab auth status: {error}")))?;
     if output.status.success() {
-        if let Some(file) = &marker {
-            let _ = std::fs::write(file, "");
-        }
+        let _ = std::fs::write(&marker, "");
         return Ok(());
     }
     let text = [&output.stdout, &output.stderr]
@@ -528,6 +512,11 @@ impl CheckContext {
             dir: self.repo.clone(),
             args: args(items),
         }
+    }
+
+    /// The first notice of the round goes to the hub.
+    pub fn notice(&self, text: String) {
+        self.cache.record_notice(text);
     }
 }
 
@@ -621,17 +610,18 @@ pub async fn run_check(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
 }
 
 /// The check runs on a copy of the state, so that a debug run takes no events from the daemon.
-async fn debug_check(args: CheckArgs, cache: Option<Arc<PrCache>>) -> Result<Vec<Event>, ForgeError> {
-    // `WATCHD_FORGE_SAVE`: the forge tests run several checks on one saved state.
-    #[cfg(feature = "test-support")]
-    if std::env::var_os("WATCHD_FORGE_SAVE").is_some_and(|value| !value.is_empty()) {
-        let ctx = preflight(args, &StateDirs::from_env(), cache).await?;
-        return run_check(&ctx).await;
-    }
+async fn debug_check(args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
     // A process that ended before the cleanup can leave the folder of a reused PID.
     let base = std::env::temp_dir().join(format!("watchd-forge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let result = async {
+        let cache = Arc::new(debug_cache(&args, &base).await?);
+        // `WATCHD_FORGE_SAVE`: the forge tests run several checks on one saved state.
+        #[cfg(feature = "test-support")]
+        if std::env::var_os("WATCHD_FORGE_SAVE").is_some_and(|value| !value.is_empty()) {
+            let ctx = preflight(args, &StateDirs::from_env(), cache).await?;
+            return run_check(&ctx).await;
+        }
         let ctx = preflight(args, &StateDirs::from_base(&base), cache).await?;
         copy_state(&ctx)?;
         run_check(&ctx).await
@@ -639,6 +629,24 @@ async fn debug_check(args: CheckArgs, cache: Option<Arc<PrCache>>) -> Result<Vec
     .await;
     let _ = std::fs::remove_dir_all(&base);
     result
+}
+
+/// A full round with the summary of the check. The PR files go to `WATCHD_PR_CACHE`, else to
+/// `base`.
+async fn debug_cache(args: &CheckArgs, base: &Path) -> Result<PrCache, ForgeError> {
+    let dir = match std::env::var_os("WATCHD_PR_CACHE").filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => base.join("round"),
+    };
+    std::fs::create_dir_all(&dir).map_err(|error| ForgeError::Other(format!("{}: {error}", dir.display())))?;
+    let current = std::env::current_dir().unwrap_or_default();
+    let summary = repo_summary(SummaryArgs {
+        repo: args.repo.as_ref().map_or(current.clone(), |repo| current.join(repo)),
+        prs: args.prs.clone(),
+        hub: args.prs.is_empty(),
+    })
+    .await;
+    Ok(PrCache::with_summary(dir, summary, true, base.join("details")))
 }
 
 fn copy_state(ctx: &CheckContext) -> Result<(), ForgeError> {
@@ -676,11 +684,7 @@ pub async fn main(args: Vec<String>) -> i32 {
                 }
             };
         }
-        Ok(args) => {
-            let cache = std::env::var_os("WATCHD_PR_CACHE").filter(|dir| !dir.is_empty());
-            let cache = cache.map(|dir| Arc::new(PrCache::new(PathBuf::from(dir))));
-            debug_check(args, cache).await
-        }
+        Ok(args) => debug_check(args).await,
         Err(message) => Err(ForgeError::Other(message)),
     };
     match result {

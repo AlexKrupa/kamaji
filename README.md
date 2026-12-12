@@ -82,6 +82,21 @@ daemon and gets no event of a `watchd.stateHome` watch.
 
 The daemon makes no herdr calls.
 
+## GitLab token
+
+A fine-grained token needs these Read permissions. It needs no `read_api`.
+
+| Permission (Read) | Used for |
+| --- | --- |
+| User | Current user, todos, user events |
+| Project | Project id, default branch |
+| Merge Request | MR lists, PR summaries, counts |
+| Work Item | Notes, discussions, note emoji |
+| Todo | Todos |
+| Event | User events |
+| Pipeline | Trunk pipelines, PR pipelines, jobs |
+| Label | MR labels |
+
 ## Config
 
 Two TOML files give the config of a repo (`src/config.rs`):
@@ -121,9 +136,6 @@ args = "{url}"
 ask = "Is a flaky-test agent open for this MR?"  # Optional
 match = { label = "flaky" }                      # Or { comment = "^/fix", author = "anna" }
                                                  # Or { trunk-job = "detekt*" }
-
-[forge]
-graphql = true  # One GraphQL summary fetch per round, with a REST fallback
 
 # No defaults
 [ticket]
@@ -264,30 +276,27 @@ flowchart TB
   cap. A `wait` of a session sets the interval back to 120 seconds, or to the shorter cap. A poke
   sets the interval back too, and ends it early. After a network error or a system sleep, the loop
   waits for the network.
-- Summary fetch: with `[forge] graphql = true` (the default), a forge round with a target starts
-  with one `glab api graphql` call (`src/forge/summary.rs`). It gives the PR summary of each
-  watched PR and, with a hub target, the open-PR list for the hub check. The daemon reads the key
-  from the config of the repo in each round. A round with no target makes no summary fetch.
+- Summary fetch: a forge round with a target starts with one `glab api graphql` call
+  (`src/forge/summary.rs`). It gives the PR summary of each watched PR and, with a hub target, the
+  open-PR list for the hub check. A round with no target makes no summary fetch. A failed summary
+  fetch fails each check of the round with its error. A network error takes the network path. The
+  next round tries again.
 - PR detail and detail cache: the PR summary is fresh in each round. The PR detail is the REST PR,
   the discussions, and the emoji. It is in one file for each PR, `details/PROJECT-NUMBER.json`
   (`src/forge/prs.rs`, `summary_pr`), with the `updatedAt` and `userNotesCount` of the PR
   summary. If both are the same as in the file, the check uses the file and makes no REST detail
   call. The daemon deletes the file of a PR that is in no target of the round.
-- Full round: the first round in GraphQL mode after a daemon start or after a round in REST mode,
-  then every 5th round. It fetches the PR detail of every PR again, because a reaction or a
-  resolved thread does not change `updatedAt`. A round in REST mode writes no detail cache file.
-- GraphQL fallback: these cases switch a repo to REST mode until the daemon restarts:
-  - a failed summary fetch with an error that is not a network, auth, or rate-limit error
-  - a response with `errors`, `null` data, or a `null` project
-  - a PR count that differs from the request
-  - a `null` `userNotesCount` or author
-  - a `userNotesCount` that differs from a REST PR with the same `updated_at`
-  - a self-test that finds other labels or another author on an open PR with the same `updatedAt`
-
-  The self-test runs in the first round with a hub target. It runs again until it compares the same
-  open-PR list and one open PR has a label. A network, auth, or rate-limit error keeps GraphQL mode,
-  and the round runs in REST mode. A switch writes the log line `graphql off: <reason>` and one
-  `notice` event.
+- Full round: the first round after a daemon start, then every 5th round. It fetches the PR detail
+  of every PR again, because a reaction or a resolved thread does not change `updatedAt`.
+- Hub queries: the hub check makes GraphQL calls with the operation names `HubTodos`, `HubMrs`,
+  `HubNotes`, and `HubEmoji`. Each query stays under the GitLab complexity limit of 250, so a call
+  takes at most 100 MRs (`HubMrs`, `HubNotes`) or 30 notes (`HubEmoji`). More MRs or notes take
+  more calls. The hub fetches the notes of an MR again when its `updatedAt`, its
+  `userNotesCount`, or its `resolvedDiscussionsCount` changes. A hub state with no counts fetches
+  the notes once, with no new events for old notes.
+- Notes guard: if an MR has `userNotesCount > 0` and the notes call gives no notes, the token
+  cannot read them. The check goes on with no notes for that MR and writes one `notice` event:
+  `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.`
 - Targets: each review link, and the PRs of each worktree and of each live author agent. A repo
   with a hub agent also has the project target and the own open PRs with no worktree (key
   `<slug>-own`). An away hub session counts until its watch ends. A PR is in one author or own
