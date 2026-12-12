@@ -4,8 +4,8 @@ description: >-
   When the user runs /work, use this skill. It starts a ticket, or work with no ticket: in a new
   workspace with its own agent, or as a stacked branch in the current worktree. Also opens an
   existing branch, PR, or PR pipeline in its own workspace. Also splits a different issue off trunk
-  into a new workspace with a handoff.
-argument-hint: "[ticket | branch | pr] [split] [from <ref>] [<model> <effort>] [/skill ...] [prompt]"
+  into a new workspace with a handoff. Can start several works in parallel.
+argument-hint: "[--split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
 disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
@@ -15,21 +15,36 @@ allowed-tools:
 
 # work
 
-Starts work on one ticket, or work with no ticket. The agent that does the work gets the user's
-message and reads the ticket itself, if there is one.
+Starts work on a ticket, or work with no ticket. It can start several works from one message. The
+agent that does a work gets its task. If the work has a ticket, the agent reads the ticket itself.
 
-Input: the skill arguments are the user's message, in free text. It can contain a ticket id, a
-tracker URL, a branch, a PR, a base, a model, an effort, option words, skill names, and the
-prompt, in any order. The prompt can have more than one line. The new agent gets the whole message
-word for word, with the skill names first. An option word in the prose of the prompt can count as
-an option, for example "split" or "high". To avoid this, put the options first and use other
-words in the prompt. Examples:
+Input: the skill arguments are the user's message. It has two parts:
+
+- Launch instructions: how `/work` starts the works. Flags are exact: `--split`, `--from <ref>`,
+  `--model <model>`, and `--effort <level>`. Without a flag, infer the same instructions from the
+  text, for example "split", "from `origin/release-1.2`", "opus high", or "in parallel".
+- Task text: what each work does, for example "fix the flaky FooTest". Ticket ids, tracker URLs,
+  branch names, and PR URLs are also task text: the new agent reads them.
+
+A new agent gets only its task, never the launch instructions (step 7). If you are not sure which
+part a word is, or how many works the message asks for, ask the user before you start anything.
+Then end the turn and continue after the answer. Examples:
 
 ```text
-/work split /debug the flaky FooTest on main
-/work split opus high
+/work --split /debug the flaky FooTest on main
+/work --split --model opus --effort high
 let's analyze the case from this conversation
+/work ABC-1 ABC-2 in parallel, add the retry logic
+/work --split the 3 issues above, each in its own work
 ```
+
+## Several works
+
+Only the text of the message asks for several works. Examples: "in parallel" with two ticket ids,
+or "the 3 issues above, each in its own work". Several ticket ids alone do not ask for it (step 2).
+For each work, find its item: a ticket id, a branch, or an issue of the message or of this session.
+Then do steps 1 to 7 once for each work, and report all works in step 8. In a linked worktree,
+several works use split mode, because stack mode replaces this session.
 
 ## Prerequisites
 
@@ -40,7 +55,7 @@ let's analyze the case from this conversation
 
 - `existing`: the message names a branch that exists (step 1). The work opens that branch in its own
   worktree, with a new agent. This mode applies in the main worktree and in a linked worktree.
-- `split`: the message has the option word `split`. The work starts as in `new` mode, also from a
+- `split`: the message has `--split`, or its launch instructions ask for a split. The work starts as in `new` mode, also from a
   linked worktree. This session stays as it is. It sends a handoff to the new agent. Use it for a
   different issue that this session found, for example a flaky test on trunk.
 - Else, `work-start.sh mode` in the skill folder prints the mode:
@@ -52,7 +67,7 @@ let's analyze the case from this conversation
 ## Steps
 
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is
-   context for the new work. Else, find the branch in the message:
+   task text for the new work. Else, find the branch in the message:
    - A GitLab PR URL or a PR reference `!<number>`: run
      `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is
      `source_branch` in the JSON, and the PR title is `title`. If the script fails, report its
@@ -73,8 +88,9 @@ let's analyze the case from this conversation
    `https://<site>.atlassian.net/browse/{id}`. Each prints nothing if the repo has no value.
    - A ticket id of the repo's tracker in the message, as an id or in a tracker URL, for example
      `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The URL template gives the
-     tracker site, and a tracker URL in the message also gives the ticket and its site. If the
-     message has more than one ticket id, ask the user which id is the ticket.
+     tracker site, and a tracker URL in the message also gives the ticket and its site. With
+     several works, the ticket id of a work is its item. With one work and more than one ticket
+     id in the message, ask the user which id is the ticket.
    - Else, in existing mode: if the branch name starts with a ticket id, that id is the ticket
      id.
    - Else, use the placeholder id.
@@ -84,7 +100,7 @@ let's analyze the case from this conversation
    the repo has a tracker but no ticket config. Step 8 then adds this line to the report:
    `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main
    checkout.`
-3. Mode: if the message has the word `split`, it is split mode. If step 1 found a branch, it is
+3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a branch, it is
    existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
    there is output, ask the user: stack on the current branch, or on a top branch? If there is more
@@ -99,12 +115,13 @@ let's analyze the case from this conversation
    - If the tracker read fails or the ticket does not exist, stop and report it. Do not run the
      script.
 5. New, split, and existing mode:
-   - Base, new and split mode only: "from <remote ref>", for example
-     "from `origin/release-1.2`". Use the ref as the user wrote it. If the user names a local
+   - Base, new and split mode only: `--from <remote ref>`, or "from <remote ref>" in the text,
+     for example "from `origin/release-1.2`". Use the ref as the user wrote it. If the user names a local
      branch as the base, tell the user to run `/work` in the worktree of that branch, and stop.
-   - Model and effort: for example "opus high" gives `--model opus --effort high`. The user can
-     give only one of the two.
-   - Effort: if the user gave none, pick it from the task: the message, and the ticket title in
+   - Model and effort: `--model` and `--effort`, or words in the text, for example "opus high"
+     gives `--model opus --effort high`. The user can give only one of the two.
+   - Effort: if the user gave none, pick it for each work from its task: the task text, and the
+     ticket title in
      new mode. Start at `medium`. If the task clearly matches a different level, use that level.
      If you are not sure, use the lower level.
      - `low`, less common: a trivial change. The task names the change and its location, for
@@ -144,10 +161,14 @@ let's analyze the case from this conversation
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found about the cause, and what it did not find
    - the files and the commands that are important
-7. Run the script. The prompt goes on stdin in a quoted heredoc. The prompt starts with the skill
-   arguments, word for word:
-   - Do not summarize or fix the message. Ticket URLs and option words such as "haiku" or
-     "from `origin/release-1.2`" stay in the message.
+7. Run the script. The prompt goes on stdin in a quoted heredoc. The prompt of a work has only its
+   task:
+   - The task text of the user for this work, word for word. Do not summarize or fix it.
+   - If the message has no task text for this work, write a short prompt from the message and
+     this session: the item of the work and what the user wants done with it.
+   - Leave out the flags and the launch instructions, for example "split", "opus high",
+     "from `origin/release-1.2`", or "in parallel". With several works, leave out the items of
+     the other works.
 
    The slug text and the branch name go in single quotes, with each `'` in the slug text replaced
    by a space. A ticket title can contain `` ` `` or `$`, and the shell runs these in double
@@ -157,7 +178,7 @@ let's analyze the case from this conversation
 
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' -- --effort low <<'PROMPT'
-   <the user's message>
+   <the prompt>
    PROMPT
    ```
 
@@ -167,7 +188,7 @@ let's analyze the case from this conversation
 
    ```sh
    <skill folder>/work-start.sh ABC-0 'Fix flaky test' --placeholder ABC-0 -- --effort low <<'PROMPT'
-   <the user's message>
+   <the prompt>
    PROMPT
    ```
 
@@ -180,7 +201,7 @@ let's analyze the case from this conversation
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' \
      --placeholder ABC-0 <<'PROMPT' 3<<'SUMMARY'
-   <the user's message>
+   <the prompt>
    PROMPT
    <the summary>
    SUMMARY
@@ -199,10 +220,10 @@ let's analyze the case from this conversation
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' --branch 'ABC-123/foo' \
      -- --effort low <<'PROMPT'
-   <the user's message>
+   <the prompt>
    PROMPT
    ```
-8. Report the result, then end the turn. The user fixes each error, so the turn has no more tool
+8. Report the result of each work, then end the turn. The user fixes each error, so the turn has no more tool
    calls after the report. The stale bump branch below is the only exception. Add the config line
    of step 2 if step 2 asks for it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
