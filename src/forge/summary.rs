@@ -227,7 +227,7 @@ fn response_data<T: DeserializeOwned>(output: std::io::Result<std::process::Outp
         return Err(glab::classify("graphql", &output.stderr).into());
     }
     let response = response.map_err(|error| ForgeError::Other(format!("graphql: unexpected JSON: {error}")))?;
-    response.data.ok_or_else(|| permanent("no project data"))
+    response.data.ok_or_else(|| permanent("no data"))
 }
 
 /// A PR that is missing, or has no notes count, is not in the summary: only its own check fails.

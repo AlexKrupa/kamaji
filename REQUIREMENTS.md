@@ -127,8 +127,8 @@ from a design spec that the user approved.
   summary are the same as in the cache file and the round is not a full round. Else it makes the
   REST calls and writes the file. The daemon deletes the file of a PR that is in no target of the
   round.
-- W3.20 A full round fetches the PR detail of every PR. The first round after a daemon start is a
-  full round, then every 5th round.
+- W3.20 A full round fetches the PR detail of every PR. The first round after a daemon start or
+  after a failed summary fetch is a full round, then every 5th round.
 - W3.21 A failed summary fetch fails each check of the round with its error. A network error takes
   the network path. The next round tries again.
 - W3.22 The hub check reads todos, MRs, notes, and note emoji with the GraphQL queries `HubTodos`,

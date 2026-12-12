@@ -286,14 +286,15 @@ flowchart TB
   (`src/forge/prs.rs`, `summary_pr`), with the `updatedAt` and `userNotesCount` of the PR
   summary. If both are the same as in the file, the check uses the file and makes no REST detail
   call. The daemon deletes the file of a PR that is in no target of the round.
-- Full round: the first round after a daemon start, then every 5th round. It fetches the PR detail
-  of every PR again, because a reaction or a resolved thread does not change `updatedAt`.
+- Full round: the first round after a daemon start or after a failed summary fetch, then every
+  5th round. It fetches the PR detail of every PR again, because a reaction or a resolved thread
+  does not change `updatedAt`.
 - Hub queries: the hub check makes GraphQL calls with the operation names `HubTodos`, `HubMrs`,
-  `HubNotes`, and `HubEmoji`. Each query stays under the GitLab complexity limit of 250, so a call
-  takes at most 100 MRs (`HubMrs`, `HubNotes`) or 30 notes (`HubEmoji`). More MRs or notes take
-  more calls. The hub fetches the notes of an MR again when its `updatedAt`, its
-  `userNotesCount`, or its `resolvedDiscussionsCount` changes. A hub state with no counts fetches
-  the notes once, with no new events for old notes.
+  `HubNotes`, and `HubEmoji`. Each query stays under the GitLab complexity limit of 250. Thus a
+  call takes at most 100 MRs (`HubMrs`, `HubNotes`) or 30 notes (`HubEmoji`). More MRs or notes
+  take more calls. The hub fetches the notes of an MR again when its `userNotesCount` or its
+  `resolvedDiscussionsCount` changes. A resolve does not change `updatedAt`. A hub state with no
+  counts fetches the notes once, with no new events for old notes.
 - Notes guard: if an MR has `userNotesCount > 0` and the notes call gives no notes, the token
   cannot read them. The check goes on with no notes for that MR and writes one `notice` event:
   `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.`

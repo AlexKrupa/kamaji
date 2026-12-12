@@ -111,7 +111,6 @@ const MRS_QUERY: &str =
   }
 }";
 
-/// The MR iids that one `HubMrs` or `HubNotes` query takes.
 const MRS_PER_QUERY: usize = 100;
 
 #[derive(Deserialize)]
@@ -130,8 +129,7 @@ struct OwnMr {
     iid: String,
 }
 
-/// The MRs of `iids`, and the open MRs of the user. One query for each 100 iids, and with no iids
-/// one query for the open MRs.
+/// The MRs of `iids`, and the numbers of the open MRs of the user.
 async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Vec<RestMr>, Vec<u64>), ForgeError> {
     let pages: Vec<&[u64]> = match iids.is_empty() {
         true => vec![&[]],
@@ -180,7 +178,6 @@ async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Ve
     Ok((items, own))
 }
 
-/// The `iids` variable: a JSON list of strings.
 fn iid_texts(iids: &[u64]) -> String {
     let texts: Vec<String> = iids.iter().map(u64::to_string).collect();
     serde_json::to_string(&texts).expect("strings serialize")
@@ -234,7 +231,7 @@ impl GqlNote {
     }
 }
 
-/// The newest 50 notes of each MR, in the order of the answer. One query for each 100 iids.
+/// The newest 50 notes of each MR, in the order of the answer.
 async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<RestNote>)>, ForgeError> {
     let tasks: Vec<Task<Result<NotesData, ForgeError>>> = iids
         .chunks(MRS_PER_QUERY)

@@ -982,7 +982,7 @@ impl Daemon {
         }
         let mut memory = self.lock().await;
         let round_index = memory.round_index.entry(slug.to_string()).or_default();
-        // A failed round writes no detail file, so the next round is full.
+        // A failed round writes no detail file. Thus the next round is full.
         *round_index = match cache.summary() {
             Ok(_) => *round_index + 1,
             Err(_) => 0,
