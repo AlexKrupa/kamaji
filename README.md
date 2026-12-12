@@ -297,7 +297,9 @@ flowchart TB
   counts fetches the notes once, with no new events for old notes.
 - Notes guard: if an MR has `userNotesCount > 0` and the notes call gives no notes, the token
   cannot read them. The check goes on with no notes for that MR and writes one `notice` event:
-  `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.`
+  `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.` The MR keeps
+  its saved state. Thus the next check fetches the notes again, and the first readable fetch gives
+  no events for old notes.
 - Targets: each review link, and the PRs of each worktree and of each live author agent. A repo
   with a hub agent also has the project target and the own open PRs with no worktree (key
   `<slug>-own`). An away hub session counts until its watch ends. A PR is in one author or own

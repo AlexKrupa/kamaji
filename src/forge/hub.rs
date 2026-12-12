@@ -264,27 +264,34 @@ async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<R
     Ok(notes)
 }
 
-/// The notes of the changed MRs, one entry for each MR. An MR with `userNotesCount > 0` and no
-/// notes in the answer means that the token cannot read the notes: it gets the empty list and a
+/// The notes of the changed MRs, and the MRs with unread notes. An MR with `userNotesCount > 0` and
+/// no notes in the answer means that the token cannot read the notes: it is unread and gives a
 /// notice.
-async fn changed_notes(ctx: &CheckContext, changed: &[&RestMr]) -> Result<Vec<(u64, Vec<RestNote>)>, ForgeError> {
+async fn changed_notes(
+    ctx: &CheckContext,
+    changed: &[&RestMr],
+) -> Result<(Vec<(u64, Vec<RestNote>)>, Vec<u64>), ForgeError> {
     let iids: Vec<u64> = changed.iter().map(|pr| pr.iid).collect();
     let mut fetched = fetch_notes(ctx, &iids).await?;
     let mut notes = Vec::new();
+    let mut unread = Vec::new();
     for pr in changed {
         let position = fetched.iter().position(|(iid, _)| *iid == pr.iid);
         let found = position
             .map(|position| fetched.swap_remove(position).1)
             .unwrap_or_default();
-        if found.is_empty() && pr.user_notes_count > Some(0) {
-            ctx.notice(format!(
-                "GraphQL gives no notes on !{}. The token needs the Work Item Read permission.",
-                pr.iid
-            ));
+        match found.is_empty() && pr.user_notes_count > Some(0) {
+            true => {
+                ctx.notice(format!(
+                    "GraphQL gives no notes on !{}. The token needs the Work Item Read permission.",
+                    pr.iid
+                ));
+                unread.push(pr.iid);
+            }
+            false => notes.push((pr.iid, found)),
         }
-        notes.push((pr.iid, found));
     }
-    Ok(notes)
+    Ok((notes, unread))
 }
 
 /// The notes that one `HubEmoji` query takes. Each note is an alias of about 6 of the complexity
@@ -418,6 +425,9 @@ pub struct HubInput {
     pub watched: Vec<RestMr>,
     /// Only the PRs of other authors with changed counts have notes.
     pub notes: Vec<(u64, Vec<RestNote>)>,
+    /// The PRs whose notes the token cannot read. Their saved state stays, so that the next check
+    /// fetches the notes again and a first readable fetch gives no events for old notes.
+    pub unread: Vec<u64>,
     pub reactions: Vec<NoteReactions>,
     /// The reactions to the open notes of the last check.
     pub open_reactions: Vec<NoteReactions>,
@@ -558,7 +568,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
         fetch_note_emoji(ctx, &own_notes),
         fetch_note_emoji(ctx, &open_notes)
     );
-    let notes = notes?;
+    let (notes, unread) = notes?;
     let (reactions, open_reactions) = (own_reactions?, open_reactions?);
     let input = HubInput {
         me,
@@ -567,6 +577,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
         opened,
         watched,
         notes,
+        unread,
         reactions,
         open_reactions,
         trunk_pipelines: trunk_pipelines?,
@@ -627,6 +638,12 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
     let mut prs = BTreeMap::new();
     for pr in &by {
         let old_pr = old.and_then(|old| old.prs.get(&pr.iid.to_string()));
+        if input.unread.contains(&pr.iid) {
+            if let Some(old_pr) = old_pr {
+                prs.insert(pr.iid.to_string(), old_pr.clone());
+            }
+            continue;
+        }
         let fetched = notes_by.get(&pr.iid).copied().unwrap_or_default();
         let fallback = HubPrState::default();
         let saved = old_pr.unwrap_or(&fallback);
@@ -702,9 +719,12 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         Some(at) => input.now - at < ENDED_KEEP_SECONDS,
         None => pr.state == "opened",
     };
-    for pr in by.iter().filter(|pr| kept(pr)) {
-        let open_notes = &prs[&pr.iid.to_string()].open_notes;
-        present.extend(open_notes.iter().map(|id| format!("note:{id}")));
+    for state in by
+        .iter()
+        .filter(|pr| kept(pr))
+        .filter_map(|pr| prs.get(&pr.iid.to_string()))
+    {
+        present.extend(state.open_notes.iter().map(|id| format!("note:{id}")));
     }
     if trunk_failed {
         present.push(format!("trunk-failed:{}", input.trunk));
@@ -1084,12 +1104,10 @@ mod tests {
     async fn notes_count_with_no_notes_records_a_notice() {
         let ctx = notes_context("hubnotice");
 
-        let notes = changed_notes(&ctx, &[&counted_mr(3, 0)]).await.unwrap();
+        let (notes, unread) = changed_notes(&ctx, &[&counted_mr(3, 0)]).await.unwrap();
 
-        assert_eq!(
-            notes.iter().map(|(iid, notes)| (*iid, notes.len())).collect::<Vec<_>>(),
-            vec![(9, 0)]
-        );
+        assert!(notes.is_empty());
+        assert_eq!(unread, vec![9]);
         assert_eq!(
             ctx.cache.notice().as_deref(),
             Some("GraphQL gives no notes on !9. The token needs the Work Item Read permission.")
@@ -1103,6 +1121,38 @@ mod tests {
         changed_notes(&ctx, &[&counted_mr(0, 1)]).await.unwrap();
 
         assert_eq!(ctx.cache.notice(), None);
+    }
+
+    fn unread_input() -> HubInput {
+        HubInput {
+            watched: vec![counted_mr(3, 1)],
+            unread: vec![9],
+            ..input(json!([]))
+        }
+    }
+
+    #[test]
+    fn unread_pr_keeps_its_saved_state() {
+        let saved = HubPrState {
+            last_note_id: 40,
+            ..saved_counts(Some(2), Some(1))
+        };
+        let old = HubState {
+            prs: BTreeMap::from([("9".to_string(), saved)]),
+            ..HubState::default()
+        };
+
+        let (state, _) = hub_compare(&unread_input(), Some(&old), &[]);
+
+        let kept = &state.prs["9"];
+        assert_eq!((kept.user_notes_count, kept.last_note_id), (Some(2), 40));
+    }
+
+    #[test]
+    fn unread_pr_with_no_saved_state_gets_no_state() {
+        let (state, _) = hub_compare(&unread_input(), Some(&HubState::default()), &[]);
+
+        assert!(state.prs.is_empty(), "{:?}", state.prs);
     }
 
     #[test]

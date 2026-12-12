@@ -136,7 +136,8 @@ from a design spec that the user approved.
   100 MRs for `HubMrs` and `HubNotes`, and at most 30 notes for `HubEmoji`.
 - W3.23 If an MR has `userNotesCount > 0` and the notes call gives no notes, the hub check goes on
   with no notes for that MR and writes one `notice` event:
-  `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.`
+  `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.` The MR keeps
+  its saved state, and the next check fetches its notes again.
 
 ## W4 Errors, sleep, and network
 

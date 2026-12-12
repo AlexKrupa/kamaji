@@ -2264,6 +2264,10 @@ fn new_updated_at_with_the_same_counts_fetches_no_notes() {
     let env = TestEnv::new();
     env.write_forge_state("app", EMPTY_HUB);
     note_events(&env, &[9]);
+    hub_notes_gql(
+        &env,
+        &[(9, vec![hub_note(51, "anna", false), hub_note(52, "anna", false)])],
+    );
     commented_9(&env, "bob", "t1", 2, 0);
     env.run(&[]);
     commented_9(&env, "bob", "t2", 2, 0);
