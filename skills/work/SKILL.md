@@ -43,8 +43,8 @@ let's analyze the case from this conversation
 Only the text of the message asks for several works. Examples: "in parallel" with two ticket ids,
 or "the 3 issues above, each in its own work". Several ticket ids alone do not ask for it (step 2).
 For each work, find its item: a ticket id, a branch, or an issue of the message or of this session.
-Then do steps 1 to 7 once for each work, and report all works in step 8. In a linked worktree,
-several works use split mode, because stack mode replaces this session.
+Then do steps 1 to 7 once for each work, and report all works in step 8. In a linked worktree, a
+work that gets stack mode uses split mode, because stack mode replaces this session.
 
 ## Prerequisites
 
@@ -82,11 +82,11 @@ several works use split mode, because stack mode replaces this session.
    - Else, there is no existing branch.
    - If the branch is the current branch (`git branch --show-current`) or the trunk
      (`git symbolic-ref --short refs/remotes/origin/HEAD` without `origin/`), there is no
-     existing branch. The URL or name in the message is context for the new work.
+     existing branch. The URL or name in the message is task text for the new work.
 2. Ticket id. In the repo, run `watchd config get ticket.placeholder` and
    `watchd config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
    second prints the URL template of a ticket, with `{id}` in place of the ticket id, for example
-   `https://<site>.atlassian.net/browse/{id}`. Each prints nothing if the repo has no value.
+   `https://<site>.atlassian.net/browse/{id}`. If the repo has no value, each prints nothing.
    - A ticket id of the repo's tracker in the message, as an id or in a tracker URL, for example
      `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The URL template gives the
      tracker site, and a tracker URL in the message also gives the ticket and its site. With
@@ -123,9 +123,8 @@ several works use split mode, because stack mode replaces this session.
    - Model and effort: `--model` and `--effort`, or words in the text, for example "opus high"
      gives `--model opus --effort high`. The user can give only one of the two.
    - Effort: if the user gave none, pick it for each work from its task: the task text, and the
-     ticket title in
-     new mode. Start at `medium`. If the task clearly matches a different level, use that level.
-     If you are not sure, use the lower level.
+     ticket title in new mode. Start at `medium`. If the task clearly matches a different level,
+     use that level. If you are not sure, use the lower level.
      - `low`, less common: a trivial change. The task names the change and its location, for
        example a typo, a text change, or a version bump.
      - `medium`, the default for most changes: features and bug fixes where the answer is in
@@ -148,8 +147,8 @@ several works use split mode, because stack mode replaces this session.
 6. Stack mode:
    - No base and no agent flags. If the user gave a model or an effort, tell the user to set it
      in the agent after the clear.
-   - Handoff: always write a summary of this session for the new agent. The script adds the
-     session ID when the multiplexer gives it. Rex gives none, and the handoff has the summary
+   - Handoff: always write a summary of this session for the new agent. When the multiplexer
+     gives the session ID, the script adds it. Rex gives none, and the handoff has the summary
      only. If the PR URL of the current branch is in this session, add `--pr <URL>`. Else the
      script finds it with `glab`. The summary tells:
      - the status of the current branch: done, pushed, or with pending items
@@ -226,8 +225,8 @@ several works use split mode, because stack mode replaces this session.
    PROMPT
    ```
 8. Report the result of each work, then end the turn. The user fixes each error, so the turn has no
-   more tool calls after the report. The stale bump branch below is the only exception. Add the
-   config line of step 2 if step 2 asks for it.
+   more tool calls after the report. The stale bump branch below is the only exception. If step 2
+   asks for its config line, add it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
      branch can be from an older bump with the same branch name. Run `git fetch origin`. Find each
      dependency version that `git diff origin/<default>...<branch>` changes. If
