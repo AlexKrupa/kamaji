@@ -214,13 +214,19 @@ impl Watchd {
         command
             .env("WATCHD_TICK", "0.2")
             .env("WATCH_CLIENT_TICK", "1")
-            .env("WATCHD_FAKE_WORKSPACES", self.workspaces());
+            .env("WATCHD_FAKE_WORKSPACES", self.workspaces())
+            .env("WATCHD_WORKFLOW", self.workflow());
         command
     }
 
     /// The folder of the fake workspaces, with the file `calls`.
     pub fn workspaces(&self) -> PathBuf {
         self.env.dir.join("workspaces")
+    }
+
+    /// The folder of the workflow adapters. A test puts an adapter script there.
+    pub fn workflow(&self) -> PathBuf {
+        self.env.dir.join("workflow")
     }
 
     pub fn watch_command(&self, args: &[&str]) -> Command {

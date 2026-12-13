@@ -1,3 +1,3 @@
-- Sidebar: a `feature` workspace below `repo`, with the role `author` and no stage.
+- Sidebar: a `feature` workspace below `repo`, with the role `mine` and no phase.
 - Agent pane: an idle shell.
 - `watchd status` in the repo: no watches.

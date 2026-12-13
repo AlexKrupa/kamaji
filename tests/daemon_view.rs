@@ -28,7 +28,7 @@ fn row_kinds(view: &Value) -> Vec<String> {
         .collect()
 }
 
-/// An author watch whose delivery has one comment, and a report of it.
+/// A `mine` watch whose delivery has one comment, and a report of it.
 fn reported_comment(w: &Watchd) -> String {
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);

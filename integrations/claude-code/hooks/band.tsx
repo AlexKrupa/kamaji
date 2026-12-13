@@ -36,6 +36,7 @@ function pick(views: Map<string, View>, folder: string, session: string): View |
 
 function isEmpty(view: View): boolean {
   return (
+    view.phase === null &&
     view.artifacts.length === 0 &&
     view.branches.every(branch => branch.rows.length === 0 && branch.artifacts.length === 0)
   )
@@ -162,6 +163,7 @@ const WRITTEN_KINDS: Record<string, string> = {
   handoffs: 'handoff',
   prs: 'PR draft',
   tickets: 'ticket draft',
+  reports: 'report',
 }
 
 function artifactKind(home: string, path: string, tool: 'Write' | 'Read'): string | null {
@@ -234,7 +236,17 @@ export const register: Register = on => {
       ...view.branches.flatMap(branch => [...branch.rows, ...branch.artifacts]),
     ].map(item => item.kind.length)
     const labelColumns = Math.max(...kinds) + LABEL_GAP
-    const heading = view.heading
+    const heading =
+      view.heading === null ? (
+        view.phase === null ? null : (
+          <Text bold>{view.phase}</Text>
+        )
+      ) : (
+        <Text>
+          <Text bold>{view.heading}</Text>
+          {view.phase === null ? null : <Text dimColor> · {view.phase}</Text>}
+        </Text>
+      )
 
     // A target that does not fit beside its label goes under it, so that it wraps less.
     const line = (key: string, bullet: JSX.Element, kind: string, body: JSX.Element, isBeside = true) => (
@@ -286,7 +298,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
-        {heading === null ? null : <Text bold>{heading}</Text>}
+        {heading}
         {view.artifacts.map((artifact, at) => artifactLine(`common-${at}`, artifact))}
         {view.branches.map(branchBlock)}
       </Box>

@@ -678,7 +678,7 @@ impl Store {
             self.write_text(&self.dirs.error(&watch.key), &named);
             let title = match watch.role {
                 Role::Hub => None,
-                Role::Author | Role::Review | Role::Bump | Role::Debug => watch.prs.first().and_then(|number| {
+                Role::Mine | Role::Theirs | Role::Bump => watch.prs.first().and_then(|number| {
                     let forge = self.forge_value(&watch.key)?;
                     forge["prs"][number.to_string()]["title"].as_str().map(str::to_string)
                 }),
@@ -704,7 +704,7 @@ impl Store {
             }
         }
         match watch.role {
-            Role::Author | Role::Review | Role::Bump | Role::Debug => self.move_items(&watch.key, &watch.slug, None),
+            Role::Mine | Role::Theirs | Role::Bump => self.move_items(&watch.key, &watch.slug, None),
             Role::Hub => {}
         }
         remove(&self.dirs.watch(&watch.key));
@@ -801,7 +801,7 @@ impl Store {
 
     pub fn assign(&self, target: &Target, events: Vec<Event>, now: i64) -> Vec<RowEvent> {
         let owner = match (self.live_agent(&target.key), target.role) {
-            (false, Role::Author | Role::Review | Role::Bump | Role::Debug) => {
+            (false, Role::Mine | Role::Theirs | Role::Bump) => {
                 // The items that an ended agent left in the file of the key.
                 self.move_items(&target.key, &target.slug, None);
                 &target.slug
@@ -844,7 +844,7 @@ impl Store {
     pub fn recipient(&self, target: &Target, routed: &[RowEvent]) -> Option<(String, Vec<RowEvent>)> {
         match (self.live_agent(&target.key), target.role) {
             (true, _) => Some((target.key.clone(), routed.to_vec())),
-            (false, Role::Author | Role::Review | Role::Bump | Role::Debug) if self.live_hub(&target.slug) => {
+            (false, Role::Mine | Role::Theirs | Role::Bump) if self.live_hub(&target.slug) => {
                 let items = routed
                     .iter()
                     .filter(|event| event.event.item.is_some())
@@ -1131,7 +1131,7 @@ impl Store {
         if let Ok(Some(mut items)) = self.read_json::<Items>(&path) {
             let hub = match target.role {
                 Role::Hub => None,
-                Role::Author | Role::Review | Role::Bump | Role::Debug => self
+                Role::Mine | Role::Theirs | Role::Bump => self
                     .forge_value(&target.slug)
                     .and_then(|forge| strings(&forge["present"])),
             };
@@ -1217,7 +1217,7 @@ impl Store {
             }
         }
         if let Some(mut state) = self.worktree(&target.repo) {
-            if matches!(target.role, Role::Author | Role::Debug) {
+            if matches!(target.role, Role::Mine) {
                 state.ended.extend(&ended);
                 state.ended.sort_unstable();
                 state.ended.dedup();
@@ -1411,7 +1411,7 @@ impl Store {
             return Err(format!("the watch {key} is of session {}", watch.session));
         }
         match role {
-            Role::Author | Role::Review | Role::Bump | Role::Debug => self.move_items(key, slug, None),
+            Role::Mine | Role::Theirs | Role::Bump => self.move_items(key, slug, None),
             Role::Hub => {}
         }
         for path in [
@@ -1510,8 +1510,8 @@ impl Store {
         )
     }
 
-    /// One view for each worktree of a repo with a watch, for each review watch, and for each hub
-    /// watch. The view of a review watch takes the place of the author view of its worktree. Each
+    /// One view for each worktree of a repo with a watch, for each `theirs` watch, and for each hub
+    /// watch. The view of a `theirs` watch takes the place of the `mine` view of its worktree. Each
     /// view has the session of the watch of its key.
     pub fn views(&self) -> BTreeMap<String, View> {
         let watches = self.watches();
@@ -1738,7 +1738,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
-        for (key, role) in [("app-1-review-5", Role::Review), ("app-2", Role::Author)] {
+        for (key, role) in [("app-1-review-5", Role::Theirs), ("app-2", Role::Mine)] {
             let watch = Watch {
                 key: key.to_string(),
                 slug: "app".to_string(),
@@ -1957,7 +1957,7 @@ mod tests {
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let key = "app-0123456789ab";
-        store.report(key, Role::Author, &[], &ReportInput::default()).unwrap();
+        store.report(key, Role::Mine, &[], &ReportInput::default()).unwrap();
         store.report("app", Role::Hub, &[], &ReportInput::default()).unwrap();
 
         store.sweep();
@@ -1985,7 +1985,7 @@ mod tests {
 
         store.report("app", Role::Hub, &[], &input).unwrap();
         store
-            .report("app-r-review-7", Role::Review, &[7], &ReportInput::default())
+            .report("app-r-review-7", Role::Theirs, &[7], &ReportInput::default())
             .unwrap();
 
         let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(store.dirs.rows("app")).unwrap()).unwrap();
@@ -2047,7 +2047,7 @@ mod tests {
         let target = Target {
             key: key.to_string(),
             slug: "app".to_string(),
-            role: Role::Review,
+            role: Role::Theirs,
             repo: base.clone(),
             prs: vec![7],
         };
@@ -2165,7 +2165,7 @@ mod tests {
         let target = Target {
             key: key.to_string(),
             slug: "app".to_string(),
-            role: Role::Review,
+            role: Role::Theirs,
             repo: base.clone(),
             prs: vec![7],
         };
@@ -2281,7 +2281,7 @@ mod tests {
         let target = Target {
             key: "app".to_string(),
             slug: "app".to_string(),
-            role: Role::Author,
+            role: Role::Mine,
             repo: path.clone(),
             prs: vec![7],
         };

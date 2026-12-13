@@ -9,6 +9,7 @@ use tokio::net::UnixStream;
 
 use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
+use crate::core::kind::WorkKind;
 use crate::core::role::Role;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode};
 use crate::daemon::store::Store;
@@ -99,7 +100,7 @@ fn hub_mode_of(manual: bool, role: Role) -> Result<HubMode, String> {
     match (manual, role) {
         (false, _) => Ok(HubMode::Auto),
         (true, Role::Hub) => Ok(HubMode::Manual),
-        (true, Role::Author | Role::Review | Role::Bump | Role::Debug) => {
+        (true, Role::Mine | Role::Theirs | Role::Bump) => {
             Err(format!("--manual applies only to a hub watch, not {}", role.as_str()))
         }
     }
@@ -164,12 +165,12 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
     }
     let top = worktree_top(&repo)?;
     let slug = repo_slug(&repo)?;
-    // An author watch with no `--pr` waits for the events of all PRs of the worktree.
+    // A `mine` watch with no `--pr` waits for the events of all PRs of the worktree.
     let role = match (args.review, args.prs.is_empty()) {
         (true, _) if worktree_role(&top) == Some(Role::Bump) => Role::Bump,
-        (true, _) => Role::Review,
-        (false, false) => Role::Author,
-        (false, true) if is_author_worktree(&top) => Role::Author,
+        (true, _) => Role::Theirs,
+        (false, false) => Role::Mine,
+        (false, true) if is_author_worktree(&top) => Role::Mine,
         (false, true) => Role::Hub,
     };
     let key = watch_key(&top, role, args.prs.first().copied())?;
@@ -428,6 +429,20 @@ pub async fn role(args: Vec<String>) -> i32 {
         return die(&format!("unknown role: {role}"));
     };
     ask_ok(&current_client(), &Request::Role { role }).await
+}
+
+pub async fn kind(args: Vec<String>) -> i32 {
+    let mut args = args.into_iter();
+    let Some(kind) = args.next() else {
+        return die("kind needs a kind");
+    };
+    if let Some(arg) = args.next() {
+        return die(&format!("unexpected argument: {arg}"));
+    }
+    let Ok(kind) = serde_json::from_value::<WorkKind>(serde_json::Value::String(kind.clone())) else {
+        return die(&format!("unknown kind: {kind}"));
+    };
+    ask_ok(&current_client(), &Request::Kind { kind }).await
 }
 
 /// `config get KEY [--repo PATH]`: the merged value, or nothing for an unset key. It needs no daemon.
@@ -782,7 +797,7 @@ mod tests {
 
     fn parse_events(flags: &[&str]) -> Result<Vec<EventKind>, String> {
         let args = WatchArgs::parse(flags.iter().map(|flag| flag.to_string()).collect())?;
-        chosen_kinds(&args.events, Role::Review)
+        chosen_kinds(&args.events, Role::Theirs)
     }
 
     #[test]
@@ -801,12 +816,12 @@ mod tests {
 
     #[test]
     fn events_rejects_a_kind_outside_the_role() {
-        let names: Vec<String> = kinds(Role::Review).iter().copied().map(kind_name).collect();
+        let names: Vec<String> = kinds(Role::Theirs).iter().copied().map(kind_name).collect();
 
         let chosen = parse_events(&["--review", "--pr", "5", "--events", "todo"]);
 
         let expected = format!(
-            "--events todo: not a kind of the review role. Kinds: {}",
+            "--events todo: not a kind of the theirs role. Kinds: {}",
             names.join(", ")
         );
         assert_eq!(chosen, Err(expected));
@@ -820,14 +835,14 @@ mod tests {
     }
 
     #[test]
-    fn manual_on_an_author_watch_has_its_own_error() {
+    fn manual_on_a_mine_watch_has_its_own_error() {
         assert_eq!(
-            hub_mode_of(true, Role::Author),
-            Err("--manual applies only to a hub watch, not author".to_string())
+            hub_mode_of(true, Role::Mine),
+            Err("--manual applies only to a hub watch, not mine".to_string())
         );
         assert_eq!(
-            hub_mode_of(true, Role::Review),
-            Err("--manual applies only to a hub watch, not review".to_string())
+            hub_mode_of(true, Role::Theirs),
+            Err("--manual applies only to a hub watch, not theirs".to_string())
         );
     }
 

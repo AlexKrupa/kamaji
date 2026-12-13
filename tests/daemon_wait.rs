@@ -46,34 +46,29 @@ fn watch_reset_deletes_the_forge_state() {
 }
 
 #[test]
-fn review_watch_in_a_debug_worktree_or_a_worktree_with_no_role_has_the_review_role() {
+fn review_watch_in_a_mine_worktree_or_a_worktree_with_no_role_has_the_theirs_role() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "sleep", "5");
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
     let no_role = w.watch_of(&review)["role"].clone();
-    assert_eq!(w.client_in(&w.env.repo, &["role", "debug"]).code, 0);
+    assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
 
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
 
-    assert_eq!(no_role, "review");
-    assert_eq!(w.watch_of(&review)["role"], "review", "{}", w.state()["watches"]);
+    assert_eq!(no_role, "theirs");
+    assert_eq!(w.watch_of(&review)["role"], "theirs", "{}", w.state()["watches"]);
 }
 
 #[test]
-fn watch_with_no_review_in_a_debug_worktree_has_the_author_role() {
+fn watch_with_no_review_in_a_mine_worktree_has_the_mine_role() {
     let w = Watchd::new();
     w.fake(&w.author_key(), "sleep", "5");
-    assert_eq!(w.client_in(&w.env.repo, &["role", "debug"]).code, 0);
+    assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
 
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
 
-    assert_eq!(
-        w.watch_of(&w.author_key())["role"],
-        "author",
-        "{}",
-        w.state()["watches"]
-    );
+    assert_eq!(w.watch_of(&w.author_key())["role"], "mine", "{}", w.state()["watches"]);
 }
 
 #[test]
@@ -90,7 +85,7 @@ fn wait_gives_the_events_of_all_keys_of_the_session_with_key_and_role() {
     let run = w.wait();
 
     assert!(filled, "{}", w.state()["inbox"]);
-    assert_eq!(role, json!("review"));
+    assert_eq!(role, json!("theirs"));
     let lines: Vec<&str> = run.out.lines().collect();
     assert_eq!((run.code, lines.len()), (0, 2), "{}\n{}", run.out, run.err);
     assert!(
@@ -98,7 +93,7 @@ fn wait_gives_the_events_of_all_keys_of_the_session_with_key_and_role() {
         "{}",
         lines[0]
     );
-    let prefix = format!(r#"{{"key":"{review}","role":"review","kind":"comment""#);
+    let prefix = format!(r#"{{"key":"{review}","role":"theirs","kind":"comment""#);
     assert!(lines[1].starts_with(&prefix), "{}", lines[1]);
 }
 
@@ -221,25 +216,6 @@ fn the_daemon_answers_a_request_with_a_bad_session_id_with_the_error() {
     let error = json!({"type": "error", "text": "watchd: --session needs an ID\n"});
     assert_eq!(answers, [error.clone(), error.clone(), error]);
     assert!(!w.watchd.join("x.json").exists());
-    assert!(!w.has_watch("app"));
-    end(follow);
-}
-
-#[test]
-fn watch_request_with_the_role_debug_gets_an_error_and_saves_no_watch() {
-    let w = Watchd::new();
-    let follow = w.follower(&w.env.dir);
-    let request = json!({
-        "type": "watch", "key": "app", "slug": "app", "repo": w.env.repo, "role": "debug", "prs": [],
-        "session": w.session_id(), "reset": false,
-    });
-
-    let answer = raw_request(&w, &request);
-
-    assert_eq!(
-        answer,
-        json!({"type": "error", "text": "a watch has no role debug: app"})
-    );
     assert!(!w.has_watch("app"));
     end(follow);
 }
@@ -424,7 +400,7 @@ fn watch_with_a_kind_outside_the_role_exits_1_with_no_watch() {
     let run = w.watch(&["--review", "--pr", "5", "--events", "todo"]);
 
     assert_eq!(run.code, 1);
-    let prefix = "watchd: --events todo: not a kind of the review role. Kinds: ";
+    let prefix = "watchd: --events todo: not a kind of the theirs role. Kinds: ";
     assert!(run.err.starts_with(prefix), "{}", run.err);
     assert!(!w.watchd.join(format!("watches/{review}.json")).exists());
 }

@@ -101,7 +101,7 @@ mod tests {
             key: "app-1-review-5".to_string(),
             slug: "app".to_string(),
             repo: "/r".into(),
-            role: Role::Author,
+            role: Role::Mine,
             prs,
             max_interval_seconds: 600,
             session: "s".to_string(),
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn watch_has_the_fields_of_the_bash_client() {
-        let line = r#"{"key":"app-1-review-5","slug":"app","repo":"/r","role":"author","prs":[5],"max_interval_seconds":600,"session":"s","ended_prs":[]}"#;
+        let line = r#"{"key":"app-1-review-5","slug":"app","repo":"/r","role":"mine","prs":[5],"max_interval_seconds":600,"session":"s","ended_prs":[]}"#;
         let watch: Watch = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&watch).unwrap(), line);
     }

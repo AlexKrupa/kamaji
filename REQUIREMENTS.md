@@ -216,9 +216,9 @@ from a design spec that the user approved.
 - W5.24 (spec) The daemon reports `trunk-failed` one time for each failed trunk pipeline: also for
   two pipelines that finish between two checks, and for a pipeline that finishes after a pipeline
   with a higher id. A job retry does not report a failed pipeline again.
-- W5.25 The first check of an open PR of an author watch reports a failed head pipeline and a merge
+- W5.25 The first check of an open PR of a `mine` watch reports a failed head pipeline and a merge
   conflict, and it reports no other change. A pipeline that failed before the watch started wakes
-  the author.
+  the agent.
 - W5.26 A stacked PR is not mergeable while the PR below it is open. A PR is stacked when its target
   branch is the source branch of another open PR of the watch. A PR into a release branch stays
   mergeable. The `mergeable` event, the `mergeable` status, and the `ready to merge` PR status
@@ -235,26 +235,26 @@ from a design spec that the user approved.
 ## W6 Watches
 
 - W6.1 `watchd watch` in a worktree saves a watch of all PRs of the worktree, with no `--pr` list.
-- W6.2 An author watch gets `--pr` only for PRs of its worktree, and `--pr` then narrows the events
+- W6.2 A `mine` watch gets `--pr` only for PRs of its worktree, and `--pr` then narrows the events
   to these PRs.
 - W6.3 `watchd watch --session <id>` saves the watch for the session and exits at once, with no
   `--once` and no `--stream` flag.
-- W6.4 The watch of the PRs of one worktree, with one branch or many, has the role `author`.
+- W6.4 The watch of the PRs of one worktree, with one branch or many, has the role `mine`.
 - W6.5 In the main worktree on a branch that is not trunk, a watch with no `--pr` has the role
-  `author`, not `hub`.
-- W6.6 (spec) Each watch has a key from its role and folder, and a hub, author, and review watch in
-  one worktree have separate state and do not replace each other.
+  `mine`, not `hub`.
+- W6.6 (spec) Each watch has a key from its role and folder, and a hub, `mine`, and `theirs` watch
+  in one worktree have separate state and do not replace each other.
 - W6.7 A client that runs `watchd watch` and takes the events of its key is an agent, and a client
   that runs `watchd follow` and takes nothing is a follower.
 - W6.8 (spec) The CLI names are `watch`, `unwatch`, and `follow`.
 - W6.9 Each role has a default event list in one daemon table, with the condition and the exceptions
   of each event.
-- W6.10 An author watch gets all PR kinds except `resolved`, and it gets `pushed` only without
+- W6.10 A `mine` watch gets all PR kinds except `resolved`, and it gets `pushed` only without
   `local`.
-- W6.11 An author watch gets a `pushed` event for a push that did not come from the agent.
+- W6.11 A `mine` watch gets a `pushed` event for a push that did not come from the agent.
 - W6.12 A bump watch gets a `pushed` event when a different person pushes to the branch.
-- W6.13 A review or bump watch gets all PR kinds, and it gets `unaddressed` only for threads with a
-  comment of the user.
+- W6.13 A `theirs` or bump watch gets all PR kinds, and it gets `unaddressed` only for threads with
+  a comment of the user.
 - W6.14 `watchd watch --events <kinds>` can only remove kinds from the list of the role.
 - W6.15 `--events` with a kind outside the role list exits 1 with an error that contains the role
   and its kinds.
@@ -263,7 +263,7 @@ from a design spec that the user approved.
   it does not go to the hub.
 - W6.18 The forge has no role, and the daemon applies the role filter right after each check,
   before the inbox, the items, and the hub.
-- W6.19 A review watch puts no threads of other people on the hub view.
+- W6.19 A `theirs` watch puts no threads of other people on the hub view.
 - W6.20 Each watch keeps its own forge state, not one shared state for each PR.
 - W6.21 (spec) A new watch of a key with saved state first gets the events since the last check.
 - W6.22 (spec) The `draft-pr`, `review-pr`, and `bump` watches work with no hub session and continue
@@ -277,8 +277,9 @@ from a design spec that the user approved.
 - W6.27 When the worktree folder is gone, the daemon ends the watch with the error `the worktree is
   gone: PATH`.
 - W6.28 (spec) `watchd watch` gives the watch its role one time. With `--review`, a worktree with
-  the role `bump` gives `bump`, and a `review` and a `bump` watch use the review key. A watch never
-  has the role `debug`.
+  the role `bump` gives `bump`, and a `theirs` and a `bump` watch use the review key. The roles are
+  `hub`, `mine`, `theirs`, and `bump`. A state file with the old role `author` or `debug` reads as
+  `mine`, and `review` reads as `theirs`.
 
 ## W7 Sessions and delivery
 
@@ -413,10 +414,11 @@ from a design spec that the user approved.
 - W8.52 (spec) While a review request waits, its row shows the cell `Review waits: starts at the
   next check if the PR is not a draft`.
 - W8.53 (spec) The wait uses the draft state of the to-do response and makes no extra GitLab call.
-- W8.54 (spec) The daemon wakes the agent of an author, review, or bump watch only for the events of
-  its role. Author: `comment`, `own-comment`, a failed `pipeline`, `conflict`, `merged`, `pushed`,
-  and `no-pipeline`. Review: `comment`, `own-comment`, `pushed`, `resolved`, and `description`.
-  Bump: `comment`, `pushed`, and a failed or passed `pipeline`. The hub router decides for the hub.
+- W8.54 (spec) The daemon wakes the agent of a `mine`, `theirs`, or bump watch only for the events
+  of its role. `mine`: `comment`, `own-comment`, a failed `pipeline`, `conflict`, `merged`,
+  `pushed`, and `no-pipeline`. `theirs`: `comment`, `own-comment`, `pushed`, `resolved`, and
+  `description`. Bump: `comment`, `pushed`, and a failed or passed `pipeline`. The hub router
+  decides for the hub.
 - W8.55 (spec) The other events are Info rows of the view, and the agent does not see them. A forge
   round with only such events writes the rows of the key and puts nothing in the inbox. The agent
   report of a later forge round shows them too.
@@ -425,7 +427,7 @@ from a design spec that the user approved.
   handled it. A row with a waking event in the inbox stays waking.
 - W8.57 (spec) The wake set of each role is in core, next to the router.
 - W8.58 `/hub` has two modes, `auto` and `manual`. With no argument, the mode is `auto`.
-- W8.59 In manual mode, the daemon starts no review, bump, or debug agent and retries no job.
+- W8.59 In manual mode, the daemon starts no review, bump, or debug route agent and retries no job.
 - W8.60 (spec) In manual mode, a review request is a pending row `Review requested`, also for a
   bump PR.
 - W8.61 (spec) In manual mode, a bump PR with no review request and a failed trunk pipeline give no
@@ -490,7 +492,8 @@ from a design spec that the user approved.
   sync.
 - W10.4 The daemon keeps the role, `done`, and `stopped` state of each worktree, and a herdr server
   restart does not lose them.
-- W10.5 The daemon keys the role and the stage by worktree path and keeps no herdr workspace IDs.
+- W10.5 The daemon keys the role, the work kind, the stage, and the phase by worktree path and keeps
+  no herdr workspace IDs.
 - W10.6 The daemon keeps only states, and the display picks the glyphs.
 - W10.7 When the `watchd` binary changes, the daemon completes the current forge round, writes its
   state, and starts the new binary in the same process.
@@ -532,15 +535,19 @@ from a design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`,
-  `route`, `report`, `rows`, `artifact`, `config`, and `follow`.
+  `kind`, `route`, `report`, `rows`, `artifact`, `config`, and `follow`.
 - W11.2 `watchd status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `watchd status` and in the sidebar JSON means that the session is not away.
 - W11.4 (spec) `watchd debug state` prints all state as JSON, also the parts in memory only, and
   with no daemon it reads the disk.
 - W11.5 (spec) The role skills set the role of their worktree with `watchd role` at start, and
-  `work-start.sh` sets `author` for new and stack work.
+  `work-start.sh` sets `mine` for new and stack work.
 - W11.6 (spec) `watchd role` goes through the daemon and starts a stopped daemon.
+- W11.6a (spec) `watchd kind change|problem|question` sets the work kind of the worktree of the
+  current folder, in the same way as `watchd role`. Outside a git worktree it does nothing and
+  exits 0. An unknown value exits 1 with an error that has the value. A state file with no work
+  kind still loads.
 - W11.7 `watchd follow` sends the full sidebar state and then a stream of event log lines and
   sidebar changes, with no forge checks.
 - W11.8 Each `follow` event line has an id, a new connection with `--after <last id>` loses no
@@ -600,8 +607,9 @@ from a design spec that the user approved.
   of that view, and `{"type": "view", "key": K, "removed": true}` for a removed view. Two ticks with
   no change send no line.
 - W13.3 (spec) A view has the key, the worktree path, whether the path is the main worktree, the
-  session of the watch of the key or null, the heading (W13.10), the common artifacts, and the
-  branches: the ended branches that left the stack in end order (W27.11), then the stack order.
+  session of the watch of the key or null, the heading (W13.10), the phase (W19.33) or null, the
+  common artifacts, and the branches: the ended branches that left the stack in end order (W27.11),
+  then the stack order.
 - W13.4 (spec) A branch has its name, its title (the PR title, else the title of its ended PR,
   else the PR draft title, else the branch name), the PR number or null, the PR status, the rows
   with Needs you first, and the artifacts. A stack branch with no PR shows no PR and no pipeline
@@ -621,8 +629,10 @@ from a design spec that the user approved.
   artifacts, for a view of the main worktree that is not of the session, and while a survey holds
   the band. A session in the main worktree with no `/hub` gets no band.
 - W13.10 (spec) The band has a dim rounded border and 1 column of padding. A stack heading shows the
-  ticket id and `stack of N`, or `Stack of N` with no shared ticket id. Each branch shows its title
-  in bold, then dim ` · !number · ` and the PR status, then its rows and artifacts.
+  ticket id and `stack of N`, or `Stack of N` with no shared ticket id. The phase shows after the
+  heading as dim ` · phase`, or as a bold heading if the view has no other heading. The phase
+  `implement` with a plan that has progress shows `implement N/M`: N tasks done of M. Each branch
+  shows its title in bold, then dim ` · !number · ` and the PR status, then its rows and artifacts.
 - W13.11 (spec) A row shows a `●` in the theme color `permission` for Needs you or a dim `·` for the
   others, the kind, the text, and a yellow `→ result`. A red bullet looks like an error. An artifact
   shows a dim `↗`, the kind, and the full target. A file under `HOME` shows as `~/...`.
@@ -660,7 +670,7 @@ from a design spec that the user approved.
   or `Bump agent did not start: <error>`, with sound.
 - W14.14 (spec) The watch works with no herdr, and then nothing sends notifications.
 
-## W15 Author agent
+## W15 Agent of own work
 
 - W15.1 After `draft-pr` submits, the agent watches the opened PRs in the background.
 - W15.2 The agent finds the cause of a failed pipeline automatically.
@@ -712,22 +722,22 @@ from a design spec that the user approved.
 
 - W16.1 After `review-pr` reviews a PR, it watches the PR for conversation changes, replies, and
   approvals.
-- W16.2 The review watch starts after each review, with no extra argument.
-- W16.3 A session has one review watch for one PR, and if a watch for a different PR runs, the
+- W16.2 The `theirs` watch starts after each review, with no extra argument.
+- W16.3 A session has one `theirs` watch for one PR, and if a watch for a different PR runs, the
   skill can stop with one line.
-- W16.4 The review watch is read-only: no job retries, no replies, and no reactions.
-- W16.5 (spec) During the review watch, the agent changes the repo only with a fetch of
+- W16.4 The `theirs` watch is read-only: no job retries, no replies, and no reactions.
+- W16.5 (spec) During the `theirs` watch, the agent changes the repo only with a fetch of
   remote-tracking refs, and an author force push does not break the watch.
-- W16.6 The review watch also reports comments from other people, not only replies in the threads of
-  the user.
+- W16.6 The `theirs` watch also reports comments from other people, not only replies in the threads
+  of the user.
 - W16.7 (spec) A reply in a thread of the user gets an assessment and a proposed response under
   "Needs you", a comment about the code of a finding or against the review goes under "Needs you",
   and all other comments go under "Info".
-- W16.8 For a review watch, `unaddressed` lists only open threads that the user started or replied
+- W16.8 For a `theirs` watch, `unaddressed` lists only open threads that the user started or replied
   in and whose last comment is not from the user.
 - W16.9 A failed or passed pipeline, a conflict, an approval, an unapproval, a mergeable change, and
   a reaction go under "Info", with no retry.
-- W16.10 A `merged` or `closed` event goes under "Info" and ends the review watch.
+- W16.10 A `merged` or `closed` event goes under "Info" and ends the `theirs` watch.
 - W16.11 On an author push, the agent reviews only the content change and adds a round to the review
   report, and an amend or a force push gives no review of the whole branch.
 - W16.12 A push with no content change gives one Info row.
@@ -735,9 +745,9 @@ from a design spec that the user approved.
   change, and after a rebase it has only the files whose patch changed.
 - W16.14 (spec) Each round of the review report has the date, the short new head, the fixed
   findings, the new findings, and the open findings.
-- W16.15 (spec) Right after the review watch starts, if the remote PR branch is not the reviewed
+- W16.15 (spec) Right after the `theirs` watch starts, if the remote PR branch is not the reviewed
   head, the agent handles it as a `pushed` event.
-- W16.16 (spec) The review watch report shows if the local branch stays behind the PR after a
+- W16.16 (spec) The `theirs` watch report shows if the local branch stays behind the PR after a
   push.
 - W16.17 On a `resolved` event, the agent checks that a commit fixes the thread, with an Info row if
   fixed and a "Needs you" row if not.
@@ -783,38 +793,38 @@ from a design spec that the user approved.
 
 ## W19 herdr display states
 
-- W19.1 herdr shows the role and the stage of each workspace at a glance, for 5 to 10 or more
+- W19.1 herdr shows the role and the phase of each workspace at a glance, for 5 to 10 or more
   agents.
 - W19.2 The watch display is in herdr.
-- W19.3 The roles are `author`, `review`, `bump`, `debug`, and `hub`.
+- W19.3 The roles are `mine`, `theirs`, `bump`, and `hub`.
 - W19.4 (spec) A workspace with no role shows no watch glyphs.
-- W19.5 Each workspace with an agent shows role and stage glyphs, also for an agent that did not
+- W19.5 Each workspace with an agent shows role and phase glyphs, also for an agent that did not
   start through `/work`.
 - W19.6 A worktree with no role gets its role from its watch, with no extra GitLab call.
-- W19.7 A review worktree never shows the `author` role.
-- W19.8 Own work, review, and bump use one stage model: `watching` while a watch runs, and then
-  `done` or `stopped`.
-- W19.9 The `started` stage shows from the agent start until the watch starts, for all roles except
-  `author` and `hub`.
+- W19.7 A `theirs` worktree never shows the `mine` role.
+- W19.8 Own work, review, and bump use one phase model (W19.33): `watching` while a watch runs, and
+  then `done` or `stopped`.
+- W19.9 There is no `started` phase. Before the first artifact, a worktree with a work kind shows
+  the entry phase of its kind, and a worktree with no kind shows no phase.
 - W19.10 (spec) A space never looks like `watching` while no watch runs, and the sidebar shows no
   glyph with no cause.
-- W19.11 The `done` stage shows when all PRs are merged or closed, and it stays while the workspace
+- W19.11 The `done` phase shows when all PRs are merged or closed, and it stays while the workspace
   is open.
 - W19.12 A stack in which only some branches are merged is not `done`, also when the open branches
   have no PR.
 - W19.13 A merged worktree shows `done` and no conflict glyph.
 - W19.14 A watch that stopped with PRs still open, after an error or a session end, shows the
-  `stopped` stage.
-- W19.15 (spec) The hub has no `started` and no `done` stage, and the stage does not repeat the
-  agent state of the herdr dot.
-- W19.16 A space shows a primary glyph for the stage and a secondary glyph for the status of the
+  `stopped` phase.
+- W19.15 (spec) The hub has no phase, and the phase does not repeat the agent state of the herdr
+  dot.
+- W19.16 A space shows a primary glyph for the phase and a secondary glyph for the status of the
   worktree.
 - W19.17 A status glyph follows the current GitLab state and goes away when its cause is gone.
 - W19.18 (spec) A space shows the glyph of the first present status value over all PRs of its
   stack, and the agents panel lists all present values.
-- W19.19 (spec) An author worktree has the status values `pipeline-failed`, `conflict`,
+- W19.19 (spec) A `mine` worktree has the status values `pipeline-failed`, `conflict`,
   `unaddressed`, `changes-requested`, `mergeable`, and `draft`, in this order.
-- W19.20 A review or bump worktree has two status values, in this order: a thread with a comment
+- W19.20 A `theirs` or bump worktree has two status values, in this order: a thread with a comment
   of the user waits for a reply (`unaddressed`), and new commits wait (`new-commits`).
 - W19.21 (spec) `unaddressed` shows while an open thread waits for the user, and the separate
   value `unaddressed-to-you` shows while a thread with a comment of the user waits.
@@ -826,28 +836,47 @@ from a design spec that the user approved.
 - W19.25 `changes-requested` shows while the GitLab merge status is `requested_changes`.
 - W19.26 `mergeable` comes from the GitLab merge status `mergeable`, not only from approvals and
   pipeline status.
-- W19.27 A draft PR shows the `draft` value in the watching stage.
+- W19.27 A draft PR shows the `draft` value in the `watching` phase.
 - W19.28 `new-commits` shows for a review while the head changed after the last comment or approval
   of the user.
 - W19.29 The hub status values are `todo` while a review request or mention is pending, and
-  `trunk-failed` while the newest trunk pipeline failed.
+  `pipeline-failed` while the newest trunk pipeline failed. The status value `trunk-failed` does not
+  exist: a state file with it reads as `pipeline-failed`.
 - W19.30 After an agent session ends, the sidebar still shows the status of the PRs of its worktree.
 - W19.31 A worktree with a stack of 2 or more own branches shows a `stack` glyph.
 - W19.32 The `stack` glyph shows for the full life of the workspace, not only while a watch is live.
+- W19.33 (spec) The daemon computes the phase of each `work` worktree from facts on disk and from
+  the forge. The agent never reports it. The first matching rule gives the phase:
+  1. All PRs of the work ended: `done`.
+  2. The watch ended and PRs are open: `stopped`.
+  3. The role is `theirs` and there is no review artifact: `review`.
+  4. A watch runs: `watching`.
+  5. The newest artifact is a PR draft, a review, or a report: `pr-draft`, `review`, or `report`.
+  6. A plan exists and `progress.sh` prints `N M`, or commits are newer than the spec or the plan:
+     `implement`.
+  7. The newest artifact is a plan or a spec: `plan` or `spec`.
+  8. A work kind and no artifact: the entry phase of the kind (`design` for `change`, `diagnose` for
+     `problem`, `probe` for `question`).
+  9. No kind: no phase.
+- W19.34 (spec) `watchd kind` sets the work kind: `change`, `problem`, or `question`. A state file
+  with no work kind still loads.
+- W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter that `workflow.adapter` names,
+  with the worktree as its current folder. Output `N M` gives `N/M` for `implement`. Other output,
+  a missing script, or a failure gives no progress.
 
 ## W20 herdr glyphs and layout
 
 - W20.1 The watch state shows in the spaces part and in the agents part of the herdr sidebar.
 - W20.2 The sidebar shows the state with leading glyphs, not with colors.
-- W20.3 The glyphs are Nerd Fonts icons.
+- W20.3 The glyphs are Octicons from Nerd Fonts.
 - W20.4 One space follows each glyph.
 - W20.5 In the spaces part, the glyphs go between the slot number and the name.
 - W20.6 (spec) Spaces in slot 10 and up show only the glyphs, with no number.
 - W20.7 A space keeps the branch name as its name.
 - W20.8 Each space stays one row, and over 20 spaces fit.
 - W20.9 The sidebar shows no PR numbers.
-- W20.10 The `stack` glyph comes after the role glyph, and for own work it is usually the first
-  glyph.
+- W20.10 The `stack` glyph comes after the role glyph. The order is ownership or hub, `stack`, kind,
+  phase, and the first status (W20.22).
 - W20.11 The `stack` glyph shows in the sidebar row and in the agents panel line.
 - W20.12 In the agents panel, the watch glyphs are at the start of the session title row, before the
   session name, with no status words.
@@ -857,15 +886,20 @@ from a design spec that the user approved.
 - W20.15 The user picks the glyphs, and they are in one table in the `labels` configuration folder
   that the user can edit.
 - W20.16 (spec) A value with no glyph shows nothing.
-- W20.17 The role `author` has no glyph.
-- W20.18 The role glyphs are package for bump, code_review for review, bug for debug, and home for
-  hub.
-- W20.19 The stage glyphs are robot for started, `oct-sync` for watching, stop for stopped, and
-  broom for done.
-- W20.20 The status glyphs are x_circle for `pipeline-failed`, alert for `conflict`, comment for
-  `unaddressed`, hand_back_left for `changes-requested`, repo_push for `new-commits`, rocket for
-  `mergeable`, pencil for `draft`, bell for `todo`, and flame for `trunk-failed`.
+- W20.17 The role `mine` has a glyph: `code`.
+- W20.18 The role glyphs are `code` for `mine`, `code_review` for `theirs`, `package` for `bump`,
+  and `home` for `hub`. The kind `problem` has the glyph `bug`. The kinds `change` and `question`
+  have none.
+- W20.19 The phase glyphs are `light_bulb` for `design`, `search` for `diagnose`, `beaker` for
+  `probe`, `file` for `spec`, `checklist` for `plan`, `gear` for `implement`, `codescan` for
+  `review`, `pencil` for `pr-draft`, `markdown` for `report`, `sync` for `watching`, `stop` for
+  `stopped`, and `trash` for `done`.
+- W20.20 The status glyphs are `x_circle` for `pipeline-failed`, `alert` for `conflict`, `comment`
+  for `unaddressed`, `circle_slash` for `changes-requested`, `repo_push` for `new-commits`, `rocket`
+  for `mergeable`, `git_pull_request_draft` for `draft`, and `bell` for `todo`.
 - W20.21 The `stack` glyph is `oct-stack`.
+- W20.22 (spec) A row shows these glyphs in this order: ownership or hub, `stack`, the `problem`
+  kind, the phase, and the first status. A glyph with no value shows nothing.
 
 ## W21 herdr plugins
 
@@ -879,7 +913,7 @@ from a design spec that the user approved.
 - W21.5 (spec) The `watchd` plugin starts a separate follower at herdr startup, and a herdr event
   starts a dead follower again.
 - W21.6 (spec) At herdr startup the plugin writes all sidebar values again, and it keeps the last
-  role and stage of each workspace until the workspace closes.
+  role and phase of each workspace until the workspace closes.
 - W21.7 After the follower starts, its first pass clears old watch tokens on every workspace of its
   own daemon.
 - W21.8 During a restart of the agent session, the sidebar drops the watch token for a few
@@ -902,7 +936,7 @@ from a design spec that the user approved.
 - W22.1 The `watchd` plugin sorts the workspaces of a repo by role and then by label.
 - W22.2 The sort moves only the linked workspaces inside a repo group, and repo workspaces do not
   move.
-- W22.3 The role order is own work, debug, bumps, code reviews, and then other roles.
+- W22.3 The role order is own work (`mine`), bumps, code reviews (`theirs`), and then other roles.
 - W22.4 Own work comes in this order: unwatched, then watched or stopped, then done. Only a worktree
   with a live watching agent counts as watched.
 - W22.5 The label sort is case-insensitive and natural, and `ABC-23` comes before `ABC-123`.
@@ -1038,9 +1072,9 @@ from a design spec that the user approved.
   its loops.
 - W26.10 (spec) The tests cover more than 5 network errors and then a success, a check at once after
   a wake, exit 1 at once on an auth error, the retry timeout with no sleep time, and no deadline.
-- W26.11 (spec) The tests cover author watch events, `unaddressed` lines, reactions, and the end of
+- W26.11 (spec) The tests cover `mine` watch events, `unaddressed` lines, reactions, and the end of
   a watch when its worktree is removed.
-- W26.12 (spec) The tests cover the review role: `pushed` after an amend, `pushed` after a rebase,
+- W26.12 (spec) The tests cover the `theirs` role: `pushed` after an amend, `pushed` after a rebase,
   `resolved`, `unaddressed` with the review filter, and the separate key.
 - W26.13 (spec) The interdiff tests cover an amend, a rebase with no content change, and a rebase
   with a content change.
@@ -1104,8 +1138,8 @@ from a design spec that the user approved.
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of the file of its `PR draft`
   artifact.
 - W27.8 (spec) The mod records a `Write` of a file under `~/.ai/<repo>/<folder>/`: `specs` spec,
-  `plans` plan, `reviews` review, `handoffs` handoff, `prs` PR draft, and `tickets` ticket draft. A
-  `Read` records only a handoff. A failed call does not block the tool call.
+  `plans` plan, `reviews` review, `handoffs` handoff, `prs` PR draft, `tickets` ticket draft, and
+  `reports` report. A `Read` records only a handoff. A failed call does not block the tool call.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with `watchd
   config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder, there is
   no ticket id. A tracker URL in the message still gives the ticket and its site. A repo with no
@@ -1132,8 +1166,9 @@ from a design spec that the user approved.
 - W28.4 (spec) The variables of `args` and `prompt` are `{url}`, `{number}`, `{title}`, `{branch}`,
   and `{note}`. `{note}` is the note of the answer to the ask, else empty. An unknown variable is a
   config error.
-- W28.5 (spec) The built-in route `debug` has a `prompt`, `ask`, and `notify = false`. Its prompt
-  is the debug prompt of the hub. A failed trunk job that is not a runner failure starts this route,
+- W28.5 (spec) The built-in route `debug` has a `prompt`, `ask`, and `notify = false`. Its prompt is
+  the debug prompt of the hub. It starts with `watchd kind problem`, and the worktree gets the role
+  `mine` from `work-start.sh`. A failed trunk job that is not a runner failure starts this route,
   with the title `debug <branch> pipeline <id>` and a new branch from `ticket.placeholder`, if no
   custom route takes the pipeline (W28.15).
 - W28.6 (spec) With `ticket.placeholder` in the config, the route `debug` always asks. The event

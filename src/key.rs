@@ -25,7 +25,7 @@ pub fn worktree_top(repo: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(top.trim_end()))
 }
 
-/// The worktree hash keeps the key of an author watch apart from the hub watch of the same repo.
+/// The worktree hash keeps the key of a `mine` watch apart from the hub watch of the same repo.
 pub fn author_key(slug: &str, top: &Path) -> String {
     format!("{slug}-{}", shasum12(&top.to_string_lossy()))
 }
@@ -55,9 +55,9 @@ pub fn watch_key(repo: &Path, role: Role, number: Option<u64>) -> Result<String,
     let slug = repo_slug(repo)?;
     match (role, number) {
         (Role::Hub, _) => Ok(slug),
-        (Role::Author | Role::Debug, _) => Ok(author_key(&slug, &worktree_top(repo)?)),
-        (Role::Review | Role::Bump, Some(number)) => Ok(review_key(&author_key(&slug, &worktree_top(repo)?), number)),
-        (Role::Review | Role::Bump, None) => Err(format!("a {} watch needs a PR number", role.as_str())),
+        (Role::Mine, _) => Ok(author_key(&slug, &worktree_top(repo)?)),
+        (Role::Theirs | Role::Bump, Some(number)) => Ok(review_key(&author_key(&slug, &worktree_top(repo)?), number)),
+        (Role::Theirs | Role::Bump, None) => Err(format!("a {} watch needs a PR number", role.as_str())),
     }
 }
 
@@ -103,9 +103,9 @@ mod tests {
         let repo = temp_repo("match");
         let author = format!("app-{}", hash(&repo));
         assert_eq!(watch_key(&repo, Role::Hub, None).unwrap(), "app");
-        assert_eq!(watch_key(&repo, Role::Author, Some(5)).unwrap(), author);
+        assert_eq!(watch_key(&repo, Role::Mine, Some(5)).unwrap(), author);
         assert_eq!(
-            watch_key(&repo, Role::Review, Some(5)).unwrap(),
+            watch_key(&repo, Role::Theirs, Some(5)).unwrap(),
             format!("{author}-review-5")
         );
         assert_eq!(

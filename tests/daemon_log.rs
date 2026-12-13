@@ -32,6 +32,17 @@ fn role(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
     }
 }
 
+fn kind(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
+    let mut command = w.command();
+    command.current_dir(folder).arg("kind").args(args);
+    let run = w.run(command);
+    support::Run {
+        out: [run.out, run.err].concat(),
+        err: String::new(),
+        code: run.code,
+    }
+}
+
 fn write_work(w: &Watchd, work: Value) {
     let repo = &w.env.repo;
     let repos = json!({"version": 5, "repos": [repo]});
@@ -139,7 +150,7 @@ fn log_and_worktrees() -> &'static Checks {
         w.fake(&author, "err", "watchd: HTTP 403 on graphql\n");
         w.watch_wait(&["--pr", "5"]);
         c.check(
-            "permanent error of an author watch: stopped line has the PR title",
+            "permanent error of a mine watch: stopped line has the PR title",
             r#"["stopped","Add foo"]"#,
             fields(&w.log_last(), &["/type", "/title"]),
         );
@@ -147,7 +158,7 @@ fn log_and_worktrees() -> &'static Checks {
         drop(w);
 
         let w = Watchd::new();
-        let run = role(&w, &w.env.dir, &["author"]);
+        let run = role(&w, &w.env.dir, &["mine"]);
         let worktrees = w.state()["worktrees"]
             .as_object()
             .map_or(String::new(), |map| map.keys().cloned().collect::<Vec<_>>().join(" "));
@@ -156,10 +167,10 @@ fn log_and_worktrees() -> &'static Checks {
             "0 ",
             format!("{} {worktrees}", run.code),
         );
-        let run = role(&w, &w.env.repo, &["review"]);
+        let run = role(&w, &w.env.repo, &["theirs"]);
         c.check(
             "role: writes the worktree state",
-            format!("0 {}", norm(r#"{"role":"review","stage":null}"#)),
+            format!("0 {}", norm(r#"{"role":"theirs","stage":null}"#)),
             format!("{} {}", run.code, work_of(&w)),
         );
         let run = role(&w, &w.env.repo, &["foo"]);
@@ -168,17 +179,31 @@ fn log_and_worktrees() -> &'static Checks {
             "1 watchd: unknown role: foo",
             format!("{} {}", run.code, run.out),
         );
+        let run = kind(&w, &w.env.dir, &["problem"]);
+        c.check("kind outside a git repo does nothing", "0", run.code.to_string());
+        let run = kind(&w, &w.env.repo, &["problem"]);
+        c.check(
+            "kind sets the work kind of the worktree",
+            format!("0 {}", norm(r#""problem""#)),
+            format!("{} {}", run.code, w.worktree_state(&w.env.repo)["work_kind"]),
+        );
+        let run = kind(&w, &w.env.repo, &["foo"]);
+        c.check(
+            "kind rejects an unknown value",
+            "1 watchd: unknown kind: foo",
+            format!("{} {}", run.code, run.out),
+        );
         herdr |= w.herdr_called();
         drop(w);
 
         let w = Watchd::with_real_wait();
-        write_work(&w, json!({"role": "author", "stage": "done"}));
+        write_work(&w, json!({"role": "mine", "stage": "done"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
         w.watch_wait(&["--pr", "5"]);
-        let run = role(&w, &w.env.repo, &["review"]);
+        let run = role(&w, &w.env.repo, &["theirs"]);
         c.check(
             "role during a live watch keeps the stage",
-            format!("0 {}", norm(r#"{"role":"review","stage":"done"}"#)),
+            format!("0 {}", norm(r#"{"role":"theirs","stage":"done"}"#)),
             format!("{} {}", run.code, work_of(&w)),
         );
         w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
@@ -186,8 +211,8 @@ fn log_and_worktrees() -> &'static Checks {
         drop(w);
 
         for (name, expected, review, args) in [
-            ("author", "author", false, &["--pr", "5"][..]),
-            ("review", "review", true, &["--review", "--pr", "5"][..]),
+            ("mine", "mine", false, &["--pr", "5"][..]),
+            ("theirs", "theirs", true, &["--review", "--pr", "5"][..]),
             ("hub", "hub", false, &[][..]),
         ] {
             let w = Watchd::with_real_wait();
@@ -430,7 +455,7 @@ fn permanent_error_stopped_line() {
 
 #[test]
 fn permanent_error_of_an_author_watch_stopped_line_has_the_pr_title() {
-    log_and_worktrees().assert("permanent error of an author watch: stopped line has the PR title");
+    log_and_worktrees().assert("permanent error of a mine watch: stopped line has the PR title");
 }
 
 #[test]
@@ -449,18 +474,33 @@ fn unknown_role() {
 }
 
 #[test]
+fn kind_outside_a_git_repo_does_nothing() {
+    log_and_worktrees().assert("kind outside a git repo does nothing");
+}
+
+#[test]
+fn kind_sets_the_work_kind_of_the_worktree() {
+    log_and_worktrees().assert("kind sets the work kind of the worktree");
+}
+
+#[test]
+fn kind_rejects_an_unknown_value() {
+    log_and_worktrees().assert("kind rejects an unknown value");
+}
+
+#[test]
 fn role_during_a_live_watch_keeps_the_stage() {
     log_and_worktrees().assert("role during a live watch keeps the stage");
 }
 
 #[test]
-fn watch_with_no_role_sets_the_role_of_the_watch_author() {
-    log_and_worktrees().assert("watch with no role sets the role of the watch: author");
+fn watch_with_no_role_sets_the_role_of_the_watch_mine() {
+    log_and_worktrees().assert("watch with no role sets the role of the watch: mine");
 }
 
 #[test]
-fn watch_with_no_role_sets_the_role_of_the_watch_review() {
-    log_and_worktrees().assert("watch with no role sets the role of the watch: review");
+fn watch_with_no_role_sets_the_role_of_the_watch_theirs() {
+    log_and_worktrees().assert("watch with no role sets the role of the watch: theirs");
 }
 
 #[test]

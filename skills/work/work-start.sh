@@ -42,7 +42,7 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
-# New and stack mode, and existing mode with no --skill, set the role `author` of the worktree with
+# New and stack mode, and existing mode with no --skill, set the role `mine` of the worktree with
 # `watchd role`. With --skill, the skill sets the role.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
@@ -225,7 +225,7 @@ if [[ -z $existing$split && $(mode_of) == stack ]]; then
     die "git-spice branch create failed: $out"
   fi
   # The role is for the herdr sidebar only: an error does not stop the work.
-  "$watch_client" role author >/dev/null 2>&1 || true
+  "$watch_client" role mine >/dev/null 2>&1 || true
 
   handoff="---
 Handoff from the previous session in this worktree:
@@ -335,7 +335,7 @@ if [[ -n $existing ]]; then
     exit 5
   fi
   if [[ -z $skill ]]; then
-    (cd "$worktree" && "$watch_client" role author) >/dev/null 2>&1 || true
+    (cd "$worktree" && "$watch_client" role mine) >/dev/null 2>&1 || true
   fi
   mode=existing base=""
 else
@@ -367,7 +367,7 @@ else
   made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
   IFS=$'\t' read -r worktree workspace pane <<<"$made"
   mode=new
-  (cd "$worktree" && "$watch_client" role author) >/dev/null 2>&1 || true
+  (cd "$worktree" && "$watch_client" role mine) >/dev/null 2>&1 || true
 fi
 
 # herdr agent names: a lowercase letter first, then [a-z0-9_-], 32 characters max, unique among

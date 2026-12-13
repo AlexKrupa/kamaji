@@ -1,7 +1,7 @@
-# The order of the workspaces in each herdr worktree group: my work, debugging, bumps, code
-# reviews, then other roles. My work is unwatched, then watched or stopped, then done. In the other
-# roles, done comes last. Alphabetical by label in each part. The parent rows stay in place. A group with no tokens is not of this daemon: it stays, or
-# the follower of its daemon sorts it.
+# The order of the workspaces in each herdr worktree group: my work, bumps, code reviews of
+# others, then other roles. My work is unwatched, then watched or stopped, then done. In the other
+# roles, done comes last. Alphabetical by label in each part. The parent rows stay in place. A
+# group with no tokens is not of this daemon: it stays, or the follower of its daemon sorts it.
 #
 #   in:  {workspaces: [<herdr workspace>], tokens: {<id>: {watch_role, watch_stage}}}
 #        workspaces: in sidebar order, from `herdr api snapshot`
@@ -10,15 +10,15 @@
 #
 # Pure: watch.sh does the reads and the herdr calls.
 
-# A worktree with no role is my work from before watchd. A new worktree gets the role `author`
+# A worktree with no role is my work from before watchd. A new worktree gets the role `mine`
 # before an agent watches it. A stopped watch keeps its place: its PR is still open.
 def rank:
   (.watch_role // "") as $role
-  | .watch_stage as $stage
-  | if $role | IN("", "author") then
-      [0, ({watching: 1, stopped: 1, done: 2}[$stage // ""] // 0)]
+  | .watch_stage as $phase
+  | if $role | IN("", "mine") then
+      [0, ({watching: 1, stopped: 1, done: 2}[$phase // ""] // 0)]
     else
-      [{debug: 1, bump: 2, review: 3}[$role] // 4, (if $stage == "done" then 1 else 0 end)]
+      [{bump: 1, theirs: 2}[$role] // 3, (if $phase == "done" then 1 else 0 end)]
     end;
 
 # ABC-23 before ABC-123: each run of digits compares as a number.

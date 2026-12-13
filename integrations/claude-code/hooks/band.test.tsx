@@ -29,6 +29,7 @@ function stack(): View {
     main: false,
     session: null,
     heading: 'APP-1 · stack of 2',
+    phase: null,
     artifacts: [{ kind: 'ticket', target: 'https://t/APP-1' }],
     branches: [
       {
@@ -104,6 +105,47 @@ test('draws_a_stack_view', async ($, on) => {
   }
 })
 
+test('draws_the_phase_after_the_heading', async ($, on) => {
+  const clock = mock.clock(on)
+  follow(on, [line({ ...stack(), phase: 'implement 3/7' })])
+  await start($, '/r-wt')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const all = await texts(ui)
+
+  expect(all).toContain('APP-1 · stack of 2')
+  expect(all).toContain(' · implement 3/7')
+  expect(all.indexOf(' · implement 3/7')).toBe(all.indexOf('APP-1 · stack of 2') + 1)
+  await ui.unmount()
+})
+
+test('draws_the_phase_as_the_heading_with_no_heading', async ($, on) => {
+  const clock = mock.clock(on)
+  follow(on, [line({ ...stack(), heading: null, phase: 'spec' })])
+  await start($, '/r-wt')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const all = await texts(ui)
+
+  expect(all[0]).toBe('spec')
+  await ui.unmount()
+})
+
+test('draws_a_phase_with_no_rows_or_artifacts', async ($, on) => {
+  const clock = mock.clock(on)
+  const view: View = { ...stack(), heading: null, phase: 'design', artifacts: [], branches: [] }
+  follow(on, [line(view)])
+  await start($, '/r-wt')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  expect(await texts(ui)).toEqual(['design'])
+  await ui.unmount()
+})
+
 test('aligns_kinds_with_a_gap_of_3', async ($, on) => {
   const clock = mock.clock(on)
   follow(on, [line(stack())])
@@ -175,7 +217,7 @@ test('starts_follow_again_after_the_end', async ($, on) => {
 
 test('picks_the_view_of_the_session_folder', async ($, on) => {
   const clock = mock.clock(on)
-  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: SESSION, heading: null }
+  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: SESSION, heading: null, phase: null }
   hub.branches = [{ ...stack().branches[0]!, title: 'Hub PR' }]
   const worktree: View = { ...stack(), key: 'app-wt', path: '/r-wt' }
   const root: View = { ...stack(), key: 'app-root', path: '/r', main: true }
@@ -197,7 +239,7 @@ test('picks_the_view_of_the_session_folder', async ($, on) => {
 
 test('hides_a_main_worktree_view_of_a_different_session', async ($, on) => {
   const clock = mock.clock(on)
-  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: 's2', heading: null }
+  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: 's2', heading: null, phase: null }
   const root: View = { ...stack(), key: 'app-root', path: '/r', main: true }
   follow(on, [line(hub) + line(root)])
   await start($, '/r/src')
@@ -278,6 +320,14 @@ test('records_a_written_spec', async ($, on) => {
   await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/specs/a.md`, content: '# A' })
 
   expect(calls).toEqual([['watchd', 'artifact', 'spec', `${HOME}/.ai/app/specs/a.md`]])
+})
+
+test('records_a_written_report', async ($, on) => {
+  const calls = runs(on)
+
+  await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/reports/r.md`, content: '# R' })
+
+  expect(calls).toEqual([['watchd', 'artifact', 'report', `${HOME}/.ai/app/reports/r.md`]])
 })
 
 test('records_a_read_handoff_only', async ($, on) => {

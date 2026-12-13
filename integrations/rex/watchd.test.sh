@@ -15,7 +15,7 @@ check() {
 now=$(date +%s)
 line() { # line <kind> <actor> <detail>: one event line of the log
   jq -nc --arg k "$1" --arg a "$2" --arg d "$3" --argjson t "$now" '{time: $t, round: "r1",
-    type: "event", slug: "app", key: "app-x", role: "author",
+    type: "event", slug: "app", key: "app-x", role: "mine",
     event: {kind: $k, number: 5, title: "Add retry banner", url: "u", actor: $a, detail: $d,
       branch: "ABC-1/retry"}, sound: "request"}'
 }

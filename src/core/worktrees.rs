@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::kind::WorkKind;
+use crate::core::phase::Phase;
 use crate::core::role::Role;
 use crate::core::watches::Watch;
 use crate::forge::state::{OwnPr, WorktreeStatus};
@@ -41,9 +43,18 @@ pub struct WorktreeState {
     /// From `watchd role` or the first agent.
     #[serde(default)]
     pub role: Option<Role>,
+    /// From `watchd kind`.
+    #[serde(default)]
+    pub work_kind: Option<WorkKind>,
     /// The end of the last agent.
     #[serde(default)]
     pub stage: Option<Stage>,
+    /// From the facts of the last local round.
+    #[serde(default)]
+    pub phase: Option<Phase>,
+    /// The done and total tasks of the plan, from the `progress.sh` of the workflow adapter.
+    #[serde(default)]
+    pub progress: Option<(u32, u32)>,
     /// The status values of the last check of each author or review key, for the sidebar with no
     /// live agent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -146,7 +157,7 @@ pub fn targets(
         let role = watches
             .iter()
             .find(|watch| watch.key == key)
-            .map_or(Role::Review, |watch| watch.role);
+            .map_or(Role::Theirs, |watch| watch.role);
         taken.push(number);
         list.push(target(key, role, &worktree, vec![number]));
     }
@@ -157,7 +168,7 @@ pub fn targets(
         .iter()
         .map(|state| (key_of(&state.path), state.path.clone(), open(&state.prs, &state.ended)))
         .collect();
-    for watch in watches.iter().filter(|watch| watch.role == Role::Author) {
+    for watch in watches.iter().filter(|watch| watch.role == Role::Mine) {
         let prs = open(&watch.prs, &watch.ended_prs);
         match authors.iter_mut().find(|(key, ..)| *key == watch.key) {
             Some((.., known)) => known.extend(prs),
@@ -173,7 +184,7 @@ pub fn targets(
             }
         }
         if !left.is_empty() {
-            list.push(target(key, Role::Author, &folder, left));
+            list.push(target(key, Role::Mine, &folder, left));
         }
     }
     let own: Vec<u64> = own_prs
@@ -182,7 +193,7 @@ pub fn targets(
         .filter(|number| !taken.contains(number))
         .collect();
     if hub && !own.is_empty() {
-        list.push(target(format!("{slug}-own"), Role::Author, repo, own));
+        list.push(target(format!("{slug}-own"), Role::Mine, repo, own));
     }
     list
 }
@@ -211,7 +222,10 @@ impl WorktreeState {
             ended_branches: Vec::new(),
             lookup_branch: None,
             role: None,
+            work_kind: None,
             stage: None,
+            phase: None,
+            progress: None,
             status: BTreeMap::new(),
             artifacts: Vec::new(),
             ended_watches: Vec::new(),
@@ -453,15 +467,15 @@ mod tests {
     #[test]
     fn targets_have_no_hub_and_no_own_prs_with_no_hub_watch() {
         let worktrees = [worktree("/r/a", &[12], &[])];
-        let watches = [watch("app-/r/b", Role::Author, "/r/b", &[13])];
+        let watches = [watch("app-/r/b", Role::Mine, "/r/b", &[13])];
 
         let targets = targets(Path::new("/r"), "app", &worktrees, &own(&[14]), &[], &watches, &key_of);
 
         assert_eq!(
             summary(&targets),
             [
-                row("app-/r/a", Role::Author, "/r/a", &[12]),
-                row("app-/r/b", Role::Author, "/r/b", &[13]),
+                row("app-/r/a", Role::Mine, "/r/a", &[12]),
+                row("app-/r/b", Role::Mine, "/r/b", &[13]),
             ]
         );
     }
@@ -480,8 +494,8 @@ mod tests {
             summary(&targets),
             [
                 row("app", Role::Hub, "/r", &[]),
-                row("app-/r/a", Role::Author, "/r/a", &[12]),
-                row("app-/r/b", Role::Author, "/r/b", &[13, 14]),
+                row("app-/r/a", Role::Mine, "/r/a", &[12]),
+                row("app-/r/b", Role::Mine, "/r/b", &[13, 14]),
             ]
         );
         assert!(targets.iter().all(|target| target.slug == "app"));
@@ -497,7 +511,7 @@ mod tests {
             summary(&targets),
             [
                 row("app", Role::Hub, "/r", &[]),
-                row("app-/r/b", Role::Author, "/r/b", &[14])
+                row("app-/r/b", Role::Mine, "/r/b", &[14])
             ]
         );
     }
@@ -548,9 +562,9 @@ mod tests {
             summary(&targets),
             [
                 row("app", Role::Hub, "/r", &[]),
-                row("app-/r/c-review-20", Role::Review, "/r/c", &[20]),
-                row("app-/r/a", Role::Author, "/r/a", &[12]),
-                row("app-own", Role::Author, "/r", &[30]),
+                row("app-/r/c-review-20", Role::Theirs, "/r/c", &[20]),
+                row("app-/r/a", Role::Mine, "/r/a", &[12]),
+                row("app-own", Role::Mine, "/r", &[30]),
             ]
         );
     }
@@ -621,9 +635,9 @@ mod tests {
     fn targets_have_the_prs_of_a_live_agent() {
         let worktrees = [worktree("/r/a", &[12], &[])];
         let watches = [
-            watch("app-/r/a", Role::Author, "/r/a", &[12, 13, 9]),
-            watch("app-/r", Role::Author, "/r", &[5]),
-            watch("app-/r/c-review-20", Role::Review, "/r/c", &[20]),
+            watch("app-/r/a", Role::Mine, "/r/a", &[12, 13, 9]),
+            watch("app-/r", Role::Mine, "/r", &[5]),
+            watch("app-/r/c-review-20", Role::Theirs, "/r/c", &[20]),
             watch("app", Role::Hub, "/r", &[]),
         ];
 
@@ -633,9 +647,9 @@ mod tests {
             summary(&targets),
             [
                 row("app", Role::Hub, "/r", &[]),
-                row("app-/r/c-review-20", Role::Review, "/r/c", &[20]),
-                row("app-/r/a", Role::Author, "/r/a", &[12, 13]),
-                row("app-/r", Role::Author, "/r", &[5]),
+                row("app-/r/c-review-20", Role::Theirs, "/r/c", &[20]),
+                row("app-/r/a", Role::Mine, "/r/a", &[12, 13]),
+                row("app-/r", Role::Mine, "/r", &[5]),
             ]
         );
     }
@@ -660,7 +674,7 @@ mod tests {
             summary(&targets),
             [
                 row("app-/r/c-review-20", Role::Bump, "/r/c", &[20]),
-                row("app-/r/d-review-21", Role::Review, "/r/d", &[21]),
+                row("app-/r/d-review-21", Role::Theirs, "/r/d", &[21]),
             ]
         );
     }
@@ -831,13 +845,38 @@ mod tests {
     #[test]
     fn role_without_live_watch_clears_the_stage() {
         let mut state = WorktreeState {
-            role: Some(Role::Author),
+            role: Some(Role::Mine),
             stage: Some(Stage::Done),
             ..WorktreeState::new("/r".into(), "/r".into(), None, String::new(), &[])
         };
-        set_role(&mut state, Role::Review, true);
-        assert_eq!((state.role, state.stage), (Some(Role::Review), Some(Stage::Done)));
+        set_role(&mut state, Role::Theirs, true);
+        assert_eq!((state.role, state.stage), (Some(Role::Theirs), Some(Stage::Done)));
         set_role(&mut state, Role::Bump, false);
         assert_eq!((state.role, state.stage), (Some(Role::Bump), None));
+    }
+
+    #[test]
+    fn state_file_with_an_old_role_reads_with_the_new_role() {
+        let read = |role: &str| {
+            let text = format!(
+                r#"{{"path":"/r/a","repo":"/r","branch":"b","key":"k","stack":[],"prs":[],"role":"{role}","stage":"stopped"}}"#
+            );
+            let state: WorktreeState = serde_json::from_str(&text).unwrap();
+            let written = serde_json::to_value(&state).unwrap();
+            (state.role, state.stage, written["role"].clone(), state.phase)
+        };
+
+        assert_eq!(
+            read("author"),
+            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), None)
+        );
+        assert_eq!(
+            read("review"),
+            (Some(Role::Theirs), Some(Stage::Stopped), "theirs".into(), None)
+        );
+        assert_eq!(
+            read("debug"),
+            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), None)
+        );
     }
 }

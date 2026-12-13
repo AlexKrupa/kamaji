@@ -120,7 +120,7 @@ pub fn prune_items(items: &mut Items, present: &[String], hub_present: Option<&[
     items.items.retain(|item| {
         let is_worktree = match role {
             Role::Hub => false,
-            Role::Author | Role::Review | Role::Bump | Role::Debug => true,
+            Role::Mine | Role::Theirs | Role::Bump => true,
         };
         match item.owner {
             Owner::Agent => true,
@@ -335,7 +335,7 @@ mod tests {
             ],
         };
         let hub = vec!["todo:11".to_string()];
-        prune_items(&mut items, &["note:12".to_string()], Some(&hub), Role::Review);
+        prune_items(&mut items, &["note:12".to_string()], Some(&hub), Role::Theirs);
         let left: Vec<u64> = items.items.iter().map(|item| item.n).collect();
         assert_eq!(left, vec![1, 2]);
 
@@ -343,7 +343,7 @@ mod tests {
             next: 3,
             items: vec![item(1, "todo:11", Owner::Daemon), item(2, "thread:d1", Owner::Daemon)],
         };
-        prune_items(&mut no_hub, &[], None, Role::Review);
+        prune_items(&mut no_hub, &[], None, Role::Theirs);
         assert_eq!(no_hub.items.len(), 1);
         let mut hub_mode = Items {
             next: 2,

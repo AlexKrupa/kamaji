@@ -28,8 +28,9 @@ of the daemon, on PATH.
 | Retry a job and wait for the new job  | `~/.config/agents/skills/hub/hub-retry.sh <job id>`                                                                                  |
 
 - `<id>` is the session ID. The harness file tells how to get it.
-- `--reset` deletes the state of an earlier review watch of the MR. Use it only at the first start.
-- The author watch gets the events of all MRs of the worktree. With one `--pr <number>` for each
+- `--reset` deletes the state of an earlier `theirs` watch of the MR. Use it only at the first
+  start.
+- The `mine` watch gets the events of all MRs of the worktree. With one `--pr <number>` for each
   MR, it gets only the events of these MRs.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The
   command prints nothing on success. `--print` prints the Markdown report, for debugging.

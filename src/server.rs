@@ -152,6 +152,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             }
             Response::Ok
         }
+        Request::Kind { kind } => {
+            let top = folder
+                .as_deref()
+                .and_then(|folder| block_in_place(|| worktree_top(folder)).ok());
+            if let Some(top) = top.and_then(|top| top.canonicalize().ok()) {
+                let memory = daemon.lock().await;
+                memory.store.update_worktree(&top, |state| state.work_kind = Some(kind));
+                daemon.changed.notify_waiters();
+            }
+            Response::Ok
+        }
         Request::View { key } => Response::View {
             view: {
                 let memory = daemon.lock().await;
@@ -218,6 +229,7 @@ fn session_of(request: &Request) -> Option<&str> {
         Request::Subscribe(_)
         | Request::Status
         | Request::Role { .. }
+        | Request::Kind { .. }
         | Request::Route { .. }
         | Request::Answer { .. }
         | Request::Artifact { .. }
@@ -229,10 +241,6 @@ fn session_of(request: &Request) -> Option<&str> {
 }
 
 async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
-    if request.role == Role::Debug {
-        let text = format!("a watch has no role debug: {}", request.key);
-        return Response::Error { text };
-    }
     // `--repo` can name a repo other than the folder of the client.
     let repo = block_in_place(|| repo_of(&request.repo));
     {
@@ -301,8 +309,8 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         .iter()
         .map(|watch| {
             let filter = match watch.role {
-                Role::Author | Role::Debug => watch.prs.as_slice(),
-                Role::Hub | Role::Review | Role::Bump => &[],
+                Role::Mine => watch.prs.as_slice(),
+                Role::Hub | Role::Theirs | Role::Bump => &[],
             };
             (watch.key.clone(), watch.role, filter)
         })
@@ -591,6 +599,7 @@ mod tests {
             main: false,
             session: None,
             heading: Some(heading.to_string()),
+            phase: None,
             artifacts: Vec::new(),
             branches: Vec::new(),
         };

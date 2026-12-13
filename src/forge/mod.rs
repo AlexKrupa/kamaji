@@ -4,10 +4,10 @@
 //!        watchd check --lookup BRANCH [--repo PATH]
 //! One check of the forge. It prints one JSON line for each new event: kind, number, title,
 //! url, actor, detail, branch. With no state file, the check only saves the state. A value that the
-//! saved state does not have gives no event at its first check. Exception: for the author role, the
+//! saved state does not have gives no event at its first check. Exception: for the `mine` role, the
 //! first check of an open PR reports a failed pipeline and a conflict.
 //! --reset: delete the state file before the check.
-//! --skip-pr: hub role, a PR with a review watch.
+//! --skip-pr: hub role, a PR with a `theirs` watch.
 //! --item-pr: hub role, a PR with a pending item of the hub. The state saves the end time of a
 //! merged or closed PR.
 //! --route-label: hub role, an MR label of a custom route. A route label that appears on an open
@@ -32,7 +32,7 @@
 //!   notice          a free-text detail from watchd, not from the  none
 //!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
-//! event. The agent of the review watch reports the other events.
+//! event. The agent of the `theirs` watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
 //! not give it. trunk-failed: number and title are null, previous is the status of the next
 //! lower fetched pipeline, else of the saved trunk pipeline, else null, and jobs are the names of
@@ -40,9 +40,9 @@
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
 //!
-//! The author role (--pr, one for each PR, `!` prefix allowed) watches the PRs of a worktree.
-//! The review role (--review and one --pr) watches one PR for its reviewer. The two roles give the
-//! same events. The daemon keeps the events of each role: see `src/core/filter.rs`. Events:
+//! The `mine` role (--pr, one for each PR, `!` prefix allowed) watches the PRs of a worktree.
+//! The `theirs` role (--review and one --pr) watches one PR for its reviewer. The two roles give
+//! the same events. The daemon keeps the events of each role: see `src/core/filter.rs`. Events:
 //!   kind                     when                                       except
 //!   pipeline                 the head pipeline failed or passed. A failed
 //!                            pipeline has jobs: the names of the failed jobs
@@ -90,7 +90,7 @@
 //!   no-pipeline:<number>     no-pipeline                  the open PR has no usable pipeline for
 //!                                                         its head
 //!
-//! An author watch has its own state for each worktree, and a review watch for each PR.
+//! A `mine` watch has its own state for each worktree, and a `theirs` watch for each PR.
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a
 //! GraphQL error, an unknown PR, unreadable comments, no glab authentication).
 
@@ -165,8 +165,8 @@ impl CheckArgs {
 
     fn role(&self) -> Role {
         match (self.review, self.prs.is_empty()) {
-            (true, _) => Role::Review,
-            (false, false) => Role::Author,
+            (true, _) => Role::Theirs,
+            (false, false) => Role::Mine,
             (false, true) => Role::Hub,
         }
     }

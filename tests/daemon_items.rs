@@ -215,7 +215,7 @@ fn author_rows() -> &'static Checks {
         );
         w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
         c.check(
-            "unwatch of an author watch: items go to the hub",
+            "unwatch of a mine watch: items go to the hub",
             r#"["thread:d1"] yes"#,
             format!("{} {}", item_keys(&w.items_of("app")), gone(&w.items_of(&author))),
         );
@@ -555,7 +555,7 @@ fn pending_item_keeps_its_row_in_a_second_delivery() {
 
 #[test]
 fn unwatch_of_an_author_watch_items_go_to_the_hub() {
-    author_rows().assert("unwatch of an author watch: items go to the hub");
+    author_rows().assert("unwatch of a mine watch: items go to the hub");
 }
 
 #[test]

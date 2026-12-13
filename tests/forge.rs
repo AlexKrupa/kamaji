@@ -1227,7 +1227,7 @@ fn status() -> &'static Checks {
         env.run(&[]);
         c.check(
             "hub status: pending to-do and failed trunk pipeline",
-            r#"["todo","trunk-failed"]"#,
+            r#"["todo","pipeline-failed"]"#,
             field(&env.forge_state("app"), "status"),
         );
 

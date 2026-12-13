@@ -31,10 +31,10 @@ flowchart LR
 
 One binary has three parts:
 
-- Client: each `watchd watch`, `wait`, `status`, `role`, `route`, `report`, `rows`, `artifact`, or
-  `follow` call is a process that sends one JSON line to the daemon on `daemon.sock` and prints the
-  answer (`src/protocol.rs`). `watchd watches` reads the state files and `watchd config get` reads
-  the config files. They do not connect.
+- Client: each `watchd watch`, `wait`, `status`, `role`, `kind`, `route`, `report`, `rows`,
+  `artifact`, or `follow` call is a process that sends one JSON line to the daemon on `daemon.sock`
+  and prints the answer (`src/protocol.rs`). `watchd watches` reads the state files and
+  `watchd config get` reads the config files. They do not connect.
 - Daemon: `watchd daemon` is one process for each user. It reads git and git-spice, checks GitLab,
   creates its state folder and log, writes all state files, and answers the clients. If no daemon
   runs, the first client starts it.
@@ -61,7 +61,8 @@ Callers:
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
 - `bump`, `hub`, `review-pr`, `debug-gitlab`, and `skills/work/work-start.sh` run `watchd role`. It
-  sets the role of the worktree of the current folder.
+  sets the role of the worktree of the current folder. `watchd kind change|problem|question` sets
+  the work kind of the worktree in the same way.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -141,6 +142,10 @@ match = { label = "flaky" }                      # Or { comment = "^/fix", autho
 [ticket]
 url = "https://acme.atlassian.net/browse/{id}"  # The ticket link of a branch. Variable: {id}
 placeholder = "ABC-0"                           # The ticket id of work with no ticket yet
+
+# The folder name under ~/.config/agents/workflow/ of the workflow plugin
+[workflow]
+adapter = "superpowers"
 ```
 
 - Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
@@ -162,6 +167,8 @@ placeholder = "ABC-0"                           # The ticket id of work with no 
   `match`, `author` without `comment`, and a bad regex (the error names `routes.<name>.match`).
 - The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
   skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
+- `workflow.adapter` is a folder name under `~/.config/agents/workflow/`. The default is
+  `superpowers`. `exec.sh` reads it with `watchd config get workflow.adapter`.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.
@@ -210,10 +217,11 @@ sequenceDiagram
   no output: the harness process ends, the session has no watch, or a newer waiter replaces it.
 - If the daemon closes the socket, for example at a restart, `watchd wait` connects again. If the
   send of the events fails, the server puts the events back in the inbox.
-- Role: `watchd watch` gives the watch its role one time. With `--review`, the role is `review`, or
+- Role: `watchd watch` gives the watch its role one time. With `--review`, the role is `theirs`, or
   `bump` in a worktree with the role `bump`. With no `--review`, the role is `hub` in the main
-  worktree on trunk with no `--pr`, else `author`. A watch never has the role `debug`.
-  A `review` and a `bump` watch use the review key `<author key>-review-<number>`.
+  worktree on trunk with no `--pr`, else `mine`. The roles are `hub`, `mine`, `theirs`, and `bump`.
+  A state file with the old role `author` or `debug` reads as `mine`, and `review` reads as
+  `theirs`. A `theirs` and a `bump` watch use the review key `<author key>-review-<number>`.
 - Replace: a `watch` of a second session for a key with a watch takes the watch. The next `wait`
   of the first session gets one `replaced` event for the key.
 - Inherit: a `wait` with `--inherit-watches` and a new session ID takes the watches of the live
@@ -264,6 +272,16 @@ flowchart TB
   and `origin/<trunk>`. The test does not use trunk or the branches of merged or closed PRs. If a
   branch below the top has an ended PR, only the commits above that branch count. When a PR ends,
   the next local round runs the test again.
+- Phase round: after each local round, the daemon computes the phase of each `work` worktree from
+  facts (`src/core/phase.rs`): the PRs, the watch, the newest artifact, the commits after the spec
+  or plan, and the `watchd kind` value. The first matching rule gives the phase (`design`,
+  `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`, `watching`,
+  `stopped`, or `done`). A hub has no phase. A worktree with no kind and no artifact has none. The
+  daemon stores the phase in the worktree state. For a worktree with a plan, it runs
+  `progress.sh <plan>` of the adapter in the worktree folder. The script prints `N M` or nothing,
+  and the daemon stores it as `progress`. The view shows `implement N/M` for the phase `implement`.
+  The adapter folder is `$WATCHD_WORKFLOW/<workflow.adapter>/`. `WATCHD_WORKFLOW` is the folder of
+  all adapters, default `~/.config/agents/workflow`.
 - Managed loop: one forge round is the fetch of origin, the fast-forward of the main worktree, the
   PR lookup of new branches, and one check for each target, in parallel. A blocked fast-forward is
   one open `pull-blocked` item. With no `origin/HEAD`, or with no watch of the repo, the fetch and
@@ -300,9 +318,9 @@ flowchart TB
   `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.` The MR keeps
   its saved state. Thus the next check fetches the notes again, and the first readable fetch gives
   no events for old notes.
-- Targets: each review link, and the PRs of each worktree and of each live author agent. A repo
+- Targets: each review link, and the PRs of each worktree and of each live `mine` agent. A repo
   with a hub agent also has the project target and the own open PRs with no worktree (key
-  `<slug>-own`). An away hub session counts until its watch ends. A PR is in one author or own
+  `<slug>-own`). An away hub session counts until its watch ends. A PR is in one worktree or own
   target only.
 - PR lookup: for a branch with no git-spice PR, the loop asks GitLab for the open PR of the branch
   one time. A result is a review link.
@@ -321,9 +339,10 @@ flowchart TB
     that fail a condition of the role. With an `events` list in the watch (`watchd watch --events`),
     it keeps only these kinds, plus `merged` and `closed`.
   - Status: the worktree state and the sidebar get the status list of the role, in its order.
-    The values are `todo`, `trunk-failed`, `pipeline-failed`, `conflict`, `unaddressed`,
-    `unaddressed-to-you`, `changes-requested`, `new-commits`, `mergeable`, and `draft`. All roles
-    write `unaddressed` for a thread that waits for the user.
+    The values are `todo`, `pipeline-failed`, `conflict`, `unaddressed`, `unaddressed-to-you`,
+    `changes-requested`, `new-commits`, `mergeable`, and `draft`. A failed trunk pipeline of the hub
+    is also `pipeline-failed`. A state file with the old value `trunk-failed` reads as
+    `pipeline-failed`. All roles write `unaddressed` for a thread that waits for the user.
   - Errors: after a permanent error, or after 5 other errors in a row, the check ends the watch of
     its key. A network error does not count. Two cases make a network error: the text matches a
     pattern in `src/interval.rs`, or `nc` cannot reach port 443 of the GitLab host. For example,
@@ -430,8 +449,8 @@ flowchart TB
   | Event that matches a custom route | The route starts its agent, or asks the hub agent first if its `ask` applies | Pending row with the cell `Route <name> matched`. No agent |
   | To-dos, mentions, comments on PRs of other people, `pull-blocked`, `notice`, items of own worktrees | Rows | Rows |
 
-- Wake sets: for the events that go to a live author or review agent, `src/core/filter.rs` gives the
-  wake set of the role (author, review, or bump). The rows with no waking event are handled rows,
+- Wake sets: for the events that go to a live agent of a worktree, `src/core/filter.rs` gives the
+  wake set of the role (`mine`, `theirs`, or `bump`). The rows with no waking event are handled rows,
   with the same rules as the hub: they become Info rows of the view, and the agent does not see
   them.
 
@@ -467,8 +486,8 @@ the `changed` signal, and the waiting connections read the files again.
 
 The base folder is `$XDG_STATE_HOME`, or `~/.local/state`. A client in a repo with
 `watchd.stateHome` uses the value of that key. Each watch and each target has a
-key. A hub key is the repo slug (the short name of the repo). An author key also has a hash of
-the worktree. A review key also has `-review-NUMBER` at the end.
+key. A hub key is the repo slug (the short name of the repo). An author key (the key of a `mine`
+watch) also has a hash of the worktree. A review key also has `-review-NUMBER` at the end.
 
 | Path | Content |
 | --- | --- |
@@ -477,7 +496,7 @@ the worktree. A review key also has `-review-NUMBER` at the end.
 | `watchd/format` | The format version of the state (see "Migration") |
 | `watchd/events.jsonl` | The event log, which `follow` reads |
 | `watchd/repos.json` | The managed set |
-| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, stage, artifacts with the time of their last record, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
+| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, work kind, stage (`done` or `stopped`), phase, progress, artifacts with the time of their last record, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the PR that it reviews |
 | `watchd/watches/KEY.json` | One watch, with the ID of its session |
 | `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. |

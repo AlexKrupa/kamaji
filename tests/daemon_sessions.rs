@@ -413,7 +413,7 @@ fn the_worktree_is_gone_the_next_wait_gives_the_error() {
         (run.code, run.err),
         (
             1,
-            format!("watchd: author watch {key}: the worktree is gone: {}", wt.display())
+            format!("watchd: mine watch {key}: the worktree is gone: {}", wt.display())
         )
     );
 }
@@ -492,7 +492,7 @@ fn watches_prints_the_watches_of_the_session_only() {
 
     let run = w.client(&["watches", "--session", &w.session_id()]);
 
-    let expected = format!("hub\t{repo}\t-\nreview\t{repo}\t5");
+    let expected = format!("hub\t{repo}\t-\ntheirs\t{repo}\t5");
     assert_eq!((run.code, run.out, run.err.as_str()), (0, expected, ""));
 }
 

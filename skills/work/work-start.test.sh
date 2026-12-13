@@ -235,7 +235,7 @@ herdr agent prompt wT:p1 ABC-0 fix the typo --wait --until working --until block
 check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo-wt-p1" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "new: sets the role author in the new worktree" "watchd role author $tmp/wt-path" \
+check "new: sets the role mine in the new worktree" "watchd role mine $tmp/wt-path" \
   "$(grep '^watchd' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
 # New mode, default base: a trunk that is not main.
@@ -430,7 +430,7 @@ Summary of the previous session:
 s" "$(wait_after_turn)"
 check "stack: no worktree create" "" "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "stack: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "stack: sets the role author" "watchd role author" "$(grep '^watchd' "$MOCK_LOG")"
+check "stack: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 
 # Stack mode with no sandbox: after-turn.sh is detached. In a nono sandbox: the JSON, then
 # after-turn.sh in the foreground.
@@ -687,7 +687,7 @@ herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep -E '^(git-spice|herdr worktree create)' "$MOCK_LOG")"
 check "existing: main not moved" "$before" "$(git -C "$work" rev-parse main)"
 check "existing: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "existing: sets the role author in the worktree" "watchd role author $tmp/wt-path" \
+check "existing: sets the role mine in the worktree" "watchd role mine $tmp/wt-path" \
   "$(grep '^watchd' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
 fresh_repo

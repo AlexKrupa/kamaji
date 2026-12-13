@@ -18,8 +18,9 @@ use crate::config::Matcher;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
+use crate::core::phase::{design_time, newest_plan, phase, phase_facts};
 use crate::core::role::Role;
-use crate::core::watches::HubMode;
+use crate::core::watches::{HubMode, Watch};
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
@@ -29,7 +30,7 @@ use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_worktree_key, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, follow_head,
-    list_worktrees, repo_of, shared_refs, spice_log, worktree_key,
+    has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::{StateDirs, home};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
@@ -94,6 +95,8 @@ pub struct Daemon {
     test_interval: Option<Duration>,
     pub forge: Box<dyn Forge>,
     workspaces: Box<dyn Workspaces>,
+    /// The folder of the workflow adapters, each in a folder with the adapter name.
+    workflow: PathBuf,
     /// The interval between two status reads of a retried job.
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
@@ -223,6 +226,9 @@ impl Daemon {
             test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
             forge,
             workspaces,
+            workflow: std::env::var_os("WATCHD_WORKFLOW")
+                .filter(|value| !value.is_empty())
+                .map_or_else(|| home().join(".config/agents/workflow"), PathBuf::from),
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
@@ -317,7 +323,7 @@ impl Daemon {
                         .collect();
                     (memory.store.item_prs(&target.key), labels)
                 }
-                Role::Author | Role::Review | Role::Bump | Role::Debug => (Vec::new(), Vec::new()),
+                Role::Mine | Role::Theirs | Role::Bump => (Vec::new(), Vec::new()),
             }
         };
         let args = CheckArgs {
@@ -326,11 +332,11 @@ impl Daemon {
             review: target.role.uses_review_key(),
             prs: match target.role {
                 Role::Hub => Vec::new(),
-                Role::Author | Role::Review | Role::Bump | Role::Debug => target.prs.clone(),
+                Role::Mine | Role::Theirs | Role::Bump => target.prs.clone(),
             },
             skip_prs: match target.role {
                 Role::Hub => skip,
-                Role::Author | Role::Review | Role::Bump | Role::Debug => Vec::new(),
+                Role::Mine | Role::Theirs | Role::Bump => Vec::new(),
             },
             item_prs,
             route_labels,
@@ -423,7 +429,7 @@ impl Daemon {
                 continue;
             }
             match target.role {
-                Role::Review | Role::Bump => {
+                Role::Theirs | Role::Bump => {
                     let old_head = event.old_head.clone().flatten();
                     let result =
                         block_in_place(|| follow_head(&target.repo, &event.branch, old_head.as_deref(), &head));
@@ -434,7 +440,7 @@ impl Daemon {
                     };
                     self.log(&target.slug, &target.key, &line);
                 }
-                Role::Hub | Role::Author | Role::Debug => {}
+                Role::Hub | Role::Mine => {}
             }
         }
         events
@@ -469,7 +475,7 @@ impl Daemon {
                 let facts = Facts {
                     worktree: match target.role {
                         Role::Hub => false,
-                        Role::Author | Role::Review | Role::Bump | Role::Debug => true,
+                        Role::Mine | Role::Theirs | Role::Bump => true,
                     },
                     hub_mode,
                     routes: config.routes.clone(),
@@ -685,21 +691,76 @@ impl Daemon {
         };
         let (changed, seen) = block_in_place(|| self.scan_worktrees(&known, repos));
         let gone: Vec<&PathBuf> = known.keys().filter(|path| !seen.contains(*path)).collect();
-        if changed.is_empty() && gone.is_empty() {
-            return;
+        let moved = !changed.is_empty() || !gone.is_empty();
+        if moved {
+            // The git calls ran with no lock: other writers can have changed the state since then.
+            let memory = self.lock().await;
+            for state in changed {
+                memory
+                    .store
+                    .update_worktree(&state.path.clone(), |current| current.set_local(state));
+            }
+            for path in gone {
+                memory.store.remove_worktree(path);
+            }
         }
-        // The git calls ran with no lock: other writers can have changed the state since then.
-        let memory = self.lock().await;
-        for state in changed {
+        if self.phase_round().await || moved {
+            self.changed.notify_waiters();
+        }
+    }
+
+    /// Runs the programs of the phase facts with no lock: `progress.sh` for the newest plan, and
+    /// `git log` for the commits after the newest spec or plan. Then stores the phase and the
+    /// progress of each worktree. Returns true if one of them changed.
+    async fn phase_round(&self) -> bool {
+        let states: Vec<(WorktreeState, String)> = {
+            let memory = self.lock().await;
             memory
                 .store
-                .update_worktree(&state.path.clone(), |current| current.set_local(state));
+                .worktrees()
+                .into_iter()
+                .map(|state| {
+                    let adapter = block_in_place(|| memory.store.config.get(&state.repo)).workflow.adapter;
+                    (state, adapter)
+                })
+                .collect()
+        };
+        let measured: Vec<_> = block_in_place(|| {
+            states
+                .iter()
+                .map(|(state, adapter)| {
+                    let script = self.workflow.join(adapter).join("progress.sh");
+                    let progress = newest_plan(state).and_then(|plan| progress(&script, &state.path, plan));
+                    let commits = design_time(state).is_some_and(|time| has_commits_since(&state.path, time));
+                    (state.path.clone(), progress, commits)
+                })
+                .collect()
+        });
+        let memory = self.lock().await;
+        let watches: Vec<Watch> = block_in_place(|| {
+            let canonical = |mut watch: Watch| {
+                if let Ok(repo) = watch.repo.canonicalize() {
+                    watch.repo = repo;
+                }
+                watch
+            };
+            memory.store.watches().into_iter().map(canonical).collect()
+        });
+        let reviews = memory.store.reviews();
+        let mut moved = false;
+        for (path, progress, commits) in measured {
+            let Some(mut state) = memory.store.worktree(&path) else {
+                continue;
+            };
+            let phase = phase(&phase_facts(&state, &watches, &reviews, progress.is_some(), commits));
+            if (state.phase, state.progress) != (phase, progress) {
+                state.phase = phase;
+                state.progress = progress;
+                memory.store.write_worktree(&state);
+                moved = true;
+            }
         }
-        for path in gone {
-            memory.store.remove_worktree(path);
-        }
-        drop(memory);
-        self.changed.notify_waiters();
+        moved
     }
 
     /// The git calls of a local round. Returns the new states and the paths of all worktrees.

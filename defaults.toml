@@ -9,7 +9,9 @@ args = "{url}"
 notify = true
 
 [routes.debug]
-prompt = """Find why the trunk pipeline {url} fails, and fix it.
+prompt = """Run `watchd kind problem` first.
+
+Find why the trunk pipeline {url} fails, and fix it.
 
 Findings of a first triage. Use them as a start, and make sure that they are correct:
 {note}
@@ -20,3 +22,6 @@ ask = "Find the cause of each failed job. If an open debug workspace has this in
 notify = false
 
 [ticket]
+
+[workflow]
+adapter = "superpowers"

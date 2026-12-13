@@ -12,7 +12,8 @@ use crate::persist::{self, Load};
 #[serde(rename_all = "kebab-case")]
 pub enum WorktreeStatus {
     Todo,
-    TrunkFailed,
+    /// `trunk-failed` is the value of state files from before the merge into this one.
+    #[serde(alias = "trunk-failed")]
     PipelineFailed,
     Conflict,
     Unaddressed,
@@ -158,10 +159,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trunk_failed_status_of_an_older_state_file_reads_as_pipeline_failed() {
+        let status: WorktreeStatus = serde_json::from_str("\"trunk-failed\"").unwrap();
+
+        assert_eq!(status, WorktreeStatus::PipelineFailed);
+    }
+
+    #[test]
     fn worktree_status_values_serialize_in_kebab_case() {
         let values = [
             (WorktreeStatus::Todo, "todo"),
-            (WorktreeStatus::TrunkFailed, "trunk-failed"),
             (WorktreeStatus::PipelineFailed, "pipeline-failed"),
             (WorktreeStatus::Conflict, "conflict"),
             (WorktreeStatus::Unaddressed, "unaddressed"),

@@ -826,7 +826,7 @@ fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
     let starts = new_starts(&w);
     assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(
-        starts[0].starts_with("start_new debug main pipeline 88 prompt Find why the trunk pipeline"),
+        starts[0].starts_with("start_new debug main pipeline 88 prompt Run `watchd kind problem` first."),
         "{starts:?}"
     );
 }
@@ -851,7 +851,7 @@ fn hub_inbox(w: &Watchd) -> Vec<serde_json::Value> {
     w.state()["inbox"]["app"].as_array().cloned().unwrap_or_default()
 }
 
-/// An author watch of PR 5 in a linked worktree. Returns the key and the worktree.
+/// A `mine` watch of PR 5 in a linked worktree. Returns the key and the worktree.
 fn watched_worktree(w: &Watchd) -> (String, std::path::PathBuf) {
     let worktree = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");

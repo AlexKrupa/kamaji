@@ -505,7 +505,7 @@ pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String 
                 });
             }
         }
-        Role::Author | Role::Review | Role::Bump | Role::Debug => {
+        Role::Mine | Role::Theirs | Role::Bump => {
             // A watch with no `--pr` list reports each PR that the check knows.
             let known: Vec<u64> = data.known.keys().copied().collect();
             let prs = if prs.is_empty() { known.as_slice() } else { prs };
@@ -662,7 +662,7 @@ mod tests {
         let titles = BTreeMap::from([(5, "Add foo".to_string()), (6, "Add bar".to_string())]);
         let (_, data) = build_report(&input("{}"), &Items::default(), &delivery, &titles, 200);
         assert_eq!(
-            render(Role::Author, "10:00", &[5, 6], &data),
+            render(Role::Mine, "10:00", &[5, 6], &data),
             "10:00
 
 Add foo (!5) u
@@ -685,10 +685,10 @@ Add bar (!6)"
         let (_, data) = build_report(&input("{}"), &Items::default(), &delivery, &titles, 200);
 
         assert_eq!(
-            render(Role::Author, "10:00", &[], &data),
-            render(Role::Author, "10:00", &[5, 10], &data)
+            render(Role::Mine, "10:00", &[], &data),
+            render(Role::Mine, "10:00", &[5, 10], &data)
         );
-        assert_ne!(render(Role::Author, "10:00", &[], &data), "10:00");
+        assert_ne!(render(Role::Mine, "10:00", &[], &data), "10:00");
     }
 
     #[test]

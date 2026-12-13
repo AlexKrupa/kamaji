@@ -1,6 +1,6 @@
 # Watch: review
 
-The role file of `review-pr`: the review role for one PR of a different person. The hard
+The role file of `review-pr`: the `theirs` role for one PR of a different person. The hard
 constraints of `review-pr` apply during the watch: no writes to the forge, and no commits or
 pushes.
 
@@ -9,7 +9,7 @@ you reviewed.
 
 ## Start
 
-1. In `clone`, run the review watch command.
+1. In `clone`, run the `theirs` watch command.
 2. Run `git fetch <remote> <source_branch> <target_branch>`. If
    `git rev-parse <remote>/<source_branch>` is not the last reviewed head, the author pushed during
    the review. Handle it as a `pushed` event with these values:

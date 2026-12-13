@@ -5,8 +5,8 @@ the fixes for the bump and the verdict. The steps below are the steps of `bump`.
 
 ## Start
 
-In the bump worktree, run the review watch command for the PR. The watch gets the role `bump` from
-the worktree.
+In the bump worktree, run the watch command with the review key for the PR. The watch gets the
+role `bump` from the worktree.
 
 ## Events
 

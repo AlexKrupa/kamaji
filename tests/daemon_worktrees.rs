@@ -852,7 +852,7 @@ fn watch_with_no_pr_in_the_main_worktree_on_a_feature_branch_is_an_author_watch(
     w.watch(&[]);
     let author = wait_for(10, || w.has_watch(&w.author_key()));
 
-    assert!(author, "no author watch of the main worktree: {}", w.log());
+    assert!(author, "no mine watch of the main worktree: {}", w.log());
     assert!(!w.has_watch("app"), "a hub watch of the main worktree");
 }
 
@@ -944,17 +944,17 @@ fn role_is_kept_by_worktree_path() {
     let wt = stacked_worktree(&w);
     let follow = w.follower(&w.env.dir);
 
-    let run = w.client_in(&wt, &["role", "review"]);
+    let run = w.client_in(&wt, &["role", "theirs"]);
     wait_for(5, || {
         sidebar_lines(&w)
             .last()
-            .is_some_and(|line| line["worktrees"][wt.to_str().unwrap()]["role"] == "review")
+            .is_some_and(|line| line["worktrees"][wt.to_str().unwrap()]["role"] == "theirs")
     });
 
     assert_eq!(run.code, 0, "{}", run.err);
-    assert_eq!(w.worktree_state(&wt)["role"], "review");
+    assert_eq!(w.worktree_state(&wt)["role"], "theirs");
     let last = sidebar_lines(&w).last().cloned().unwrap_or(Value::Null);
-    assert_eq!(last["worktrees"][wt.to_str().unwrap()]["role"], "review");
+    assert_eq!(last["worktrees"][wt.to_str().unwrap()]["role"], "theirs");
     assert!(last.get("workspaces").is_none(), "{last}");
     end(follow);
 }
@@ -972,10 +972,40 @@ fn local_round_keeps_a_role_set_during_the_round() {
 
     w.env.commit(&wt, "two");
     wait_for(5, || spice_calls(&w) > calls);
-    let run = w.client_in(&wt, &["role", "review"]);
+    let run = w.client_in(&wt, &["role", "theirs"]);
     w.local_rounds(1);
 
     assert_eq!(run.code, 0, "{}", run.err);
-    assert_eq!(w.worktree_state(&wt)["role"], "review", "{}", w.worktree_state(&wt));
+    assert_eq!(w.worktree_state(&wt)["role"], "theirs", "{}", w.worktree_state(&wt));
     end(follow);
+}
+
+#[test]
+fn progress_of_a_plan_comes_from_the_adapter_run_in_the_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = Watchd::new();
+    let wt = stacked_worktree(&w);
+    let adapter = w.workflow().join("superpowers");
+    std::fs::create_dir_all(&adapter).unwrap();
+    let script = adapter.join("progress.sh");
+    let text = "#!/bin/sh\npwd -P >\"$(dirname \"$0\")/cwd\"\necho \"$1\" >\"$(dirname \"$0\")/plan\"\necho '2 5'\n";
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let plan = w.env.dir.join("plan.md");
+    std::fs::write(&plan, "### Task 1\n").unwrap();
+
+    let run = w.client_in(&wt, &["artifact", "plan", plan.to_str().unwrap()]);
+    wait_for(5, || w.worktree_state(&wt)["progress"] == json!([2, 5]));
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = w.worktree_state(&wt);
+    assert_eq!(
+        (state["progress"].clone(), state["phase"].clone()),
+        (json!([2, 5]), json!("implement")),
+        "{state}"
+    );
+    let read = |name: &str| std::fs::read_to_string(adapter.join(name)).unwrap_or_default();
+    assert_eq!(read("cwd").trim_end(), wt.to_str().unwrap());
+    assert_eq!(read("plan").trim_end(), plan.to_str().unwrap());
 }

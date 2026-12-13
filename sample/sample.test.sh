@@ -81,7 +81,7 @@ state=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/watchd" debug state)
 check "old format: debug state: exit 0" 0 "$?"
 check "old format: the version 1 worktree state is dropped" no \
   "$(jq -r --arg path "$SAMPLE_ROOT/repo-branch" \
-    'if .worktrees[$path].role == "author" then "yes" else "no" end' <<<"$state")"
+    'if .worktrees[$path].role == "mine" then "yes" else "no" end' <<<"$state")"
 
 mkdir -p "$tmp/scenarios/lost/01-lost"
 echo 'printf "{}\n" >"$SAMPLE_STATE/forge/nobody.jsonl"' >"$tmp/scenarios/lost/01-lost/step.sh"

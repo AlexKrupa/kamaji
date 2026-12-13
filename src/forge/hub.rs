@@ -706,7 +706,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         status.push(WorktreeStatus::Todo);
     }
     if trunk_failed {
-        status.push(WorktreeStatus::TrunkFailed);
+        status.push(WorktreeStatus::PipelineFailed);
     }
     let ended: BTreeMap<u64, i64> = by
         .iter()

@@ -28,7 +28,7 @@ fn client_with_state_home_and_no_daemon_fails_and_starts_none() {
     let other = w.env.dir.join("other");
     set_state_home(&w, &other);
 
-    let run = w.client(&["role", "author"]);
+    let run = w.client(&["role", "mine"]);
 
     assert_fails_and_starts_none(&w, &other, &run);
 }
@@ -60,7 +60,7 @@ fn client_with_state_home_uses_that_daemon() {
     assert!(wait_for(10, || other.join("watchd/daemon.sock").exists()));
     set_state_home(&w, &other);
 
-    let run = w.client(&["role", "author"]);
+    let run = w.client(&["role", "mine"]);
 
     let repos = other.join("watchd/repos.json");
     let has_repo = wait_for(5, || {

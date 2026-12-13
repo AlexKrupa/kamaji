@@ -24,8 +24,8 @@ the GitLab-specific files use GitLab words.
 | integration | The folder that connects one harness to this setup (`integrations/<harness>/`) |
 | harness process | One running harness in a pane |
 | session | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
-| agent | A session with a role: hub, author, review, bump, or debug |
-| role | What an agent does: `hub`, `author`, `review`, `bump`, `debug`. A worktree keeps its role also with no agent. |
+| agent | A session with a role: `hub`, `mine`, `theirs`, or `bump` |
+| role | What an agent does: `hub`, `mine`, `theirs`, or `bump`. A worktree keeps its role also with no agent. Old state files have `author`, `review`, and `debug`. They read as `mine`, `theirs`, and `mine`. |
 | session states | live (the harness process runs), away (it is gone), back (a wait of the session came again), ended (away for the grace period) |
 
 ## Places
@@ -38,7 +38,7 @@ the GitLab-specific files use GitLab words.
 | trunk | The branch that `origin/HEAD` of the repo points to |
 | multiplexer | herdr or Rex. `bin/mux.sh` is its interface. |
 | workspace, tab, pane | Multiplexer parts. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
-| work | The task of one branch, with a ticket or with no ticket. `/work` starts it. |
+| work | The task of one branch, with a ticket or with no ticket. `/work` starts it. It has a kind, a phase, and a size. |
 
 ## Forge
 
@@ -107,8 +107,8 @@ the GitLab-specific files use GitLab words.
 | PR status | The display text of one PR in the view (`pr_status`) |
 | sidebar | The herdr sidebar |
 | band | The Claude Code strip above the prompt that draws the view |
-| artifact | A file or URL of the work of a branch: ticket, PR, spec, plan, review, handoff, PR draft |
-| stage | The end state of a worktree: `done` or `stopped` |
+| artifact | A file or URL of the work of a branch: ticket, PR, spec, plan, review, report, handoff, PR draft |
+| stage | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase. |
 | event log | `events.jsonl`, with the line types `event`, `stopped`, `route`, and `start-failed` |
 
 ## Hub
@@ -121,6 +121,39 @@ the GitLab-specific files use GitLab words.
 | route action | The route of an `opened` PR: `review`, `bump`, or `none` |
 | retry | The router starts a failed trunk job again after a runner failure, 2 times at most |
 | triage | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent |
+
+## Workflow model
+
+The workflow has two parts. `watchd` computes the phase from facts. The agent classifies the work
+and sets the kind. Each term answers one question.
+
+| Term | Definition |
+| --- | --- |
+| workspace (use) | What a workspace is for: `hub` (the main worktree) or `work` (one linked worktree) |
+| ownership | Whose code the work is. `mine`: I push. `theirs`: I give feedback. It is the role of a work agent. |
+| `mine`, `theirs` | The values of ownership. They are also roles. `mine` work ends with a PR or a report. `theirs` work ends with feedback. |
+| kind | What sort of work it is (`WorkKind`, `work_kind`). `watchd kind` sets it. |
+| `change` | A kind: a feature or a refactor. Entry phase: `design`. |
+| `problem` | A kind: a bug, a flaky test, or a failed trunk pipeline. Entry phase: `diagnose`. The diagnosis is the spec. |
+| `question` | A kind: a spike. Entry phase: `probe`. It ends with a report. |
+| `classify` | The step where the agent picks the kind from the `/work` prompt. It asks the user if the kind is not obvious. A route sets the kind with no question. |
+| entry phase | The first phase of a kind: `design`, `diagnose`, or `probe`. It ends with a decision of the size. |
+| phase | Where the work is now. `watchd` computes it from facts on disk and from the forge, and the agent never reports it. Values: `design`, `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`, `watching`, `stopped`, `done`. A hub has no phase. |
+| `design`, `diagnose`, `probe` | The entry phases of `change`, `problem`, and `question`: design the change, find the cause, answer the question |
+| `spec`, `plan` | The phases after a spec file or a plan file is the newest artifact |
+| `implement` | The phase while the code is written. With plan progress, the band shows `implement N/M`. |
+| `review`, `pr-draft`, `report` | The phases of the newest artifact: a review, a PR draft, or a report. `review` also shows for `theirs` work with no review artifact. |
+| `watching`, `stopped`, `done` | The phases of a PR: a watch runs, the watch ended while PRs are open, all PRs ended |
+| size | How much process the work gets: `trivial`, `bounded`, or `architectural`. The entry phase decides it. |
+| `trivial` | A size with no spec. The review runs only after the user approves it. |
+| `bounded` | A size with a spec and no plan |
+| `architectural` | A size with a spec and a plan |
+| adapter | The folder `workflow/<adapter>/` that connects one workflow plugin. `workflow.adapter` of the config picks it. |
+| `phases.toml` | An adapter file: the skill of each phase |
+| `progress.sh` | An adapter file: `<plan>` prints `N M`, the done and total tasks, or nothing. `watchd` runs it. |
+| `execution.sh`, `execution.md` | Adapter files for `exec`: the modes and the skill of each, and the rule to pick a mode |
+| `open-findings.sh` | An adapter file: it lists the open findings for the review session |
+| progress | The done and total tasks of a plan (`N/M`) |
 
 ## Tickets
 

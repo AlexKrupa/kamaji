@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::fill;
+use crate::core::phase::Phase;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
 use crate::forge::event::EventKind;
 use crate::forge::state::{PrState, PrsState};
@@ -24,6 +25,9 @@ pub struct View {
     #[serde(default)]
     pub session: Option<String>,
     pub heading: Option<String>,
+    /// The phase of the work, like `spec` or `implement 3/7`. `None` with no phase.
+    #[serde(default)]
+    pub phase: Option<String>,
     pub artifacts: Vec<Artifact>,
     pub branches: Vec<Branch>,
 }
@@ -258,8 +262,19 @@ pub fn compose(
         main: worktree.path == worktree.repo,
         session: None,
         heading,
+        phase: phase_text(worktree),
         artifacts: common,
         branches,
+    }
+}
+
+/// The phase name. Only `implement` shows the progress: the state keeps it after the plan ends.
+fn phase_text(worktree: &WorktreeState) -> Option<String> {
+    let phase = worktree.phase?;
+    let name = serde_json::to_value(phase).ok()?.as_str()?.to_string();
+    match (phase, worktree.progress) {
+        (Phase::Implement, Some((done, total))) => Some(format!("{name} {done}/{total}")),
+        _ => Some(name),
     }
 }
 
@@ -317,6 +332,7 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
         main: true,
         session: None,
         heading: None,
+        phase: None,
         artifacts: Vec::new(),
         branches,
     }
@@ -579,6 +595,26 @@ mod tests {
 
     fn no_drafts() -> BTreeMap<String, String> {
         BTreeMap::new()
+    }
+
+    #[test]
+    fn view_phase_has_the_progress_of_implement_only() {
+        let at = |phase, progress| {
+            let worktree = WorktreeState {
+                phase,
+                progress,
+                ..worktree(&["a/APP-1-x"], &[])
+            };
+            compose("app", &worktree, &PrsState::default(), &[], &no_drafts(), None).phase
+        };
+
+        assert_eq!(
+            at(Some(Phase::Implement), Some((3, 7))).as_deref(),
+            Some("implement 3/7")
+        );
+        assert_eq!(at(Some(Phase::Implement), None).as_deref(), Some("implement"));
+        assert_eq!(at(Some(Phase::PrDraft), Some((7, 7))).as_deref(), Some("pr-draft"));
+        assert_eq!(at(None, Some((3, 7))), None);
     }
 
     #[test]

@@ -46,7 +46,7 @@ check "empty input: wait --session <id> --harness-pid <pid>, no inherit flag" \
   "wait --session session-1 --harness-pid 4242" "$(cat "$FAKE_LOG")"
 
 fresh
-events=$'{"kind":"comment","key":"k","role":"author"}\n{"kind":"merged","key":"k","role":"author"}'
+events=$'{"kind":"comment","key":"k","role":"mine"}\n{"kind":"merged","key":"k","role":"mine"}'
 run FAKE_CODE=0 FAKE_OUT="$events"
 check "exit 0, event lines: exit 2" 2 "$code"
 check "exit 0, event lines: the lines on stderr" "$events" "$stderr"

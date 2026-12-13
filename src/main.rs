@@ -45,9 +45,15 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Set the role of the worktree of the current folder: hub|author|review|bump|debug.
+    /// Set the role of the worktree of the current folder: hub|mine|theirs|bump.
     #[command(disable_help_flag = true)]
     Role {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Set the work kind of the worktree of the current folder: change|problem|question.
+    #[command(disable_help_flag = true)]
+    Kind {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -111,6 +117,7 @@ async fn main() {
         Commands::Status => client::status().await,
         Commands::Watches { args } => client::watches(args),
         Commands::Role { args } => client::role(args).await,
+        Commands::Kind { args } => client::kind(args).await,
         Commands::Config { args } => client::config(args),
         Commands::Route { args } => client::route(args).await,
         Commands::Artifact { args } => client::artifact(args).await,

@@ -20,6 +20,7 @@ const BUILT_IN_ROUTES: [&str; 3] = ["review", "bump", "debug"];
 pub struct Config {
     pub routes: Routes,
     pub ticket: Ticket,
+    pub workflow: Workflow,
 }
 
 impl Default for Config {
@@ -147,6 +148,13 @@ impl Route {
             (None, None) => Err(ConfigError::new(Path::new(""), "needs a skill or a prompt")),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workflow {
+    /// The folder name under `~/.config/agents/workflow/`.
+    pub adapter: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -454,6 +462,7 @@ mod tests {
         assert!(review.notify);
         assert!(bump.notify);
         assert_eq!(config.ticket.url, None);
+        assert_eq!(config.workflow.adapter, "superpowers");
     }
 
     #[test]
@@ -532,6 +541,7 @@ mod tests {
 
         let prompt = debug.prompt.as_deref().unwrap();
         assert!(prompt.contains("{url}") && prompt.contains("{note}"), "{prompt}");
+        assert!(prompt.starts_with("Run `watchd kind problem` first."), "{prompt}");
         assert!(debug.ask.is_some());
         assert!(!debug.notify);
         assert_eq!(debug.skill, None);

@@ -323,6 +323,30 @@ pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
     }
 }
 
+/// The done and total tasks of `plan` from a `progress.sh` that prints `<done> <total>`. The script
+/// finds the workspace of the plan from the git root of its current folder. A missing script, a
+/// failure, or other output gives none.
+pub fn progress(script: &Path, worktree: &Path, plan: &str) -> Option<(u32, u32)> {
+    let output = Command::new(script)
+        .arg(plan)
+        .current_dir(worktree)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut words = text.split_whitespace();
+    let counts = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    words.next().is_none().then_some(counts)
+}
+
+/// The branch has a commit with a commit time at or after `time`, as Unix time.
+pub fn has_commits_since(worktree: &Path, time: i64) -> bool {
+    let since = format!("--since=@{time}");
+    git(worktree, &["log", "-1", &since, "--format=%H"]).is_ok_and(|text| !text.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -731,5 +755,15 @@ mod tests {
 
         assert_eq!(repo_of(&dir.join("wt/sub")), Some(repo.canonicalize().unwrap()));
         assert_eq!(repo_of(&outside), None);
+    }
+
+    #[test]
+    fn has_commits_since_finds_a_commit_at_or_after_the_time() {
+        let dir = scratch("commits-since");
+        let repo = repo_with_commit(&dir);
+        let time: i64 = git(&repo, &["log", "-1", "--format=%ct"]).parse().unwrap();
+
+        assert!(has_commits_since(&repo, time));
+        assert!(!has_commits_since(&repo, time + 1));
     }
 }

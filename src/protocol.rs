@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RowEvent};
+use crate::core::kind::WorkKind;
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
 use crate::core::worktrees::WorktreeState;
@@ -48,6 +49,9 @@ pub enum Request {
     Status,
     Role {
         role: Role,
+    },
+    Kind {
+        kind: WorkKind,
     },
     Route {
         key: String,

@@ -1,5 +1,4 @@
 //! The forge sends one event set for each PR, and this table gives the part of it for each role.
-//! A watch never has the role `Debug`: it gets the author values.
 
 use crate::core::items::RowEvent;
 use crate::core::role::Role;
@@ -66,25 +65,25 @@ pub fn wakes(role: Role, event: &Event) -> bool {
     match event.kind {
         EventKind::Comment | EventKind::Pushed => true,
         EventKind::OwnComment => match role {
-            Role::Author | Role::Debug | Role::Review | Role::Hub => true,
+            Role::Mine | Role::Theirs | Role::Hub => true,
             Role::Bump => false,
         },
         EventKind::Pipeline => match role {
-            Role::Author | Role::Debug => failed,
+            Role::Mine => failed,
             Role::Bump | Role::Hub => true,
-            Role::Review => false,
+            Role::Theirs => false,
         },
         EventKind::Conflict | EventKind::Merged => match role {
-            Role::Author | Role::Debug | Role::Hub => true,
-            Role::Review | Role::Bump => false,
+            Role::Mine | Role::Hub => true,
+            Role::Theirs | Role::Bump => false,
         },
         EventKind::NoPipeline => match role {
-            Role::Author | Role::Debug => true,
-            Role::Review | Role::Bump | Role::Hub => false,
+            Role::Mine => true,
+            Role::Theirs | Role::Bump | Role::Hub => false,
         },
         EventKind::Resolved | EventKind::Description => match role {
-            Role::Review | Role::Hub => true,
-            Role::Author | Role::Debug | Role::Bump => false,
+            Role::Theirs | Role::Hub => true,
+            Role::Mine | Role::Bump => false,
         },
         EventKind::Todo
         | EventKind::Opened
@@ -126,16 +125,16 @@ pub fn handled_rows(role: Role, events: &[RowEvent]) -> Vec<u64> {
 pub fn kinds(role: Role) -> &'static [EventKind] {
     match role {
         Role::Hub => &[],
-        Role::Author | Role::Debug => AUTHOR_KINDS,
-        Role::Review | Role::Bump => REVIEW_KINDS,
+        Role::Mine => AUTHOR_KINDS,
+        Role::Theirs | Role::Bump => REVIEW_KINDS,
     }
 }
 
 fn holds(role: Role, event: &Event) -> bool {
     match role {
         Role::Hub => true,
-        Role::Author | Role::Debug => event.kind != EventKind::Pushed || event.local != Some(true),
-        Role::Review | Role::Bump => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
+        Role::Mine => event.kind != EventKind::Pushed || event.local != Some(true),
+        Role::Theirs | Role::Bump => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
     }
 }
 
@@ -144,7 +143,7 @@ fn holds(role: Role, event: &Event) -> bool {
 pub fn filter(role: Role, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event> {
     let allowed = match role {
         Role::Hub => return events,
-        Role::Author | Role::Debug | Role::Review | Role::Bump => kinds(role),
+        Role::Mine | Role::Theirs | Role::Bump => kinds(role),
     };
     let dropped: Vec<String> = events
         .iter()
@@ -173,8 +172,8 @@ pub fn filter(role: Role, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event
 pub fn status(role: Role, present: &[WorktreeStatus]) -> Vec<WorktreeStatus> {
     let order = match role {
         Role::Hub => return present.to_vec(),
-        Role::Author | Role::Debug => AUTHOR_STATUS,
-        Role::Review | Role::Bump => REVIEW_STATUS,
+        Role::Mine => AUTHOR_STATUS,
+        Role::Theirs | Role::Bump => REVIEW_STATUS,
     };
     order
         .iter()
@@ -183,7 +182,6 @@ pub fn status(role: Role, present: &[WorktreeStatus]) -> Vec<WorktreeStatus> {
         .map(|need| match need {
             WorktreeStatus::UnaddressedToYou => WorktreeStatus::Unaddressed,
             WorktreeStatus::Todo
-            | WorktreeStatus::TrunkFailed
             | WorktreeStatus::PipelineFailed
             | WorktreeStatus::Conflict
             | WorktreeStatus::Unaddressed
@@ -219,14 +217,14 @@ mod tests {
         let notice = event(EventKind::Notice);
 
         assert_eq!(filter(Role::Hub, &[], vec![notice.clone()]), vec![notice.clone()]);
-        assert!(filter(Role::Author, &[], vec![notice.clone()]).is_empty());
-        assert!(filter(Role::Review, &[], vec![notice]).is_empty());
+        assert!(filter(Role::Mine, &[], vec![notice.clone()]).is_empty());
+        assert!(filter(Role::Theirs, &[], vec![notice]).is_empty());
     }
 
     #[test]
     fn author_drops_resolved() {
         let events = filter(
-            Role::Author,
+            Role::Mine,
             &[],
             vec![event(EventKind::Resolved), event(EventKind::Comment)],
         );
@@ -239,14 +237,14 @@ mod tests {
             local: Some(true),
             ..event(EventKind::Pushed)
         };
-        let events = filter(Role::Author, &[], vec![local, event(EventKind::Pushed)]);
+        let events = filter(Role::Mine, &[], vec![local, event(EventKind::Pushed)]);
         assert_eq!(events, vec![event(EventKind::Pushed)]);
     }
 
     #[test]
     fn review_keeps_pushed_and_resolved() {
         let events = filter(
-            Role::Review,
+            Role::Theirs,
             &[],
             vec![event(EventKind::Pushed), event(EventKind::Resolved)],
         );
@@ -256,8 +254,8 @@ mod tests {
     #[test]
     fn review_drops_unaddressed_of_others() {
         let both = || vec![unaddressed(false), unaddressed(true)];
-        assert_eq!(filter(Role::Review, &[], both()), vec![unaddressed(true)]);
-        assert_eq!(filter(Role::Author, &[], both()), both());
+        assert_eq!(filter(Role::Theirs, &[], both()), vec![unaddressed(true)]);
+        assert_eq!(filter(Role::Mine, &[], both()), both());
     }
 
     #[test]
@@ -273,7 +271,7 @@ mod tests {
             item(unaddressed(true), "d2"),
         ];
 
-        let kept = filter(Role::Review, &[], events);
+        let kept = filter(Role::Theirs, &[], events);
 
         assert_eq!(
             kept,
@@ -288,7 +286,7 @@ mod tests {
     #[test]
     fn chosen_narrows_the_role_list() {
         let events = filter(
-            Role::Review,
+            Role::Theirs,
             &[EventKind::Pushed],
             vec![event(EventKind::Pushed), event(EventKind::Comment)],
         );
@@ -298,7 +296,7 @@ mod tests {
     #[test]
     fn chosen_keeps_the_end_of_the_pr() {
         let events = filter(
-            Role::Review,
+            Role::Theirs,
             &[EventKind::Pushed],
             vec![event(EventKind::Merged), event(EventKind::Closed)],
         );
@@ -315,7 +313,7 @@ mod tests {
             WorktreeStatus::NewCommits,
         ];
         assert_eq!(
-            status(Role::Author, &present),
+            status(Role::Mine, &present),
             vec![
                 WorktreeStatus::PipelineFailed,
                 WorktreeStatus::Unaddressed,
@@ -323,7 +321,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            status(Role::Review, &present),
+            status(Role::Theirs, &present),
             vec![WorktreeStatus::Unaddressed, WorktreeStatus::NewCommits]
         );
     }
@@ -351,33 +349,33 @@ mod tests {
             WorktreeStatus::PipelineFailed,
         ];
 
-        assert_eq!(kinds(Role::Bump), kinds(Role::Review));
-        assert_eq!(status(Role::Bump, &present), status(Role::Review, &present));
+        assert_eq!(kinds(Role::Bump), kinds(Role::Theirs));
+        assert_eq!(status(Role::Bump, &present), status(Role::Theirs, &present));
     }
 
     #[test]
     fn author_wakes_for_a_failed_pipeline_only() {
-        assert!(wakes(Role::Author, &pipeline(true)));
-        assert!(!wakes(Role::Author, &pipeline(false)));
-        assert!(wakes(Role::Author, &event(EventKind::Comment)));
-        assert!(!wakes(Role::Author, &event(EventKind::Approved)));
+        assert!(wakes(Role::Mine, &pipeline(true)));
+        assert!(!wakes(Role::Mine, &pipeline(false)));
+        assert!(wakes(Role::Mine, &event(EventKind::Comment)));
+        assert!(!wakes(Role::Mine, &event(EventKind::Approved)));
     }
 
     #[test]
     fn only_the_author_gets_and_wakes_for_a_missing_pipeline() {
         let missing = || vec![event(EventKind::NoPipeline)];
 
-        assert_eq!(filter(Role::Author, &[], missing()), missing());
-        assert!(filter(Role::Review, &[], missing()).is_empty());
-        assert!(wakes(Role::Author, &event(EventKind::NoPipeline)));
+        assert_eq!(filter(Role::Mine, &[], missing()), missing());
+        assert!(filter(Role::Theirs, &[], missing()).is_empty());
+        assert!(wakes(Role::Mine, &event(EventKind::NoPipeline)));
         assert!(!wakes(Role::Bump, &event(EventKind::NoPipeline)));
     }
 
     #[test]
     fn review_does_not_wake_for_an_approval() {
-        assert!(!wakes(Role::Review, &event(EventKind::Approved)));
-        assert!(wakes(Role::Review, &event(EventKind::Description)));
-        assert!(!wakes(Role::Review, &pipeline(true)));
+        assert!(!wakes(Role::Theirs, &event(EventKind::Approved)));
+        assert!(wakes(Role::Theirs, &event(EventKind::Description)));
+        assert!(!wakes(Role::Theirs, &pipeline(true)));
     }
 
     #[test]
@@ -405,6 +403,6 @@ mod tests {
             routed(3, event(EventKind::Unapproved)),
         ];
 
-        assert_eq!(handled_rows(Role::Author, &events), [2, 3]);
+        assert_eq!(handled_rows(Role::Mine, &events), [2, 3]);
     }
 }

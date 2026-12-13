@@ -1,6 +1,6 @@
 # Watch: author
 
-The role file of `draft-pr`: the author role for the PRs of the worktree of the user. If the fix
+The role file of `draft-pr`: the `mine` role for the PRs of the worktree of the user. If the fix
 of a failure is clear, you do it. A fix that needs a decision of the user waits under Needs you.
 
 ## Idle session
@@ -34,7 +34,7 @@ to commit or push, do it.
 1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
    take `change.id`. A branch with no `change` has no PR yet.
 2. If there is no PR, tell it in one line and stop.
-3. Run the author watch command. It gets the events of all PRs of the worktree.
+3. Run the `mine` watch command. It gets the events of all PRs of the worktree.
 
 After you handle the events, do not do "Start" again. The watch continues, and it also gets the
 events of a PR that the worktree gets later. If all PRs are merged or closed, `common.md` tells you

@@ -12,9 +12,9 @@ manual watch command.
 
 ## Events
 
-A PR can have a live review watch, for example of a review agent or a bump agent. For that PR, the
-watch gives only the review request, the `opened` event, and the `labels` event. That agent reports
-the other events.
+A PR can have a live watch with a review key, for example of a `theirs` agent or a bump agent. For
+that PR, the watch gives only the review request, the `opened` event, and the `labels` event. That
+agent reports the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
 view of the watch shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own

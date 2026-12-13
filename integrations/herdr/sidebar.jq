@@ -5,11 +5,12 @@
 #         folders: {<id>: <folder>}}
 #        watches: the watches of the daemon. `repo` is the worktree of the watch.
 #        forge_status: the status values of the forge state of the agent
-#        worktrees: the state of each worktree that the daemon knows: role, stage, stack, conflict,
-#          and the status values of the last check of each key of the worktree
+#        worktrees: the state of each worktree that the daemon knows: role, phase, work_kind, stack,
+#          conflict, and the status values of the last check of each key of the worktree
 #        folders: the folder of each herdr workspace
-#   out: {<id>: {watch_role, watch_stage, watch_status, watch_stack, watch_conflict}}. An empty
-#        value clears the token.
+#   out: {<id>: {watch_role, watch_stage, watch_status, watch_stack, watch_conflict, watch_kind}}.
+#        An empty value clears the token. `watch_stage` is the phase. `watch_kind` is `problem` for
+#        the work of a problem, else empty.
 #
 # Pure: watch.sh does the reads and the herdr calls.
 
@@ -29,12 +30,13 @@ def worktree_path($worktrees):
   | $worktrees[$path] as $state | $live[$path] as $watches
   | {key: .key, value:
       ((if $watches then
-          {watch_role: ($state.role // $watches[0].role), watch_stage: "watching",
+          {watch_role: ($state.role // $watches[0].role), watch_stage: ($state.phase // ""),
            watch_status: ([$watches[].forge_status[]] | ordered_unique | join(","))}
         else
-          {watch_role: ($state.role // ""), watch_stage: ($state.stage // ""),
+          {watch_role: ($state.role // ""), watch_stage: ($state.phase // ""),
            watch_status: ([$state.status // {} | .[][]] | ordered_unique | join(","))}
         end)
        + {watch_stack: (if ($state.stack // [] | length) >= 2 then "1" else "" end),
-          watch_conflict: (if ($state.conflict // [] | length) > 0 then "1" else "" end)})})
+          watch_conflict: (if ($state.conflict // [] | length) > 0 then "1" else "" end),
+          watch_kind: (if $state.work_kind == "problem" then "problem" else "" end)})})
 | from_entries

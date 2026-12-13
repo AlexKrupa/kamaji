@@ -103,7 +103,7 @@ open_branch() { # the branch `feature` in the worktree of the role branch, with 
   commit "$SAMPLE_ROOT/repo-branch" feature.txt "Add feature"
   spice "$SAMPLE_ROOT/repo-branch" '{"name": "main", "ups": [{"name": "feature"}]}
 {"name": "feature", "current": true, "down": {"name": "main"}, "change": {"id": "!5"}}'
-  (cd "$SAMPLE_ROOT/repo-branch" && "$watchd" role author)
+  (cd "$SAMPLE_ROOT/repo-branch" && "$watchd" role mine)
 }
 
 wait_until() { # wait_until <what> <command>...: runs the command until it succeeds, 15 seconds
