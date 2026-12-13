@@ -13,6 +13,8 @@
 # - tab-split <pane> <cwd> [--focus] [--run <command>]: the id of a new full-height pane on the
 #   right edge of the tab. herdr runs <command> with no interactive shell.
 # - pane-run <pane> <command>
+# - pane-send <pane> <text>: types <text> and Enter in the program of the pane, with no wait for a
+#   shell
 # - repo-pane <folder>: the id of a pane in <folder> or below it. Exit 1 if there is none.
 # - pane-read <pane> <lines>: the last <lines> lines of the screen and scrollback, as text
 # - pane-zoom <pane> on|off

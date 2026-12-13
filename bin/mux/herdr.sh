@@ -54,7 +54,7 @@ case $operation in
     ;;
   pane-cwd) query '.result.pane | .foreground_cwd // .cwd' pane get "$1" ;;
   tab-split) exec "${BASH_SOURCE[0]%/*}/herdr-tab-split.sh" "$@" ;;
-  pane-run) call pane run "$1" "$2" ;;
+  pane-run | pane-send) call pane run "$1" "$2" ;;
   pane-read) run agent read "$1" --source recent --lines "$2" ;;
   pane-zoom)
     case $2 in

@@ -120,8 +120,8 @@ case $operation in
     if [[ -n $command ]]; then "$0" pane-run "$block" "$command" >/dev/null || exit 1; fi
     printf '%s\n' "$block"
     ;;
-  pane-run)
-    wait_shell "$1"
+  pane-run | pane-send)
+    [[ $operation == pane-send ]] || wait_shell "$1"
     call send -b "$1" "$2"
     call send-key -b "$1" enter
     ;;

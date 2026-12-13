@@ -62,6 +62,9 @@ operation pane-run "rex block call -b b1 pwd
 rex send -b b1 echo 'a b'
 rex send-key -b b1 enter" "" '{"pwd":"file://host/repo"}' -- pane-run b1 "echo 'a b'"
 
+operation "pane-send with no wait for a shell" "rex send -b b1 :e
+rex send-key -b b1 enter" "" '{}' -- pane-send b1 :e
+
 operation pane-read "rex capture -b b1 --trim --unwrap" $'c\nd' $'a\nb\nc\nd' -- pane-read b1 2
 
 operation "pane-zoom on" "rex zoom -b b1 --on" "" '{}' -- pane-zoom b1 on
