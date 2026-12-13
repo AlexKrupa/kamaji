@@ -418,31 +418,29 @@ async fn ask_ok(client: &ClientDirs, request: &Request) -> i32 {
 }
 
 pub async fn role(args: Vec<String>) -> i32 {
-    let mut args = args.into_iter();
-    let Some(role) = args.next() else {
-        return die("role needs a role");
-    };
-    if let Some(arg) = args.next() {
-        return die(&format!("unexpected argument: {arg}"));
+    match one_value::<Role>(args, "role") {
+        Ok(role) => ask_ok(&current_client(), &Request::Role { role }).await,
+        Err(text) => die(&text),
     }
-    let Ok(role) = serde_json::from_value::<Role>(serde_json::Value::String(role.clone())) else {
-        return die(&format!("unknown role: {role}"));
-    };
-    ask_ok(&current_client(), &Request::Role { role }).await
 }
 
 pub async fn kind(args: Vec<String>) -> i32 {
+    match one_value::<WorkKind>(args, "kind") {
+        Ok(kind) => ask_ok(&current_client(), &Request::Kind { kind }).await,
+        Err(text) => die(&text),
+    }
+}
+
+fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> Result<T, String> {
     let mut args = args.into_iter();
-    let Some(kind) = args.next() else {
-        return die("kind needs a kind");
+    let Some(value) = args.next() else {
+        return Err(format!("{name} needs a {name}"));
     };
     if let Some(arg) = args.next() {
-        return die(&format!("unexpected argument: {arg}"));
+        return Err(format!("unexpected argument: {arg}"));
     }
-    let Ok(kind) = serde_json::from_value::<WorkKind>(serde_json::Value::String(kind.clone())) else {
-        return die(&format!("unknown kind: {kind}"));
-    };
-    ask_ok(&current_client(), &Request::Kind { kind }).await
+    serde_json::from_value::<T>(serde_json::Value::String(value.clone()))
+        .map_err(|_| format!("unknown {name}: {value}"))
 }
 
 /// `config get KEY [--repo PATH]`: the merged value, or nothing for an unset key. It needs no daemon.

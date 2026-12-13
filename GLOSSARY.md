@@ -148,7 +148,7 @@ and sets the kind. Each term answers one question.
 | `trivial` | A size with no spec. The review runs only after the user approves it. |
 | `bounded` | A size with a spec and no plan |
 | `architectural` | A size with a spec and a plan |
-| adapter | The folder `workflow/<adapter>/` that connects one workflow plugin. `workflow.adapter` of the config picks it. |
+| adapter | The folder `workflow/<adapter>/` that connects one workflow plugin. `workflow.adapter` of the config has its name. |
 | `phases.toml` | An adapter file: the skill of each phase |
 | `progress.sh` | An adapter file: `<plan>` prints `N M`, the done and total tasks, or nothing. `watchd` runs it. |
 | `execution.sh`, `execution.md` | Adapter files for `exec`: the modes and the skill of each, and the rule to pick a mode |
@@ -179,7 +179,7 @@ and sets the kind. Each term answers one question.
 
 | Term | Definition |
 | --- | --- |
-| role file | `references/watch/<role>.md`: the events of a role and the action for each |
+| role file | `references/watch/author.md` (`mine`), `review.md` (`theirs`), or `bump.md`: the events of a role and the action for each |
 | forge file | `references/watch/gitlab.md`: the commands of one forge |
 | harness file | `watchd/integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent |
 

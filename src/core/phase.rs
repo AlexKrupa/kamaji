@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::kind::WorkKind;
 use crate::core::role::Role;
 use crate::core::watches::Watch;
-use crate::core::worktrees::{ReviewLink, Stage, WorktreeState};
+use crate::core::worktrees::{ReviewLink, Stage, WorktreeState, stack_ended};
 use crate::view::StoredArtifact;
 
 /// Where the work of a worktree is now.
@@ -26,14 +26,13 @@ pub enum Phase {
     Done,
 }
 
-/// `artifacts` has the kind and the record time of each artifact. `has_progress`: `progress.sh`
-/// printed the progress of a plan. `all_ended`: the work had PRs, and none is open.
-/// `watch_stopped`: the last watch of the worktree ended with no end of all PRs.
+/// `has_progress`: `progress.sh` printed the progress of a plan. `all_ended`: the work had PRs, and
+/// none is open. `watch_stopped`: the last watch of the worktree ended before all PRs ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseFacts {
     pub role: Option<Role>,
     pub work_kind: Option<WorkKind>,
-    pub artifacts: Vec<(String, u64)>,
+    pub artifacts: ArtifactFacts,
     pub has_progress: bool,
     pub commits_after_spec: bool,
     pub prs_open: bool,
@@ -42,16 +41,22 @@ pub struct PhaseFacts {
     pub watch_stopped: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArtifactFacts {
+    pub newest: Option<&'static str>,
+    pub has_plan: bool,
+    pub has_review: bool,
+}
+
 const SPEC: &str = "spec";
 const PLAN: &str = "plan";
 const REVIEW: &str = "review";
 const PR_DRAFT: &str = "PR draft";
 const REPORT: &str = "report";
 
-/// The artifact kinds of the phase rules. Other kinds, as a handoff, tell nothing of the phase.
+/// Other artifact kinds, like a handoff, do not change the phase.
 const PHASE_KINDS: [&str; 5] = [SPEC, PLAN, REVIEW, PR_DRAFT, REPORT];
 
-/// The first phase of each kind.
 fn entry_phase(kind: WorkKind) -> Phase {
     match kind {
         WorkKind::Change => Phase::Design,
@@ -60,68 +65,77 @@ fn entry_phase(kind: WorkKind) -> Phase {
     }
 }
 
-/// The first matching rule gives the phase. A hub has no phase.
 pub fn phase(facts: &PhaseFacts) -> Option<Phase> {
     if facts.role == Some(Role::Hub) {
         return None;
     }
-    let has = |kind: &str| facts.artifacts.iter().any(|(name, _)| name == kind);
-    // Of two artifacts with the same time, the later record is the newer one.
-    let newest = facts
-        .artifacts
-        .iter()
-        .filter(|(kind, _)| PHASE_KINDS.contains(&kind.as_str()))
-        .max_by_key(|(_, time)| *time)
-        .map(|(kind, _)| kind.as_str());
-    if facts.all_ended {
-        return Some(Phase::Done);
+    if let Some(phase) = phase_before_programs(facts) {
+        return Some(phase);
     }
-    if facts.watch_stopped && !facts.watch_live && facts.prs_open {
-        return Some(Phase::Stopped);
-    }
-    if facts.role == Some(Role::Theirs) && !has(REVIEW) {
-        return Some(Phase::Review);
-    }
-    if facts.watch_live {
-        return Some(Phase::Watching);
-    }
-    match newest {
-        Some(PR_DRAFT) => return Some(Phase::PrDraft),
-        Some(REVIEW) => return Some(Phase::Review),
-        Some(REPORT) => return Some(Phase::Report),
-        _ => {}
-    }
-    if (has(PLAN) && facts.has_progress) || facts.commits_after_spec {
+    if (facts.artifacts.has_plan && facts.has_progress) || facts.commits_after_spec {
         return Some(Phase::Implement);
     }
-    match newest {
+    match facts.artifacts.newest {
         Some(PLAN) => Some(Phase::Plan),
         Some(SPEC) => Some(Phase::Spec),
         _ => facts.work_kind.map(entry_phase),
     }
 }
 
+/// The rules before `has_progress` and `commits_after_spec`. With a phase here, the daemon runs no
+/// program for these two facts.
+pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
+    if facts.all_ended {
+        return Some(Phase::Done);
+    }
+    if facts.watch_stopped && !facts.watch_live && facts.prs_open {
+        return Some(Phase::Stopped);
+    }
+    if facts.role == Some(Role::Theirs) && !facts.artifacts.has_review {
+        return Some(Phase::Review);
+    }
+    if facts.watch_live {
+        return Some(Phase::Watching);
+    }
+    match facts.artifacts.newest {
+        Some(PR_DRAFT) => Some(Phase::PrDraft),
+        Some(REVIEW) => Some(Phase::Review),
+        Some(REPORT) => Some(Phase::Report),
+        _ => None,
+    }
+}
+
+/// Leaves out the artifacts of ended stack branches: they are of earlier work.
+fn work_artifacts(state: &WorktreeState) -> impl Iterator<Item = &StoredArtifact> {
+    state.artifacts.iter().filter(|artifact| match &artifact.branch {
+        None => true,
+        Some(branch) => state.branch.as_ref() == Some(branch) && !state.ended_branches.contains(branch),
+    })
+}
+
+/// Of two artifacts with the same time, the later record is the newer one.
 fn newest<'a>(state: &'a WorktreeState, kinds: &[&str]) -> Option<&'a StoredArtifact> {
-    state
-        .artifacts
-        .iter()
+    work_artifacts(state)
         .filter(|artifact| kinds.contains(&artifact.kind.as_str()))
         .max_by_key(|artifact| artifact.written_at)
 }
 
-/// The plan for `progress.sh`.
 pub fn newest_plan(state: &WorktreeState) -> Option<&str> {
-    newest(state, &[PLAN]).map(|artifact| artifact.target.as_str())
+    newest(state, &[SPEC, PLAN])
+        .filter(|artifact| artifact.kind == PLAN)
+        .map(|artifact| artifact.target.as_str())
 }
 
-/// A commit after this time starts the implementation.
+/// An own commit after this time starts `implement`. With a kind and no spec or plan, any own
+/// commit counts.
 pub fn design_time(state: &WorktreeState) -> Option<i64> {
-    newest(state, &[SPEC, PLAN]).map(|artifact| artifact.written_at.unwrap_or(0))
+    match newest(state, &[SPEC, PLAN]) {
+        Some(artifact) => artifact.written_at,
+        None => state.work_kind.map(|_| 0),
+    }
 }
 
-/// The facts of a worktree from the stored state. `watches` and `reviews` are of all worktrees,
-/// with canonical paths. The open PRs are the stack PRs that did not end, the linked PRs, and the
-/// watched PRs that did not end.
+/// `watches` and `reviews` are of all worktrees, with paths from `canonicalize`.
 pub fn phase_facts(
     state: &WorktreeState,
     watches: &[Watch],
@@ -146,15 +160,16 @@ pub fn phase_facts(
     PhaseFacts {
         role: state.role,
         work_kind: state.work_kind,
-        artifacts: state
-            .artifacts
-            .iter()
-            .map(|artifact| (artifact.kind.clone(), artifact.written_at.unwrap_or(0) as u64))
-            .collect(),
+        artifacts: ArtifactFacts {
+            newest: newest(state, &PHASE_KINDS)
+                .and_then(|artifact| PHASE_KINDS.into_iter().find(|kind| *kind == artifact.kind)),
+            has_plan: work_artifacts(state).any(|artifact| artifact.kind == PLAN),
+            has_review: work_artifacts(state).any(|artifact| artifact.kind == REVIEW),
+        },
         has_progress,
         commits_after_spec,
         prs_open,
-        all_ended: had_prs && !prs_open,
+        all_ended: had_prs && !prs_open && stack_ended(state),
         watch_live: !work_watches.is_empty(),
         watch_stopped: state.stage == Some(Stage::Stopped),
     }
@@ -165,8 +180,16 @@ mod tests {
     use super::*;
     use crate::core::watches::HubMode;
 
-    fn artifacts(list: &[(&str, u64)]) -> Vec<(String, u64)> {
-        list.iter().map(|(kind, time)| (kind.to_string(), *time)).collect()
+    fn artifacts(list: &[(&str, u64)]) -> ArtifactFacts {
+        ArtifactFacts {
+            newest: list
+                .iter()
+                .filter_map(|(kind, time)| Some((PHASE_KINDS.into_iter().find(|known| known == kind)?, *time)))
+                .max_by_key(|(_, time)| *time)
+                .map(|(kind, _)| kind),
+            has_plan: list.iter().any(|(kind, _)| *kind == PLAN),
+            has_review: list.iter().any(|(kind, _)| *kind == REVIEW),
+        }
     }
 
     fn mine() -> PhaseFacts {
@@ -434,25 +457,28 @@ mod tests {
         );
     }
 
-    #[test]
-    fn phase_inputs_come_from_the_newest_spec_or_plan() {
-        let stored = |kind: &str, target: &str, written_at: Option<i64>| StoredArtifact {
+    fn stored(kind: &str, target: &str, branch: Option<&str>, written_at: Option<i64>) -> StoredArtifact {
+        StoredArtifact {
             kind: kind.to_string(),
             target: target.to_string(),
-            branch: None,
+            branch: branch.map(str::to_string),
             written_at,
-        };
+        }
+    }
+
+    #[test]
+    fn phase_inputs_come_from_the_newest_spec_or_plan() {
         let recorded = WorktreeState {
             artifacts: vec![
-                stored("plan", "/p1.md", Some(5)),
-                stored("spec", "/s.md", Some(3)),
-                stored("plan", "/p2.md", Some(7)),
-                stored("review", "/r.md", Some(9)),
+                stored("plan", "/p1.md", None, Some(5)),
+                stored("spec", "/s.md", None, Some(3)),
+                stored("plan", "/p2.md", None, Some(7)),
+                stored("review", "/r.md", None, Some(9)),
             ],
             ..state(&[], &[], None)
         };
         let old = WorktreeState {
-            artifacts: vec![stored("spec", "/s.md", None)],
+            artifacts: vec![stored("spec", "/s.md", None, None)],
             ..state(&[], &[], None)
         };
 
@@ -460,11 +486,70 @@ mod tests {
             (newest_plan(&recorded), design_time(&recorded)),
             (Some("/p2.md"), Some(7))
         );
-        assert_eq!((newest_plan(&old), design_time(&old)), (None, Some(0)));
+        assert_eq!((newest_plan(&old), design_time(&old)), (None, None));
+        assert_eq!(design_time(&state(&[], &[], None)), None);
+        assert_eq!(
+            design_time(&WorktreeState {
+                work_kind: Some(WorkKind::Change),
+                ..state(&[], &[], None)
+            }),
+            Some(0)
+        );
         assert_eq!(
             phase_facts(&old, &[], &[], false, false).artifacts,
-            [("spec".to_string(), 0)]
+            artifacts(&[("spec", 0)])
         );
+    }
+
+    #[test]
+    fn a_spec_newer_than_the_plan_gives_no_plan_for_progress() {
+        let respec = WorktreeState {
+            artifacts: vec![
+                stored("plan", "/p.md", None, Some(5)),
+                stored("spec", "/s.md", None, Some(8)),
+            ],
+            ..state(&[], &[], None)
+        };
+
+        assert_eq!((newest_plan(&respec), design_time(&respec)), (None, Some(8)));
+    }
+
+    #[test]
+    fn phase_facts_skip_the_artifacts_of_other_and_ended_branches() {
+        let stacked = WorktreeState {
+            stack: vec!["a".to_string(), "b".to_string()],
+            ended_branches: vec!["a".to_string()],
+            artifacts: vec![
+                stored("spec", "/s.md", None, Some(1)),
+                stored("PR draft", "/a.md", Some("a"), Some(5)),
+                stored("review", "/c.md", Some("c"), Some(6)),
+                stored("plan", "/b.md", Some("b"), Some(7)),
+            ],
+            ..state(&[], &[], None)
+        };
+
+        assert_eq!(
+            phase_facts(&stacked, &[], &[], false, false).artifacts,
+            artifacts(&[("spec", 1), ("plan", 7)])
+        );
+        assert_eq!(newest_plan(&stacked), Some("/b.md"));
+    }
+
+    #[test]
+    fn a_stack_with_a_merged_branch_and_a_branch_with_no_pr_is_not_done() {
+        let partly = WorktreeState {
+            stack: vec!["a".to_string(), "b".to_string()],
+            ended_branches: vec!["a".to_string()],
+            ..state(&[12], &[12], None)
+        };
+        let merged = WorktreeState {
+            stack: vec!["a".to_string(), "b".to_string()],
+            ended_branches: vec!["a".to_string(), "b".to_string()],
+            ..state(&[12, 13], &[12, 13], None)
+        };
+
+        assert_eq!(pr_facts(&partly, &[], &[]), (false, false, false, false));
+        assert_eq!(pr_facts(&merged, &[], &[]), (false, true, false, false));
     }
 
     #[test]

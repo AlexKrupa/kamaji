@@ -74,15 +74,15 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bump.m
 
 Each role gets only the kinds of its list. The lists are in `~/.config/agents/watchd/src/core/filter.rs`.
 
-| Role         | Event kinds                       | Condition                                                                     |
-| ------------ | --------------------------------- | ----------------------------------------------------------------------------- |
-| Author       | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
-| Review, bump | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
+| Role             | Event kinds                       | Condition                                                                     |
+| ---------------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| `mine`           | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
+| `theirs`, `bump` | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
 
-The watch wakes you only for the kinds of the event table of the role file, and in the author and
-review roles also for `own-comment` (see "Own comments"). The daemon handles the other events. They
-are Info rows of the view of the watch, and you do not see them. The wake set of each role is in
-`~/.config/agents/watchd/src/core/filter.rs`. The watch gives no event for a change of the user.
+The watch wakes you only for the kinds of the event table of the role file, and in the `mine` and
+`theirs` roles also for `own-comment` (see "Own comments"). The daemon handles the other events.
+They are Info rows of the view of the watch, and you do not see them. The wake set of each role is
+in `~/.config/agents/watchd/src/core/filter.rs`. The watch gives no event for a change of the user.
 The full event list with the exceptions is in the doc comment of
 `~/.config/agents/watchd/src/forge/mod.rs`.
 

@@ -168,7 +168,7 @@ work that gets stack mode uses split mode, because stack mode replaces this sess
    - If the message has no task text for this work, write a short prompt from the message and
      this session: the item of the work and what the user wants done with it.
    - After the task text, add this line: "Before the entry phase, run `classify`, then record the
-     kind with `watchd kind <kind>`. The model is in the "Workflow" section of the user
+     kind with `watchd kind <kind>`. The model is in the `Workflow` section of the user
      instructions." If a `/skill` prefix is on the first line, the prefix stays first.
    - Leave out the flags and the launch instructions, for example "split", "opus high",
      "from `origin/release-1.2`", or "in parallel". With several works, leave out the items of

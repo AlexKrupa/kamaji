@@ -18,7 +18,7 @@ use crate::config::Matcher;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
-use crate::core::phase::{design_time, newest_plan, phase, phase_facts};
+use crate::core::phase::{design_time, newest_plan, phase, phase_before_programs, phase_facts};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Watch};
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
@@ -29,8 +29,8 @@ use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, sp
 use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_worktree_key, repo_slug};
 use crate::local::{
-    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, follow_head,
-    has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
+    FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
+    follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::{StateDirs, home};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
@@ -709,13 +709,12 @@ impl Daemon {
         }
     }
 
-    /// Runs the programs of the phase facts with no lock: `progress.sh` for the newest plan, and
-    /// `git log` for the commits after the newest spec or plan. Then stores the phase and the
-    /// progress of each worktree. Returns true if one of them changed.
+    /// Runs `progress.sh` and `git log` with no lock, only for worktrees whose phase needs them.
+    /// Returns true if a phase or a progress changed.
     async fn phase_round(&self) -> bool {
-        let states: Vec<(WorktreeState, String)> = {
+        let (states, watches, reviews) = {
             let memory = self.lock().await;
-            memory
+            let states: Vec<(WorktreeState, String)> = memory
                 .store
                 .worktrees()
                 .into_iter()
@@ -723,30 +722,37 @@ impl Daemon {
                     let adapter = block_in_place(|| memory.store.config.get(&state.repo)).workflow.adapter;
                     (state, adapter)
                 })
-                .collect()
+                .collect();
+            let watches: Vec<Watch> = block_in_place(|| {
+                let canonical = |mut watch: Watch| {
+                    if let Ok(repo) = watch.repo.canonicalize() {
+                        watch.repo = repo;
+                    }
+                    watch
+                };
+                memory.store.watches().into_iter().map(canonical).collect()
+            });
+            (states, watches, memory.store.reviews())
         };
-        let measured: Vec<_> = block_in_place(|| {
-            states
-                .iter()
-                .map(|(state, adapter)| {
+        let mut measured = Vec::new();
+        for (state, adapter) in &states {
+            let early = phase_before_programs(&phase_facts(state, &watches, &reviews, false, false));
+            let (progress, commits) = match early {
+                Some(_) => (None, false),
+                None => {
                     let script = self.workflow.join(adapter).join("progress.sh");
-                    let progress = newest_plan(state).and_then(|plan| progress(&script, &state.path, plan));
-                    let commits = design_time(state).is_some_and(|time| has_commits_since(&state.path, time));
-                    (state.path.clone(), progress, commits)
-                })
-                .collect()
-        });
-        let memory = self.lock().await;
-        let watches: Vec<Watch> = block_in_place(|| {
-            let canonical = |mut watch: Watch| {
-                if let Ok(repo) = watch.repo.canonicalize() {
-                    watch.repo = repo;
+                    let progress = match newest_plan(state) {
+                        Some(plan) => progress(&script, &state.path, plan, PROGRESS_TIMEOUT).await,
+                        None => None,
+                    };
+                    let commits =
+                        block_in_place(|| design_time(state).is_some_and(|time| has_commits_since(&state.path, time)));
+                    (progress, commits)
                 }
-                watch
             };
-            memory.store.watches().into_iter().map(canonical).collect()
-        });
-        let reviews = memory.store.reviews();
+            measured.push((state.path.clone(), progress, commits));
+        }
+        let memory = self.lock().await;
         let mut moved = false;
         for (path, progress, commits) in measured {
             let Some(mut state) = memory.store.worktree(&path) else {

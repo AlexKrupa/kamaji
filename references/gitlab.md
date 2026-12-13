@@ -7,8 +7,8 @@ of the daemon, on PATH.
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Watch command, hub                    | `watchd watch --session <id>`                                                                                                        |
 | Watch command, hub manual             | `watchd watch --session <id> --manual`                                                                                               |
-| Watch command, author                 | `watchd watch --session <id>` in the worktree of the MRs                                                                             |
-| Watch command, review                 | `watchd watch --session <id> --review --reset --pr <number>`                                                                         |
+| Watch command, `mine`                 | `watchd watch --session <id>` in the worktree of the MRs                                                                             |
+| Watch command, `theirs` or review key | `watchd watch --session <id> --review --reset --pr <number>`                                                                         |
 | Watch command, chosen kinds           | `--events <kind>,<kind>` after the flags of the watch command                                                                        |
 | Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 2                                                          |
 | Unwatch                               | `watchd unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command                                           |

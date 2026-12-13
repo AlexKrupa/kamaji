@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// What the work of a worktree is: a change to make, a problem to find the cause of, or a question
-/// to answer.
+/// What sort of work a worktree has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkKind {

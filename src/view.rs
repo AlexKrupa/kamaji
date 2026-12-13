@@ -25,7 +25,7 @@ pub struct View {
     #[serde(default)]
     pub session: Option<String>,
     pub heading: Option<String>,
-    /// The phase of the work, like `spec` or `implement 3/7`. `None` with no phase.
+    /// The phase of the work, like `spec` or `implement 3/7`.
     #[serde(default)]
     pub phase: Option<String>,
     pub artifacts: Vec<Artifact>,
@@ -268,7 +268,7 @@ pub fn compose(
     }
 }
 
-/// The phase name. Only `implement` shows the progress: the state keeps it after the plan ends.
+/// Only `implement` shows the progress: the state keeps it after the plan ends.
 fn phase_text(worktree: &WorktreeState) -> Option<String> {
     let phase = worktree.phase?;
     let name = serde_json::to_value(phase).ok()?.as_str()?.to_string();

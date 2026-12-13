@@ -60,9 +60,9 @@ Callers:
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
-- `bump`, `hub`, `review-pr`, `debug-gitlab`, and `skills/work/work-start.sh` run `watchd role`. It
-  sets the role of the worktree of the current folder. `watchd kind change|problem|question` sets
-  the work kind of the worktree in the same way.
+- `bump`, `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role
+  of the worktree of the current folder. `watchd kind change|problem|question` sets the work kind
+  of the worktree in the same way.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -450,9 +450,9 @@ flowchart TB
   | To-dos, mentions, comments on PRs of other people, `pull-blocked`, `notice`, items of own worktrees | Rows | Rows |
 
 - Wake sets: for the events that go to a live agent of a worktree, `src/core/filter.rs` gives the
-  wake set of the role (`mine`, `theirs`, or `bump`). The rows with no waking event are handled rows,
-  with the same rules as the hub: they become Info rows of the view, and the agent does not see
-  them.
+  wake set of the role (`mine`, `theirs`, or `bump`). The rows with no waking event are handled
+  rows, with the same rules as the hub: they become Info rows of the view, and the agent does not
+  see them.
 
 Each task takes the `memory` lock before it reads or changes the state in memory or the state
 files: the `Store` of the state files is in the locked `Memory`. After each change, the task sends

@@ -53,7 +53,7 @@ notify() { # notify <log line>...
 }
 
 # An empty value clears the token. A follower before `watch_role` wrote `watch_kind`.
-NO_TOKENS='{"watch_role": "", "watch_stage": "", "watch_status": "", "watch_stack": "",
+NO_TOKENS='{"watch_role": "", "watch_phase": "", "watch_status": "", "watch_stack": "",
   "watch_conflict": "", "watch_kind": ""}'
 
 meta() { # meta <workspace id> <tokens json>

@@ -323,16 +323,23 @@ pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
     }
 }
 
-/// The done and total tasks of `plan` from a `progress.sh` that prints `<done> <total>`. The script
-/// finds the workspace of the plan from the git root of its current folder. A missing script, a
-/// failure, or other output gives none.
-pub fn progress(script: &Path, worktree: &Path, plan: &str) -> Option<(u32, u32)> {
-    let output = Command::new(script)
+pub const PROGRESS_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The script finds the plan workspace from the git root of `worktree`. The timeout protects the
+/// daemon loop, which waits for the script.
+pub async fn progress(script: &Path, worktree: &Path, plan: &str, timeout: Duration) -> Option<(u32, u32)> {
+    let child = tokio::process::Command::new(script)
         .arg(plan)
         .current_dir(worktree)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let output = tokio::time::timeout(timeout, child.wait_with_output())
+        .await
+        .ok()?
         .ok()
         .filter(|output| output.status.success())?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -341,10 +348,17 @@ pub fn progress(script: &Path, worktree: &Path, plan: &str) -> Option<(u32, u32)
     words.next().is_none().then_some(counts)
 }
 
-/// The branch has a commit with a commit time at or after `time`, as Unix time.
+/// Uses the author time because a rebase keeps it.
 pub fn has_commits_since(worktree: &Path, time: i64) -> bool {
-    let since = format!("--since=@{time}");
-    git(worktree, &["log", "-1", &since, "--format=%H"]).is_ok_and(|text| !text.trim().is_empty())
+    git(
+        worktree,
+        &["log", "--format=%at", "HEAD", "--not", "refs/remotes/origin/HEAD"],
+    )
+    .is_ok_and(|text| {
+        text.lines()
+            .filter_map(|line| line.trim().parse::<i64>().ok())
+            .any(|author_time| author_time >= time)
+    })
 }
 
 #[cfg(test)]
@@ -758,12 +772,40 @@ mod tests {
     }
 
     #[test]
-    fn has_commits_since_finds_a_commit_at_or_after_the_time() {
-        let dir = scratch("commits-since");
-        let repo = repo_with_commit(&dir);
-        let time: i64 = git(&repo, &["log", "-1", "--format=%ct"]).parse().unwrap();
+    fn progress_takes_only_two_counts_from_a_script_that_succeeds() {
+        let folder = scratch("progress");
+        let script = folder.join("progress.sh");
+        let measure = |body: &str, timeout: Duration| {
+            std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            block_on(progress(&script, &folder, "/p.md", timeout))
+        };
 
-        assert!(has_commits_since(&repo, time));
-        assert!(!has_commits_since(&repo, time + 1));
+        assert_eq!(measure("echo 3 7", PROGRESS_TIMEOUT), Some((3, 7)));
+        assert_eq!(measure("echo 3", PROGRESS_TIMEOUT), None);
+        assert_eq!(measure("echo 3 7 9", PROGRESS_TIMEOUT), None);
+        assert_eq!(measure("echo three 7", PROGRESS_TIMEOUT), None);
+        assert_eq!(measure("echo 3 7; exit 1", PROGRESS_TIMEOUT), None);
+        assert_eq!(measure("sleep 5; echo 3 7", Duration::from_millis(200)), None);
+        assert_eq!(
+            block_on(progress(&folder.join("none.sh"), &folder, "/p.md", PROGRESS_TIMEOUT)),
+            None
+        );
+    }
+
+    #[test]
+    fn has_commits_since_finds_an_own_commit_at_or_after_the_time() {
+        let (_, clone) = origin_and_clones("commits-since");
+        let trunk_time: i64 = git(&clone, &["log", "-1", "--format=%at"]).parse().unwrap();
+        let no_own_commit = has_commits_since(&clone, 0);
+        std::fs::write(clone.join("g"), "two\n").unwrap();
+        git(&clone, &["add", "g"]);
+        git(&clone, &["commit", "-q", "-m", "two"]);
+        let time: i64 = git(&clone, &["log", "-1", "--format=%at"]).parse().unwrap();
+
+        assert!(!no_own_commit, "a trunk commit at {trunk_time} counts");
+        assert!(has_commits_since(&clone, time));
+        assert!(!has_commits_since(&clone, time + 1));
+        assert!(!has_commits_since(&repo_with_commit(&scratch("commits-no-origin")), 0));
     }
 }

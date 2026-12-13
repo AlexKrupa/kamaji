@@ -280,12 +280,8 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
             (Some(_), true) => return Err(error(&key, ConfigError::new(path, "a built-in route has no match"))),
             (None, false) => return Err(error(&key, ConfigError::new(path, "needs a match"))),
             (Some(matcher), false) => {
-                if name.is_empty()
-                    || !name
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-                {
-                    return Err(error(&key, ConfigError::new(path, "the name has only a-z, 0-9, and -")));
+                if !is_name(name) {
+                    return Err(error(&key, ConfigError::new(path, NAME_RULE)));
                 }
                 matcher
                     .kind()
@@ -298,7 +294,20 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
     }
+    // The name must not leave the workflow folder: the daemon runs scripts of the adapter folder.
+    if !is_name(&config.workflow.adapter) {
+        return Err(error("workflow.adapter", ConfigError::new(path, NAME_RULE)));
+    }
     Ok(config)
+}
+
+const NAME_RULE: &str = "the name has only a-z, 0-9, and -";
+
+fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// The message with the line, because the full text of the toml crate has several lines.
@@ -593,6 +602,13 @@ mod tests {
         );
 
         assert!(text.contains("the name has only a-z, 0-9, and -"), "{text}");
+    }
+
+    #[test]
+    fn adapter_outside_the_workflow_folder_is_an_error() {
+        let text = project_error("adapter", "[workflow]\nadapter = \"../x\"\n");
+
+        assert!(text.contains("workflow.adapter"), "{text}");
     }
 
     #[test]

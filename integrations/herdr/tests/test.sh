@@ -100,15 +100,15 @@ check "stopped" \
 # sidebar <input>: the output of sidebar.jq.
 sidebar() { jq -c -f ../sidebar.jq <<<"$1"; }
 check "sidebar: live review with no role" \
-  '{"wR":{"watch_role":"theirs","watch_stage":"watching","watch_status":"unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
+  '{"wR":{"watch_role":"theirs","watch_phase":"watching","watch_status":"unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"phase": "watching"}}, "folders": {"wR": "/r/w"},
     "watches": [{"role": "theirs", "repo": "/r/w", "live": true, "forge_status": ["unaddressed"]}]}')"
 check "sidebar: dead agent uses the worktree state" \
-  '{"wR":{"watch_role":"bump","watch_stage":"stopped","watch_status":"","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
+  '{"wR":{"watch_role":"bump","watch_phase":"stopped","watch_status":"","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "bump", "phase": "stopped"}}, "folders": {"wR": "/r/w"},
     "watches": [{"role": "theirs", "repo": "/r/w", "live": false, "forge_status": ["unaddressed"]}]}')"
 check "sidebar: no live agent shows the status of the worktree checks" \
-  '{"wR":{"watch_role":"mine","watch_stage":"done","watch_status":"pipeline-failed,unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
+  '{"wR":{"watch_role":"mine","watch_phase":"done","watch_status":"pipeline-failed,unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "mine", "phase": "done",
     "status": {"app-1": ["pipeline-failed"], "app-1-review-5": ["unaddressed", "pipeline-failed"]}}}, "folders": {"wR": "/r/w"},
     "watches": []}')"
@@ -132,11 +132,11 @@ check "sidebar: stack of one branch gives no token" '' \
 check "sidebar: role from the matched worktree" '["theirs","done"]' \
   "$(sidebar '{"watches": [], "folders": {"wS": "/r/.wt/x/src"},
     "worktrees": {"/r/.wt/x": {"stack": [], "role": "theirs", "phase": "done"}}}' \
-    | jq -c '[.wS.watch_role, .wS.watch_stage]')"
+    | jq -c '[.wS.watch_role, .wS.watch_phase]')"
 check "sidebar: phase and problem kind tokens" '["spec","problem"]' \
   "$(sidebar '{"watches": [], "folders": {"wS": "/r/.wt/x"},
     "worktrees": {"/r/.wt/x": {"role": "mine", "work_kind": "problem", "phase": "spec",
-      "progress": [3, 7]}}}' | jq -c '[.wS.watch_stage, .wS.watch_kind]')"
+      "progress": [3, 7]}}}' | jq -c '[.wS.watch_phase, .wS.watch_kind]')"
 check "sidebar: a change has no kind token" '' \
   "$(sidebar '{"watches": [], "folders": {"wS": "/r/.wt/x"},
     "worktrees": {"/r/.wt/x": {"work_kind": "change", "phase": "plan"}}}' | jq -r '.wS.watch_kind')"
@@ -162,18 +162,18 @@ check "order: workspace with no tokens is first" \
   "$(order '{"wA": {"watch_role": "theirs"}}' wP:app:r:parent wA:a:r wB:b:r)"
 check "order: own work is unwatched, then watched or stopped, then done; done is last in a role" \
   '[{"workspace_ids":["wO","wS","wW","wU","wB","wQ","wR"]}]' \
-  "$(order '{"wW": {"watch_role": "mine", "watch_stage": "watching"},
-    "wS": {"watch_role": "mine", "watch_stage": "stopped"},
-    "wU": {"watch_role": "mine", "watch_stage": "done"},
-    "wB": {"watch_role": "bump"}, "wR": {"watch_role": "theirs", "watch_stage": "done"},
-    "wQ": {"watch_role": "theirs", "watch_stage": "watching"}}' \
+  "$(order '{"wW": {"watch_role": "mine", "watch_phase": "watching"},
+    "wS": {"watch_role": "mine", "watch_phase": "stopped"},
+    "wU": {"watch_role": "mine", "watch_phase": "done"},
+    "wB": {"watch_role": "bump"}, "wR": {"watch_role": "theirs", "watch_phase": "done"},
+    "wQ": {"watch_role": "theirs", "watch_phase": "watching"}}' \
     wP:app:r:parent wR:ABC-0:r wB:ABC-0:r wW:ABC-1:r wO:ABC-3:r wU:ABC-0:r wS:ABC-0:r \
     wQ:ABC-5:r)"
 check "order: numbers in labels sort by value" \
   '[{"workspace_ids":["wC","wB","wA"]}]' \
   "$(order '{"wA": {}}' wP:app:r:parent wA:ABC-123:r wB:ABC-23:r wC:ABC-4:r)"
 check "order: sorted group gives no move" '[]' \
-  "$(order '{"wB": {"watch_role": "mine", "watch_stage": "watching"}}' wP:app:r:parent wA:z:r wB:a:r)"
+  "$(order '{"wB": {"watch_role": "mine", "watch_phase": "watching"}}' wP:app:r:parent wA:z:r wB:a:r)"
 check "order: each group moves alone, parents stay" \
   '[{"workspace_ids":["wA","wB"],"before_workspace_id":"wQ"}]' \
   "$(order '{"wA": {}, "wC": {}}' wP:app:r:parent wB:b:r wA:a:r wQ:lib:s:parent wC:a:s wD:b:s)"
@@ -261,7 +261,7 @@ for _ in $(seq 100); do
 done
 sweep
 check "live mine watch" \
-  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_stage=watching --token watch_status=pipeline-failed,unaddressed --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=watching --token watch_status=pipeline-failed,unaddressed --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata)"
 sweep
 check "no change: no herdr call" '' "$(metadata)"
@@ -282,7 +282,7 @@ for _ in $(seq 100); do
 done
 sweep
 check "a workspace in the cache: cleared when its worktree goes away" \
-  'workspace report-metadata wC --source watch --clear-token watch_role --clear-token watch_stage --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wC --source watch --clear-token watch_role --clear-token watch_phase --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata)"
 snapshot "wT:$tmp/t"
 
@@ -296,7 +296,7 @@ for _ in $(seq 100); do
 done
 sweep
 check "ended with done" \
-  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_stage=done --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=done --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata)"
 
 jq -nc --arg t "$tmp/t" '{result: {snapshot: {workspaces: [
@@ -317,7 +317,7 @@ snapshot "wT:$tmp/t"
 for _ in $(seq 20); do [ -s "$tmp/lockf.log" ] || sleep 0.1; done
 sweep
 check "startup writes all values and clears the old token watch_kind" \
-  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_stage=done --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=done --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata)"
 check "startup starts the follower" "-s -k -t 0 $plugin/watch.lock $(cd .. && pwd)/watch.sh watch" \
   "$(cat "$tmp/lockf.log")"
@@ -329,7 +329,7 @@ client "$tmp/u" role bump
 snapshot "wBad:$tmp/bad" "wT:$tmp/t" "wU:$tmp/u"
 sweep
 check "a herdr error does not stop the sweep" \
-  'workspace report-metadata wU --source watch --token watch_role=bump --clear-token watch_stage --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wU --source watch --token watch_role=bump --clear-token watch_phase --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata | grep -v wBad)"
 sweep
 check "a failed write: the next sweep tries again" 1 "$(metadata | grep -c wBad)"

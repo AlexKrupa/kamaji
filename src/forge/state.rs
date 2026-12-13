@@ -12,7 +12,7 @@ use crate::persist::{self, Load};
 #[serde(rename_all = "kebab-case")]
 pub enum WorktreeStatus {
     Todo,
-    /// `trunk-failed` is the value of state files from before the merge into this one.
+    /// Old state files have `trunk-failed`.
     #[serde(alias = "trunk-failed")]
     PipelineFailed,
     Conflict,

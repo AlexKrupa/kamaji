@@ -8,7 +8,7 @@ export type View = {
   /** The session of the watch of `key`, or `null` with no watch. */
   session: string | null
   heading: string | null
-  /** The phase of the work, like `spec` or `implement 3/7`, or `null` with no phase. */
+  /** The phase of the work, like `spec` or `implement 3/7`. */
   phase: string | null
   artifacts: Artifact[]
   branches: Branch[]

@@ -3,7 +3,7 @@
 # roles, done comes last. Alphabetical by label in each part. The parent rows stay in place. A
 # group with no tokens is not of this daemon: it stays, or the follower of its daemon sorts it.
 #
-#   in:  {workspaces: [<herdr workspace>], tokens: {<id>: {watch_role, watch_stage}}}
+#   in:  {workspaces: [<herdr workspace>], tokens: {<id>: {watch_role, watch_phase}}}
 #        workspaces: in sidebar order, from `herdr api snapshot`
 #        tokens: the output of sidebar.jq
 #   out: [<workspace.move_block params>], one for each group in the wrong order
@@ -14,7 +14,7 @@
 # before an agent watches it. A stopped watch keeps its place: its PR is still open.
 def rank:
   (.watch_role // "") as $role
-  | .watch_stage as $phase
+  | .watch_phase as $phase
   | if $role | IN("", "mine") then
       [0, ({watching: 1, stopped: 1, done: 2}[$phase // ""] // 0)]
     else

@@ -544,10 +544,6 @@ from a design spec that the user approved.
 - W11.5 (spec) The role skills set the role of their worktree with `watchd role` at start, and
   `work-start.sh` sets `mine` for new and stack work.
 - W11.6 (spec) `watchd role` goes through the daemon and starts a stopped daemon.
-- W11.6a (spec) `watchd kind change|problem|question` sets the work kind of the worktree of the
-  current folder, in the same way as `watchd role`. Outside a git worktree it does nothing and
-  exits 0. An unknown value exits 1 with an error that has the value. A state file with no work
-  kind still loads.
 - W11.7 `watchd follow` sends the full sidebar state and then a stream of event log lines and
   sidebar changes, with no forge checks.
 - W11.8 Each `follow` event line has an id, a new connection with `--after <last id>` loses no
@@ -852,15 +848,18 @@ from a design spec that the user approved.
   3. The role is `theirs` and there is no review artifact: `review`.
   4. A watch runs: `watching`.
   5. The newest artifact is a PR draft, a review, or a report: `pr-draft`, `review`, or `report`.
-  6. A plan exists and `progress.sh` prints `N M`, or commits are newer than the spec or the plan:
-     `implement`.
+  6. A plan exists and `progress.sh` prints `N M`, or own commits are newer than the spec or the
+     plan: `implement`. An own commit is not on `origin/HEAD`, and its author time counts. A work
+     with a kind and no spec or plan counts all own commits.
   7. The newest artifact is a plan or a spec: `plan` or `spec`.
   8. A work kind and no artifact: the entry phase of the kind (`design` for `change`, `diagnose` for
      `problem`, `probe` for `question`).
   9. No kind: no phase.
-- W19.34 (spec) `watchd kind` sets the work kind: `change`, `problem`, or `question`. A state file
-  with no work kind still loads.
-- W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter that `workflow.adapter` names,
+- W19.34 (spec) `watchd kind change|problem|question` sets the work kind of the worktree of the
+  current folder, in the same way as `watchd role` (W11.6). Outside a git worktree it does nothing
+  and exits 0. An unknown value exits 1 with an error that has the value. A state file with no
+  work kind still loads.
+- W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter in `workflow.adapter`,
   with the worktree as its current folder. Output `N M` gives `N/M` for `implement`. Other output,
   a missing script, or a failure gives no progress.
 
