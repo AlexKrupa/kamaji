@@ -150,6 +150,7 @@ and sets the kind. Each term answers one question.
 | `architectural` | A size with a spec and a plan |
 | adapter | The folder `workflow/<adapter>/` that connects one workflow plugin. `workflow.adapter` of the config has its name. |
 | `phases.toml` | An adapter file: the skill of each phase |
+| `rules.md` | An adapter file: the rules that override the skills of the plugin, from the entry phase on |
 | `progress.sh` | An adapter file: `<plan>` prints `N M`, the done and total tasks, or nothing. `watchd` runs it. |
 | `execution.sh`, `execution.md` | Adapter files for `exec`: the modes and the skill of each, and the rule to pick a mode |
 | `open-findings.sh` | An adapter file: it lists the open findings for the review session |
