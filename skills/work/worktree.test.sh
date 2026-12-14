@@ -72,6 +72,14 @@ check "creates a worktree for a branch with no worktree: herdr calls" \
   "herdr worktree list --cwd $repo
 herdr worktree create --cwd $repo --branch feat --no-focus" "$(cat "$MOCK_LOG")"
 
+git -C "$repo" worktree add -q "$tmp/gone" feat
+rm -rf "$tmp/gone"
+: >"$MOCK_LOG"
+"$script" feat --repo "$repo" >/dev/null 2>&1; code=$?
+check "prunes a worktree with a missing folder before the create: exit 0" 0 "$code"
+check "prunes a worktree with a missing folder before the create: git list" \
+  "" "$(git -C "$repo" worktree list --porcelain | grep prunable)"
+
 : >"$MOCK_LOG"
 err=$("$script" nope --repo "$repo" 2>&1 >/dev/null); code=$?
 check "exits 2 for a branch that does not exist: exit 2" 2 "$code"

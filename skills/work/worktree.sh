@@ -42,6 +42,8 @@ if [[ -n "$existing" ]]; then
     IFS=$'\t' read -r workspace root_pane <<<"$opened"
   fi
 else
+  # git refuses a new worktree on the path of a registered worktree whose folder is gone.
+  git -C "$repo" worktree prune
   made=$("$mux" worktree-create "$repo" "$branch") || exit 1
   IFS=$'\t' read -r path workspace root_pane <<<"$made"
 fi
