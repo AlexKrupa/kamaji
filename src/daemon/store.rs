@@ -582,7 +582,11 @@ impl Store {
         self.write_text(&path, &(lines_of(events) + &newer));
     }
 
+    /// No values create no file: the sweep removes an inbox file of a key with no watch.
     fn append_lines<T: Serialize>(&self, path: &Path, values: &[T]) {
+        if values.is_empty() {
+            return;
+        }
         let text = lines_of(values);
         let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
         if let Ok(mut file) = file {
