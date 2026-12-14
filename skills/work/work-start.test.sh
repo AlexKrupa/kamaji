@@ -83,8 +83,6 @@ sleep "${MOCK_SLEEP:-0}"
 { printf '%s\n' "$@"; cat; } >"$MOCK_AFTER_TURN.part" && mv "$MOCK_AFTER_TURN.part" "$MOCK_AFTER_TURN"
 EOF
 # Fake glab: fetch-gitlab-mr.sh needs it on PATH. The fetch subcommand makes no glab call.
-# `mr list` prints MOCK_GLAB_MRS, and `api user` prints the user MOCK_GLAB_USER. Each fails if its
-# variable is not set.
 cat >"$tmp/bin/glab" <<'EOF'
 #!/bin/sh
 printf 'glab %s\n' "$*" >>"$MOCK_LOG"
@@ -101,7 +99,6 @@ printf 'start-fake'  >>"$MOCK_LOG"
 printf ' [%s]' "$@" >>"$MOCK_LOG"
 echo >>"$MOCK_LOG"
 EOF
-# Fake watchd: logs each call. `config get bots.authors` prints the default bot authors.
 cat >"$tmp/bin/watchd" <<'EOF'
 #!/bin/sh
 printf 'watchd %s\n' "$*" >>"$MOCK_LOG"
@@ -992,7 +989,7 @@ check "new mode uses the default harness with no pane: agent of that harness sta
   "herdr agent start abc-0-route-flaky-mr-12-wt-p1 --kind fake --pane wT:p1 -- --fake-name route flaky mr 12" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
-# --role: sets the worktree role, also with --skill. bot and theirs also set the kind change.
+# --role: sets the worktree role, also with --skill.
 watch_line='After the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
 fresh_repo
 push_branch ABC-5/bump-it
@@ -1024,7 +1021,6 @@ check "role bot, stdin: exit 0" 0 "$code"
 check "role bot, stdin: the prompt has the watch line" \
   $'/bump https://g/mr/5\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
 
-# No --role in existing mode: the author of the open PR gives the role.
 mrs_of() { printf '[{"iid":5,"author":{"username":"%s"}}]' "$1"; }
 fresh_repo
 push_branch ABC-5/own
@@ -1056,6 +1052,10 @@ fresh_repo
 push_branch ABC-5/no-user
 MOCK_GLAB_MRS=$(mrs_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track
 check "PR with no glab user: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+fresh_repo
+push_branch ABC-5/no-pr
+MOCK_GLAB_USER=tester run 'task' 'No PR' --branch ABC-5/no-pr --no-track
+check "no PR: no user lookup" "" "$(grep '^glab api' "$MOCK_LOG")"
 
 fresh_repo
 run 'task' 'Fix typo'
@@ -1064,5 +1064,7 @@ check "no role: the prompt is stdin" "task" "$(cat "$MOCK_PROMPT")"
 run 'task' 'Fix typo two' --role foo
 check "role foo: exit 1" 1 "$code"
 check "role foo: message" "work-start: --role needs mine, theirs, or bot" "$err"
+run 'task' 'Fix typo three' --role ''
+check "empty role: exit 1" 1 "$code"
 
 exit $fail

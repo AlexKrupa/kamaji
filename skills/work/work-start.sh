@@ -44,10 +44,10 @@
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
-# --role, existing mode gets it from the author of the open PR of the branch: the glab user gives
-# mine, an author that contains a line of `watchd config get bots.authors` gives bot, another author
-# gives theirs. No PR or a glab error gives mine. Other modes default to mine. Roles bot and theirs
-# also set the kind `change`, and the first prompt gets a second line: watch the PR.
+# --role, existing mode gets the role from the author of the open PR of the branch. The glab user
+# gives mine. An author that contains a line of `watchd config get bots.authors` gives bot. Another
+# author gives theirs. No PR or a glab error gives mine. Other modes default to mine. Roles bot and
+# theirs also set the kind `change`. Their first prompt gets a second line: watch the PR.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -104,13 +104,13 @@ add_watch_line() {
     || prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
 }
 
-# pr_role: the role of $branch from the author of its open PR.
 pr_role() {
   local author me bot
   author=$(glab mr list --source-branch "$branch" --output json 2>/dev/null \
     | jq -r 'if length == 1 then .[0].author.username else empty end') || author=""
+  if [[ -z $author ]]; then echo mine; return; fi
   me=$(glab api user 2>/dev/null | jq -r '.username // empty') || me=""
-  if [[ -z $author || -z $me || ${author,,} == "${me,,}" ]]; then echo mine; return; fi
+  if [[ -z $me || ${author,,} == "${me,,}" ]]; then echo mine; return; fi
   while IFS= read -r bot; do
     if [[ -n $bot && ${author,,} == *"${bot,,}"* ]]; then echo bot; return; fi
   done < <("$watch_client" config get bots.authors 2>/dev/null)
@@ -148,7 +148,7 @@ while (($#)); do
       [[ $# -ge 3 ]] || die "--skill needs a skill and args"
       skill=$2; skill_args=$3; shift 3 ;;
     --role)
-      [[ $# -ge 2 ]] || die "--role needs mine, theirs, or bot"
+      [[ $# -ge 2 && -n $2 ]] || die "--role needs mine, theirs, or bot"
       role=$2; shift 2 ;;
     --) shift; agent_args=("$@"); break ;;
     -*) die "unknown option: $1" ;;
