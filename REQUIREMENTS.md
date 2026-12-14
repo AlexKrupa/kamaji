@@ -1283,11 +1283,12 @@ from a design spec that the user approved.
 - W29.8 (spec) watchd and the skills never assign the user. Assignment is a manual action of the
   user on the forge.
 - W29.9 (spec) `work-start.sh --skill` gets `--role ROLE` from the daemon and runs `watchd role
-  ROLE` in the new worktree. For `bot`, it also runs `watchd kind change`. With the role `bot` or
-  `theirs`, also with no `--skill`, the first prompt has a second line: watch the PR with
-  `references/watch/common.md` and the role file of the role.
-- W29.10 (spec) `/work` on an existing PR passes `--role bot` to `work-start.sh` if the PR author
-  matches a line of `watchd config get bots.authors`. The match ignores case. The client has no
-  forge data and does not decide this.
+  ROLE` in the new worktree. For `bot` and `theirs`, it also runs `watchd kind change`. With the
+  role `bot` or `theirs`, also with no `--skill`, the first prompt has a second line: watch the PR
+  with `references/watch/common.md` and the role file of the role.
+- W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from the author of the open
+  PR of the branch. The glab user gives `mine`. An author that matches a line of
+  `watchd config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore
+  case. No PR or a glab error gives `mine`. The client has no forge data and does not decide this.
 - W29.11 (spec) `watchd config get bots.authors` prints one author substring on each line. An empty
   list prints nothing.

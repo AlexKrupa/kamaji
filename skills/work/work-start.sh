@@ -43,10 +43,11 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
-# --role ROLE (mine, theirs, or bot; default mine) is the role of the worktree. New and stack mode,
-# and existing mode with no --skill, set it with `watchd role`. With --skill, the skill sets the
-# role, unless --role is given: then the script sets it. Role bot also sets the kind `change`. With
-# role bot or theirs, the first prompt has a second line: watch the PR.
+# --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
+# --role, existing mode gets it from the author of the open PR of the branch: the glab user gives
+# mine, an author that contains a line of `watchd config get bots.authors` gives bot, another author
+# gives theirs. No PR or a glab error gives mine. Other modes default to mine. Roles bot and theirs
+# also set the kind `change`, and the first prompt gets a second line: watch the PR.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -95,7 +96,25 @@ short_slug() {
 # The role is only for the herdr sidebar and the watch: an error does not stop the work.
 set_role() {
   (cd "$1" && "$watch_client" role "$role" \
-    && { [[ $role != bot ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
+    && { [[ $role == mine ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
+}
+
+add_watch_line() {
+  [[ $role == mine ]] \
+    || prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
+}
+
+# pr_role: the role of $branch from the author of its open PR.
+pr_role() {
+  local author me bot
+  author=$(glab mr list --source-branch "$branch" --output json 2>/dev/null \
+    | jq -r 'if length == 1 then .[0].author.username else empty end') || author=""
+  me=$(glab api user 2>/dev/null | jq -r '.username // empty') || me=""
+  if [[ -z $author || -z $me || ${author,,} == "${me,,}" ]]; then echo mine; return; fi
+  while IFS= read -r bot; do
+    if [[ -n $bot && ${author,,} == *"${bot,,}"* ]]; then echo bot; return; fi
+  done < <("$watch_client" config get bots.authors 2>/dev/null)
+  echo theirs
 }
 
 git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repo: $PWD"
@@ -112,7 +131,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
-reset_local="" no_track="" harness="" skill="" skill_args="" role="" role_given=""
+reset_local="" no_track="" harness="" skill="" skill_args="" role=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -130,7 +149,7 @@ while (($#)); do
       skill=$2; skill_args=$3; shift 3 ;;
     --role)
       [[ $# -ge 2 ]] || die "--role needs mine, theirs, or bot"
-      role=$2; role_given=1; shift 2 ;;
+      role=$2; shift 2 ;;
     --) shift; agent_args=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *)
@@ -141,8 +160,7 @@ while (($#)); do
   esac
 done
 
-role=${role:-mine}
-[[ $role == mine || $role == theirs || $role == bot ]] || die "--role needs mine, theirs, or bot"
+[[ -z $role || $role == mine || $role == theirs || $role == bot ]] || die "--role needs mine, theirs, or bot"
 if [[ -n $existing ]]; then
   [[ -z $base$split ]] \
     || die "usage: work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]\
@@ -217,8 +235,9 @@ else
   prompt=$(cat)
   [[ -n $prompt ]] || die "no prompt text on stdin"
 fi
-if [[ $role == bot || $role == theirs ]]; then
-  prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
+if [[ -z $existing ]]; then
+  role=${role:-mine}
+  add_watch_line
 fi
 
 if [[ -z $existing ]]; then
@@ -350,7 +369,9 @@ if [[ -n $existing ]]; then
     echo "work-start: $branch is open in workspace $workspace already" >&2
     exit 5
   fi
-  if [[ -z $skill || -n $role_given ]]; then set_role "$worktree"; fi
+  role=${role:-$(pr_role)}
+  add_watch_line
+  set_role "$worktree"
   mode=existing base=""
 else
   git -C "$main" fetch --quiet origin || die "git fetch origin failed"
