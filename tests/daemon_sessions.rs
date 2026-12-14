@@ -357,6 +357,31 @@ fn the_harness_process_comes_back_in_the_grace_period_the_inbox_stays() {
 }
 
 #[test]
+fn an_away_session_does_not_make_its_worktree_watching() {
+    let w = Watchd::new();
+    let id = w.session_id();
+    let author = w.author_key();
+    let repo = w.env.repo.canonicalize().unwrap();
+    w.fake(&author, "state", r#"{"version": 5, "present": []}"#);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    let first = session();
+    let waiter = w.start(w.as_session(w.wait_command(), &id, first.id()));
+    wait_for(10, || w.waiting(&id));
+    let watching = wait_for(10, || w.worktree_state(&repo)["phase"] == "watching");
+
+    end(first);
+    let away = wait_for(5, || !harness_gone_at(&w, &id).is_null());
+    let exited = waiter.wait(5).map(|run| run.code);
+    let left = wait_for(10, || w.worktree_state(&repo)["phase"] != "watching");
+
+    assert!(watching, "{}", w.worktree_state(&repo));
+    assert!(away, "{}", w.state());
+    assert_eq!(exited, Some(0));
+    assert!(left, "{}", w.worktree_state(&repo));
+    assert!(w.has_watch(&author), "{}", w.log());
+}
+
+#[test]
 fn no_waiter_comes_back_the_watches_end_after_the_grace_period() {
     let mut w = Watchd::new();
     w.env.set_env("WATCHD_GRACE_SECONDS", "2");

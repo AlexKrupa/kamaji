@@ -9,6 +9,8 @@
 #          conflict, and the status values of the last check of each key of the worktree
 #        folders: the folder of each herdr workspace
 #   out: {<id>: {watch_role, watch_phase, watch_status, watch_stack, watch_conflict, watch_kind}}.
+#        With no live agent, the role is the stored role of the worktree, except `hub`: a hub
+#        is a session, not work in the worktree.
 #        An empty value clears the token. `watch_kind` is `problem` for the work of a problem,
 #        else empty.
 #
@@ -33,7 +35,7 @@ def worktree_path($worktrees):
           {watch_role: ($state.role // $watches[0].role), watch_phase: ($state.phase // ""),
            watch_status: ([$watches[].forge_status[]] | ordered_unique | join(","))}
         else
-          {watch_role: ($state.role // ""), watch_phase: ($state.phase // ""),
+          {watch_role: (if $state.role == "hub" then "" else $state.role // "" end), watch_phase: ($state.phase // ""),
            watch_status: ([$state.status // {} | .[][]] | ordered_unique | join(","))}
         end)
        + {watch_stack: (if ($state.stack // [] | length) >= 2 then "1" else "" end),

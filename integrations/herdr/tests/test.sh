@@ -112,6 +112,12 @@ check "sidebar: no live agent shows the status of the worktree checks" \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "mine", "phase": "done",
     "status": {"app-1": ["pipeline-failed"], "app-1-review-5": ["unaddressed", "pipeline-failed"]}}}, "folders": {"wR": "/r/w"},
     "watches": []}')"
+check "sidebar: a hub role with no live hub gives no role" '' \
+  "$(sidebar '{"worktrees": {"/r": {"role": "hub"}}, "folders": {"wH": "/r"},
+    "watches": [{"role": "hub", "repo": "/r", "live": false, "forge_status": []}]}' | jq -r '.wH.watch_role')"
+check "sidebar: a live hub gives the hub role" hub \
+  "$(sidebar '{"worktrees": {"/r": {"role": "hub"}}, "folders": {"wH": "/r"},
+    "watches": [{"role": "hub", "repo": "/r", "live": true, "forge_status": []}]}' | jq -r '.wH.watch_role')"
 check "sidebar: a workspace in no worktree gets no tokens" '{}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "bump"}}, "folders": {"wO": "/other"}, "watches": []}')"
 
@@ -381,5 +387,31 @@ for _ in $(seq 150); do grep -q 'wF.*watch_stack=1' "$tmp/herdr.log" || sleep 0.
 kill "$follower"
 check "a cd into a stacked worktree shows with no new sidebar line" 1 \
   "$(grep -c 'wF.*watch_stack=1' "$tmp/herdr.log")"
+
+# A daemon that restarts closes the socket, and `watchd follow` then fails at once.
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/gone-watchd"
+chmod +x "$tmp/bin/gone-watchd"
+mkdir -p "$tmp/state5/watchd"
+XDG_STATE_HOME=$tmp/state5 WATCHD=$tmp/bin/gone-watchd ../watch.sh watch 2>"$tmp/follower.err" &
+follower=$!
+sleep 3
+check "watchd follow that fails at once: the follower lives" alive \
+  "$(kill -0 "$follower" 2>/dev/null && echo alive || cat "$tmp/follower.err")"
+kill "$follower" 2>/dev/null
+
+# A copy of the plugin that logs each start of the script.
+mkdir -p "$tmp/plugin" "$tmp/state6/watchd"
+cp ../sidebar.jq ../order.jq "$tmp/plugin/"
+sed 's/^set -u$/set -u; echo start >>"$STARTS"/' ../watch.sh >"$tmp/plugin/watch.sh"
+chmod +x "$tmp/plugin/watch.sh"
+STARTS=$tmp/starts XDG_STATE_HOME=$tmp/state6 WATCHD=$tmp/bin/fake-watchd \
+  "$tmp/plugin/watch.sh" watch &
+follower=$!
+sleep 1
+touch "$tmp/plugin/watch.sh"
+for _ in $(seq 30); do [ "$(wc -l <"$tmp/starts")" -ge 2 ] || sleep 0.1; done
+check "a new watch.sh while the daemon runs: the follower starts it" 2-alive \
+  "$(wc -l <"$tmp/starts" | tr -d ' ')-$(kill -0 "$follower" 2>/dev/null && echo alive)"
+kill "$follower" 2>/dev/null
 
 exit "$fail"

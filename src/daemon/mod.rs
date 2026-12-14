@@ -730,7 +730,8 @@ impl Daemon {
                     }
                     watch
                 };
-                memory.store.watches().into_iter().map(canonical).collect()
+                let live = |watch: &Watch| memory.store.live_session(&watch.session);
+                memory.store.watches().into_iter().filter(live).map(canonical).collect()
             });
             (states, watches, memory.store.reviews())
         };

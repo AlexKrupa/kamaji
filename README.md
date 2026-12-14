@@ -276,8 +276,9 @@ flowchart TB
   facts (`src/core/phase.rs`): the PRs, the watch, the newest artifact, the commits after the spec
   or plan, and the `watchd kind` value. The first matching rule gives the phase (`design`,
   `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`, `watching`,
-  `stopped`, or `done`). A hub has no phase. A worktree with no kind and no artifact has none. The
-  daemon stores the phase in the worktree state. For a worktree with a plan, it runs
+  `stopped`, or `done`). Only the watch of a live session gives `watching`. A hub has no phase. A
+  worktree with no kind and no artifact has none. The daemon stores the phase in the worktree
+  state. For a worktree with a plan, it runs
   `progress.sh <plan>` of the adapter in the worktree folder. The script prints `N M` or nothing,
   and the daemon stores it as `progress`. The view shows `implement N/M` for the phase `implement`.
   The adapter folder is `$WATCHD_WORKFLOW/<workflow.adapter>/`. `WATCHD_WORKFLOW` is the folder of
