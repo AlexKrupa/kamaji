@@ -1342,11 +1342,11 @@ impl Store {
         if old.is_none() && request.role == Role::Hub && !self.inbox_has_events(&request.key) {
             self.append_lines(&self.dirs.inbox(&request.key), &self.pending_events(&request.key));
         }
-        // A new watch with the same key keeps the first role of the old watch. A new `mine` watch in
-        // a worktree that an assignment switched gets the role before the switch.
+        // A new watch with the same key keeps the first role of the old watch. A new `mine` watch with
+        // a review key, in a worktree that an assignment switched, gets the role before the switch.
         let first_role = match (&old, request.role) {
             (Some(old), _) => old.first_role,
-            (None, Role::Mine) => self
+            (None, Role::Mine) if is_review_key(&request.key) => self
                 .worktree(&request.repo)
                 .and_then(|state| state.first_role)
                 .unwrap_or(Role::Mine),
