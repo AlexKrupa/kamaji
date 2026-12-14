@@ -100,7 +100,7 @@ fn hub_mode_of(manual: bool, role: Role) -> Result<HubMode, String> {
     match (manual, role) {
         (false, _) => Ok(HubMode::Auto),
         (true, Role::Hub) => Ok(HubMode::Manual),
-        (true, Role::Mine | Role::Theirs | Role::Bump) => {
+        (true, Role::Mine | Role::Theirs | Role::Bot) => {
             Err(format!("--manual applies only to a hub watch, not {}", role.as_str()))
         }
     }
@@ -167,13 +167,15 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
     let slug = repo_slug(&repo)?;
     // A `mine` watch with no `--pr` waits for the events of all PRs of the worktree.
     let role = match (args.review, args.prs.is_empty()) {
-        (true, _) if worktree_role(&top) == Some(Role::Bump) => Role::Bump,
-        (true, _) => Role::Theirs,
+        (true, _) => match worktree_role(&top) {
+            Some(role @ (Role::Bot | Role::Mine)) => role,
+            _ => Role::Theirs,
+        },
         (false, false) => Role::Mine,
         (false, true) if is_author_worktree(&top) => Role::Mine,
         (false, true) => Role::Hub,
     };
-    let key = watch_key(&top, role, args.prs.first().copied())?;
+    let key = watch_key(&top, role, args.review.then(|| args.prs.first().copied()).flatten())?;
     Ok(Target { top, slug, key, role })
 }
 
@@ -443,7 +445,8 @@ fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> R
         .map_err(|_| format!("unknown {name}: {value}"))
 }
 
-/// `config get KEY [--repo PATH]`: the merged value, or nothing for an unset key. It needs no daemon.
+/// `config get KEY [--repo PATH]`: the merged value, one line for each item of a list of strings,
+/// or nothing for an unset key. It needs no daemon.
 pub fn config(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     match args.next().as_deref() {
@@ -475,6 +478,12 @@ pub fn config(args: Vec<String>) -> i32 {
     match value {
         Some(serde_json::Value::String(text)) => println!("{text}"),
         Some(serde_json::Value::Bool(flag)) => println!("{flag}"),
+        Some(serde_json::Value::Array(items)) if items.iter().all(serde_json::Value::is_string) => {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .for_each(|item| println!("{item}"));
+        }
         Some(serde_json::Value::Null) => {}
         _ => return die(&format!("unknown key: {key}")),
     }

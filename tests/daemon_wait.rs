@@ -46,7 +46,7 @@ fn watch_reset_deletes_the_forge_state() {
 }
 
 #[test]
-fn review_watch_in_a_mine_worktree_or_a_worktree_with_no_role_has_the_theirs_role() {
+fn review_watch_has_the_theirs_role_with_no_worktree_role_and_the_mine_role_in_a_mine_worktree() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "sleep", "5");
@@ -57,7 +57,7 @@ fn review_watch_in_a_mine_worktree_or_a_worktree_with_no_role_has_the_theirs_rol
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
 
     assert_eq!(no_role, "theirs");
-    assert_eq!(w.watch_of(&review)["role"], "theirs", "{}", w.state()["watches"]);
+    assert_eq!(w.watch_of(&review)["role"], "mine", "{}", w.state()["watches"]);
 }
 
 #[test]

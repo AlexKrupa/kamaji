@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::role::Role;
 use crate::local::git;
 use crate::paths::home;
 
@@ -18,6 +19,7 @@ const BUILT_IN_ROUTES: [&str; 3] = ["review", "bump", "debug"];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    pub bots: Bots,
     pub routes: Routes,
     pub ticket: Ticket,
     pub workflow: Workflow,
@@ -27,6 +29,13 @@ impl Default for Config {
     fn default() -> Config {
         parse(defaults_table(), Path::new("")).expect("the built-in defaults are a valid config")
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bots {
+    /// Substrings of the author name, matched ignoring case. A PR of a matching author is a bot PR.
+    pub authors: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -65,9 +74,32 @@ pub struct Route {
     /// The followers show one notification for the start of the agent.
     #[serde(default)]
     pub notify: bool,
+    /// The role of the agent. Not allowed on `review`, which is always `theirs`.
+    pub role: Option<RouteRole>,
 }
 
-/// Exactly one of `label`, `comment`, and `trunk-job`, and `author` only with `comment`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouteRole {
+    Mine,
+    Bot,
+}
+
+/// The role of the agent of a route.
+pub fn route_role(name: &str, route: &Route) -> Role {
+    let default = match name {
+        "review" => return Role::Theirs,
+        "bump" => RouteRole::Bot,
+        _ => RouteRole::Mine,
+    };
+    match route.role.unwrap_or(default) {
+        RouteRole::Mine => Role::Mine,
+        RouteRole::Bot => Role::Bot,
+    }
+}
+
+/// Exactly one of `label`, `comment`, and `trunk-job`, or `author` alone. `author` with
+/// `comment` is the author of the comment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Match {
@@ -75,7 +107,7 @@ pub struct Match {
     pub label: Option<String>,
     /// A regex for the body of a comment.
     pub comment: Option<String>,
-    /// The exact author of the comment.
+    /// The exact author of the comment with `comment`. Alone, a glob for the author of a PR.
     pub author: Option<String>,
     /// A glob for the name of a failed trunk job.
     pub trunk_job: Option<String>,
@@ -89,12 +121,16 @@ pub enum Matcher {
         author: Option<String>,
     },
     TrunkJob(String),
+    Author(String),
 }
+
+const NEEDS_ONE: &str = "needs exactly one of label, comment, trunk-job, and author";
 
 impl Match {
     fn kind(&self) -> Result<Matcher, String> {
         let author = self.author.clone();
         match (&self.label, &self.comment, &self.trunk_job) {
+            (None, None, None) => author.map(Matcher::Author).ok_or_else(|| NEEDS_ONE.to_string()),
             (Some(_), None, None) | (None, None, Some(_)) if author.is_some() => {
                 Err("author needs a comment".to_string())
             }
@@ -103,7 +139,7 @@ impl Match {
             (None, Some(comment), None) => regex::Regex::new(comment)
                 .map(|regex| Matcher::Comment { regex, author })
                 .map_err(|error| format!("comment: {error}")),
-            _ => Err("needs exactly one of label, comment, and trunk-job".to_string()),
+            _ => Err(NEEDS_ONE.to_string()),
         }
     }
 }
@@ -275,6 +311,12 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     let error = |key: &str, error: ConfigError| ConfigError::new(path, format!("{key}: {}", error.text));
     for (name, route) in &config.routes.0 {
         let key = format!("routes.{name}");
+        if name == "review" && route.role.is_some() {
+            return Err(error(
+                &format!("{key}.role"),
+                ConfigError::new(path, "the review route is always theirs"),
+            ));
+        }
         let built_in = BUILT_IN_ROUTES.contains(&name.as_str());
         match (&route.matcher, built_in) {
             (Some(_), true) => return Err(error(&key, ConfigError::new(path, "a built-in route has no match"))),
@@ -619,6 +661,69 @@ mod tests {
         );
 
         assert!(text.contains("needs exactly one of"), "{text}");
+    }
+
+    #[test]
+    fn role_on_review_is_an_error() {
+        let text = project_error("role-review", "[routes.review]\nrole = \"bot\"\n");
+
+        assert!(text.contains("routes.review.role"), "{text}");
+    }
+
+    #[test]
+    fn unknown_role_is_an_error() {
+        let text = project_error(
+            "role-unknown",
+            "[routes.flaky]\nskill = \"fix\"\nrole = \"theirs\"\nmatch = { label = \"x\" }\n",
+        );
+
+        assert!(text.contains("theirs"), "{text}");
+    }
+
+    #[test]
+    fn bump_route_role_is_bot_by_default() {
+        let config = Config::default();
+        let custom = Route {
+            matcher: None,
+            skill: Some("fix".to_string()),
+            args: None,
+            prompt: None,
+            ask: None,
+            notify: false,
+            role: None,
+        };
+
+        assert_eq!(route_role("bump", config.routes.get("bump").unwrap()), Role::Bot);
+        assert_eq!(route_role("review", config.routes.get("review").unwrap()), Role::Theirs);
+        assert_eq!(route_role("debug", config.routes.get("debug").unwrap()), Role::Mine);
+        assert_eq!(route_role("x", &custom), Role::Mine);
+        assert_eq!(
+            route_role(
+                "x",
+                &Route {
+                    role: Some(RouteRole::Bot),
+                    ..custom
+                }
+            ),
+            Role::Bot
+        );
+    }
+
+    #[test]
+    fn author_match_alone_is_a_matcher() {
+        let matcher = Match {
+            label: None,
+            comment: None,
+            author: Some("copy-bot*".to_string()),
+            trunk_job: None,
+        };
+
+        assert!(matches!(matcher.kind(), Ok(Matcher::Author(glob)) if glob == "copy-bot*"));
+    }
+
+    #[test]
+    fn bots_authors_default() {
+        assert_eq!(Config::default().bots.authors, ["renovate", "dependabot"]);
     }
 
     #[test]

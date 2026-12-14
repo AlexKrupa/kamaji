@@ -985,4 +985,29 @@ check "new mode uses the default harness with no pane: agent of that harness sta
   "herdr agent start abc-0-route-flaky-mr-12-wt-p1 --kind fake --pane wT:p1 -- --fake-name route flaky mr 12" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
+# --role: sets the worktree role, also with --skill. bot also sets the kind change.
+watch_line='After the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
+fresh_repo
+push_branch ABC-5/bump-it
+run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5
+check "role bot: exit 0" 0 "$code"
+check "role bot: sets the role, then the kind" $'watchd role bot\nwatchd kind change' \
+  "$(grep '^watchd' "$MOCK_LOG")"
+check "role bot: the prompt has the watch line" \
+  $'SKILL <bump> <https://g/mr/5>\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+fresh_repo
+push_branch ABC-5/review-me
+run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
+check "role theirs: exit 0" 0 "$code"
+check "role theirs: sets the role, no kind" "watchd role theirs" "$(grep '^watchd' "$MOCK_LOG")"
+check "role theirs: the prompt has the watch line" \
+  $'SKILL <review-pr> <https://g/mr/5>\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+fresh_repo
+run 'task' 'Fix typo'
+check "no role: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "no role: the prompt is stdin" "task" "$(cat "$MOCK_PROMPT")"
+run 'task' 'Fix typo two' --role foo
+check "role foo: exit 1" 1 "$code"
+check "role foo: message" "work-start: --role needs mine, theirs, or bot" "$err"
+
 exit $fail

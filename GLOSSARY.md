@@ -24,8 +24,8 @@ the GitLab-specific files use GitLab words.
 | integration | The folder that connects one harness to this setup (`integrations/<harness>/`) |
 | harness process | One running harness in a pane |
 | session | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
-| agent | A session with a role: `hub`, `mine`, `theirs`, or `bump` |
-| role | What an agent does: `hub`, `mine`, `theirs`, or `bump`. A worktree keeps its role also with no agent. Old state files have `author`, `review`, and `debug`. They read as `mine`, `theirs`, and `mine`. |
+| agent | A session with a role: `hub`, `mine`, `theirs`, or `bot` |
+| role | What an agent does: `hub`, `mine`, `theirs`, or `bot`. A worktree keeps its role also with no agent. Old state files have `author`, `review`, and `debug`. They read as `mine`, `theirs`, and `mine`. |
 | session states | live (the harness process runs), away (it is gone), back (a wait of the session came again), ended (away for the grace period) |
 
 ## Places
@@ -180,7 +180,7 @@ and sets the kind. Each term answers one question.
 
 | Term | Definition |
 | --- | --- |
-| role file | `references/watch/author.md` (`mine`), `review.md` (`theirs`), or `bump.md`: the events of a role and the action for each |
+| role file | `references/watch/author.md` (`mine`), `review.md` (`theirs`), or `bot.md` (`bot`): the events of a role and the action for each |
 | forge file | `references/watch/gitlab.md`: the commands of one forge |
 | harness file | `watchd/integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent |
 

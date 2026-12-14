@@ -22,7 +22,7 @@ use crate::core::watches::SessionKey;
 use crate::core::worktrees::{ReviewLink, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
-use crate::key::worktree_top;
+use crate::key::{is_review_key, worktree_top};
 use crate::local::repo_of;
 use crate::paths::session_id;
 use crate::platform::{now_seconds, process_alive};
@@ -256,7 +256,7 @@ async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
         }
         // The check of a reviewed PR goes on after the agent ends.
         if let (true, Some(number), Ok(worktree)) = (
-            request.role.uses_review_key(),
+            is_review_key(&request.key),
             request.prs.first(),
             request.repo.canonicalize(),
         ) {
@@ -310,7 +310,7 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         .map(|watch| {
             let filter = match watch.role {
                 Role::Mine => watch.prs.as_slice(),
-                Role::Hub | Role::Theirs | Role::Bump => &[],
+                Role::Hub | Role::Theirs | Role::Bot => &[],
             };
             (watch.key.clone(), watch.role, filter)
         })

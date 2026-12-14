@@ -120,7 +120,7 @@ pub fn prune_items(items: &mut Items, present: &[String], hub_present: Option<&[
     items.items.retain(|item| {
         let is_worktree = match role {
             Role::Hub => false,
-            Role::Mine | Role::Theirs | Role::Bump => true,
+            Role::Mine | Role::Theirs | Role::Bot => true,
         };
         match item.owner {
             Owner::Agent => true,

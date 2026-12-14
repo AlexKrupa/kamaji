@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::retry::Retry;
 use super::{Action, Decision, RouteStart, Routing, routing};
-use crate::config::{Config, Route, Vars, glob_matches};
+use crate::config::{Config, Route, Vars, glob_matches, route_role};
 use crate::core::eventlog::{EventRoute, LogLine, RouteAction, StartFailedLine, route_line, start_failed_line};
 use crate::core::items::RowEvent;
 use crate::daemon::store;
@@ -246,6 +246,7 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str) -> Result<NewS
     Ok(NewStart {
         placeholder: placeholder.clone(),
         title: start.title.clone(),
+        role: route_role(&start.route, route),
         launch: route.launch(&vars).map_err(|error| error.to_string())?,
     })
 }
@@ -366,13 +367,15 @@ fn start_agent(
         branch: &start.branch,
         note: "",
     };
-    let result = built_in(ctx.config, start.route)
+    let route = built_in(ctx.config, start.route);
+    let result = route
         .launch(&vars)
         .map_err(|error| StartError::Failed(error.to_string()))
         .and_then(|launch| {
             let start = AgentStart {
                 title: start.title.clone(),
                 branch: start.branch.clone(),
+                role: route_role(start.route, route),
                 launch,
             };
             tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, &start))
@@ -525,6 +528,7 @@ mod tests {
                 prompt: None,
                 ask: None,
                 notify: true,
+                role: None,
             },
         );
 
@@ -686,6 +690,7 @@ mod tests {
                 prompt: Some("Fix {url} on {branch}.{note}".to_string()),
                 ask: ask.map(str::to_string),
                 notify: true,
+                role: None,
             },
         );
         setup
@@ -845,6 +850,7 @@ mod tests {
                 prompt: Some("Review {url}".to_string()),
                 ask: None,
                 notify: true,
+                role: None,
             },
         );
 

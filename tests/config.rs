@@ -71,3 +71,20 @@ fn config_get_fails_for_unknown_key() {
     assert_eq!(run.code, 1);
     assert!(run.err.contains("unknown key: routes.nope.skill"), "{}", run.err);
 }
+
+#[test]
+fn config_get_prints_a_list_one_item_on_each_line() {
+    let env = TestEnv::new();
+    write_user_file(&env, "[bots]\nauthors = []\n");
+
+    let default = config_get(&TestEnv::new(), &env.repo, &["bots.authors"]);
+    let empty = config_get(&env, &env.repo, &["bots.authors"]);
+
+    assert_eq!(
+        (default.code, default.out.as_str()),
+        (0, "renovate\ndependabot"),
+        "{}",
+        default.err
+    );
+    assert_eq!((empty.code, empty.out.as_str()), (0, ""), "{}", empty.err);
+}

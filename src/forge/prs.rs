@@ -16,6 +16,7 @@ macro_rules! mr_base_fields {
     mergeUser { username }
     headPipeline { id status sha mergeRequestEventType }
     approvedBy { nodes { username } }
+    assignees { nodes { username } }
     detailedMergeStatus conflicts mergeable
     mergeabilityChecks { identifier status }"
     };
@@ -30,6 +31,12 @@ pub struct Username {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Nodes<T> {
     pub nodes: Vec<T>,
+}
+
+impl<T> Default for Nodes<T> {
+    fn default() -> Self {
+        Nodes { nodes: Vec::new() }
+    }
 }
 
 /// Also the format of a PR cache file. With a fine-grained token, GraphQL gives no discussions,
@@ -73,6 +80,8 @@ pub struct GqlMrBase {
     pub merge_user: Option<Username>,
     pub head_pipeline: Option<GqlPipeline>,
     pub approved_by: Nodes<Username>,
+    #[serde(default)]
+    pub assignees: Nodes<Username>,
     pub detailed_merge_status: Option<String>,
     pub conflicts: Option<bool>,
     pub mergeable: Option<bool>,
@@ -426,6 +435,7 @@ pub struct Unaddressed {
 #[derive(Clone, Debug)]
 pub struct NormPr {
     pub number: u64,
+    pub assignees: Vec<String>,
     pub title: String,
     pub url: String,
     pub branch: String,
@@ -574,6 +584,13 @@ pub fn normalize(data: &MrData, me: &str) -> NormPr {
     let threads_block_merge = failed == ["DISCUSSIONS_NOT_RESOLVED"];
     NormPr {
         number: pr.base.iid.parse().unwrap_or(0),
+        assignees: pr
+            .base
+            .assignees
+            .nodes
+            .iter()
+            .map(|user| user.username.clone())
+            .collect(),
         title: pr.base.title.clone(),
         url: pr.base.web_url.clone(),
         branch: pr.base.source_branch.clone(),
@@ -736,6 +753,7 @@ fn new_state(pr: &NormPr, old: &PrState, me: &str, now: i64) -> PrState {
         draft: Some(pr.draft),
         pipeline: pr.pipeline.clone(),
         approved_by: Some(pr.approved_by.clone()),
+        assignees: Some(pr.assignees.clone()),
         title: Some(pr.title.clone()),
         description: Some(pr.description.clone()),
         labels: Some(pr.labels.clone()),
@@ -834,6 +852,16 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
     }
     for user in minus(&old_approved, &now_approved).iter().filter(|user| *user != me) {
         events.push(event(EventKind::Unapproved, pr, user, "approval removed", None));
+    }
+    if let Some(old_assignees) = &old.assignees {
+        let was = old_assignees.iter().any(|user| user == me);
+        let is = pr.assignees.iter().any(|user| user == me);
+        if is && !was {
+            events.push(event(EventKind::Assigned, pr, "", "you are an assignee", None));
+        }
+        if was && !is {
+            events.push(event(EventKind::Unassigned, pr, "", "you are not an assignee", None));
+        }
     }
     if old.draft.is_some() && new.draft != old.draft && pr.draft_user != me {
         events.push(match pr.draft {
@@ -1100,7 +1128,7 @@ pub(super) mod tests {
         let mut data = json!({"currentUser": {"username": "me"}, "project": {"mergeRequest": {
             "iid": "5", "title": "T", "webUrl": "u", "sourceBranch": "b", "state": "opened",
             "draft": false, "mergeUser": null, "headPipeline": null, "approvedBy": {"nodes": []},
-            "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false,
+            "assignees": {"nodes": []}, "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false,
             "description": "", "labels": [], "diffRefs": null, "awardEmoji": {"nodes": []},
             "discussions": {"nodes": []}}}});
         patch(&mut data["project"]["mergeRequest"]);
@@ -1134,6 +1162,44 @@ pub(super) mod tests {
             .iter()
             .map(|event| serde_json::to_string(event).unwrap())
             .collect()
+    }
+
+    fn assigned(users: &[&str]) -> MrData {
+        let nodes: Vec<Value> = users.iter().map(|user| json!({"username": user})).collect();
+        pr(|m| m["assignees"]["nodes"] = json!(nodes))
+    }
+
+    fn assignment_events(old: Option<&[&str]>, now: &[&str]) -> Vec<EventKind> {
+        let (mut state, _) = compare(&assigned(&[]), None);
+        let key = state.prs.keys().next().unwrap().clone();
+        state.prs.get_mut(&key).unwrap().assignees =
+            old.map(|users| users.iter().map(|user| user.to_string()).collect());
+        let (new_state, events) = compare(&assigned(now), Some(&state));
+        assert_eq!(
+            new_state.prs[&key].assignees,
+            Some(now.iter().map(|user| user.to_string()).collect::<Vec<_>>())
+        );
+        events.iter().map(|event| event.kind).collect()
+    }
+
+    #[test]
+    fn assignee_join_gives_assigned() {
+        assert_eq!(assignment_events(Some(&[]), &["me"]), vec![EventKind::Assigned]);
+    }
+
+    #[test]
+    fn assignee_leave_gives_unassigned() {
+        assert_eq!(assignment_events(Some(&["me"]), &[]), vec![EventKind::Unassigned]);
+    }
+
+    #[test]
+    fn first_check_saves_assignees_with_no_event() {
+        assert!(assignment_events(None, &["me"]).is_empty());
+    }
+
+    #[test]
+    fn other_assignees_give_no_event() {
+        assert!(assignment_events(Some(&[]), &["bob"]).is_empty());
     }
 
     #[test]

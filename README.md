@@ -60,7 +60,7 @@ Callers:
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
-- `bump`, `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role
+- `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role
   of the worktree of the current folder. `watchd kind change|problem|question` sets the work kind
   of the worktree in the same way.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
@@ -122,7 +122,12 @@ notify = true       # One notification "Review agent started" in place of the ev
 [routes.bump]
 skill = "bump"
 args = "{url}"
+role = "bot"        # The role of the agent: "mine" (the default of a custom route) or "bot"
 notify = true
+
+# The PRs of these authors are bot PRs. A substring of the author name or id, ignoring case.
+[bots]
+authors = ["renovate", "dependabot"]
 
 # The debug agent of a failed trunk job. The built-in default also has a `prompt`, which `{note}`
 # fills with the note of the answer to the ask. A `prompt` takes the place of `skill`.
@@ -137,6 +142,7 @@ args = "{url}"
 ask = "Is a flaky-test agent open for this MR?"  # Optional
 match = { label = "flaky" }                      # Or { comment = "^/fix", author = "anna" }
                                                  # Or { trunk-job = "detekt*" }
+                                                 # Or { author = "copy-bot*" }, the PR author
 
 # No defaults
 [ticket]
@@ -149,11 +155,13 @@ adapter = "superpowers"
 ```
 
 - Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
-  and `debug`. Any other name is a custom route. A route has exactly one of `skill` (with
-  optional `args`) or `prompt`: `args` is not allowed with `prompt`. `ask` is an optional text for
-  the hub agent (see "Router"), and `notify` is as above. Variables of `args` and `prompt`: `{url}`,
-  `{number}`, `{title}`, `{branch}`, `{note}`. A value in a file replaces only that field of a
-  built-in route.
+  and `debug`. Any other name is a custom route. `role` is `mine` or `bot`: `bump` has `bot`, and
+  `debug` and a custom route have `mine` by default. `review` is always `theirs`, and a `role` on
+  `review` is a config error. The daemon gives the role to `work-start.sh` with `--role`. A route
+  has exactly one of `skill` (with optional `args`) or `prompt`: `args` is not allowed with
+  `prompt`. `ask` is an optional text for the hub agent (see "Router"), and `notify` is as above.
+  Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, `{note}`. A value in
+  a file replaces only that field of a built-in route.
   - For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are those of the
     MR. For `trunk-job` and `debug`, `{url}` is the pipeline URL and `{branch}` is the trunk.
     `{number}` and `{title}` are empty.
@@ -163,8 +171,13 @@ adapter = "superpowers"
   - `comment`: a regex that is searched in the full body of a note (`^` and `$` anchor it). The
     optional `author` must be the exact author of the note.
   - `trunk-job`: a glob with `*` only, for the name of a failed trunk job.
+  - `author`, with no `comment`: a glob with `*` only on the author of the PR. It matches at the
+    `opened` event of the PR, and it takes the PR before the built-in `bump` route. It lets a
+    custom route take bot PRs that are not dependency bumps.
 - Config errors of routes: no `match`, a `match` on a built-in route, a bad name, two kinds in one
-  `match`, `author` without `comment`, and a bad regex (the error names `routes.<name>.match`).
+  `match`, `author` with `label` or `trunk-job`, and a bad regex (the error names
+  `routes.<name>.match`). `author` alone is the PR author, and `author` with `comment` is the author
+  of the note.
 - The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
   skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
 - `workflow.adapter` is a folder name under `~/.config/agents/workflow/`. The default is
@@ -173,8 +186,9 @@ adapter = "superpowers"
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.
 - `watchd config get <key> [--repo PATH]` prints one merged value, for example
-  `watchd config get routes.review.skill`. An unset key gives no output. An invalid file or an
-  unknown key gives the error on stderr and exit code 1. It needs no daemon.
+  `watchd config get routes.review.skill`. A list, for example `bots.authors`, prints one item on
+  each line. An unset key gives no output. An invalid file or an unknown key gives the error on
+  stderr and exit code 1. It needs no daemon.
 
 ## One watch
 
@@ -217,11 +231,19 @@ sequenceDiagram
   no output: the harness process ends, the session has no watch, or a newer waiter replaces it.
 - If the daemon closes the socket, for example at a restart, `watchd wait` connects again. If the
   send of the events fails, the server puts the events back in the inbox.
-- Role: `watchd watch` gives the watch its role one time. With `--review`, the role is `theirs`, or
-  `bump` in a worktree with the role `bump`. With no `--review`, the role is `hub` in the main
-  worktree on trunk with no `--pr`, else `mine`. The roles are `hub`, `mine`, `theirs`, and `bump`.
-  A state file with the old role `author` or `debug` reads as `mine`, and `review` reads as
-  `theirs`. A `theirs` and a `bump` watch use the review key `<author key>-review-<number>`.
+- Role: `watchd watch` gives the watch its role one time. With `--review`, the role is the role of
+  the worktree if it is `bot` or `mine`, else `theirs`. With no `--review`, the role is `hub` in
+  the main worktree on trunk with no `--pr`, else `mine`. The roles are `hub`, `mine`, `theirs`,
+  and `bot`. A state file with the old role `author` or `debug` reads as `mine`, `review` reads as
+  `theirs`, and `bump` reads as `bot`.
+- Key: `--review` and the PR number give the key `<author key>-review-<number>`, whatever the role.
+  A watch with a review key acts as a review watch. A `bot` or `theirs` watch needs a PR number.
+- Assignment: the forge round reads the assignees of each PR. If the user joins them, the event
+  `assigned` comes, and if the user leaves them, `unassigned` comes. The first check of a PR only
+  saves the assignees. The watch stores `first_role`, the role at its start. On `assigned`, a `bot`
+  or `theirs` watch and its worktree become `mine`, and the key stays. On `unassigned`, they go
+  back to `first_role`. The new role applies in the same round. A `mine` watch keeps its role.
+  Both events wake the agent of every role except the hub.
 - Replace: a `watch` of a second session for a key with a watch takes the watch. The next `wait`
   of the first session gets one `replaced` event for the key.
 - Inherit: a `wait` with `--inherit-watches` and a new session ID takes the watches of the live
@@ -365,19 +387,19 @@ flowchart TB
   of a row with an agent start has a `route` field with the action and the `notify` value of its
   route. The lock is free during the agent starts. An agent start runs `work/work-start.sh` in the
   skill folder `$WATCHD_SCRIPTS`, else `~/.config/agents/skills/`. A `review` or `bump` start runs
-  `work-start.sh <title> --branch <branch> --no-track` on the PR branch. Each other route start
-  makes a new branch in the new mode of `work-start.sh` with `--placeholder <ticket.placeholder>`. A
-  route with `skill` adds `--skill <skill> <args>`, and a route with `prompt` gives the prompt on
-  stdin. The values come from `routes.<name>` of the config (see "Config"). The integration gives
-  the harness and the prompt that runs a skill. Exit code 5 is a branch that is open in a workspace
-  already. A failed or busy start writes a `start-failed` line to the event log, after the route
-  line. Its `action` is the route name, and its `number` is null for a start with no PR. A failed
-  trunk job with a runner failure gets 2 retries at most, in a task of its own. A handled event does
-  not go to the hub inbox. If a forge round has only handled events, the daemon writes the rows of
-  the hub report, and the view shows them. Else all events go to the inbox, and the client gets only
-  the events that the router did not handle. The next hub report also shows the handled rows. In the
-  manual mode of `/hub` (`watchd watch --manual`), the router starts no agent and retries no job:
-  see the table below.
+  `work-start.sh <title> --branch <branch> --no-track --role <role>` on the PR branch. Each other
+  route start makes a new branch in the new mode of `work-start.sh` with `--placeholder
+  <ticket.placeholder>`. A route with `skill` adds `--skill <skill> <args>`, and a route with
+  `prompt` gives the prompt on stdin. The values come from `routes.<name>` of the config (see
+  "Config"). The integration gives the harness and the prompt that runs a skill. Exit code 5 is a
+  branch that is open in a workspace already. A failed or busy start writes a `start-failed` line to
+  the event log, after the route line. Its `action` is the route name, and its `number` is null for
+  a start with no PR. A failed trunk job with a runner failure gets 2 retries at most, in a task of
+  its own. A handled event does not go to the hub inbox. If a forge round has only handled events,
+  the daemon writes the rows of the hub report, and the view shows them. Else all events go to the
+  inbox, and the client gets only the events that the router did not handle. The next hub report
+  also shows the handled rows. In the manual mode of `/hub` (`watchd watch --manual`), the router
+  starts no agent and retries no job: see the table below.
 - Ask: a failed trunk job gives a `RetryJob` for a runner failure, else a start of the `debug`
   route. With `ticket.placeholder` in the config, `debug` always asks. With no placeholder id, the
   row is a handled row with the cell `No placeholder id in the watchd config, no debug agent`, and
@@ -443,7 +465,7 @@ flowchart TB
   | Event | `auto` | `manual` |
   | --- | --- | --- |
   | Review request from a person | Review agent, at the first check after the request, while the PR is not a draft | Pending row with the cell `Review requested`, at the first check. No agent |
-  | Bump PR that requests the review of the user | Bump agent | The same row as a review request |
+  | Bump PR that requests the review of the user | Bump agent (role `bot`) | The same row as a review request |
   | Bump PR with no review request | Bump agent | No row |
   | Failed trunk job, runner failure | Retry, 2 times at most | No row, no retry |
   | Failed trunk job, other failure | The hub agent runs a triage, then answers the ask of the `debug` route, and the daemon starts the debug agent | No row, and the hub agent gets no event |
@@ -451,9 +473,9 @@ flowchart TB
   | To-dos, mentions, comments on PRs of other people, `pull-blocked`, `notice`, items of own worktrees | Rows | Rows |
 
 - Wake sets: for the events that go to a live agent of a worktree, `src/core/filter.rs` gives the
-  wake set of the role (`mine`, `theirs`, or `bump`). The rows with no waking event are handled
-  rows, with the same rules as the hub: they become Info rows of the view, and the agent does not
-  see them.
+  wake set of the role (`mine`, `theirs`, or `bot`). The set of `bot` is the set of `mine` and a
+  passed pipeline. The rows with no waking event are handled rows, with the same rules as the hub:
+  they become Info rows of the view, and the agent does not see them.
 
 Each task takes the `memory` lock before it reads or changes the state in memory or the state
 files: the `Store` of the state files is in the locked `Memory`. After each change, the task sends

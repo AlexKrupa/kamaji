@@ -21,7 +21,7 @@
 # 5. Renames the review reports `<date>-mr-<number>-...` to `<date>-pr-<number>-...`, so that the
 #    hub finds them.
 # 6. Installs the Claude Code plugin from its new marketplace path.
-# 7. Sets the saved roles again. A bump agent then gets the role `bump` when it starts its watch
+# 7. Sets the saved roles again. A bot agent then gets the role `bot` when it starts its watch
 #    again after the upgrade text.
 #
 # Usage: migrate-from-daemon.sh [--dry-run]

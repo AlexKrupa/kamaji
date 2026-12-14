@@ -112,6 +112,8 @@ pub struct PrState {
     pub draft: Option<bool>,
     pub pipeline: Option<PipelineState>,
     pub approved_by: Option<Vec<String>>,
+    #[serde(default)]
+    pub assignees: Option<Vec<String>>,
     pub title: Option<String>,
     pub description: Option<String>,
     pub labels: Option<Vec<String>>,

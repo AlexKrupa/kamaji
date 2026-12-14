@@ -356,6 +356,7 @@ mod tests {
             slug: "app".to_string(),
             repo: setup.base.clone(),
             role: Role::Hub,
+            first_role: Role::Hub,
             prs: Vec::new(),
             max_interval_seconds: 600,
             session: "s".to_string(),

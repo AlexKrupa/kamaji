@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::Launch;
+use crate::core::role::Role;
 use crate::paths::home;
 
 pub trait Workspaces: Send + Sync {
@@ -20,12 +21,14 @@ pub trait Workspaces: Send + Sync {
 pub struct AgentStart {
     pub title: String,
     pub branch: String,
+    pub role: Role,
     pub launch: Launch,
 }
 
 pub struct NewStart {
     pub placeholder: String,
     pub title: String,
+    pub role: Role,
     pub launch: Launch,
 }
 
@@ -48,9 +51,12 @@ impl ScriptWorkspaces {
     fn run_launch<'a>(
         &self,
         mut args: Vec<&'a std::ffi::OsStr>,
+        role: Role,
         launch: &'a Launch,
         repo: &Path,
     ) -> Result<String, StartError> {
+        args.push("--role".as_ref());
+        args.push(role.as_str().as_ref());
         match launch {
             Launch::Skill {
                 skill,
@@ -133,7 +139,7 @@ impl Workspaces for ScriptWorkspaces {
             start.branch.as_ref(),
             "--no-track".as_ref(),
         ];
-        self.run_launch(args, &start.launch, repo).map(|_| ())
+        self.run_launch(args, start.role, &start.launch, repo).map(|_| ())
     }
 
     fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError> {
@@ -143,7 +149,7 @@ impl Workspaces for ScriptWorkspaces {
             "--placeholder".as_ref(),
             start.placeholder.as_ref(),
         ];
-        let output = self.run_launch(args, &start.launch, repo)?;
+        let output = self.run_launch(args, start.role, &start.launch, repo)?;
         serde_json::from_str::<serde_json::Value>(&output)
             .ok()
             .and_then(|json| json["branch"].as_str().map(str::to_string))
@@ -268,6 +274,7 @@ mod tests {
         let start = AgentStart {
             title: "Add foo".to_string(),
             branch: "ABC-1/foo".to_string(),
+            role: Role::Theirs,
             launch: Launch::Skill {
                 skill: "review-pr".to_string(),
                 args: "https://g/pr/5 focus on the API".to_string(),
@@ -293,7 +300,7 @@ mod tests {
         );
         assert_eq!(
             args.unwrap(),
-            "Add foo\n--branch\nABC-1/foo\n--no-track\n--skill\nreview-pr\nhttps://g/pr/5 focus on the API\n"
+            "Add foo\n--branch\nABC-1/foo\n--no-track\n--role\ntheirs\n--skill\nreview-pr\nhttps://g/pr/5 focus on the API\n"
         );
     }
 
@@ -351,6 +358,7 @@ mod tests {
         let new_start = |launch| NewStart {
             placeholder: "route-x-1".to_string(),
             title: "route x mr 1".to_string(),
+            role: Role::Bot,
             launch,
         };
 
@@ -372,8 +380,11 @@ mod tests {
         assert_eq!(prompt_stdin, "do it");
         assert_eq!(
             skill_args,
-            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--skill\nreview-pr\nu\n"
+            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--role\nbot\n--skill\nreview-pr\nu\n"
         );
-        assert_eq!(prompt_args, "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n");
+        assert_eq!(
+            prompt_args,
+            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--role\nbot\n"
+        );
     }
 }

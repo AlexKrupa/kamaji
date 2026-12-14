@@ -496,7 +496,9 @@ fn row_kind(kind: EventKind) -> &'static str {
         | EventKind::Labels
         | EventKind::Mergeable
         | EventKind::Merged
-        | EventKind::Closed => "status",
+        | EventKind::Closed
+        | EventKind::Assigned
+        | EventKind::Unassigned => "status",
     }
 }
 

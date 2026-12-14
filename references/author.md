@@ -24,10 +24,9 @@ of the stack that has a PR. The check covers each of these PRs:
 3. For each URL, run the command "Author of a PR" of the forge file with the URL. Compare the name
    with the user.
 
-If the author of one of these PRs is not the user, and that PR is not a bump PR, do not commit or
-push. A bump PR is a PR of a bot: an author whose username has `renovate` or `dependabot`. Put the
-fix under Needs you as a proposed fix, and name the PR of the other person. If the user tells you
-to commit or push, do it.
+If the user is neither the author nor an assignee of one of these PRs, do not commit or push. Put
+the fix under Needs you as a proposed fix, and name the PR of the other person. If the user tells
+you to commit or push, do it.
 
 ## Start
 
@@ -50,6 +49,7 @@ to run the unwatch command. This also covers a sync that deletes a merged branch
 | `merged`           | See "Merged PRs"        | Info, Agent/Needs you |
 | `comment`          | See "Comments"          | Needs you            |
 | `pushed`           | See "Pushes"            | Needs you            |
+| `unassigned`       | See "Unassigned"        | Agent or Info        |
 
 Needs you also shows the failures that wait for the user, and the fixes that wait.
 
@@ -131,6 +131,11 @@ commits.
 2. If `git merge-base --is-ancestor <branch> <new_head>` exits 0, put under Needs you: "Someone
    pushed to the remote branch. The local branch is behind." Add the URL of the PR. Else write
    "diverged", not "behind".
+
+## Unassigned
+
+The PR goes back to its first role: `theirs` or `bot`. Read its role file in
+`~/.config/agents/references/watch/` and follow it for this PR.
 
 ## Comments
 

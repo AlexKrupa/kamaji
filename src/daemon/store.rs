@@ -16,10 +16,12 @@ use crate::core::items::{
 };
 use crate::core::role::Role;
 use crate::core::watches::{Session, SessionKey, Watch, add_ended};
-use crate::core::worktrees::{EndedWatch, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, stack_ended};
+use crate::core::worktrees::{
+    EndedWatch, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, set_role, stack_ended,
+};
 use crate::forge::event::{Ask, Event, EventKind};
 use crate::forge::state::{PrsState, WorktreeStatus};
-use crate::key::{author_key, is_worktree_key, review_key};
+use crate::key::{author_key, is_review_key, is_worktree_key, review_key};
 use crate::local::{git, repo_of};
 use crate::paths::{StateDirs, session_id};
 use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, write_atomic, write_json};
@@ -678,7 +680,7 @@ impl Store {
             self.write_text(&self.dirs.error(&watch.key), &named);
             let title = match watch.role {
                 Role::Hub => None,
-                Role::Mine | Role::Theirs | Role::Bump => watch.prs.first().and_then(|number| {
+                Role::Mine | Role::Theirs | Role::Bot => watch.prs.first().and_then(|number| {
                     let forge = self.forge_value(&watch.key)?;
                     forge["prs"][number.to_string()]["title"].as_str().map(str::to_string)
                 }),
@@ -704,7 +706,7 @@ impl Store {
             }
         }
         match watch.role {
-            Role::Mine | Role::Theirs | Role::Bump => self.move_items(&watch.key, &watch.slug, None),
+            Role::Mine | Role::Theirs | Role::Bot => self.move_items(&watch.key, &watch.slug, None),
             Role::Hub => {}
         }
         remove(&self.dirs.watch(&watch.key));
@@ -801,7 +803,7 @@ impl Store {
 
     pub fn assign(&self, target: &Target, events: Vec<Event>, now: i64) -> Vec<RowEvent> {
         let owner = match (self.live_agent(&target.key), target.role) {
-            (false, Role::Mine | Role::Theirs | Role::Bump) => {
+            (false, Role::Mine | Role::Theirs | Role::Bot) => {
                 // The items that an ended agent left in the file of the key.
                 self.move_items(&target.key, &target.slug, None);
                 &target.slug
@@ -844,7 +846,7 @@ impl Store {
     pub fn recipient(&self, target: &Target, routed: &[RowEvent]) -> Option<(String, Vec<RowEvent>)> {
         match (self.live_agent(&target.key), target.role) {
             (true, _) => Some((target.key.clone(), routed.to_vec())),
-            (false, Role::Mine | Role::Theirs | Role::Bump) if self.live_hub(&target.slug) => {
+            (false, Role::Mine | Role::Theirs | Role::Bot) if self.live_hub(&target.slug) => {
                 let items = routed
                     .iter()
                     .filter(|event| event.event.item.is_some())
@@ -1131,7 +1133,7 @@ impl Store {
         if let Ok(Some(mut items)) = self.read_json::<Items>(&path) {
             let hub = match target.role {
                 Role::Hub => None,
-                Role::Mine | Role::Theirs | Role::Bump => self
+                Role::Mine | Role::Theirs | Role::Bot => self
                     .forge_value(&target.slug)
                     .and_then(|forge| strings(&forge["present"])),
             };
@@ -1205,7 +1207,7 @@ impl Store {
             return false;
         }
         let ended: Vec<u64> = ended_events.iter().filter_map(|event| event.event.number).collect();
-        if target.role.uses_review_key() {
+        if is_review_key(&target.key) {
             let reviews = self.reviews();
             let kept: Vec<ReviewLink> = reviews
                 .iter()
@@ -1340,6 +1342,8 @@ impl Store {
         if old.is_none() && request.role == Role::Hub && !self.inbox_has_events(&request.key) {
             self.append_lines(&self.dirs.inbox(&request.key), &self.pending_events(&request.key));
         }
+        // A watch again of the same key keeps the role of its start.
+        let first_role = old.as_ref().map_or(request.role, |old| old.first_role);
         let ended: Vec<u64> = old
             .map(|old| {
                 old.ended_prs
@@ -1353,6 +1357,7 @@ impl Store {
             slug: request.slug.clone(),
             repo: request.repo.clone(),
             role: request.role,
+            first_role,
             prs: request.prs.clone(),
             max_interval_seconds: request.max_interval_seconds,
             session: request.session.clone(),
@@ -1376,6 +1381,21 @@ impl Store {
             &watch.slug,
             &watch.key,
             &format!("watching: {} {}", watch.role.as_str(), prs.join(" ")),
+        );
+    }
+
+    /// The key stays: the agent keeps the key that it computed.
+    pub fn switch_role(&self, key: &str, role: Role) {
+        let Some(mut watch) = self.watch(key) else {
+            return;
+        };
+        let old = std::mem::replace(&mut watch.role, role);
+        self.write_watch(&watch);
+        self.update_worktree(&watch.repo, |state| set_role(state, role, true));
+        self.log(
+            &watch.slug,
+            key,
+            &format!("role: {} -> {}", old.as_str(), role.as_str()),
         );
     }
 
@@ -1411,7 +1431,7 @@ impl Store {
             return Err(format!("the watch {key} is of session {}", watch.session));
         }
         match role {
-            Role::Mine | Role::Theirs | Role::Bump => self.move_items(key, slug, None),
+            Role::Mine | Role::Theirs | Role::Bot => self.move_items(key, slug, None),
             Role::Hub => {}
         }
         for path in [
@@ -1534,7 +1554,7 @@ impl Store {
         let links = self.reviews().into_iter().map(|link| (link.worktree, link.number));
         let review_watches = watches
             .iter()
-            .filter(|watch| watch.role.uses_review_key())
+            .filter(|watch| is_review_key(&watch.key))
             .filter_map(|watch| Some((watch.repo.clone(), *watch.prs.first()?)));
         for (worktree, number) in links.chain(review_watches) {
             let Some(state) = state_of(&worktree) else {
@@ -1744,6 +1764,7 @@ mod tests {
                 slug: "app".to_string(),
                 repo: "/r".into(),
                 role,
+                first_role: role,
                 prs: vec![5],
                 max_interval_seconds: 600,
                 session: "s".to_string(),
@@ -1776,6 +1797,7 @@ mod tests {
             slug: "app".to_string(),
             repo: "/r".into(),
             role: Role::Hub,
+            first_role: Role::Hub,
             prs: Vec::new(),
             max_interval_seconds: 600,
             session: "s1".to_string(),
@@ -1812,6 +1834,7 @@ mod tests {
             slug: "app".to_string(),
             repo: repo.clone(),
             role: Role::Hub,
+            first_role: Role::Hub,
             prs: Vec::new(),
             max_interval_seconds: 600,
             session: "s1".to_string(),

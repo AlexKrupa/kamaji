@@ -27,7 +27,7 @@ Read this file, the forge file, and the role file that the skill names. All file
 | `hub.md`    | `hub`       | The project: to-do items, new PRs, comments, trunk          |
 | `author.md` | `draft-pr`  | The PRs of the worktree of the user                         |
 | `review.md` | `review-pr` | One PR of a different person, for its reviewer              |
-| `bump.md`   | `bump`      | One dependency bump PR                                      |
+| `bot.md`    | `bump`      | One PR of a bot, for example a dependency bump              |
 
 ## Task
 
@@ -59,7 +59,7 @@ line.
 
 ## PR events
 
-This part is for the roles that watch PRs: `author.md`, `review.md`, and `bump.md`.
+This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md`.
 
 - A comment, an own comment, a reaction, a resolved thread, or an `unaddressed` thread on a diff
   line also has `path` and `line`.
@@ -71,13 +71,17 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bump.m
   `new_head`. Before the event, the daemon tries to fetch the commits of `new_head` into the local
   repo. If the fetch fails, the commits can be missing.
 - A `resolved` event is a thread that the user started and a different user resolved.
+- An `assigned` event is the user who joined the assignees of the PR. An `unassigned` event is the
+  user who left them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes back on
+  `unassigned`. The role file of the role tells the action.
 
 Each role gets only the kinds of its list. The lists are in `~/.config/agents/watchd/src/core/filter.rs`.
 
 | Role             | Event kinds                       | Condition                                                                     |
 | ---------------- | --------------------------------- | ----------------------------------------------------------------------------- |
 | `mine`           | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
-| `theirs`, `bump` | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
+| `theirs`         | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
+| `bot`            | All PR kinds except `resolved`    | `pushed` as `mine`, `unaddressed` as `theirs`                                 |
 
 The watch wakes you only for the kinds of the event table of the role file, and in the `mine` and
 `theirs` roles also for `own-comment` (see "Own comments"). The daemon handles the other events.

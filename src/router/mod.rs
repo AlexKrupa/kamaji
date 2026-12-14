@@ -68,6 +68,8 @@ pub struct Facts {
     pub worktree: bool,
     pub hub_mode: HubMode,
     pub routes: Routes,
+    /// Substrings of the author names of bots, from `bots.authors`.
+    pub bot_authors: Vec<String>,
     /// The route and PR of each route start or ask of the hub.
     pub started: BTreeSet<(String, u64)>,
 }
@@ -152,10 +154,22 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
         .iter()
         .map(|routed| Some((match_route(&routed.event, &facts.routes)?, routed.event.number?)))
         .collect();
+    // An `author` route takes the whole PR: its other events start no built-in agent.
+    let author_taken: BTreeSet<u64> = matched
+        .iter()
+        .flatten()
+        .filter(|(name, _)| {
+            facts
+                .routes
+                .get(name)
+                .is_some_and(|route| matches!(route.matcher(), Some(Matcher::Author(_))))
+        })
+        .map(|(_, number)| *number)
+        .collect();
     let built_in: Vec<&RowEvent> = events
         .iter()
         .zip(&matched)
-        .filter(|(_, route)| route.is_none())
+        .filter(|(routed, route)| route.is_none() && !routed.event.number.is_some_and(|n| author_taken.contains(&n)))
         .map(|(routed, _)| routed)
         .collect();
     let mut prs: BTreeMap<u64, PrRound> = BTreeMap::new();
@@ -175,6 +189,9 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
     for (routed, route) in events.iter().zip(matched) {
         let actions = match route {
             Some((route, number)) => vec![route_action(&routed.event, route, number, facts.hub_mode, &mut started)],
+            None if routed.event.number.is_some_and(|number| author_taken.contains(&number)) => {
+                vec![Action::Dismiss]
+            }
             None => {
                 let pr = routed
                     .event
@@ -192,9 +209,9 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
     decisions
 }
 
-/// The first custom route by name with a `label` or `comment` match of the event. A label event
-/// has the detail `+<label>`, or a list such as `+a, -b` for a watched MR, and `author` is the
-/// author of the comment.
+/// The first custom route by name with a match of the event. A label event has the detail
+/// `+<label>`, or a list such as `+a, -b` for a watched MR. `author` with a comment is the author
+/// of the comment. `author` alone is the author of the PR, at the `opened` event.
 pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| {
         let matches = match route.matcher()? {
@@ -208,6 +225,13 @@ pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
             Matcher::Comment { regex, author } => {
                 event.body.as_deref().is_some_and(|body| regex.is_match(body))
                     && author.is_none_or(|author| author == event.actor)
+            }
+            Matcher::Author(glob) => {
+                event.kind == EventKind::Opened
+                    && event
+                        .author
+                        .as_deref()
+                        .is_some_and(|author| glob_matches(&glob, author))
             }
             Matcher::TrunkJob(_) => false,
         };
@@ -254,9 +278,9 @@ struct PrRound {
 
 /// The branch name does not count, because a branch rule also matches the PRs of the bot
 /// configuration.
-fn is_bot(author: &str) -> bool {
+fn is_bot(author: &str, bot_authors: &[String]) -> bool {
     let author = author.to_lowercase();
-    author.contains("renovate") || author.contains("dependabot")
+    bot_authors.iter().any(|bot| author.contains(&bot.to_lowercase()))
 }
 
 pub const REQUESTED_CELL: &str = "Review requested";
@@ -276,7 +300,7 @@ fn pr_round(events: &[&RowEvent], facts: &Facts) -> PrRound {
     let author = events.iter().find_map(|routed| routed.event.author.clone());
     let start = match author.as_deref() {
         None => None,
-        Some(author) if is_bot(author) => events
+        Some(author) if is_bot(author, &facts.bot_authors) => events
             .iter()
             .find(|routed| routed.event.kind == EventKind::Opened)
             .or(events.iter().find(|routed| !is_released(&routed.event)))
@@ -346,6 +370,8 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
             | EventKind::OwnComment
             | EventKind::Approved
             | EventKind::Unapproved
+            | EventKind::Assigned
+            | EventKind::Unassigned
             | EventKind::Draft
             | EventKind::Ready
             | EventKind::Title
@@ -391,7 +417,7 @@ fn todo_action(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Action {
         return Action::ReportOnly { cell: None };
     }
     let reviewed = event.number.and_then(|number| facts.reviewed.get(&number));
-    match (reviewed, is_released(event) || is_bot(author)) {
+    match (reviewed, is_released(event) || is_bot(author, &facts.bot_authors)) {
         (Some(path), _) => Action::ReportOnly {
             cell: Some(format!("Already reviewed: {}", path.display())),
         },
@@ -451,7 +477,7 @@ fn pipeline_id(event: &Event) -> Option<u64> {
 fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| match route.matcher()? {
         Matcher::TrunkJob(glob) => glob_matches(&glob, job).then_some(name),
-        Matcher::Label(_) | Matcher::Comment { .. } => None,
+        Matcher::Label(_) | Matcher::Comment { .. } | Matcher::Author(_) => None,
     })
 }
 
@@ -586,7 +612,7 @@ pub fn routing(decisions: &[Decision]) -> Routing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Match, Route};
+    use crate::config::{Config, Match, Route};
 
     fn routed(kind: EventKind, row: u64) -> RowEvent {
         RowEvent {
@@ -596,7 +622,7 @@ mod tests {
     }
 
     fn action_of(event: RowEvent) -> Vec<Action> {
-        decide(&[event], &Facts::default())
+        decide(&[event], &facts())
             .into_iter()
             .map(|decision| decision.action)
             .collect()
@@ -643,6 +669,14 @@ mod tests {
             .collect()
     }
 
+    /// The defaults of the config for the bot authors.
+    fn facts() -> Facts {
+        Facts {
+            bot_authors: Config::default().bots.authors,
+            ..Facts::default()
+        }
+    }
+
     fn start_review() -> Action {
         Action::StartReview {
             number: 5,
@@ -665,7 +699,7 @@ mod tests {
     fn review_request_of_a_reviewed_pr_is_report_only_with_the_report() {
         let facts = Facts {
             reviewed: BTreeMap::from([(5, PathBuf::from("/r/2026-10-01-pr-5-x.md"))]),
-            ..Facts::default()
+            ..facts()
         };
         let events = [pr_event(EventKind::Todo, "review_requested", Some("bob"), 1)];
 
@@ -684,21 +718,21 @@ mod tests {
     fn review_request_of_a_person_waits() {
         let events = [pr_event(EventKind::Todo, "review_requested", Some("bob"), 1)];
 
-        assert_eq!(actions(&events, &Facts::default()), [(1, wait_cell())]);
+        assert_eq!(actions(&events, &facts()), [(1, wait_cell())]);
     }
 
     #[test]
     fn released_review_request_of_a_person_starts_a_review() {
         let events = [released(pr_event(EventKind::Todo, "review_requested", Some("bob"), 1))];
 
-        assert_eq!(actions(&events, &Facts::default()), [(1, start_review())]);
+        assert_eq!(actions(&events, &facts()), [(1, start_review())]);
     }
 
     #[test]
     fn released_review_request_of_a_reviewed_pr_is_report_only_with_the_report() {
         let facts = Facts {
             reviewed: BTreeMap::from([(5, PathBuf::from("/r/2026-10-01-pr-5-x.md"))]),
-            ..Facts::default()
+            ..facts()
         };
         let events = [released(pr_event(EventKind::Todo, "review_requested", Some("bob"), 1))];
 
@@ -722,51 +756,82 @@ mod tests {
             1,
         ))];
 
-        assert_eq!(
-            actions(&events, &Facts::default()),
-            [(1, Action::ReportOnly { cell: None })]
-        );
+        assert_eq!(actions(&events, &facts()), [(1, Action::ReportOnly { cell: None })]);
     }
 
     #[test]
     fn released_review_request_with_no_author_is_report_only() {
         let events = [released(pr_event(EventKind::Todo, "review_requested", None, 1))];
 
-        assert_eq!(
-            actions(&events, &Facts::default()),
-            [(1, Action::ReportOnly { cell: None })]
-        );
+        assert_eq!(actions(&events, &facts()), [(1, Action::ReportOnly { cell: None })]);
     }
 
     #[test]
     fn opened_pr_of_a_bot_starts_a_bump() {
         let events = [pr_event(EventKind::Opened, "opened", Some("renovate-bot"), 1)];
 
-        assert_eq!(actions(&events, &Facts::default()), [(1, start_bump())]);
+        assert_eq!(actions(&events, &facts()), [(1, start_bump())]);
+    }
+
+    #[test]
+    fn author_route_takes_an_opened_bot_pr_before_bump() {
+        let facts = with_routes(vec![("copy", author_match("renovate*"))]);
+        let events = [pr_event(EventKind::Opened, "opened", Some("renovate-bot"), 1)];
+
+        let decisions = actions(&events, &facts);
+
+        assert!(
+            matches!(decisions.as_slice(), [(1, Action::StartRoute(start))] if start.route == "copy"),
+            "{decisions:?}"
+        );
+    }
+
+    #[test]
+    fn author_route_takes_the_other_events_of_the_pr() {
+        let facts = with_routes(vec![("copy", author_match("renovate*"))]);
+        let events = [
+            pr_event(EventKind::Opened, "opened", Some("renovate-bot"), 1),
+            pr_event(EventKind::Todo, "mentioned", Some("renovate-bot"), 2),
+        ];
+
+        let decisions = actions(&events, &facts);
+
+        assert!(
+            matches!(decisions.as_slice(), [(1, Action::StartRoute(_)), (2, Action::Dismiss)]),
+            "{decisions:?}"
+        );
+    }
+
+    #[test]
+    fn custom_bot_author_starts_a_bump() {
+        let facts = Facts {
+            bot_authors: vec!["copy-bot".to_string()],
+            ..Facts::default()
+        };
+        let events = [pr_event(EventKind::Opened, "opened", Some("Copy-Bot"), 1)];
+
+        assert_eq!(actions(&events, &facts), [(1, start_bump())]);
     }
 
     #[test]
     fn todo_of_a_bot_pr_starts_a_bump() {
         let events = [pr_event(EventKind::Todo, "mentioned", Some("dependabot[bot]"), 1)];
 
-        assert_eq!(actions(&events, &Facts::default()), [(1, start_bump())]);
+        assert_eq!(actions(&events, &facts()), [(1, start_bump())]);
     }
 
     #[test]
     fn opened_pr_of_a_person_is_dismissed() {
         let events = [pr_event(EventKind::Opened, "opened", Some("bob"), 1)];
 
-        assert_eq!(actions(&events, &Facts::default()), [(1, Action::Dismiss)]);
+        assert_eq!(actions(&events, &facts()), [(1, Action::Dismiss)]);
     }
 
     #[test]
     fn other_todo_is_report_only() {
         let events = [pr_event(EventKind::Todo, "mentioned", Some("bob"), 1)];
 
-        assert_eq!(
-            actions(&events, &Facts::default()),
-            [(1, Action::ReportOnly { cell: None })]
-        );
+        assert_eq!(actions(&events, &facts()), [(1, Action::ReportOnly { cell: None })]);
     }
 
     #[test]
@@ -777,7 +842,7 @@ mod tests {
         ];
 
         assert_eq!(
-            actions(&events, &Facts::default()),
+            actions(&events, &facts()),
             [(1, Action::AskAgent), (2, Action::AskAgent)]
         );
     }
@@ -786,7 +851,7 @@ mod tests {
     fn bot_pr_with_review_request_starts_a_bump() {
         let events = [pr_event(EventKind::Todo, "review_requested", Some("renovate"), 1)];
 
-        assert_eq!(actions(&events, &Facts::default()), [(1, start_bump())]);
+        assert_eq!(actions(&events, &facts()), [(1, start_bump())]);
     }
 
     #[test]
@@ -800,14 +865,8 @@ mod tests {
             pr_event(EventKind::Opened, "opened", Some("renovate-bot"), 2),
         ];
 
-        assert_eq!(
-            actions(&review, &Facts::default()),
-            [(1, Action::Dismiss), (2, wait_cell())]
-        );
-        assert_eq!(
-            actions(&bump, &Facts::default()),
-            [(1, Action::Dismiss), (2, start_bump())]
-        );
+        assert_eq!(actions(&review, &facts()), [(1, Action::Dismiss), (2, wait_cell())]);
+        assert_eq!(actions(&bump, &facts()), [(1, Action::Dismiss), (2, start_bump())]);
     }
 
     #[test]
@@ -883,7 +942,7 @@ mod tests {
         let test = failed_job(13, "test", "stuck_or_timeout_failure");
         let events = [trunk_failed(vec![build.clone(), lint.clone(), test.clone()])];
 
-        let actions = actions(&events, &Facts::default());
+        let actions = actions(&events, &facts());
 
         let debug = Action::StartRoute(RouteStart {
             route: "debug".to_string(),
@@ -904,7 +963,7 @@ mod tests {
     fn trunk_failed_with_only_runner_jobs_is_an_agent_row() {
         let events = [trunk_failed(vec![failed_job(11, "build", "api_failure")])];
 
-        let routing = routing(&decide(&events, &Facts::default()));
+        let routing = routing(&decide(&events, &facts()));
 
         assert_eq!(routing.handled, [3]);
         assert_eq!(routing.input.agent, [serde_json::json!(3)]);
@@ -921,10 +980,7 @@ mod tests {
     #[test]
     fn notice_is_report_only() {
         for hub_mode in [HubMode::Auto, HubMode::Manual] {
-            let facts = Facts {
-                hub_mode,
-                ..Facts::default()
-            };
+            let facts = Facts { hub_mode, ..facts() };
 
             let actions: Vec<Action> = decide(&[routed(EventKind::Notice, 1)], &facts)
                 .into_iter()
@@ -960,7 +1016,7 @@ mod tests {
     fn manual() -> Facts {
         Facts {
             hub_mode: HubMode::Manual,
-            ..Facts::default()
+            ..facts()
         }
     }
 
@@ -1041,6 +1097,16 @@ mod tests {
             prompt: None,
             ask: None,
             notify: true,
+            role: None,
+        }
+    }
+
+    fn author_match(glob: &str) -> Match {
+        Match {
+            label: None,
+            comment: None,
+            author: Some(glob.to_string()),
+            trunk_job: None,
         }
     }
 
@@ -1069,7 +1135,7 @@ mod tests {
             .collect();
         Facts {
             routes: Routes(routes),
-            ..Facts::default()
+            ..facts()
         }
     }
 

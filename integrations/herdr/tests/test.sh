@@ -104,8 +104,8 @@ check "sidebar: live review with no role" \
   "$(sidebar '{"worktrees": {"/r/w": {"phase": "watching"}}, "folders": {"wR": "/r/w"},
     "watches": [{"role": "theirs", "repo": "/r/w", "live": true, "forge_status": ["unaddressed"]}]}')"
 check "sidebar: dead agent uses the worktree state" \
-  '{"wR":{"watch_role":"bump","watch_phase":"stopped","watch_status":"","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
-  "$(sidebar '{"worktrees": {"/r/w": {"role": "bump", "phase": "stopped"}}, "folders": {"wR": "/r/w"},
+  '{"wR":{"watch_role":"bot","watch_phase":"stopped","watch_status":"","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
+  "$(sidebar '{"worktrees": {"/r/w": {"role": "bot", "phase": "stopped"}}, "folders": {"wR": "/r/w"},
     "watches": [{"role": "theirs", "repo": "/r/w", "live": false, "forge_status": ["unaddressed"]}]}')"
 check "sidebar: no live agent shows the status of the worktree checks" \
   '{"wR":{"watch_role":"mine","watch_phase":"done","watch_status":"pipeline-failed,unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
@@ -119,7 +119,7 @@ check "sidebar: a live hub gives the hub role" hub \
   "$(sidebar '{"worktrees": {"/r": {"role": "hub"}}, "folders": {"wH": "/r"},
     "watches": [{"role": "hub", "repo": "/r", "live": true, "forge_status": []}]}' | jq -r '.wH.watch_role')"
 check "sidebar: a workspace in no worktree gets no tokens" '{}' \
-  "$(sidebar '{"worktrees": {"/r/w": {"role": "bump"}}, "folders": {"wO": "/other"}, "watches": []}')"
+  "$(sidebar '{"worktrees": {"/r/w": {"role": "bot"}}, "folders": {"wO": "/other"}, "watches": []}')"
 
 stack() {
   sidebar "{\"watches\": [], \"worktrees\": $1, \"folders\": {\"wS\": \"$2\"}}" \
@@ -158,10 +158,10 @@ order() {
       + if .[2] then {worktree: {repo_key: .[2], is_linked_worktree: (.[3] != "parent")}}
         else {} end]}' --args "${@:2}" | jq -c -f ../order.jq
 }
-check "order: no role and mine first, then bump, theirs, other roles, each alphabetical" \
+check "order: no role and mine first, then bot, theirs, other roles, each alphabetical" \
   '[{"workspace_ids":["wV","wU","wN","wM","wB","wR","wH"],"before_workspace_id":"wO"}]' \
   "$(order '{"wM": {"watch_role": "mine"}, "wN": {"watch_role": "mine"},
-    "wR": {"watch_role": "theirs"}, "wB": {"watch_role": "bump"}, "wH": {"watch_role": "hub"}}' \
+    "wR": {"watch_role": "theirs"}, "wB": {"watch_role": "bot"}, "wH": {"watch_role": "hub"}}' \
     wP:app:r:parent wM:x:r wR:a:r wU:b:r wB:c:r wV:A:r wN:Beta:r wH:a:r wO:other)"
 check "order: workspace with no tokens is first" \
   '[{"workspace_ids":["wB","wA"]}]' \
@@ -171,7 +171,7 @@ check "order: own work is unwatched, then watched or stopped, then done; done is
   "$(order '{"wW": {"watch_role": "mine", "watch_phase": "watching"},
     "wS": {"watch_role": "mine", "watch_phase": "stopped"},
     "wU": {"watch_role": "mine", "watch_phase": "done"},
-    "wB": {"watch_role": "bump"}, "wR": {"watch_role": "theirs", "watch_phase": "done"},
+    "wB": {"watch_role": "bot"}, "wR": {"watch_role": "theirs", "watch_phase": "done"},
     "wQ": {"watch_role": "theirs", "watch_phase": "watching"}}' \
     wP:app:r:parent wR:ABC-0:r wB:ABC-0:r wW:ABC-1:r wO:ABC-3:r wU:ABC-0:r wS:ABC-0:r \
     wQ:ABC-5:r)"
@@ -331,11 +331,11 @@ check "startup starts the follower" "-s -k -t 0 $plugin/watch.lock $(cd .. && pw
 repo bad
 repo u
 client "$tmp/bad" role theirs
-client "$tmp/u" role bump
+client "$tmp/u" role bot
 snapshot "wBad:$tmp/bad" "wT:$tmp/t" "wU:$tmp/u"
 sweep
 check "a herdr error does not stop the sweep" \
-  'workspace report-metadata wU --source watch --token watch_role=bump --clear-token watch_phase --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wU --source watch --token watch_role=bot --clear-token watch_phase --clear-token watch_status --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata | grep -v wBad)"
 sweep
 check "a failed write: the next sweep tries again" 1 "$(metadata | grep -c wBad)"

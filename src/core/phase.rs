@@ -149,7 +149,7 @@ pub fn phase_facts(
         .filter(|watch| watch.repo == state.path)
         .filter(|watch| match watch.role {
             Role::Hub => false,
-            Role::Mine | Role::Theirs | Role::Bump => true,
+            Role::Mine | Role::Theirs | Role::Bot => true,
         })
         .collect();
     let prs_open = state.prs.iter().any(|number| !state.ended.contains(number))
@@ -365,7 +365,7 @@ mod tests {
             (
                 "bump PR open, no watch, kind change, no artifact",
                 PhaseFacts {
-                    role: Some(Role::Bump),
+                    role: Some(Role::Bot),
                     prs_open: true,
                     ..mine()
                 },
@@ -412,6 +412,7 @@ mod tests {
             slug: "app".to_string(),
             repo: repo.into(),
             role,
+            first_role: role,
             prs: prs.to_vec(),
             max_interval_seconds: 600,
             session: "s".to_string(),
@@ -449,7 +450,7 @@ mod tests {
         assert_eq!(pr_facts(&done, &other, &[]), (false, true, false, false));
         assert_eq!(pr_facts(&stopped, &[], &[]), (true, false, false, true));
         assert_eq!(
-            pr_facts(&no_pr, &[watch(Role::Bump, "/r/a", &[20], &[])], &[]),
+            pr_facts(&no_pr, &[watch(Role::Bot, "/r/a", &[20], &[])], &[]),
             (true, false, true, false)
         );
         assert_eq!(

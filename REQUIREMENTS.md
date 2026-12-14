@@ -7,7 +7,7 @@ from a design spec that the user approved.
 
 - W1.1 One `watchd` daemon checks each repo one time in each forge round and sends each event to the
   session that watches it or to the hub.
-- W1.2 The hub, `draft-pr`, `review-pr`, and `bump` watches all use the daemon.
+- W1.2 The hub, `draft-pr`, `review-pr`, and `bot` watches all use the daemon.
 - W1.3 One binary contains the daemon, the forge checks, and the client.
 - W1.4 The daemon is a program in Rust with Tokio.
 - W1.5 The daemon fetches and processes data in parallel.
@@ -61,8 +61,9 @@ from a design spec that the user approved.
   adds the PR of a branch after its submit.
 - W2.12 Each branch of the user's own work is tracked with git-spice, also a single branch with no
   stack.
-- W2.13 The review and bump agents that the daemon starts do not track their branch with git-spice,
-  and `/work` can track the branch of a different person.
+- W2.13 The review and bot agents that the daemon starts do not track their branch with git-spice,
+  and `/work` can track the branch of a different person. When a `theirs` watch becomes `mine` on
+  `assigned` (W29.4), the branch starts to track.
 - W2.14 For a worktree on the branch of another person, the skill gives the PR number, and with no
   number the daemon finds the PR on GitLab by the branch name, read-only.
 - W2.15 The daemon keeps the link of a worktree and its PR after the agent ends.
@@ -252,9 +253,9 @@ from a design spec that the user approved.
 - W6.10 A `mine` watch gets all PR kinds except `resolved`, and it gets `pushed` only without
   `local`.
 - W6.11 A `mine` watch gets a `pushed` event for a push that did not come from the agent.
-- W6.12 A bump watch gets a `pushed` event when a different person pushes to the branch.
-- W6.13 A `theirs` or bump watch gets all PR kinds, and it gets `unaddressed` only for threads with
-  a comment of the user.
+- W6.12 A bot watch gets a `pushed` event when a different person pushes to the branch.
+- W6.13 A `theirs` watch gets all PR kinds. A `bot` watch gets all PR kinds except `resolved`. Both
+  get `unaddressed` only for threads with a comment of the user.
 - W6.14 `watchd watch --events <kinds>` can only remove kinds from the list of the role.
 - W6.15 `--events` with a kind outside the role list exits 1 with an error that contains the role
   and its kinds.
@@ -277,9 +278,14 @@ from a design spec that the user approved.
 - W6.27 When the worktree folder is gone, the daemon ends the watch with the error `the worktree is
   gone: PATH`.
 - W6.28 (spec) `watchd watch` gives the watch its role one time. With `--review`, a worktree with
-  the role `bump` gives `bump`, and a `theirs` and a `bump` watch use the review key. The roles are
-  `hub`, `mine`, `theirs`, and `bump`. A state file with the old role `author` or `debug` reads as
-  `mine`, and `review` reads as `theirs`.
+  the role `bot` or `mine` gives that role, else the role is `theirs`. The roles are `hub`, `mine`,
+  `theirs`, and `bot`. A state file with the old role `author` or `debug` reads as `mine`, `review`
+  reads as `theirs`, and `bump` reads as `bot`.
+- W6.29 (spec) The watch key comes from `--review` and the PR number, not from the role. With
+  `--review`, the key is the review key `<author key>-review-<number>`, whatever the role. With no
+  `--review`, the key is the author key, and the hub has its repo slug. A `bot` or `theirs` watch
+  with no PR number is an error. A watch with a review key acts as a review watch (review link,
+  review target, `--review` forge check, review view), also with the role `mine`.
 
 ## W7 Sessions and delivery
 
@@ -332,11 +338,13 @@ from a design spec that the user approved.
   and the hub session does not stall.
 - W8.9 With no hub session open, the router starts no agent.
 - W8.10 Each new PR goes through one router that takes one action for each PR.
-- W8.11 A bump PR that also requests the review of the user gets only the bump agent.
+- W8.11 A bump PR that also requests the review of the user gets only the bump agent. The agent
+  has the role `bot`.
 - W8.12 (spec) If a PR has an `opened` and a `todo` event in one forge round, the PR action applies
   and the router dismisses the other event.
-- W8.13 A bump PR is a PR whose author name or id contains `renovate` or `dependabot`, and the
-  branch name does not count.
+- W8.13 A bump PR is a PR whose author name or id contains one of the substrings of `bots.authors`
+  of the config (default: `renovate`, `dependabot`), ignoring case. The branch name does not
+  count.
 - W8.14 For a bump PR, the daemon starts a bump agent that runs the skill and args of
   `routes.bump` of the config (default: the `bump` skill on the PR URL), in a new worktree and
   workspace.
@@ -414,11 +422,11 @@ from a design spec that the user approved.
 - W8.52 (spec) While a review request waits, its row shows the cell `Review waits: starts at the
   next check if the PR is not a draft`.
 - W8.53 (spec) The wait uses the draft state of the to-do response and makes no extra GitLab call.
-- W8.54 (spec) The daemon wakes the agent of a `mine`, `theirs`, or bump watch only for the events
+- W8.54 (spec) The daemon wakes the agent of a `mine`, `theirs`, or `bot` watch only for the events
   of its role. `mine`: `comment`, `own-comment`, a failed `pipeline`, `conflict`, `merged`,
   `pushed`, and `no-pipeline`. `theirs`: `comment`, `own-comment`, `pushed`, `resolved`, and
-  `description`. Bump: `comment`, `pushed`, and a failed or passed `pipeline`. The hub router
-  decides for the hub.
+  `description`. `bot`: the `mine` set and a passed `pipeline`. `assigned` and `unassigned` wake
+  every role except the hub. The hub router decides for the hub.
 - W8.55 (spec) The other events are Info rows of the view, and the agent does not see them. A forge
   round with only such events writes the rows of the key and puts nothing in the inbox. The agent
   report of a later forge round shows them too.
@@ -709,8 +717,8 @@ from a design spec that the user approved.
 - W15.24 (spec) "Needs you" rows have numbers, and the user can say "fix 1".
 - W15.25 (spec) On a `pushed` event that did not come from a local branch, the agent does not reset
   the branch, and it reports under "Needs you" that the local branch is behind or diverged.
-- W15.26 An agent never commits or pushes on its own on the PR of a different person, except on a
-  bump PR of a bot, and it commits or pushes when the user tells it to.
+- W15.26 An agent never commits or pushes on its own on the PR of a different person, unless the
+  user is an assignee of the PR, and it commits or pushes when the user tells it to.
 - W15.27 After a `no-pipeline` event, the idle agent syncs, restacks, and submits. If the push did
   not change the head, it starts a PR pipeline.
 
@@ -753,15 +761,21 @@ from a design spec that the user approved.
   the PR head: a fast-forward, or after a force push a reset. Changes in tracked files, commits
   that were never on the remote branch, or another branch keep the branch.
 
-## W17 Bump agent
+## W17 Bot agent
 
-- W17.1 The bump agent always watches the bot PR after its bump report.
-- W17.2 On a bot push, if the versions in the diff changed, the bump agent checks the new versions
-  again, and else it writes "Rebased" and waits for CI again.
-- W17.3 On a failed pipeline, the bump agent retries jobs that the bump did not cause, and it
-  commits and pushes fixes for failures that the bump caused.
-- W17.4 If a bot force push deletes the fix commits of the bump agent, the agent lists them under
+- W17.1 The bot agent always watches the bot PR after its report. The role is `bot`.
+- W17.2 On a bot push, if the versions in the diff changed, the `bump` skill checks the new versions
+  again, and else the agent writes "Rebased" and waits for CI again.
+- W17.3 On a failed pipeline, the bot agent retries jobs that the bot change did not cause. It
+  commits and pushes fixes for failures that the change caused only after the user says yes to the
+  push in the conversation. A job retry and the start of a PR pipeline need no confirmation.
+- W17.4 If a bot force push deletes the fix commits of the bot agent, the agent lists them under
   "Needs you" and does not push them again.
+- W17.5 (spec) On `conflict`, the bot agent puts the conflict under Needs you and does not rebase.
+  The bot rebases its own branch.
+- W17.6 (spec) On `no-pipeline`, the bot agent starts a PR pipeline, like a `mine` agent.
+- W17.7 (spec) After a foreign push, the daemon moves the local branch of a `bot` watch like that of
+  a `theirs` watch (W16.19).
 
 ## W18 Watch rules in skills
 
@@ -792,7 +806,7 @@ from a design spec that the user approved.
 - W19.1 herdr shows the role and the phase of each workspace at a glance, for 5 to 10 or more
   agents.
 - W19.2 The watch display is in herdr.
-- W19.3 The roles are `mine`, `theirs`, `bump`, and `hub`.
+- W19.3 The roles are `mine`, `theirs`, `bot`, and `hub`.
 - W19.4 (spec) A workspace with no role shows no watch glyphs.
 - W19.5 Each workspace with an agent shows role and phase glyphs, also for an agent that did not
   start through `/work`.
@@ -820,7 +834,7 @@ from a design spec that the user approved.
   stack, and the agents panel lists all present values.
 - W19.19 (spec) A `mine` worktree has the status values `pipeline-failed`, `conflict`,
   `unaddressed`, `changes-requested`, `mergeable`, and `draft`, in this order.
-- W19.20 A `theirs` or bump worktree has two status values, in this order: a thread with a comment
+- W19.20 A `theirs` or `bot` worktree has two status values, in this order: a thread with a comment
   of the user waits for a reply (`unaddressed`), and new commits wait (`new-commits`).
 - W19.21 (spec) `unaddressed` shows while an open thread waits for the user, and the separate
   value `unaddressed-to-you` shows while a thread with a comment of the user waits.
@@ -886,7 +900,7 @@ from a design spec that the user approved.
   that the user can edit.
 - W20.16 (spec) A value with no glyph shows nothing.
 - W20.17 The role `mine` has a glyph: `code`.
-- W20.18 The role glyphs are `code` for `mine`, `code_review` for `theirs`, `package` for `bump`,
+- W20.18 The role glyphs are `code` for `mine`, `code_review` for `theirs`, `package` for `bot`,
   and `home` for `hub`. The kind `problem` has the glyph `bug`. The kinds `change` and `question`
   have none.
 - W20.19 The phase glyphs are `light_bulb` for `design`, `search` for `diagnose`, `beaker` for
@@ -935,7 +949,8 @@ from a design spec that the user approved.
 - W22.1 The `watchd` plugin sorts the workspaces of a repo by role and then by label.
 - W22.2 The sort moves only the linked workspaces inside a repo group, and repo workspaces do not
   move.
-- W22.3 The role order is own work (`mine`), bumps, code reviews (`theirs`), and then other roles.
+- W22.3 The role order is own work (`mine`), bots (`bot`), code reviews (`theirs`), and then other
+  roles.
 - W22.4 Own work comes in this order: unwatched, then watched or stopped, then done. Only a worktree
   with a live watching agent counts as watched.
 - W22.5 The label sort is case-insensitive and natural, and `ABC-23` comes before `ABC-123`.
@@ -1158,7 +1173,10 @@ from a design spec that the user approved.
 ## W28 Routes
 
 - W28.1 (spec) The config has a map `[routes.<name>]`. The built-in routes are `review`, `bump`, and
-  `debug`. Any other route name is a custom route.
+  `debug`. Any other route name is a custom route. A route has an optional field `role`, `mine` or
+  `bot`. The built-in `bump` has `bot`, and `debug` and each custom route have `mine` by default.
+  `review` is always `theirs`, and a `role` on `review` is a config error, like any other value.
+  The daemon gives the role to `work-start.sh` with `--role` (W29.9).
 - W28.2 (spec) A route has exactly one of `skill` and `prompt`. `args` is allowed only with
   `skill`. `ask` and `notify` are optional. Else the file is a config error (W8.66, W8.67).
 - W28.3 (spec) A value in a config file replaces only its own field of a built-in route.
@@ -1194,10 +1212,12 @@ from a design spec that the user approved.
   restart of the daemon. A new hub session gets the ask again with its pending event (W8.5).
 - W28.14 (spec) A custom route has `match` with exactly one kind: `label`, `comment` (a regex that
   is searched in the full body of a note, where `^` and `$` anchor it, with an optional `author`
-  that is the exact author of the note), or `trunk-job` (a glob with `*` only).
-  `match` is not allowed on `review`, `bump`, and `debug`. A custom route name has only
-  `[a-z0-9-]`. These are config errors: no `match`, a `match` on a built-in route, a bad name, two
-  kinds, `author` without `comment`, and a bad regex (the error names `routes.<name>.match`).
+  that is the exact author of the note), `trunk-job` (a glob with `*` only), or `author` alone (a
+  glob with `*` only on the PR author, matched at the `opened` event of a PR). `match` is not
+  allowed on `review`, `bump`, and `debug`. A custom route name has only `[a-z0-9-]`. These are
+  config errors: no `match`, a `match` on a built-in route, a bad name, two kinds, `author` with
+  `label` or `trunk-job`, and a bad regex (the error names `routes.<name>.match`). `author` alone is
+  the PR author, and `author` with `comment` is the author of the note.
 - W28.15 (spec) Custom routes match before the built-in actions. With two matching custom routes,
   the first name in alphabetical order wins. A failed trunk pipeline starts one agent. After the
   runner retries, it goes to a custom route only if the glob of that route matches each failed job.
@@ -1234,3 +1254,37 @@ from a design spec that the user approved.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
   list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With no
   `ticket.placeholder` there is no ask (W28.11).
+
+## W29 Assignment
+
+- W29.1 (spec) The GraphQL PR query of the watch round reads the assignees of each PR. This adds no
+  forge call.
+- W29.2 (spec) The PR state stores the assignees. If the user joins the assignees of a watched PR,
+  the event `assigned` comes. If the user leaves them, the event `unassigned` comes. The first check
+  of a PR only saves the assignees, and the assignees of other users give no event.
+- W29.3 (spec) The watch state stores `first_role`, the role at the start of the watch. A state file
+  with no `first_role` reads it as the role. A new watch for the same key keeps the `first_role` of
+  the old watch.
+- W29.4 (spec) On `assigned` for a `bot` or `theirs` watch, the role of the watch and the role of
+  the worktree become `mine`. The watch key stays the review key. In a `theirs` worktree, the branch
+  starts to track with git-spice, and the constraints of `review-pr` end. The event wakes the agent.
+  A `bot` agent pushes the fix commits that it held. A `theirs` agent reports that the PR is now
+  `mine`.
+- W29.5 (spec) On `unassigned` for a watch with the first role `bot` or `theirs`, the role of the
+  watch and of the worktree go back to the first role. The key stays. The event wakes the agent,
+  and the agent follows the role file of the role.
+- W29.6 (spec) `assigned` and `unassigned` for a watch with the first role `mine` change no role.
+  The event still wakes the agent, because the wake table knows only the role (W8.54).
+- W29.7 (spec) The role changes in the forge round of the event, before the wake filter and the
+  router. The same round uses the new role.
+- W29.8 (spec) watchd and the skills never assign the user. Assignment is a manual action of the
+  user on the forge.
+- W29.9 (spec) `work-start.sh --skill` gets `--role ROLE` from the daemon and runs `watchd role
+  ROLE` in the new worktree. For `bot`, it also runs `watchd kind change`. With `--skill` and the
+  role `bot` or `theirs`, the first prompt has a second line: watch the PR with
+  `references/watch/common.md` and the role file of the role.
+- W29.10 (spec) `/work` on an existing PR passes `--role bot` to `work-start.sh` if the PR author
+  matches a line of `watchd config get bots.authors`, ignoring case. The client has no forge data
+  and does not decide this.
+- W29.11 (spec) `watchd config get bots.authors` prints one author substring on each line. An empty
+  list prints nothing.

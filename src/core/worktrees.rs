@@ -142,10 +142,11 @@ pub fn targets(
         false => Vec::new(),
     };
     let mut taken: Vec<u64> = Vec::new();
-    let watch_reviews = watches
-        .iter()
-        .filter(|watch| watch.role.uses_review_key())
-        .filter_map(|watch| Some((watch.repo.clone(), *watch.prs.first()?)));
+    // A watch keeps its review key when an assignment changes its role.
+    let watch_reviews = watches.iter().filter_map(|watch| {
+        let number = *watch.prs.first()?;
+        (watch.key == review_key(&key_of(&watch.repo), number)).then(|| (watch.repo.clone(), number))
+    });
     let links = reviews.iter().map(|link| (link.worktree.clone(), link.number));
     // Two worktrees can review the same PR: the PR cache gives it one fetch in a forge round.
     for (worktree, number) in links.chain(watch_reviews) {
@@ -622,6 +623,7 @@ mod tests {
             slug: "app".to_string(),
             repo: repo.into(),
             role,
+            first_role: role,
             prs: prs.to_vec(),
             max_interval_seconds: 600,
             session: "s".to_string(),
@@ -666,16 +668,29 @@ mod tests {
                 number: 21,
             },
         ];
-        let watches = [watch("app-/r/c-review-20", Role::Bump, "/r/c", &[20])];
+        let watches = [watch("app-/r/c-review-20", Role::Bot, "/r/c", &[20])];
 
         let targets = targets(Path::new("/r"), "app", &[], &[], &reviews, &watches, &key_of);
 
         assert_eq!(
             summary(&targets),
             [
-                row("app-/r/c-review-20", Role::Bump, "/r/c", &[20]),
+                row("app-/r/c-review-20", Role::Bot, "/r/c", &[20]),
                 row("app-/r/d-review-21", Role::Theirs, "/r/d", &[21]),
             ]
+        );
+    }
+
+    #[test]
+    fn a_mine_watch_with_a_review_key_gives_a_review_target() {
+        let worktrees = [worktree("/r/c", &[20], &[])];
+        let watches = [watch("app-/r/c-review-20", Role::Mine, "/r/c", &[20])];
+
+        let targets = targets(Path::new("/r"), "app", &worktrees, &[], &[], &watches, &key_of);
+
+        assert_eq!(
+            summary(&targets),
+            [row("app-/r/c-review-20", Role::Mine, "/r/c", &[20])]
         );
     }
 
@@ -851,8 +866,8 @@ mod tests {
         };
         set_role(&mut state, Role::Theirs, true);
         assert_eq!((state.role, state.stage), (Some(Role::Theirs), Some(Stage::Done)));
-        set_role(&mut state, Role::Bump, false);
-        assert_eq!((state.role, state.stage), (Some(Role::Bump), None));
+        set_role(&mut state, Role::Bot, false);
+        assert_eq!((state.role, state.stage), (Some(Role::Bot), None));
     }
 
     #[test]

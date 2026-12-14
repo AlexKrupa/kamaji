@@ -13,6 +13,8 @@ pub enum EventKind {
     OwnComment,
     Approved,
     Unapproved,
+    Assigned,
+    Unassigned,
     Draft,
     Ready,
     Title,

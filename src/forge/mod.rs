@@ -385,9 +385,14 @@ pub async fn preflight(args: CheckArgs, dirs: &StateDirs, cache: Arc<PrCache>) -
     }
     let key = match &args.key {
         Some(key) => key.clone(),
-        None => {
-            tokio::task::block_in_place(|| watch_key(&repo, args.role(), args.prs.first().copied())).map_err(other)?
-        }
+        None => tokio::task::block_in_place(|| {
+            watch_key(
+                &repo,
+                args.role(),
+                args.review.then(|| args.prs.first().copied()).flatten(),
+            )
+        })
+        .map_err(other)?,
     };
     let state = dirs.forge_state(&key);
     std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;

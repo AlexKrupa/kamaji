@@ -103,7 +103,12 @@ impl FakeForge {
         let repo = args.repo.clone().unwrap_or_else(|| PathBuf::from("."));
         let key = match &args.key {
             Some(key) => key.clone(),
-            None => watch_key(&repo, args.role(), args.prs.first().copied()).map_err(ForgeError::Other)?,
+            None => watch_key(
+                &repo,
+                args.role(),
+                args.review.then(|| args.prs.first().copied()).flatten(),
+            )
+            .map_err(ForgeError::Other)?,
         };
         let file = |suffix: &str| self.dir.join(format!("{key}.{suffix}"));
         if file("state").exists() {

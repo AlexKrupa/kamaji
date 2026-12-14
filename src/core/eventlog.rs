@@ -176,6 +176,8 @@ pub fn sound(routed: &RowEvent) -> Sound {
         | EventKind::OwnComment
         | EventKind::Approved
         | EventKind::Unapproved
+        | EventKind::Assigned
+        | EventKind::Unassigned
         | EventKind::Draft
         | EventKind::Ready
         | EventKind::Title

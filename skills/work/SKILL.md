@@ -219,7 +219,8 @@ work that gets stack mode uses split mode, because stack mode replaces this sess
    exit `1`.
 
    Existing mode: if the slug text is a PR title or a ticket title, add it. Then add
-   `--branch <name>`. Do not add `--base`:
+   `--branch <name>`. Do not add `--base`. If the `resolve` output of step 1 has an `author` that
+   contains a line of `watchd config get bots.authors` (compare in lowercase), add `--role bot`:
 
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' --branch 'ABC-123/foo' \

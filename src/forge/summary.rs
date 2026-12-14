@@ -270,7 +270,8 @@ mod tests {
     fn watched(iid: u64, notes: Value) -> Value {
         json!({"iid": iid.to_string(), "title": "T", "webUrl": "u", "sourceBranch": "b",
                "targetBranch": "main", "state": "opened", "draft": false, "mergeUser": null,
-               "headPipeline": null, "approvedBy": {"nodes": []}, "detailedMergeStatus": "MERGEABLE",
+               "headPipeline": null, "approvedBy": {"nodes": []}, "assignees": {"nodes": []},
+               "detailedMergeStatus": "MERGEABLE",
                "conflicts": false, "mergeable": true, "mergeabilityChecks": [],
                "updatedAt": "2026-12-01T10:00:00Z", "userNotesCount": notes})
     }

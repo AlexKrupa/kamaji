@@ -20,14 +20,14 @@ use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
 use crate::core::phase::{design_time, newest_plan, phase, phase_before_programs, phase_facts};
 use crate::core::role::Role;
-use crate::core::watches::{HubMode, Watch};
+use crate::core::watches::{HubMode, Watch, assignment_role};
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
 use crate::forge::summary::{Summary, SummaryArgs, prune_details};
 use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, split_remote};
 use crate::interval::{IntervalEnd, elapse};
-use crate::key::{author_key, is_worktree_key, repo_slug};
+use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
     follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
@@ -306,7 +306,7 @@ impl Daemon {
 
     /// Returns whether the check had a network error and whether the forge found an event. A
     /// permanent error, or 5 other errors in a row, ends the watch of the key, if any.
-    async fn check(self: &Arc<Self>, target: Target, skip: Vec<u64>, cache: Arc<PrCache>) -> CheckEnd {
+    async fn check(self: &Arc<Self>, mut target: Target, skip: Vec<u64>, cache: Arc<PrCache>) -> CheckEnd {
         let (item_prs, route_labels) = {
             let mut memory = self.lock().await;
             memory.pokes.remove(&target.key);
@@ -318,25 +318,25 @@ impl Daemon {
                         .custom()
                         .filter_map(|(_, route)| match route.matcher() {
                             Some(Matcher::Label(label)) => Some(label),
-                            Some(Matcher::Comment { .. } | Matcher::TrunkJob(_)) | None => None,
+                            Some(Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Author(_)) | None => None,
                         })
                         .collect();
                     (memory.store.item_prs(&target.key), labels)
                 }
-                Role::Mine | Role::Theirs | Role::Bump => (Vec::new(), Vec::new()),
+                Role::Mine | Role::Theirs | Role::Bot => (Vec::new(), Vec::new()),
             }
         };
         let args = CheckArgs {
             repo: Some(target.repo.clone()),
             reset: false,
-            review: target.role.uses_review_key(),
+            review: is_review_key(&target.key),
             prs: match target.role {
                 Role::Hub => Vec::new(),
-                Role::Mine | Role::Theirs | Role::Bump => target.prs.clone(),
+                Role::Mine | Role::Theirs | Role::Bot => target.prs.clone(),
             },
             skip_prs: match target.role {
                 Role::Hub => skip,
-                Role::Mine | Role::Theirs | Role::Bump => Vec::new(),
+                Role::Mine | Role::Theirs | Role::Bot => Vec::new(),
             },
             item_prs,
             route_labels,
@@ -353,6 +353,14 @@ impl Daemon {
             },
         };
         let mut memory = self.lock().await;
+        // The filter and the router of this round take the new role.
+        if let Ok(events) = &result
+            && let Some(watch) = memory.store.watch(&target.key)
+            && let Some(role) = assignment_role(&watch, events)
+        {
+            memory.store.switch_role(&target.key, role);
+            target.role = role;
+        }
         let (slug, key) = (target.slug.as_str(), target.key.as_str());
         let mut end = CheckEnd::default();
         match result {
@@ -429,7 +437,7 @@ impl Daemon {
                 continue;
             }
             match target.role {
-                Role::Theirs | Role::Bump => {
+                Role::Theirs | Role::Bot => {
                     let old_head = event.old_head.clone().flatten();
                     let result =
                         block_in_place(|| follow_head(&target.repo, &event.branch, old_head.as_deref(), &head));
@@ -475,10 +483,11 @@ impl Daemon {
                 let facts = Facts {
                     worktree: match target.role {
                         Role::Hub => false,
-                        Role::Mine | Role::Theirs | Role::Bump => true,
+                        Role::Mine | Role::Theirs | Role::Bot => true,
                     },
                     hub_mode,
                     routes: config.routes.clone(),
+                    bot_authors: config.bots.authors.clone(),
                     started: memory.store.started_routes(&target.slug),
                     ..router::read_facts(&reviews, events)
                 };
@@ -936,7 +945,7 @@ impl Daemon {
         let key_of = |path: &Path| author_key(slug, path);
         let targets = targets(repo, slug, &worktrees, &own, &reviews, &watches, &key_of);
         let mut skip = Vec::new();
-        for target in targets.iter().filter(|target| target.role.uses_review_key()) {
+        for target in targets.iter().filter(|target| is_review_key(&target.key)) {
             skip.extend(&target.prs);
             if memory.store.live_agent(&target.key) {
                 memory.store.move_items(slug, &target.key, target.prs.first().copied());

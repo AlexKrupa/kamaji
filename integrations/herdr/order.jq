@@ -1,4 +1,4 @@
-# The order of the workspaces in each herdr worktree group: my work, bumps, code reviews of
+# The order of the workspaces in each herdr worktree group: my work, bots, code reviews of
 # others, then other roles. My work is unwatched, then watched or stopped, then done. In the other
 # roles, done comes last. Alphabetical by label in each part. The parent rows stay in place. A
 # group with no tokens is not of this daemon: it stays, or the follower of its daemon sorts it.
@@ -18,7 +18,7 @@ def rank:
   | if $role | IN("", "mine") then
       [0, ({watching: 1, stopped: 1, done: 2}[$phase // ""] // 0)]
     else
-      [{bump: 1, theirs: 2}[$role] // 3, (if $phase == "done" then 1 else 0 end)]
+      [{bot: 1, theirs: 2}[$role] // 3, (if $phase == "done" then 1 else 0 end)]
     end;
 
 # ABC-23 before ABC-123: each run of digits compares as a number.

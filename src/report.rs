@@ -356,6 +356,8 @@ pub fn sentence(event: &Event) -> String {
         EventKind::Pipeline => "Pipeline passed".to_string(),
         EventKind::Approved => by(actor, "approved"),
         EventKind::Unapproved => by(actor, "removed the approval"),
+        EventKind::Assigned => "You are an assignee".to_string(),
+        EventKind::Unassigned => "You are not an assignee".to_string(),
         EventKind::Conflict => "Merge conflict".to_string(),
         EventKind::NoPipeline => "Pipeline needed".to_string(),
         EventKind::Mergeable if detail.is_empty() => "Ready to merge".to_string(),
@@ -505,7 +507,7 @@ pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String 
                 });
             }
         }
-        Role::Mine | Role::Theirs | Role::Bump => {
+        Role::Mine | Role::Theirs | Role::Bot => {
             // A watch with no `--pr` list reports each PR that the check knows.
             let known: Vec<u64> = data.known.keys().copied().collect();
             let prs = if prs.is_empty() { known.as_slice() } else { prs };

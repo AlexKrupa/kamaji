@@ -28,6 +28,7 @@ Handle a `pushed` event first. Then the other events read the new code.
 | `comment`     | See "Comments"                                                                   | Needs you or Info     |
 | `resolved`    | See "Resolved threads"                                                           | Info or Needs you     |
 | `description` | Read the new description. If the purpose of the PR changed, propose a new review | Needs you or Info     |
+| `assigned`    | See "Assigned"                                                                   | Agent                 |
 
 ## Pushes
 
@@ -47,6 +48,13 @@ Handle a `pushed` event first. Then the other events read the new code.
    updated." Under Info: the findings that the push fixed.
 6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the
    PR. The review read the files at the PR head."
+
+## Assigned
+
+The user joined the assignees: the PR is now `mine`.
+
+1. Run `git-spice branch track --no-prompt`.
+2. The hard constraints of `review-pr` end. Follow `author.md` for this PR.
 
 ## Comments
 

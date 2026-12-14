@@ -2,12 +2,13 @@
 # Usage: work-start.sh mode
 #        work-start.sh tops
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
-#          [--split] [-- <agent flags>...]
+#          [--split] [--role ROLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--placeholder ID] [--harness HARNESS]
-#          [--skill SKILL ARGS] [-- <agent flags>...]
+#          [--skill SKILL ARGS] [--role ROLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID] [--pr URL]
+#          [--role ROLE]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
-#          [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]
+#          [--harness HARNESS] [--skill SKILL ARGS] [--role ROLE] [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
 # <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
 # "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
@@ -42,8 +43,10 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
-# New and stack mode, and existing mode with no --skill, set the role `mine` of the worktree with
-# `watchd role`. With --skill, the skill sets the role.
+# --role ROLE (mine, theirs, or bot; default mine) is the role of the worktree. New and stack mode,
+# and existing mode with no --skill, set it with `watchd role`. With --skill, the skill sets the
+# role, unless --role is given: then the script sets it. Role bot also sets the kind `change`. With
+# --skill and role bot or theirs, the first prompt has a second line: watch the PR.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -89,6 +92,13 @@ short_slug() {
   printf '%s' "$s"
 }
 
+# set_role <worktree>: the role is for the herdr sidebar and the watch: an error does not stop the
+# work.
+set_role() {
+  (cd "$1" && "$watch_client" role "$role" \
+    && { [[ $role != bot ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
+}
+
 git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repo: $PWD"
 if [[ ${1:-} == mode && $# -eq 1 ]]; then mode_of; exit 0; fi
 if [[ ${1:-} == tops && $# -eq 1 ]]; then
@@ -103,7 +113,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
-reset_local="" no_track="" harness="" skill="" skill_args=""
+reset_local="" no_track="" harness="" skill="" skill_args="" role="" role_given=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -119,6 +129,9 @@ while (($#)); do
     --skill)
       [[ $# -ge 3 ]] || die "--skill needs a skill and args"
       skill=$2; skill_args=$3; shift 3 ;;
+    --role)
+      [[ $# -ge 2 ]] || die "--role needs mine, theirs, or bot"
+      role=$2; role_given=1; shift 2 ;;
     --) shift; agent_args=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *)
@@ -129,10 +142,12 @@ while (($#)); do
   esac
 done
 
+role=${role:-mine}
+[[ $role == mine || $role == theirs || $role == bot ]] || die "--role needs mine, theirs, or bot"
 if [[ -n $existing ]]; then
   [[ -z $base$split ]] \
     || die "usage: work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]\
- [--harness HARNESS] [--skill SKILL ARGS] [-- <agent flags>...]"
+ [--harness HARNESS] [--skill SKILL ARGS] [--role ROLE] [-- <agent flags>...]"
   branch=$existing
   # One positional argument is the title.
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
@@ -199,6 +214,9 @@ if [[ -n $existing$split || $(mode_of) == new ]]; then
 fi
 if [[ -n $skill ]]; then
   prompt=$("$adapter" skill "$skill" "$skill_args" 2>&1) || die "$prompt"
+  if [[ $role == bot || $role == theirs ]]; then
+    prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
+  fi
 else
   prompt=$(cat)
   [[ -n $prompt ]] || die "no prompt text on stdin"
@@ -224,8 +242,7 @@ if [[ -z $existing$split && $(mode_of) == stack ]]; then
     fi
     die "git-spice branch create failed: $out"
   fi
-  # The role is for the herdr sidebar only: an error does not stop the work.
-  "$watch_client" role mine >/dev/null 2>&1 || true
+  set_role "$PWD"
 
   handoff="---
 Handoff from the previous session in this worktree:
@@ -334,9 +351,7 @@ if [[ -n $existing ]]; then
     echo "work-start: $branch is open in workspace $workspace already" >&2
     exit 5
   fi
-  if [[ -z $skill ]]; then
-    (cd "$worktree" && "$watch_client" role mine) >/dev/null 2>&1 || true
-  fi
+  if [[ -z $skill || -n $role_given ]]; then set_role "$worktree"; fi
   mode=existing base=""
 else
   git -C "$main" fetch --quiet origin || die "git fetch origin failed"
@@ -367,7 +382,7 @@ else
   made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
   IFS=$'\t' read -r worktree workspace pane <<<"$made"
   mode=new
-  (cd "$worktree" && "$watch_client" role mine) >/dev/null 2>&1 || true
+  set_role "$worktree"
 fi
 
 # herdr agent names: a lowercase letter first, then [a-z0-9_-], 32 characters max, unique among

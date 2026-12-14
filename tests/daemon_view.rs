@@ -305,19 +305,33 @@ fn a_hub_watch_has_a_hub_view() {
 }
 
 #[test]
-fn bump_watch_has_the_bump_role() {
+fn bot_watch_has_the_bot_role() {
     let w = Watchd::new();
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
-    assert_eq!(w.client_in(&w.env.repo, &["role", "bump"]).code, 0);
+    assert_eq!(w.client_in(&w.env.repo, &["role", "bot"]).code, 0);
     w.events(&review, &[ev("pipeline", 5)]);
 
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
     let role = w.watch_of(&review)["role"].clone();
     let wait = w.wait();
 
-    assert_eq!(role, "bump", "{}", w.state()["watches"]);
+    assert_eq!(role, "bot", "{}", w.state()["watches"]);
     assert_eq!(support::each(&wait.out, "kind"), "pipeline", "{}", wait.out);
+}
+
+#[test]
+fn review_watch_in_a_mine_worktree_keeps_the_review_key() {
+    let w = Watchd::new();
+    let review = format!("{}-review-20", w.author_key());
+    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
+
+    assert_eq!(w.watch(&["--review", "--pr", "20"]).code, 0);
+
+    let watch = w.watch_of(&review);
+    assert_eq!(watch["role"], "mine", "{}", w.state()["watches"]);
+    assert_eq!(w.state()["watches"].as_object().unwrap().len(), 1);
 }
 
 fn follower(w: &Watchd) -> std::process::Command {

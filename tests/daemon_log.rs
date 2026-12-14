@@ -238,12 +238,12 @@ fn log_and_worktrees() -> &'static Checks {
         }
 
         let w = Watchd::with_real_wait();
-        write_work(&w, json!({"role": "bump"}));
+        write_work(&w, json!({"role": "bot"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
         w.watch_wait(&["--pr", "5"]);
         c.check(
             "watch keeps an existing role",
-            "bump",
+            "bot",
             support::raw(&work_of(&w)["role"]),
         );
         w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);

@@ -10,25 +10,18 @@ pub enum Role {
     Mine,
     #[serde(alias = "review")]
     Theirs,
-    Bump,
+    #[serde(alias = "bump")]
+    Bot,
 }
 
 impl Role {
-    /// A theirs or bump watch watches one PR, with the review key.
-    pub fn uses_review_key(self) -> bool {
-        match self {
-            Role::Theirs | Role::Bump => true,
-            Role::Hub | Role::Mine => false,
-        }
-    }
-
     /// The name in the files and the lines of the daemon.
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Hub => "hub",
             Role::Mine => "mine",
             Role::Theirs => "theirs",
-            Role::Bump => "bump",
+            Role::Bot => "bot",
         }
     }
 }
@@ -39,7 +32,7 @@ mod tests {
 
     #[test]
     fn each_role_serializes_to_its_name() {
-        for role in [Role::Hub, Role::Mine, Role::Theirs, Role::Bump] {
+        for role in [Role::Hub, Role::Mine, Role::Theirs, Role::Bot] {
             assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
         }
     }
@@ -51,5 +44,6 @@ mod tests {
         assert_eq!(read("author"), Role::Mine);
         assert_eq!(read("review"), Role::Theirs);
         assert_eq!(read("debug"), Role::Mine);
+        assert_eq!(read("bump"), Role::Bot);
     }
 }

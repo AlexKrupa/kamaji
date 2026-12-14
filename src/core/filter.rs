@@ -12,6 +12,8 @@ const AUTHOR_KINDS: &[EventKind] = &[
     EventKind::OwnComment,
     EventKind::Approved,
     EventKind::Unapproved,
+    EventKind::Assigned,
+    EventKind::Unassigned,
     EventKind::Draft,
     EventKind::Ready,
     EventKind::Title,
@@ -33,6 +35,8 @@ const REVIEW_KINDS: &[EventKind] = &[
     EventKind::OwnComment,
     EventKind::Approved,
     EventKind::Unapproved,
+    EventKind::Assigned,
+    EventKind::Unassigned,
     EventKind::Draft,
     EventKind::Ready,
     EventKind::Title,
@@ -64,26 +68,26 @@ pub fn wakes(role: Role, event: &Event) -> bool {
     let failed = event.jobs.is_some();
     match event.kind {
         EventKind::Comment | EventKind::Pushed => true,
+        EventKind::Assigned | EventKind::Unassigned => role != Role::Hub,
         EventKind::OwnComment => match role {
-            Role::Mine | Role::Theirs | Role::Hub => true,
-            Role::Bump => false,
+            Role::Mine | Role::Theirs | Role::Bot | Role::Hub => true,
         },
         EventKind::Pipeline => match role {
             Role::Mine => failed,
-            Role::Bump | Role::Hub => true,
+            Role::Bot | Role::Hub => true,
             Role::Theirs => false,
         },
         EventKind::Conflict | EventKind::Merged => match role {
-            Role::Mine | Role::Hub => true,
-            Role::Theirs | Role::Bump => false,
+            Role::Mine | Role::Bot | Role::Hub => true,
+            Role::Theirs => false,
         },
         EventKind::NoPipeline => match role {
-            Role::Mine => true,
-            Role::Theirs | Role::Bump | Role::Hub => false,
+            Role::Mine | Role::Bot => true,
+            Role::Theirs | Role::Hub => false,
         },
         EventKind::Resolved | EventKind::Description => match role {
             Role::Theirs | Role::Hub => true,
-            Role::Mine | Role::Bump => false,
+            Role::Mine | Role::Bot => false,
         },
         EventKind::Todo
         | EventKind::Opened
@@ -125,8 +129,8 @@ pub fn handled_rows(role: Role, events: &[RowEvent]) -> Vec<u64> {
 pub fn kinds(role: Role) -> &'static [EventKind] {
     match role {
         Role::Hub => &[],
-        Role::Mine => AUTHOR_KINDS,
-        Role::Theirs | Role::Bump => REVIEW_KINDS,
+        Role::Mine | Role::Bot => AUTHOR_KINDS,
+        Role::Theirs => REVIEW_KINDS,
     }
 }
 
@@ -134,7 +138,11 @@ fn holds(role: Role, event: &Event) -> bool {
     match role {
         Role::Hub => true,
         Role::Mine => event.kind != EventKind::Pushed || event.local != Some(true),
-        Role::Theirs | Role::Bump => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
+        Role::Theirs => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
+        Role::Bot => {
+            (event.kind != EventKind::Pushed || event.local != Some(true))
+                && (event.kind != EventKind::Unaddressed || event.you_commented == Some(true))
+        }
     }
 }
 
@@ -143,7 +151,7 @@ fn holds(role: Role, event: &Event) -> bool {
 pub fn filter(role: Role, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event> {
     let allowed = match role {
         Role::Hub => return events,
-        Role::Mine | Role::Theirs | Role::Bump => kinds(role),
+        Role::Mine | Role::Theirs | Role::Bot => kinds(role),
     };
     let dropped: Vec<String> = events
         .iter()
@@ -173,7 +181,7 @@ pub fn status(role: Role, present: &[WorktreeStatus]) -> Vec<WorktreeStatus> {
     let order = match role {
         Role::Hub => return present.to_vec(),
         Role::Mine => AUTHOR_STATUS,
-        Role::Theirs | Role::Bump => REVIEW_STATUS,
+        Role::Theirs | Role::Bot => REVIEW_STATUS,
     };
     order
         .iter()
@@ -210,6 +218,17 @@ mod tests {
 
     fn kinds_of(events: &[Event]) -> Vec<EventKind> {
         events.iter().map(|event| event.kind).collect()
+    }
+
+    #[test]
+    fn assignment_wakes_every_role_but_the_hub() {
+        for kind in [EventKind::Assigned, EventKind::Unassigned] {
+            for role in [Role::Mine, Role::Theirs, Role::Bot] {
+                assert!(wakes(role, &event(kind)), "{role:?} {kind:?}");
+                assert!(kinds(role).contains(&kind), "{role:?} {kind:?}");
+            }
+            assert!(!wakes(Role::Hub, &event(kind)));
+        }
     }
 
     #[test]
@@ -342,15 +361,15 @@ mod tests {
     }
 
     #[test]
-    fn bump_has_the_event_kinds_and_status_order_of_review() {
+    fn bot_has_the_event_kinds_of_the_author_and_the_status_order_of_review() {
         let present = [
             WorktreeStatus::UnaddressedToYou,
             WorktreeStatus::NewCommits,
             WorktreeStatus::PipelineFailed,
         ];
 
-        assert_eq!(kinds(Role::Bump), kinds(Role::Theirs));
-        assert_eq!(status(Role::Bump, &present), status(Role::Theirs, &present));
+        assert_eq!(kinds(Role::Bot), kinds(Role::Mine));
+        assert_eq!(status(Role::Bot, &present), status(Role::Theirs, &present));
     }
 
     #[test]
@@ -368,7 +387,7 @@ mod tests {
         assert_eq!(filter(Role::Mine, &[], missing()), missing());
         assert!(filter(Role::Theirs, &[], missing()).is_empty());
         assert!(wakes(Role::Mine, &event(EventKind::NoPipeline)));
-        assert!(!wakes(Role::Bump, &event(EventKind::NoPipeline)));
+        assert!(wakes(Role::Bot, &event(EventKind::NoPipeline)));
     }
 
     #[test]
@@ -379,10 +398,35 @@ mod tests {
     }
 
     #[test]
-    fn bump_wakes_for_a_passed_pipeline() {
-        assert!(wakes(Role::Bump, &pipeline(false)));
-        assert!(wakes(Role::Bump, &pipeline(true)));
-        assert!(!wakes(Role::Bump, &event(EventKind::OwnComment)));
+    fn bot_wakes_like_the_author_and_also_for_a_passed_pipeline() {
+        for kind in [
+            EventKind::Conflict,
+            EventKind::Merged,
+            EventKind::NoPipeline,
+            EventKind::OwnComment,
+        ] {
+            assert!(wakes(Role::Bot, &event(kind)));
+        }
+        assert!(wakes(Role::Bot, &pipeline(false)));
+        assert!(wakes(Role::Bot, &pipeline(true)));
+        assert!(!wakes(Role::Mine, &pipeline(false)));
+    }
+
+    #[test]
+    fn bot_drops_its_own_push() {
+        let local = Event {
+            local: Some(true),
+            ..event(EventKind::Pushed)
+        };
+
+        assert!(filter(Role::Bot, &[], vec![local.clone()]).is_empty());
+        assert!(filter(Role::Mine, &[], vec![local]).is_empty());
+    }
+
+    #[test]
+    fn bot_drops_unaddressed_of_others() {
+        let both = || vec![unaddressed(false), unaddressed(true)];
+        assert_eq!(filter(Role::Bot, &[], both()), vec![unaddressed(true)]);
     }
 
     #[test]

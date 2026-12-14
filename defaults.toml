@@ -1,3 +1,6 @@
+[bots]
+authors = ["renovate", "dependabot"]
+
 [routes.review]
 skill = "review-pr"
 args = "{url}"

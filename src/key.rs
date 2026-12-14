@@ -38,6 +38,12 @@ pub fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// The key of a `--review` watch. A role switch keeps it.
+pub fn is_review_key(key: &str) -> bool {
+    key.rsplit_once("-review-")
+        .is_some_and(|(author, number)| digits(number) && is_worktree_key(author))
+}
+
 pub fn is_worktree_key(key: &str) -> bool {
     let key = match key.rsplit_once("-review-") {
         Some((front, number)) if digits(number) => front,
@@ -50,14 +56,19 @@ pub fn is_worktree_key(key: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// `number` is the reviewed PR of a review or bump watch.
-pub fn watch_key(repo: &Path, role: Role, number: Option<u64>) -> Result<String, String> {
+/// `review` is the PR number of a `--review` watch. It decides the key, not the role, so a watch
+/// keeps its key when its role changes.
+pub fn watch_key(repo: &Path, role: Role, review: Option<u64>) -> Result<String, String> {
     let slug = repo_slug(repo)?;
-    match (role, number) {
-        (Role::Hub, _) => Ok(slug),
-        (Role::Mine, _) => Ok(author_key(&slug, &worktree_top(repo)?)),
-        (Role::Theirs | Role::Bump, Some(number)) => Ok(review_key(&author_key(&slug, &worktree_top(repo)?), number)),
-        (Role::Theirs | Role::Bump, None) => Err(format!("a {} watch needs a PR number", role.as_str())),
+    if role == Role::Hub {
+        return Ok(slug);
+    }
+    let author = author_key(&slug, &worktree_top(repo)?);
+    match (role, review) {
+        (_, Some(number)) => Ok(review_key(&author, number)),
+        (Role::Mine, None) => Ok(author),
+        (Role::Theirs | Role::Bot, None) => Err(format!("a {} watch needs a PR number", role.as_str())),
+        (Role::Hub, None) => unreachable!("a hub watch returned above"),
     }
 }
 
@@ -103,13 +114,21 @@ mod tests {
         let repo = temp_repo("match");
         let author = format!("app-{}", hash(&repo));
         assert_eq!(watch_key(&repo, Role::Hub, None).unwrap(), "app");
-        assert_eq!(watch_key(&repo, Role::Mine, Some(5)).unwrap(), author);
+        assert_eq!(watch_key(&repo, Role::Mine, None).unwrap(), author);
+        assert_eq!(
+            watch_key(&repo, Role::Mine, Some(5)).unwrap(),
+            watch_key(&repo, Role::Theirs, Some(5)).unwrap()
+        );
+        assert_eq!(
+            watch_key(&repo, Role::Bot, None).unwrap_err(),
+            "a bot watch needs a PR number"
+        );
         assert_eq!(
             watch_key(&repo, Role::Theirs, Some(5)).unwrap(),
             format!("{author}-review-5")
         );
         assert_eq!(
-            watch_key(&repo, Role::Bump, Some(5)).unwrap(),
+            watch_key(&repo, Role::Bot, Some(5)).unwrap(),
             format!("{author}-review-5")
         );
         std::fs::remove_dir_all(repo.parent().unwrap()).unwrap();
@@ -122,5 +141,13 @@ mod tests {
         assert!(!is_worktree_key("app"));
         assert!(!is_worktree_key("my-app"));
         assert!(!is_worktree_key("app-0123456789ab-review-"));
+    }
+
+    #[test]
+    fn review_keys_have_the_worktree_hash_and_a_pr_number() {
+        assert!(is_review_key("app-0123456789ab-review-5"));
+        assert!(!is_review_key("app-0123456789ab"));
+        assert!(!is_review_key("app-review-5"), "a hub slug");
+        assert!(!is_review_key("app-0123456789ab-review-"));
     }
 }
