@@ -7,7 +7,7 @@ platforms = ["macos"]
 
 # herdr's docs call startup entries one-shot initialization, not supervised daemons, so
 # this spawns the follower and exits. The events below try the follower lock, which brings
-# the follower back if it dies.
+# the follower back if it dies. workspace.focused is frequent, so the follower is back soon.
 [[startup]]
 command = ["./watch.sh", "startup"]
 
@@ -17,4 +17,8 @@ command = ["./watch.sh", "ensure"]
 
 [[events]]
 on = "workspace.created"
+command = ["./watch.sh", "ensure"]
+
+[[events]]
+on = "workspace.focused"
 command = ["./watch.sh", "ensure"]
