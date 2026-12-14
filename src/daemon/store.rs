@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{ConfigCache, user_file};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
-use crate::core::filter::status;
+use crate::core::filter::{STATUS_ORDER, status};
 use crate::core::items::{
     Item, Items, Owner, RowEvent, ask_item, assign_rows, daemon_item, move_items, prune_ended, prune_items, prune_moved,
 };
@@ -1636,6 +1636,7 @@ impl Store {
             "type": "sidebar",
             "watches": watches,
             "forge_status": forge_status,
+            "status_order": STATUS_ORDER,
             "worktrees": worktrees,
         })
     }
@@ -1792,6 +1793,7 @@ mod tests {
             sidebar["forge_status"],
             serde_json::json!({"app-1-review-5": ["unaddressed", "new-commits"], "app-2": ["unaddressed", "draft"]})
         );
+        assert_eq!(sidebar["status_order"][0], "todo");
     }
 
     #[test]

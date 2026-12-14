@@ -362,9 +362,11 @@ flowchart TB
   - Filter: `src/core/filter.rs` keeps the event kinds of the role of the key, and drops the events
     that fail a condition of the role. With an `events` list in the watch (`watchd watch --events`),
     it keeps only these kinds, plus `merged` and `closed`.
-  - Status: the worktree state and the sidebar get the status list of the role, in its order.
-    The values are `todo`, `pipeline-failed`, `conflict`, `unaddressed`, `unaddressed-to-you`,
-    `changes-requested`, `new-commits`, `mergeable`, and `draft`. A failed trunk pipeline of the hub
+  - Status: the worktree state and the sidebar get the status list of the role, in priority order.
+    `STATUS_ORDER` in `src/core/filter.rs` is the priority for all roles: `todo`, `unaddressed`,
+    `unaddressed-to-you`, `changes-requested`, `conflict`, `pipeline-failed`, `new-commits`,
+    `mergeable`, and `draft`. The sidebar line has it as `status_order`, and `sidebar.jq` sorts the
+    values of all watches of a worktree by it. A failed trunk pipeline of the hub
     is also `pipeline-failed`. A state file with the old value `trunk-failed` reads as
     `pipeline-failed`. All roles write `unaddressed` for a thread that waits for the user.
   - Errors: after a permanent error, or after 5 other errors in a row, the check ends the watch of

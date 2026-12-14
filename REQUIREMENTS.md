@@ -832,9 +832,10 @@ from a design spec that the user approved.
   worktree.
 - W19.17 A status glyph follows the current GitLab state and goes away when its cause is gone.
 - W19.18 (spec) A space shows the glyph of the first present status value over all PRs of its
-  stack, and the agents panel lists all present values.
-- W19.19 (spec) A `mine` worktree has the status values `pipeline-failed`, `conflict`,
-  `unaddressed`, `changes-requested`, `mergeable`, and `draft`, in this order.
+  stack and all watches of its worktree, and the agents panel lists all present values.
+- W19.19 (spec) A `mine` worktree has the status values `unaddressed`, `changes-requested`,
+  `conflict`, `pipeline-failed`, `mergeable`, and `draft`, in this order. A person who waits comes
+  before a machine.
 - W19.20 A `theirs` or `bot` worktree has two status values, in this order: a thread with a comment
   of the user waits for a reply (`unaddressed`), and new commits wait (`new-commits`).
 - W19.21 (spec) `unaddressed` shows while an open thread waits for the user, and the separate
@@ -889,8 +890,8 @@ from a design spec that the user approved.
 - W20.7 A space keeps the branch name as its name.
 - W20.8 Each space stays one row, and over 20 spaces fit.
 - W20.9 The sidebar shows no PR numbers.
-- W20.10 The `stack` glyph comes after the role glyph. The order is ownership or hub, `stack`, kind,
-  phase, and the first status (W20.22).
+- W20.10 The `stack` glyph comes after the status glyph. The order is ownership or hub, phase, the
+  first status, `stack`, and kind (W20.22).
 - W20.11 The `stack` glyph shows in the sidebar row and in the agents panel line.
 - W20.12 In the agents panel, the watch glyphs are at the start of the session title row, before the
   session name, with no status words.
@@ -912,8 +913,8 @@ from a design spec that the user approved.
   for `unaddressed`, `circle_slash` for `changes-requested`, `repo_push` for `new-commits`, `rocket`
   for `mergeable`, `git_pull_request_draft` for `draft`, and `bell` for `todo`.
 - W20.21 The `stack` glyph is `oct-stack`.
-- W20.22 (spec) A row shows these glyphs in this order: ownership or hub, `stack`, the `problem`
-  kind, the phase, and the first status. A glyph with no value shows nothing.
+- W20.22 (spec) A row shows these glyphs in this order: ownership or hub, the phase, the first
+  status, `stack`, and the `problem` kind. A glyph with no value shows nothing.
 
 ## W21 herdr plugins
 

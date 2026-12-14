@@ -51,11 +51,25 @@ const REVIEW_KINDS: &[EventKind] = &[
     EventKind::Resolved,
 ];
 
-const AUTHOR_STATUS: &[WorktreeStatus] = &[
-    WorktreeStatus::PipelineFailed,
+/// The priority of the status values over all roles: a person who waits comes before a machine.
+/// One worktree can have watches of several roles, and the sidebar sorts their values together.
+pub const STATUS_ORDER: &[WorktreeStatus] = &[
+    WorktreeStatus::Todo,
+    WorktreeStatus::Unaddressed,
+    WorktreeStatus::UnaddressedToYou,
+    WorktreeStatus::ChangesRequested,
     WorktreeStatus::Conflict,
+    WorktreeStatus::PipelineFailed,
+    WorktreeStatus::NewCommits,
+    WorktreeStatus::Mergeable,
+    WorktreeStatus::Draft,
+];
+
+const AUTHOR_STATUS: &[WorktreeStatus] = &[
     WorktreeStatus::Unaddressed,
     WorktreeStatus::ChangesRequested,
+    WorktreeStatus::Conflict,
+    WorktreeStatus::PipelineFailed,
     WorktreeStatus::Mergeable,
     WorktreeStatus::Draft,
 ];
@@ -180,15 +194,15 @@ pub fn filter(role: Role, chosen: &[EventKind], events: Vec<Event>) -> Vec<Event
 
 /// The worktree state has one unaddressed value for all roles.
 pub fn status(role: Role, present: &[WorktreeStatus]) -> Vec<WorktreeStatus> {
-    let order = match role {
+    let values = match role {
         Role::Hub => return present.to_vec(),
         Role::Mine => AUTHOR_STATUS,
         Role::Theirs | Role::Bot => REVIEW_STATUS,
     };
-    order
+    STATUS_ORDER
         .iter()
         .copied()
-        .filter(|need| present.contains(need))
+        .filter(|need| values.contains(need) && present.contains(need))
         .map(|need| match need {
             WorktreeStatus::UnaddressedToYou => WorktreeStatus::Unaddressed,
             WorktreeStatus::Todo
@@ -336,14 +350,37 @@ mod tests {
         assert_eq!(
             status(Role::Mine, &present),
             vec![
-                WorktreeStatus::PipelineFailed,
                 WorktreeStatus::Unaddressed,
+                WorktreeStatus::PipelineFailed,
                 WorktreeStatus::Draft
             ]
         );
         assert_eq!(
             status(Role::Theirs, &present),
             vec![WorktreeStatus::Unaddressed, WorktreeStatus::NewCommits]
+        );
+    }
+
+    #[test]
+    fn author_status_puts_people_before_machines() {
+        let present = [
+            WorktreeStatus::Draft,
+            WorktreeStatus::Mergeable,
+            WorktreeStatus::PipelineFailed,
+            WorktreeStatus::Conflict,
+            WorktreeStatus::ChangesRequested,
+            WorktreeStatus::Unaddressed,
+        ];
+        assert_eq!(
+            status(Role::Mine, &present),
+            vec![
+                WorktreeStatus::Unaddressed,
+                WorktreeStatus::ChangesRequested,
+                WorktreeStatus::Conflict,
+                WorktreeStatus::PipelineFailed,
+                WorktreeStatus::Mergeable,
+                WorktreeStatus::Draft
+            ]
         );
     }
 

@@ -15,6 +15,7 @@
 # State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-watchd/:
 #   reader         the id of the last event log line read
 #   tokens.json    the tokens written to each workspace
+#   follower       touched when the follower starts: a newer watch.sh makes it start again
 
 set -u
 
@@ -88,7 +89,7 @@ sidebar() { # sidebar <sidebar line>
   ids=$(jq -c '[.result.snapshot.workspaces[].workspace_id]' <<<"$snapshot" 2>/dev/null)
   [ -n "$ids" ] || return 0
   folders=$(jq -c "$FOLDERS_PROGRAM" <<<"$snapshot" 2>/dev/null) || folders='{}'
-  desired=$(jq -c --argjson folders "$folders" '{worktrees, folders: $folders,
+  desired=$(jq -c --argjson folders "$folders" '{worktrees, status_order, folders: $folders,
       watches: [.forge_status as $status | .watches[] | . + {forge_status: ($status[.key] // [])}]}' <<<"$1" \
     | jq -c -f "$root/sidebar.jq") || return 0
   changes=$(jq -r --argjson ids "$ids" --argjson none "$NO_TOKENS" \
@@ -146,13 +147,15 @@ last_sidebar=''
 sidebar_at=0
 
 # With --once, the pass ends at the first pause after the first line, else when the daemon closes
-# the socket.
+# the socket or watch.sh changes. Not a coproc: bash unsets the coproc variables when the process
+# exits, and `watchd follow` exits at once while the daemon restarts.
 pass() { # pass [--once]
-  local batch=() line got=0 status id args=(follow)
+  local batch=() line got=0 status id fd pid args=(follow)
   if id=$(last_id); then args+=(--after "$id"); fi
-  coproc FOLLOW { exec "$watchd" "${args[@]}" 2>/dev/null; }
+  exec {fd}< <(exec "$watchd" "${args[@]}" 2>/dev/null)
+  pid=$!
   while :; do
-    IFS= read -r -t 0.5 line <&"${FOLLOW[0]}"
+    IFS= read -r -t 0.5 line <&"$fd"
     status=$?
     if ((status == 0)); then
       batch+=("$line")
@@ -165,19 +168,28 @@ pass() { # pass [--once]
       sidebar "$last_sidebar"
     fi
     if ((status <= 128)); then break; fi
-    if [ "${1:-}" = --once ] && ((got)); then break; fi
+    if [ "${1:-}" = --once ]; then
+      if ((got)); then break; fi
+    elif [ "$root/watch.sh" -nt "$state_dir/follower" ]; then
+      break
+    fi
   done
-  kill "$FOLLOW_PID" 2>/dev/null
-  wait "$FOLLOW_PID" 2>/dev/null
+  exec {fd}<&-
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
 }
 
 sweep() {
   pass --once
 }
 
+# Bash keeps the functions that it read at the start, so a new watch.sh needs a new process. The
+# exec keeps the pid, and with it the lock of lockf.
 watch() {
+  touch "$state_dir/follower"
   while :; do
     pass
+    if [ "$root/watch.sh" -nt "$state_dir/follower" ]; then exec "$root/watch.sh" watch; fi
     sleep 1
   done
 }

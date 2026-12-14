@@ -107,11 +107,19 @@ check "sidebar: dead agent uses the worktree state" \
   '{"wR":{"watch_role":"bot","watch_phase":"stopped","watch_status":"","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "bot", "phase": "stopped"}}, "folders": {"wR": "/r/w"},
     "watches": [{"role": "theirs", "repo": "/r/w", "live": false, "forge_status": ["unaddressed"]}]}')"
-check "sidebar: no live agent shows the status of the worktree checks" \
-  '{"wR":{"watch_role":"mine","watch_phase":"done","watch_status":"pipeline-failed,unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
+order='"status_order": ["todo", "unaddressed", "changes-requested", "conflict", "pipeline-failed",
+  "new-commits", "mergeable", "draft"]'
+check "sidebar: no live agent shows the status of the worktree checks in priority order" \
+  '{"wR":{"watch_role":"mine","watch_phase":"done","watch_status":"unaddressed,pipeline-failed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "mine", "phase": "done",
     "status": {"app-1": ["pipeline-failed"], "app-1-review-5": ["unaddressed", "pipeline-failed"]}}}, "folders": {"wR": "/r/w"},
-    "watches": []}')"
+    "watches": [], '"$order"'}')"
+check "sidebar: the status of several live watches is in priority order" \
+  'conflict,draft' \
+  "$(sidebar '{"worktrees": {"/r/w": {"role": "mine", "phase": "watching"}}, "folders": {"wR": "/r/w"},
+    "watches": [{"role": "mine", "repo": "/r/w", "live": true, "forge_status": ["draft"]},
+      {"role": "mine", "repo": "/r/w", "live": true, "forge_status": ["conflict", "draft"]}], '"$order"'}' \
+    | jq -r '.wR.watch_status')"
 check "sidebar: a hub role with no live hub gives no role" '' \
   "$(sidebar '{"worktrees": {"/r": {"role": "hub"}}, "folders": {"wH": "/r"},
     "watches": [{"role": "hub", "repo": "/r", "live": false, "forge_status": []}]}' | jq -r '.wH.watch_role')"
