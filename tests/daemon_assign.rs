@@ -44,6 +44,21 @@ fn assigned_bot_watch_becomes_mine() {
 }
 
 #[test]
+fn round_of_the_switch_filters_with_the_new_role() {
+    let w = Watchd::new();
+    let review = review_watch(&w, Some("bot"));
+
+    w.events(&review, &[ev("assigned", 20), ev("pipeline", 20)]);
+    let wait = w.wait();
+
+    assert_eq!(
+        support::each(&wait.out, "kind"),
+        "assigned",
+        "a passed pipeline does not wake `mine`"
+    );
+}
+
+#[test]
 fn unassigned_returns_to_first_role() {
     let w = Watchd::new();
     let review = review_watch(&w, Some("bot"));
@@ -75,10 +90,15 @@ fn assigned_mine_watch_keeps_mine() {
     assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
     assert_eq!(w.watch(&["--pr", "20"]).code, 0);
 
-    round_with(&w, &author, "assigned");
+    w.events(&author, &[ev("assigned", 20), ev("pushed", 20)]);
+    let wait = w.wait();
 
     assert_eq!(roles(&w, &author), (json!("mine"), json!("mine"), json!("mine")));
-    assert_eq!(inbox_kinds(&w, &author), "assigned");
+    assert_eq!(
+        support::each(&wait.out, "kind"),
+        "pushed",
+        "the assignment is an Info row"
+    );
     assert_eq!(w.log_count("role: "), 0, "{}", w.log());
 }
 
@@ -106,6 +126,19 @@ fn watch_again_keeps_first_role() {
     assert_eq!(w.watch(&["--review", "--pr", "20"]).code, 0);
 
     assert_eq!(roles(&w, &review), (json!("mine"), json!("bot"), json!("mine")));
+}
+
+#[test]
+fn new_watch_after_the_switch_keeps_first_role() {
+    let w = Watchd::new();
+    let review = review_watch(&w, Some("bot"));
+    round_with(&w, &review, "assigned");
+    assert_eq!(w.unwatch(&["--review", "--pr", "20"]).code, 0);
+
+    assert_eq!(w.watch(&["--review", "--pr", "20"]).code, 0);
+    round_with(&w, &review, "unassigned");
+
+    assert_eq!(roles(&w, &review), (json!("bot"), json!("bot"), json!("bot")));
 }
 
 #[test]

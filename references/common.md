@@ -22,12 +22,12 @@ Read this file, the forge file, and the role file that the skill names. All file
 - Harness file: how the agent runs the watch command and gets its results. For Claude Code, it is
   `~/.config/agents/watchd/integrations/claude-code/watch-harness.md`.
 
-| Role file   | Skill       | Watches                                                     |
-| ----------- | ----------- | ----------------------------------------------------------- |
-| `hub.md`    | `hub`       | The project: to-do items, new PRs, comments, trunk          |
-| `author.md` | `draft-pr`  | The PRs of the worktree of the user                         |
-| `review.md` | `review-pr` | One PR of a different person, for its reviewer              |
-| `bot.md`    | `bump`      | One PR of a bot, for example a dependency bump              |
+| Role file   | Skill                                 | Watches                                            |
+| ----------- | ------------------------------------- | -------------------------------------------------- |
+| `hub.md`    | `hub`                                 | The project: to-do items, new PRs, comments, trunk |
+| `author.md` | `draft-pr`                            | The PRs of the worktree of the user                |
+| `review.md` | `review-pr`                           | One PR of a different person, for its reviewer     |
+| `bot.md`    | `bump`, or the skill of a `bot` route | One PR of a bot, for example a dependency bump     |
 
 ## Task
 
@@ -71,9 +71,10 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md
   `new_head`. Before the event, the daemon tries to fetch the commits of `new_head` into the local
   repo. If the fetch fails, the commits can be missing.
 - A `resolved` event is a thread that the user started and a different user resolved.
-- An `assigned` event is the user who joined the assignees of the PR. An `unassigned` event is the
-  user who left them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes back on
-  `unassigned`. The role file of the role tells the action.
+- An `assigned` event comes when the user joins the assignees of the PR. An `unassigned` event
+  comes when the user leaves them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes
+  back on `unassigned`. For a watch that starts as `mine`, both events are Info rows. The role file
+  of the role tells the action.
 
 Each role gets only the kinds of its list. The lists are in `~/.config/agents/watchd/src/core/filter.rs`.
 
@@ -83,8 +84,9 @@ Each role gets only the kinds of its list. The lists are in `~/.config/agents/wa
 | `theirs`         | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
 | `bot`            | All PR kinds except `resolved`    | `pushed` as `mine`, `unaddressed` as `theirs`                                 |
 
-The watch wakes you only for the kinds of the event table of the role file, and in the `mine` and
-`theirs` roles also for `own-comment` (see "Own comments"). The daemon handles the other events.
+The watch wakes you only for the kinds of the event table of the role file, and in the `mine`,
+`theirs`, and `bot` roles also for `own-comment` (see "Own comments"). The daemon handles the other
+events.
 They are Info rows of the view of the watch, and you do not see them. The wake set of each role is
 in `~/.config/agents/watchd/src/core/filter.rs`. The watch gives no event for a change of the user.
 The full event list with the exceptions is in the doc comment of

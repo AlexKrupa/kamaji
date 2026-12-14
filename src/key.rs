@@ -56,19 +56,15 @@ pub fn is_worktree_key(key: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// `review` is the PR number of a `--review` watch. It decides the key, not the role, so a watch
-/// keeps its key when its role changes.
+/// `review` is the PR number of a `--review` watch. The key comes from it and not from the role:
+/// a watch keeps its key when its role changes.
 pub fn watch_key(repo: &Path, role: Role, review: Option<u64>) -> Result<String, String> {
     let slug = repo_slug(repo)?;
-    if role == Role::Hub {
-        return Ok(slug);
-    }
-    let author = author_key(&slug, &worktree_top(repo)?);
+    let author = || Ok::<_, String>(author_key(&slug, &worktree_top(repo)?));
     match (role, review) {
-        (_, Some(number)) => Ok(review_key(&author, number)),
-        (Role::Mine, None) => Ok(author),
-        (Role::Theirs | Role::Bot, None) => Err(format!("a {} watch needs a PR number", role.as_str())),
-        (Role::Hub, None) => unreachable!("a hub watch returned above"),
+        (Role::Hub, _) => Ok(slug),
+        (_, Some(number)) => Ok(review_key(&author()?, number)),
+        (_, None) => author(),
     }
 }
 
@@ -118,10 +114,6 @@ mod tests {
         assert_eq!(
             watch_key(&repo, Role::Mine, Some(5)).unwrap(),
             watch_key(&repo, Role::Theirs, Some(5)).unwrap()
-        );
-        assert_eq!(
-            watch_key(&repo, Role::Bot, None).unwrap_err(),
-            "a bot watch needs a PR number"
         );
         assert_eq!(
             watch_key(&repo, Role::Theirs, Some(5)).unwrap(),

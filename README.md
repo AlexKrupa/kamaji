@@ -60,9 +60,9 @@ Callers:
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
-- `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role
-  of the worktree of the current folder. `watchd kind change|problem|question` sets the work kind
-  of the worktree in the same way.
+- `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role of the
+  worktree of the current folder. `watchd kind change|problem|question` sets the work kind of the
+  worktree in the same way.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -125,7 +125,7 @@ args = "{url}"
 role = "bot"        # The role of the agent: "mine" (the default of a custom route) or "bot"
 notify = true
 
-# The PRs of these authors are bot PRs. A substring of the author name or id, ignoring case.
+# The PRs of these authors are bot PRs: substrings of the author name or id. The match ignores case.
 [bots]
 authors = ["renovate", "dependabot"]
 
@@ -157,11 +157,12 @@ adapter = "superpowers"
 - Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
   and `debug`. Any other name is a custom route. `role` is `mine` or `bot`: `bump` has `bot`, and
   `debug` and a custom route have `mine` by default. `review` is always `theirs`, and a `role` on
-  `review` is a config error. The daemon gives the role to `work-start.sh` with `--role`. A route
-  has exactly one of `skill` (with optional `args`) or `prompt`: `args` is not allowed with
-  `prompt`. `ask` is an optional text for the hub agent (see "Router"), and `notify` is as above.
-  Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, `{note}`. A value in
-  a file replaces only that field of a built-in route.
+  `review` is a config error. The daemon gives the role to `work-start.sh` with `--role`. A custom
+  route with `bot` starts on the PR branch, as `bump` does. The other custom routes start a new
+  branch. A route has exactly one of `skill` (with optional `args`) or `prompt`: `args` is not
+  allowed with `prompt`. `ask` is an optional text for the hub agent (see "Router"), and `notify` is
+  as above. Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, `{note}`.
+  A value in a file replaces only that field of a built-in route.
   - For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are those of the
     MR. For `trunk-job` and `debug`, `{url}` is the pipeline URL and `{branch}` is the trunk.
     `{number}` and `{title}` are empty.
@@ -236,14 +237,14 @@ sequenceDiagram
   the main worktree on trunk with no `--pr`, else `mine`. The roles are `hub`, `mine`, `theirs`,
   and `bot`. A state file with the old role `author` or `debug` reads as `mine`, `review` reads as
   `theirs`, and `bump` reads as `bot`.
-- Key: `--review` and the PR number give the key `<author key>-review-<number>`, whatever the role.
+- Key: `--review` and the PR number give the key `<author key>-review-<number>`, for each role.
   A watch with a review key acts as a review watch. A `bot` or `theirs` watch needs a PR number.
 - Assignment: the forge round reads the assignees of each PR. If the user joins them, the event
   `assigned` comes, and if the user leaves them, `unassigned` comes. The first check of a PR only
   saves the assignees. The watch stores `first_role`, the role at its start. On `assigned`, a `bot`
   or `theirs` watch and its worktree become `mine`, and the key stays. On `unassigned`, they go
-  back to `first_role`. The new role applies in the same round. A `mine` watch keeps its role.
-  Both events wake the agent of every role except the hub.
+  back to `first_role`. The new role applies in the same round. A watch that starts as `mine` keeps
+  its role, and both events are Info rows for it.
 - Replace: a `watch` of a second session for a key with a watch takes the watch. The next `wait`
   of the first session gets one `replaced` event for the key.
 - Inherit: a `wait` with `--inherit-watches` and a new session ID takes the watches of the live

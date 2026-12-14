@@ -353,7 +353,7 @@ impl Daemon {
             },
         };
         let mut memory = self.lock().await;
-        // The filter and the router of this round take the new role.
+        // The filter and the router of this round use the new role.
         if let Ok(events) = &result
             && let Some(watch) = memory.store.watch(&target.key)
             && let Some(role) = assignment_role(&watch, events)
@@ -468,6 +468,10 @@ impl Daemon {
         let now = now_seconds();
         let mut routed = memory.store.assign(target, events, now);
         let recipient = memory.store.recipient(target, &routed);
+        let first_role = memory
+            .store
+            .watch(&target.key)
+            .map_or(target.role, |watch| watch.first_role);
         let hub_watch = memory.store.watch(&target.slug);
         let hub_mode = hub_watch.as_ref().map_or(HubMode::Auto, |hub| hub.hub_mode);
         let watch_target = recipient.as_ref().is_some_and(|(key, _)| *key != target.slug);
@@ -540,7 +544,7 @@ impl Daemon {
         let (mut routing, lines) = match (recipient, hub) {
             (Some((_, events)), Some((decisions, config))) if queue_routes => {
                 let mut routing = router::execute::queue(&decisions, &config);
-                for row in handled_rows(target.role, &events) {
+                for row in handled_rows(target.role, first_role, &events) {
                     if !routing.asks.contains_key(&row) {
                         routing.handled.push(row);
                     }
@@ -564,7 +568,7 @@ impl Daemon {
                 let (mut routing, lines) = execute(decisions, &events, &ctx).await;
                 if watch_routes {
                     // The events with no route reach the watch as with no hub.
-                    for row in handled_rows(target.role, &events) {
+                    for row in handled_rows(target.role, first_role, &events) {
                         if !routing.handled.contains(&row) {
                             routing.handled.push(row);
                         }
@@ -575,7 +579,7 @@ impl Daemon {
             // An event that does not wake the agent is an Info row, which needs no cell.
             (Some((_, events)), None) => {
                 let routing = Routing {
-                    handled: handled_rows(target.role, &events),
+                    handled: handled_rows(target.role, first_role, &events),
                     ..Routing::default()
                 };
                 (routing, Vec::new())
@@ -644,7 +648,7 @@ impl Daemon {
                         return Err(cell);
                     }
                 };
-                match run_start(self.workspaces.as_ref(), &repo, &start.route, &new_start) {
+                match run_start(self.workspaces.as_ref(), &repo, &start, new_start) {
                     Ok((cell, _)) => {
                         self.lock().await.store.remove_ask_item(key, &start);
                         Ok(Some(cell))

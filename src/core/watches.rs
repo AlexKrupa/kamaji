@@ -53,7 +53,7 @@ pub struct Watch {
     pub hub_mode: HubMode,
 }
 
-/// A watch file. An old file has no `first_role`: the watch starts with its role.
+/// A watch file. In an old file with no `first_role`, `role` takes its place.
 #[derive(Deserialize)]
 struct StoredWatch {
     key: String,

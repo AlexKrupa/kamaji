@@ -34,7 +34,7 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bots {
-    /// Substrings of the author name, matched ignoring case. A PR of a matching author is a bot PR.
+    /// A PR whose author name contains one of these substrings, in any case, is a bot PR.
     pub authors: Vec<String>,
 }
 
@@ -85,7 +85,6 @@ pub enum RouteRole {
     Bot,
 }
 
-/// The role of the agent of a route.
 pub fn route_role(name: &str, route: &Route) -> Role {
     let default = match name {
         "review" => return Role::Theirs,

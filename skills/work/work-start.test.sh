@@ -1003,6 +1003,18 @@ check "role theirs: sets the role, no kind" "watchd role theirs" "$(grep '^watch
 check "role theirs: the prompt has the watch line" \
   $'SKILL <review-pr> <https://g/mr/5>\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
+push_branch ABC-5/debug-it
+run '' 'Debug it' --branch ABC-5/debug-it --no-track --role mine --skill debug https://g/mr/5
+check "role mine with skill: exit 0" 0 "$code"
+check "role mine with skill: sets the role, no kind" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "role mine with skill: no watch line" 'SKILL <debug> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
+fresh_repo
+push_branch ABC-5/bump-stdin
+run '/bump https://g/mr/5' 'Bump stdin' --branch ABC-5/bump-stdin --no-track --role bot
+check "role bot, stdin: exit 0" 0 "$code"
+check "role bot, stdin: the prompt has the watch line" \
+  $'/bump https://g/mr/5\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+fresh_repo
 run 'task' 'Fix typo'
 check "no role: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 check "no role: the prompt is stdin" "task" "$(cat "$MOCK_PROMPT")"

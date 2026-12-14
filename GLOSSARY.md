@@ -49,7 +49,8 @@ the GitLab-specific files use GitLab words.
 | pipeline, job | A CI run and one step of it |
 | to-do | A forge notification that asks the user to act, for example a mention or a review request |
 | review request | A to-do that asks the user to review a PR |
-| bump PR | A PR that updates a dependency |
+| bot PR | A PR whose author name contains one of the substrings of `bots.authors` (W8.13) |
+| bump PR | A bot PR that no custom `author` route takes. The `bump` route starts an agent for it. |
 
 ## Watch
 

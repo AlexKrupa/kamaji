@@ -45,7 +45,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Set the role of the worktree of the current folder: hub|mine|theirs|bump.
+    /// Set the role of the worktree of the current folder: hub|mine|theirs|bot.
     #[command(disable_help_flag = true)]
     Role {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

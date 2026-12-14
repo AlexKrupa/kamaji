@@ -109,11 +109,16 @@ pub fn wakes(role: Role, event: &Event) -> bool {
 }
 
 /// The rows of `events` with no event that wakes the agent. A comment and the unaddressed line of
-/// its thread share a row.
-pub fn handled_rows(role: Role, events: &[RowEvent]) -> Vec<u64> {
+/// its thread share a row. An assignment is an Info row for a watch that starts as `mine`: it
+/// switches no role there.
+pub fn handled_rows(role: Role, first_role: Role, events: &[RowEvent]) -> Vec<u64> {
+    let switches = first_role != Role::Mine;
     let waking: Vec<u64> = events
         .iter()
-        .filter(|routed| wakes(role, &routed.event))
+        .filter(|routed| match routed.event.kind {
+            EventKind::Assigned | EventKind::Unassigned => switches && wakes(role, &routed.event),
+            _ => wakes(role, &routed.event),
+        })
         .map(|routed| routed.row)
         .collect();
     let mut rows: Vec<u64> = events
@@ -139,10 +144,7 @@ fn holds(role: Role, event: &Event) -> bool {
         Role::Hub => true,
         Role::Mine => event.kind != EventKind::Pushed || event.local != Some(true),
         Role::Theirs => event.kind != EventKind::Unaddressed || event.you_commented == Some(true),
-        Role::Bot => {
-            (event.kind != EventKind::Pushed || event.local != Some(true))
-                && (event.kind != EventKind::Unaddressed || event.you_commented == Some(true))
-        }
+        Role::Bot => holds(Role::Mine, event) && holds(Role::Theirs, event),
     }
 }
 
@@ -447,6 +449,6 @@ mod tests {
             routed(3, event(EventKind::Unapproved)),
         ];
 
-        assert_eq!(handled_rows(Role::Mine, &events), [2, 3]);
+        assert_eq!(handled_rows(Role::Mine, Role::Mine, &events), [2, 3]);
     }
 }

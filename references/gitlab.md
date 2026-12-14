@@ -20,6 +20,7 @@ of the daemon, on PATH.
 | Rows                                  | `watchd rows <flags of the watch command>`                                                                                           |
 | PR details: branches, author, labels  | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url>`                                                                              |
 | Author of a PR                        | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r .author`                                                             |
+| Assignees of a PR                     | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '.assignees[]'`                                                       |
 | User of the session                   | `glab api user \| jq -r .username`                                                                                                   |
 | URL of a commit                       | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
 | Logs of the failed jobs of a pipeline | `~/.config/agents/bin/gitlab-pipeline.sh failed-logs <pipeline id>`                                                                  |

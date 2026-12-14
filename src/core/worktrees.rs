@@ -43,6 +43,10 @@ pub struct WorktreeState {
     /// From `watchd role` or the first agent.
     #[serde(default)]
     pub role: Option<Role>,
+    /// From `watchd role`. An assignment changes `role` but not this role: a new watch after a
+    /// switch to `mine` gets the role to go back to.
+    #[serde(default)]
+    pub first_role: Option<Role>,
     /// From `watchd kind`.
     #[serde(default)]
     pub work_kind: Option<WorkKind>,
@@ -223,6 +227,7 @@ impl WorktreeState {
             ended_branches: Vec::new(),
             lookup_branch: None,
             role: None,
+            first_role: None,
             work_kind: None,
             stage: None,
             phase: None,
@@ -657,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn a_review_link_with_a_bump_watch_gives_a_bump_target() {
+    fn a_review_link_with_a_bot_watch_gives_a_bot_target() {
         let reviews = [
             ReviewLink {
                 worktree: "/r/c".into(),

@@ -46,7 +46,7 @@
 # --role ROLE (mine, theirs, or bot; default mine) is the role of the worktree. New and stack mode,
 # and existing mode with no --skill, set it with `watchd role`. With --skill, the skill sets the
 # role, unless --role is given: then the script sets it. Role bot also sets the kind `change`. With
-# --skill and role bot or theirs, the first prompt has a second line: watch the PR.
+# role bot or theirs, the first prompt has a second line: watch the PR.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -92,8 +92,7 @@ short_slug() {
   printf '%s' "$s"
 }
 
-# set_role <worktree>: the role is for the herdr sidebar and the watch: an error does not stop the
-# work.
+# The role is only for the herdr sidebar and the watch: an error does not stop the work.
 set_role() {
   (cd "$1" && "$watch_client" role "$role" \
     && { [[ $role != bot ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
@@ -214,12 +213,12 @@ if [[ -n $existing$split || $(mode_of) == new ]]; then
 fi
 if [[ -n $skill ]]; then
   prompt=$("$adapter" skill "$skill" "$skill_args" 2>&1) || die "$prompt"
-  if [[ $role == bot || $role == theirs ]]; then
-    prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
-  fi
 else
   prompt=$(cat)
   [[ -n $prompt ]] || die "no prompt text on stdin"
+fi
+if [[ $role == bot || $role == theirs ]]; then
+  prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
 fi
 
 if [[ -z $existing ]]; then

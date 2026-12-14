@@ -8,6 +8,7 @@ use super::{Action, Decision, RouteStart, Routing, routing};
 use crate::config::{Config, Route, Vars, glob_matches, route_role};
 use crate::core::eventlog::{EventRoute, LogLine, RouteAction, StartFailedLine, route_line, start_failed_line};
 use crate::core::items::RowEvent;
+use crate::core::role::Role;
 use crate::daemon::store;
 use crate::forge::event::{Ask, EventKind};
 use crate::paths::StateDirs;
@@ -124,7 +125,7 @@ pub async fn execute(
                         continue;
                     }
                 };
-                let result = run_start(ctx.workspaces, ctx.repo, &start.route, &new_start);
+                let result = run_start(ctx.workspaces, ctx.repo, &start, new_start);
                 if let Ok((_, branch)) = &result {
                     routing.started.extend(pair);
                     if let Ok(branches) = open {
@@ -251,15 +252,28 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str) -> Result<NewS
     })
 }
 
-/// Gives the cell and the branch of the started agent, or the cell of the failed start.
+/// Gives the cell and the branch of the started agent, or the cell of the failed start. A `bot`
+/// route works on the PR branch, as the bump agent does. The other routes start a new branch.
 pub fn run_start(
     workspaces: &dyn Workspaces,
     repo: &Path,
-    route: &str,
-    new_start: &NewStart,
+    start: &RouteStart,
+    new_start: NewStart,
 ) -> Result<(String, String), String> {
-    match tokio::task::block_in_place(|| workspaces.start_new(repo, new_start)) {
-        Ok(branch) => Ok((format!("Route {route}: agent started"), branch)),
+    let result = match (new_start.role, start.number) {
+        (Role::Bot, Some(_)) => {
+            let agent = AgentStart {
+                title: new_start.title,
+                branch: start.branch.clone(),
+                role: new_start.role,
+                launch: new_start.launch,
+            };
+            tokio::task::block_in_place(|| workspaces.start_agent(repo, &agent)).map(|()| start.branch.clone())
+        }
+        _ => tokio::task::block_in_place(|| workspaces.start_new(repo, &new_start)),
+    };
+    match result {
+        Ok(branch) => Ok((format!("Route {}: agent started", start.route), branch)),
         Err(StartError::Busy) => Err(BUSY_CELL.to_string()),
         Err(StartError::Failed(text)) => Err(text),
     }
@@ -414,7 +428,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::config::{Config, Route};
+    use crate::config::{Config, Route, RouteRole};
     use crate::daemon::store::Store;
     use crate::forge::event::{Ask, Event};
     use crate::router::RouteStart;
@@ -697,6 +711,27 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn bot_route_starts_on_the_pr_branch() {
+        let mut setup = route_setup("route-bot", "ok", None);
+        setup.config.routes.0.get_mut("lint").unwrap().role = Some(RouteRole::Bot);
+        let start = RouteStart {
+            number: Some(5),
+            branch: "renovate/foo".to_string(),
+            ..trunk_start("lint", "route lint pr 5")
+        };
+
+        let (routing, _) = execute(vec![start_route_at(3, start)], &[], &setup.context()).await;
+
+        assert_eq!(routing.input.cells["3"], "Route lint: agent started");
+        assert!(
+            setup.calls().contains("start_agent renovate/foo prompt"),
+            "{}",
+            setup.calls()
+        );
+        assert!(setup.starts().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn debug_route_always_asks() {
         let setup = route_setup("debug-asks", "ok", None);
         std::fs::write(
@@ -828,7 +863,7 @@ mod tests {
         let start = trunk_start("lint", "route lint pipeline 7");
 
         let cell = new_start(context.config, &start, " Flaky DB.")
-            .and_then(|new| run_start(context.workspaces, context.repo, "lint", &new))
+            .and_then(|new| run_start(context.workspaces, context.repo, &start, new))
             .map(|(cell, _)| cell);
 
         assert_eq!(cell.as_deref(), Ok("Route lint: agent started"));

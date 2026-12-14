@@ -147,7 +147,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                     .live_watches(None)
                     .iter()
                     .any(|watch| watch.repo.canonicalize().is_ok_and(|repo| repo == top));
-                memory.store.update_worktree(&top, |state| set_role(state, role, live));
+                memory.store.update_worktree(&top, |state| {
+                    set_role(state, role, live);
+                    state.first_role = Some(role);
+                });
                 daemon.changed.notify_waiters();
             }
             Response::Ok

@@ -154,22 +154,26 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
         .iter()
         .map(|routed| Some((match_route(&routed.event, &facts.routes)?, routed.event.number?)))
         .collect();
-    // An `author` route takes the whole PR: its other events start no built-in agent.
+    // An `author` route takes the whole PR, also after the round of its start: the other events of
+    // the PR start no built-in agent.
     let author_taken: BTreeSet<u64> = matched
         .iter()
         .flatten()
+        .copied()
+        .chain(facts.started.iter().map(|(name, number)| (name.as_str(), *number)))
         .filter(|(name, _)| {
             facts
                 .routes
                 .get(name)
                 .is_some_and(|route| matches!(route.matcher(), Some(Matcher::Author(_))))
         })
-        .map(|(_, number)| *number)
+        .map(|(_, number)| number)
         .collect();
+    let taken = |routed: &RowEvent| routed.event.number.is_some_and(|number| author_taken.contains(&number));
     let built_in: Vec<&RowEvent> = events
         .iter()
         .zip(&matched)
-        .filter(|(routed, route)| route.is_none() && !routed.event.number.is_some_and(|n| author_taken.contains(&n)))
+        .filter(|(routed, route)| route.is_none() && !taken(routed))
         .map(|(routed, _)| routed)
         .collect();
     let mut prs: BTreeMap<u64, PrRound> = BTreeMap::new();
@@ -189,9 +193,7 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
     for (routed, route) in events.iter().zip(matched) {
         let actions = match route {
             Some((route, number)) => vec![route_action(&routed.event, route, number, facts.hub_mode, &mut started)],
-            None if routed.event.number.is_some_and(|number| author_taken.contains(&number)) => {
-                vec![Action::Dismiss]
-            }
+            None if taken(routed) => vec![Action::Dismiss],
             None => {
                 let pr = routed
                     .event
@@ -669,7 +671,6 @@ mod tests {
             .collect()
     }
 
-    /// The defaults of the config for the bot authors.
     fn facts() -> Facts {
         Facts {
             bot_authors: Config::default().bots.authors,
@@ -800,6 +801,17 @@ mod tests {
             matches!(decisions.as_slice(), [(1, Action::StartRoute(_)), (2, Action::Dismiss)]),
             "{decisions:?}"
         );
+    }
+
+    #[test]
+    fn author_route_takes_the_events_of_a_later_round() {
+        let facts = Facts {
+            started: BTreeSet::from([("copy".to_string(), 5)]),
+            ..with_routes(vec![("copy", author_match("renovate*"))])
+        };
+        let events = [pr_event(EventKind::Todo, "mentioned", Some("renovate-bot"), 1)];
+
+        assert_eq!(actions(&events, &facts), [(1, Action::Dismiss)]);
     }
 
     #[test]

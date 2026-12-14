@@ -69,6 +69,8 @@
 //!                            pipeline of the head, or a manual, skipped, or canceled one while
 //!                            the merge status is ci_must_pass. Only if the head is the same as at
 //!                            the last check, and once for each head
+//!   assigned, unassigned     the user joined or left the assignees      the first check of the PR
+//!                                                                       (it only saves them)
 //! Comments, reactions, and threads on a diff line also have path and line. The actor of a change
 //! is the author of the newest system note of that change, or empty.
 //!
@@ -161,6 +163,10 @@ impl CheckArgs {
             return Err("--review needs exactly one --pr".to_string());
         }
         Ok(parsed)
+    }
+
+    fn review_pr(&self) -> Option<u64> {
+        self.review.then(|| self.prs.first().copied()).flatten()
     }
 
     fn role(&self) -> Role {
@@ -385,14 +391,7 @@ pub async fn preflight(args: CheckArgs, dirs: &StateDirs, cache: Arc<PrCache>) -
     }
     let key = match &args.key {
         Some(key) => key.clone(),
-        None => tokio::task::block_in_place(|| {
-            watch_key(
-                &repo,
-                args.role(),
-                args.review.then(|| args.prs.first().copied()).flatten(),
-            )
-        })
-        .map_err(other)?,
+        None => tokio::task::block_in_place(|| watch_key(&repo, args.role(), args.review_pr())).map_err(other)?,
     };
     let state = dirs.forge_state(&key);
     std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;

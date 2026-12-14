@@ -21,8 +21,8 @@ of the stack that has a PR. The check covers each of these PRs:
 1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
    take `change.url`.
 2. Run the command "User of the session" of the forge file.
-3. For each URL, run the command "Author of a PR" of the forge file with the URL. Compare the name
-   with the user.
+3. For each URL, run the commands "Author of a PR" and "Assignees of a PR" of the forge file with
+   the URL. Compare the names with the user.
 
 If the user is neither the author nor an assignee of one of these PRs, do not commit or push. Put
 the fix under Needs you as a proposed fix, and name the PR of the other person. If the user tells
@@ -49,7 +49,8 @@ to run the unwatch command. This also covers a sync that deletes a merged branch
 | `merged`           | See "Merged PRs"        | Info, Agent/Needs you |
 | `comment`          | See "Comments"          | Needs you            |
 | `pushed`           | See "Pushes"            | Needs you            |
-| `unassigned`       | See "Unassigned"        | Agent or Info        |
+| `assigned`         | See "Assignments"       | Agent                |
+| `unassigned`       | See "Assignments"       | Agent                |
 
 Needs you also shows the failures that wait for the user, and the fixes that wait.
 
@@ -132,10 +133,15 @@ commits.
    pushed to the remote branch. The local branch is behind." Add the URL of the PR. Else write
    "diverged", not "behind".
 
-## Unassigned
+## Assignments
 
-The PR goes back to its first role: `theirs` or `bot`. Read its role file in
-`~/.config/agents/references/watch/` and follow it for this PR.
+These events wake you only if the watch started as `bot` or `theirs`. A watch that starts as
+`mine` keeps `mine`, and the events are Info rows.
+
+- `assigned`: the PR is now `mine`. Do the `assigned` row of the role file of the start role, then
+  follow this file.
+- `unassigned`: the PR goes back to its start role. Read its role file in
+  `~/.config/agents/references/watch/` and follow it for this PR.
 
 ## Comments
 

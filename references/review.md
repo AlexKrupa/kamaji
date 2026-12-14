@@ -29,6 +29,7 @@ Handle a `pushed` event first. Then the other events read the new code.
 | `resolved`    | See "Resolved threads"                                                           | Info or Needs you     |
 | `description` | Read the new description. If the purpose of the PR changed, propose a new review | Needs you or Info     |
 | `assigned`    | See "Assigned"                                                                   | Agent                 |
+| `unassigned`  | No action: the role stays `theirs`                                               | Info                  |
 
 ## Pushes
 
