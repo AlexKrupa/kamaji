@@ -136,7 +136,7 @@ pub fn design_time(state: &WorktreeState) -> Option<i64> {
 }
 
 /// `watches` and `reviews` are of all worktrees, with paths from `canonicalize`. `watches` has only
-/// the watches of live sessions: an away session is not watching.
+/// the watches of live sessions.
 pub fn phase_facts(
     state: &WorktreeState,
     watches: &[Watch],
