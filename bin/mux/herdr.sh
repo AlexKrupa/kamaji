@@ -54,7 +54,13 @@ case $operation in
     ;;
   pane-cwd) query '.result.pane | .foreground_cwd // .cwd' pane get "$1" ;;
   tab-split) exec "${BASH_SOURCE[0]%/*}/herdr-tab-split.sh" "$@" ;;
-  pane-run | pane-send) call pane run "$1" "$2" ;;
+  pane-run) call pane run "$1" "$2" ;;
+  pane-send)
+    # Not `pane run`: it sends the text as a bracketed paste, and a TUI can treat a paste apart
+    # from typed keys.
+    call pane send-text "$1" "$2"
+    call pane send-keys "$1" enter
+    ;;
   pane-read) run agent read "$1" --source recent --lines "$2" ;;
   pane-zoom)
     case $2 in

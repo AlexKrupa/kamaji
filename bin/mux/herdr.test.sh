@@ -65,7 +65,8 @@ operation "pane-cwd with no foreground cwd" "herdr pane get w1:p1" "/repo" \
 
 operation pane-run "herdr pane run w1:p1 echo 'a b'" "" '{}' -- pane-run w1:p1 "echo 'a b'"
 
-operation pane-send "herdr pane run w1:p1 :e" "" '{}' -- pane-send w1:p1 :e
+operation "pane-send types the text with no bracketed paste" "herdr pane send-text w1:p1 :e
+herdr pane send-keys w1:p1 enter" "" '{}' -- pane-send w1:p1 :e
 
 operation "pane-zoom on" "herdr pane zoom w1:p1 --on" "" '{}' -- pane-zoom w1:p1 on
 
