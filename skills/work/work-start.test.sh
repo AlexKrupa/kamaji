@@ -164,6 +164,8 @@ fresh_repo() {
   : >"$MOCK_LOG"
 }
 
+classify_line='Before the entry phase, run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow` section of the user instructions.'
+
 # run <stdin> <args...>: runs work-start.sh in ${cwd:-$work}. If $summary is set, it goes on
 # fd 3. Sets $out, $err, $code.
 run() {
@@ -231,10 +233,11 @@ check "new: agent started with the slug text as session name for a placeholder t
   "herdr agent start abc-0-fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name \
 Fix README typo!" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
-check "new: prompt from stdin" "ABC-0 fix the typo" "$(cat "$MOCK_PROMPT")"
+check "new: prompt from stdin" $'ABC-0 fix the typo\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 check "new: prompt pasted with no typed line before it" \
   "herdr agent start abc-0-fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name Fix README typo!
-herdr agent prompt wT:p1 ABC-0 fix the typo --wait --until working --until blocked --timeout 10000" "$(grep -B1 '^herdr agent prompt' "$MOCK_LOG")"
+herdr agent prompt wT:p1 ABC-0 fix the typo
+$classify_line --wait --until working --until blocked --timeout 10000" "$(grep -B1 -A1 '^herdr agent prompt' "$MOCK_LOG")"
 check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo-wt-p1" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
@@ -275,7 +278,7 @@ check "flags: session name with the ticket and agent flags passed" \
   "herdr agent start abc-7-add-base-support-v2-wt-p1 --kind fake --pane wT:p1 -- --fake-name \
 [ABC-7] Add: --base support (v2) --model opus --effort high" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
-check "flags: prompt arrives with no changes" $'ABC-7\n\nFix `x` in "$HOME" dir' \
+check "flags: prompt arrives with no changes" $'ABC-7\n\nFix `x` in "$HOME" dir\n'"$classify_line" \
   "$(cat "$MOCK_PROMPT")"
 
 # In a nono sandbox, start-fake starts the agent, and --effort is the only agent flag.
@@ -285,7 +288,7 @@ check "sandbox flags: exit 0" 0 "$code"
 check "sandbox flags: start-fake gets name, pane, title, effort" \
   "start-fake [abc-7-add-it-wt-p1] [wT:p1] [[ABC-7] Add it] [high]" \
   "$(grep -e '^start-fake' -e '^herdr agent start' "$MOCK_LOG")"
-check "sandbox flags: prompt sent" p "$(cat "$MOCK_PROMPT")"
+check "sandbox flags: prompt sent" $'p\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 NONO_CAP_FILE="$tmp/cap" run p ABC-7 'Add it'
 check "sandbox no flags: start-fake gets no effort" \
@@ -396,7 +399,7 @@ fresh_repo
 MOCK_START_BUSY=2 run p ABC-0 'typo'
 check "pane busy: exit 0 after retries" 0 "$code"
 check "pane busy: three start calls" 3 "$(grep -c '^herdr agent start' "$MOCK_LOG")"
-check "pane busy: prompt" p "$(cat "$MOCK_PROMPT")"
+check "pane busy: prompt" $'p\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 
 # Other start failure.
 fresh_repo
@@ -422,6 +425,7 @@ rename [ABC-2] Second part
 ABC-2
 
 Fix \`x\` in \"\$HOME\"
+$classify_line
 
 ---
 Handoff from the previous session in this worktree:
@@ -483,7 +487,7 @@ check "stack --onto: handoff names the base, --clear names the old branch" \
   $'wL:p1\n--clear\nABC-1/old' "$(wait_after_turn | head -n3)"
 check "stack --onto: stack line" \
   "- Branch \`ABC-2/second-part\` is stacked on \`ABC-1/top\` (git-spice). Compare against \
-\`ABC-1/top\`, not trunk." "$(sed -n 9p "$MOCK_AFTER_TURN")"
+\`ABC-1/top\`, not trunk." "$(sed -n 10p "$MOCK_AFTER_TURN")"
 
 # Stack mode: session, PR from the caller, related files, summary.
 fresh_repo
@@ -496,6 +500,7 @@ HOME="$tmp/home$n" summary=$'Done: foo.\nOpen: bar.' cwd="$d/linked" run p ABC-2
   --pr https://gl/x/-/merge_requests/7
 check "stack handoff: exit 0" 0 "$code"
 check "stack handoff: content" "p
+$classify_line
 
 ---
 Handoff from the previous session in this worktree:
@@ -583,6 +588,7 @@ check "split: worktree opened from the main worktree" \
   "herdr worktree create --cwd $work --branch ABC-0/fix-flaky-footest --no-focus" \
   "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "split: prompt with the handoff" "p
+$classify_line
 
 ---
 Handoff from a session in another worktree:
@@ -610,6 +616,7 @@ git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_SESSION= summary=s cwd="$d/linked" run p ABC-0 'Fix flaky FooTest' --split
 check "split no session id: exit 0" 0 "$code"
 check "split no session id: prompt" "p
+$classify_line
 
 ---
 Handoff from a session in another worktree:
@@ -681,7 +688,7 @@ check "existing: worktree opened for the branch" \
 check "existing: agent started in the root pane, with the ticket title as session name" \
   "herdr agent start abc-5-review-me-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-5] Review me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
-check "existing: prompt from stdin" $'ABC-5\n\nReview it' "$(cat "$MOCK_PROMPT")"
+check "existing: prompt from stdin" $'ABC-5\n\nReview it\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 check "existing: output has pane, worktree, and workspace" "wT:p1 $tmp/wt-path wT" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.workspace_id)"' <<<"$out")"
 check "existing: git-spice tracks the branch on main before the worktree opens" \
@@ -952,8 +959,8 @@ fresh_repo
 push_branch ABC-5/review-me
 run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track --skill review-pr https://g/mr/5
 check "existing with --skill: exit 0" 0 "$code"
-check "existing with --skill: the prompt is the adapter skill line" \
-  "SKILL <review-pr> <https://g/mr/5>" "$(cat "$MOCK_PROMPT")"
+check "existing with --skill: the prompt is the adapter skill line and the classify line" \
+  $'SKILL <review-pr> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 check "existing with --skill and no PR: sets the role mine" "watchd role mine" \
   "$(grep '^watchd' "$MOCK_LOG")"
 fresh_repo
@@ -962,7 +969,7 @@ run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track \
   --skill review-pr 'https://x/1 focus on the API'
 check "existing with --skill and spaces in the args: exit 0" 0 "$code"
 check "existing with --skill and spaces in the args: the adapter gets one argument" \
-  "SKILL <review-pr> <https://x/1 focus on the API>" "$(cat "$MOCK_PROMPT")"
+  $'SKILL <review-pr> <https://x/1 focus on the API>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'typo' --skill review-pr https://g/mr/5
@@ -978,8 +985,8 @@ MOCK_NO_PANE=1 run 'not a prompt' ABC-0 'route flaky mr 12' --placeholder ABC-0 
 check "new mode accepts --skill with no pane: exit 0" 0 "$code"
 check "new mode accepts --skill with no pane: branch" "ABC-0/route-flaky-mr-12" \
   "$(jq -r .branch <<<"$out")"
-check "new mode accepts --skill with no pane: the prompt is the adapter skill line" \
-  "SKILL <review-pr> <https://g/mr/12>" "$(cat "$MOCK_PROMPT")"
+check "new mode accepts --skill with no pane: the prompt is the adapter skill line and the classify line" \
+  $'SKILL <review-pr> <https://g/mr/12>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 MOCK_NO_PANE=1 run p ABC-0 'route flaky mr 12' --placeholder ABC-0
 check "new mode uses the default harness with no pane: exit 0" 0 "$code"
@@ -995,10 +1002,10 @@ fresh_repo
 push_branch ABC-5/bump-it
 run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5
 check "role bot: exit 0" 0 "$code"
-check "role bot: sets the role, then the kind" $'watchd role bot\nwatchd kind change' \
+check "role bot: sets the role, no kind" "watchd role bot" \
   "$(grep '^watchd' "$MOCK_LOG")"
-check "role bot: the prompt has the watch line" \
-  $'SKILL <bump> <https://g/mr/5>\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "role bot: the prompt has the classify line, then the watch line" \
+  $'SKILL <bump> <https://g/mr/5>\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review-me
 run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
@@ -1013,13 +1020,14 @@ push_branch ABC-5/debug-it
 run '' 'Debug it' --branch ABC-5/debug-it --no-track --role mine --skill debug https://g/mr/5
 check "role mine with skill: exit 0" 0 "$code"
 check "role mine with skill: sets the role, no kind" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
-check "role mine with skill: no watch line" 'SKILL <debug> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
+check "role mine with skill: the classify line, no watch line" \
+  $'SKILL <debug> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/bump-stdin
 run '/bump https://g/mr/5' 'Bump stdin' --branch ABC-5/bump-stdin --no-track --role bot
 check "role bot, stdin: exit 0" 0 "$code"
-check "role bot, stdin: the prompt has the watch line" \
-  $'/bump https://g/mr/5\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "role bot, stdin: the prompt has the classify line, then the watch line" \
+  $'/bump https://g/mr/5\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
 
 mrs_of() { printf '[{"iid":5,"author":{"username":"%s"}}]' "$1"; }
 fresh_repo
@@ -1030,15 +1038,16 @@ check "PR of the user: sets the role mine, case-insensitive" "watchd role mine" 
   "$(grep '^watchd' "$MOCK_LOG")"
 check "PR of the user: looks up the PR of the branch" \
   "glab mr list --source-branch ABC-5/own --output json" "$(grep '^glab mr' "$MOCK_LOG")"
-check "PR of the user: no watch line" "task" "$(cat "$MOCK_PROMPT")"
+check "PR of the user: the classify line, no watch line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/bump
 MOCK_GLAB_MRS=$(mrs_of Renovate-Bot) MOCK_GLAB_USER=tester run 'task' 'Bump' --branch ABC-5/bump \
   --no-track
 check "PR of a bot: exit 0" 0 "$code"
-check "PR of a bot: sets the role bot, then the kind" $'watchd role bot\nwatchd kind change' \
+check "PR of a bot: sets the role bot, no kind" "watchd role bot" \
   "$(grep '^watchd [rk]' "$MOCK_LOG")"
-check "PR of a bot: the prompt has the watch line" $'task\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "PR of a bot: the prompt has the classify line, then the watch line" \
+  $'task\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review
 MOCK_GLAB_MRS=$(mrs_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/review \
@@ -1060,7 +1069,7 @@ check "no PR: no user lookup" "" "$(grep '^glab api' "$MOCK_LOG")"
 fresh_repo
 run 'task' 'Fix typo'
 check "no role: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
-check "no role: the prompt is stdin" "task" "$(cat "$MOCK_PROMPT")"
+check "no role: the prompt is stdin and the classify line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 run 'task' 'Fix typo two' --role foo
 check "role foo: exit 1" 1 "$code"
 check "role foo: message" "work-start: --role needs mine, theirs, or bot" "$err"

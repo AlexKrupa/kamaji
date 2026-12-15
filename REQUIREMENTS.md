@@ -1284,9 +1284,11 @@ from a design spec that the user approved.
 - W29.8 (spec) watchd and the skills never assign the user. Assignment is a manual action of the
   user on the forge.
 - W29.9 (spec) `work-start.sh --skill` gets `--role ROLE` from the daemon and runs `watchd role
-  ROLE` in the new worktree. For `bot` and `theirs`, it also runs `watchd kind change`. With the
-  role `bot` or `theirs`, also with no `--skill`, the first prompt has a second line: watch the PR
-  with `references/watch/common.md` and the role file of the role.
+  ROLE` in the new worktree. For `theirs`, it also runs `watchd kind change`. With the role `mine`
+  or `bot`, also with no `--skill`, the first prompt has a line that tells the agent to run
+  `classify` and record the kind. With the role `bot` or `theirs`, also with no `--skill`, the last
+  line tells the agent to watch the PR with `references/watch/common.md` and the role file of the
+  role.
 - W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from the author of the open
   PR of the branch. The glab user gives `mine`. An author that matches a line of
   `watchd config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore

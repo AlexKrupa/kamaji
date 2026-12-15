@@ -46,8 +46,9 @@
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
 # --role, existing mode gets the role from the author of the open PR of the branch. The glab user
 # gives mine. An author that contains a line of `watchd config get bots.authors` gives bot. Another
-# author gives theirs. No PR or a glab error gives mine. Other modes default to mine. Roles bot and
-# theirs also set the kind `change`. Their first prompt gets a second line: watch the PR.
+# author gives theirs. No PR or a glab error gives mine. Other modes default to mine. Role theirs
+# also sets the kind `change`. After its first text, the first prompt gets one line for each of
+# these: classify the work before the entry phase (mine and bot), watch the PR (bot and theirs).
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -96,12 +97,16 @@ short_slug() {
 # The role is only for the herdr sidebar and the watch: an error does not stop the work.
 set_role() {
   (cd "$1" && "$watch_client" role "$role" \
-    && { [[ $role == mine ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
+    && { [[ $role != theirs ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
 }
 
-add_watch_line() {
-  [[ $role == mine ]] \
-    || prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
+add_role_lines() {
+  if [[ $role != theirs ]]; then
+    prompt+=$'\nBefore the entry phase, run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow` section of the user instructions.'
+  fi
+  if [[ $role != mine ]]; then
+    prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
+  fi
 }
 
 pr_role() {
@@ -237,7 +242,7 @@ else
 fi
 if [[ -z $existing ]]; then
   role=${role:-mine}
-  add_watch_line
+  add_role_lines
 fi
 
 if [[ -z $existing ]]; then
@@ -370,7 +375,7 @@ if [[ -n $existing ]]; then
     exit 5
   fi
   role=${role:-$(pr_role)}
-  add_watch_line
+  add_role_lines
   set_role "$worktree"
   mode=existing base=""
 else

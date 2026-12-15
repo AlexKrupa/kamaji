@@ -106,13 +106,14 @@ work that gets stack mode uses split mode, because stack mode replaces this sess
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
    there is output, ask the user: stack on the current branch, or on a top branch? If there is more
    than one top branch, ask which. Then end the turn and continue after the answer.
-4. Slug text, in English words. The script also makes the session name from it.
-   - A PR from step 1: the slug text is the PR title.
+4. Slug text, always in English. If its source is in another language, translate it. Keep code
+   identifiers and product names as they are. The script also makes the session name from it.
+   - A PR from step 1: the slug text is the PR title, in English.
    - Real ticket id: read only the ticket title, with the tracker tool from the project
-     instructions. The slug text is the title. If the context has no tool that reads the tracker,
-     use the placeholder rule below.
-   - Placeholder id or no ticket id: 3 to 6 words that tell what the message asks for. Do not
-     read the tracker. Existing mode with no PR has no slug text.
+     instructions. The slug text is the title, in English. If the context has no tool that reads the
+     tracker, use the placeholder rule below.
+   - Placeholder id or no ticket id: 3 to 6 English words that tell what the message asks for. Do
+     not read the tracker. Existing mode with no PR has no slug text.
    - If the tracker read fails or the ticket does not exist, stop and report it. Do not run the
      script.
 5. New, split, and existing mode:
@@ -167,9 +168,8 @@ work that gets stack mode uses split mode, because stack mode replaces this sess
    - The task text of the user for this work, word for word. Do not summarize or fix it.
    - If the message has no task text for this work, write a short prompt from the message and
      this session: the item of the work and what the user wants done with it.
-   - After the task text, add this line: "Before the entry phase, run `classify`, then record the
-     kind with `watchd kind <kind>`. The model is in the `Workflow` section of the user
-     instructions." If a `/skill` prefix is on the first line, the prefix stays first.
+   - If a `/skill` prefix is on the first line, the prefix stays first.
+   - Do not add a `classify` line. The script adds it.
    - Leave out the flags and the launch instructions, for example "split", "opus high",
      "from `origin/release-1.2`", or "in parallel". With several works, leave out the items of
      the other works.

@@ -137,7 +137,7 @@ and sets the kind. Each term answers one question.
 | `change` | A kind: a feature or a refactor. Entry phase: `design`. |
 | `problem` | A kind: a bug, a flaky test, or a failed trunk pipeline. Entry phase: `diagnose`. The diagnosis is the spec. |
 | `question` | A kind: a spike. Entry phase: `probe`. It ends with a report. |
-| `classify` | The step where the agent picks the kind from the `/work` prompt. It asks the user if the kind is not obvious. A route sets the kind with no question. |
+| `classify` | The step where the agent picks the kind from the first prompt of the work. It asks the user if the kind is not obvious. A route prompt can give the kind: then it asks no question. `work-start.sh` adds the `classify` line to each first prompt of role `mine` or `bot`. Role `theirs` has no `classify`: its kind is `change`. |
 | entry phase | The first phase of a kind: `design`, `diagnose`, or `probe`. It ends with a decision of the size. |
 | phase | Where the work is now. `watchd` computes it from facts on disk and from the forge, and the agent never reports it. Values: `design`, `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`, `watching`, `stopped`, `done`. A hub has no phase. |
 | `design`, `diagnose`, `probe` | The entry phases of `change`, `problem`, and `question`: design the change, find the cause, answer the question |
