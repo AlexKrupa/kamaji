@@ -105,7 +105,7 @@ set_role() {
 
 add_role_lines() {
   if [[ $role != theirs ]]; then
-    prompt+=$'\nBefore the entry phase, run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow` section of the user instructions.'
+    prompt+=$'\nBefore the entry phase, read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with `watchd kind <kind>`.'
   fi
   if [[ $role != mine ]]; then
     prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'

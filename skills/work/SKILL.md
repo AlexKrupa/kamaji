@@ -62,8 +62,8 @@ Do these steps in place of the sections below:
 
 1. The task is the task text of the message, or the item of this session that it names. If it has a
    ticket id, read the ticket.
-2. Run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow`
-   section of the user instructions.
+2. Read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with
+   `watchd kind <kind>`.
 3. Start the entry phase of the kind.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`

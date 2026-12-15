@@ -164,7 +164,7 @@ fresh_repo() {
   : >"$MOCK_LOG"
 }
 
-classify_line='Before the entry phase, run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow` section of the user instructions.'
+classify_line='Before the entry phase, read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with `watchd kind <kind>`.'
 
 # run <stdin> <args...>: runs work-start.sh in ${cwd:-$work}. If $summary is set, it goes on
 # fd 3. Sets $out, $err, $code.
