@@ -72,8 +72,9 @@ spice_ref=refs/spice/data
 die() { echo "work-start: $1" >&2; exit 1; }
 fail() { echo "work-start: $1 (branch $branch stays)" >&2; exit 1; }
 
-# "new" in the main worktree, "stack" in a linked worktree.
+# "new" in the main worktree, "stack" in a linked worktree, "here" outside a git repo.
 mode_of() {
+  git rev-parse --git-dir >/dev/null 2>&1 || { echo here; return; }
   local git_dir common_dir
   git_dir=$(cd "$(git rev-parse --git-dir)" && pwd -P)
   common_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
@@ -124,12 +125,8 @@ pr_role() {
   echo theirs
 }
 
-if ! git rev-parse --git-dir >/dev/null 2>&1; then
-  [[ ${1:-} == mode && $# -eq 1 ]] || die "not in a git repo: $PWD"
-  echo here
-  exit 0
-fi
 if [[ ${1:-} == mode && $# -eq 1 ]]; then mode_of; exit 0; fi
+git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repo: $PWD"
 if [[ ${1:-} == tops && $# -eq 1 ]]; then
   current=$(git branch --show-current)
   log=$(git-spice log short --json --no-cr-status --no-cr-comments) \

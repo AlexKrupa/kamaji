@@ -23,7 +23,8 @@ Input: the skill arguments are the user's message. It has two parts:
 
 - Launch instructions: how `/work` starts the works. Flags are exact: `--here`, `--split`,
   `--from <ref>`, `--model <model>`, and `--effort <level>`. Without a flag, infer the same
-  instructions from the text, for example "split", "from `origin/release-1.2`", "opus high", or "in parallel".
+  instructions from the text, for example "split", "from `origin/release-1.2`", "opus high", or
+  "in parallel".
 - Task text: what each work does, for example "fix the flaky FooTest". Ticket ids, tracker URLs,
   branch names, and PR URLs are also task text: the new agent reads them.
 
