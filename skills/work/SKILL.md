@@ -3,9 +3,10 @@ name: work
 description: >-
   When the user runs /work, use this skill. It starts a ticket, or work with no ticket: in a new
   workspace with its own agent, or as a stacked branch in the current worktree. Also opens an
-  existing branch, PR, or PR pipeline in its own workspace. Also splits a different issue off trunk
+  existing branch, PR, or PR pipeline in its own workspace. Also starts work in the current
+  session, for example outside a git repo. Also splits a different issue off trunk
   into a new workspace with a handoff. Can start several works in parallel.
-argument-hint: "[--split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
+argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
 disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
@@ -20,9 +21,9 @@ agent that does a work gets its task. If the work has a ticket, the agent reads 
 
 Input: the skill arguments are the user's message. It has two parts:
 
-- Launch instructions: how `/work` starts the works. Flags are exact: `--split`, `--from <ref>`,
-  `--model <model>`, and `--effort <level>`. Without a flag, infer the same instructions from the
-  text, for example "split", "from `origin/release-1.2`", "opus high", or "in parallel".
+- Launch instructions: how `/work` starts the works. Flags are exact: `--here`, `--split`,
+  `--from <ref>`, `--model <model>`, and `--effort <level>`. Without a flag, infer the same
+  instructions from the text, for example "split", "from `origin/release-1.2`", "opus high", or "in parallel".
 - Task text: what each work does, for example "fix the flaky FooTest". Ticket ids, tracker URLs,
   branch names, and PR URLs are also task text: the new agent reads them.
 
@@ -45,6 +46,27 @@ or "the 3 issues above, each in its own work". Several ticket ids alone do not a
 For each work, find its item: a ticket id, a branch, or an issue of the message or of this session.
 Then do steps 1 to 7 once for each work, and report all works in step 8. In a linked worktree, a
 work that gets stack mode uses split mode, because stack mode replaces this session.
+
+## Here mode
+
+The work runs in this session: no new branch, worktree, or agent. Use it in two cases:
+
+- The message has `--here`, or its launch instructions ask for it, for example "here" or "in this
+  session".
+- The folder is outside a git repo: `work-start.sh mode` in the skill folder prints `here`. If the
+  message asks for a split or names a branch or a PR to open, tell the user that this needs a repo,
+  and stop.
+
+Do these steps in place of the sections below:
+
+1. The task is the task text of the message, or the item of this session that it names. If it has a
+   ticket id, read the ticket.
+2. Run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow`
+   section of the user instructions.
+3. Start the entry phase of the kind.
+
+Here mode has no model or effort setting. If the user gave one, tell the user to set it in this
+session. Several works cannot run here: ask the user which one to start.
 
 ## Prerequisites
 

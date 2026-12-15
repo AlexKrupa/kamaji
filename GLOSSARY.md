@@ -149,7 +149,7 @@ and sets the kind. Each term answers one question.
 | `trivial` | A size with no spec. The review runs only after the user approves it. |
 | `bounded` | A size with a spec and no plan |
 | `architectural` | A size with a spec and a plan |
-| adapter | The folder `workflow/<adapter>/` that connects one workflow plugin. `workflow.adapter` of the config has its name. |
+| adapter | The folder `workflow/<adapter>/` that connects one set of workflow skills, from a plugin or own. `workflow.adapter` of the config has its name. |
 | `phases.toml` | An adapter file: the skill of each phase |
 | `rules.md` | An adapter file: the rules that override the skills of the plugin, from the entry phase on |
 | `progress.sh` | An adapter file: `<plan>` prints `N M`, the done and total tasks, or nothing. `watchd` runs it. |
@@ -169,11 +169,12 @@ and sets the kind. Each term answers one question.
 
 | Term | Definition |
 | --- | --- |
-| mode | Where the new work goes: `new`, `existing`, `stack`, `split` |
+| mode | Where the new work goes: `new`, `existing`, `stack`, `split`, `here` |
 | `new` | From the main worktree: a new branch from trunk, in a new linked worktree, workspace, and agent |
 | `existing` | Opens a branch that exists, in its own worktree, workspace, and agent |
 | `stack` | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. |
 | `split` | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. |
+| `here` | In this session: no new branch, worktree, or agent. The default outside a git repo. |
 | handoff | The context that one agent gives the next agent. It has two forms: the handoff file of `/handoff`, and the handoff prompt of `/work`. Every handoff prompt has a summary. |
 | refresh, park | `/handoff` refresh: a new agent continues the same work from the file. Park: write the file and stop. |
 

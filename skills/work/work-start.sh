@@ -23,6 +23,8 @@
 # gives the agent arguments. In existing mode and in new mode with no --split, --skill SKILL ARGS
 # gives the first prompt in place of stdin: the adapter line that runs the skill SKILL with ARGS,
 # one argument.
+# "mode" prints the mode of the current folder: new, stack, or here (outside a git repo). /work does
+# the work of mode "here" in its own session, with no call of this script.
 # Mode "new" (main worktree): creates the branch from trunk (origin/HEAD) after a fast-forward, or
 # from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
 # agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
@@ -122,7 +124,11 @@ pr_role() {
   echo theirs
 }
 
-git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repo: $PWD"
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
+  [[ ${1:-} == mode && $# -eq 1 ]] || die "not in a git repo: $PWD"
+  echo here
+  exit 0
+fi
 if [[ ${1:-} == mode && $# -eq 1 ]]; then mode_of; exit 0; fi
 if [[ ${1:-} == tops && $# -eq 1 ]]; then
   current=$(git branch --show-current)

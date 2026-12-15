@@ -211,6 +211,9 @@ run '' mode
 check "mode: main worktree is new" new "$out"
 cwd="$d/linked" run '' mode
 check "mode: linked worktree is stack" stack "$out"
+mkdir -p "$d/no-repo"
+cwd="$d/no-repo" run '' mode
+check "mode: outside a git repo is here" here "$out"
 
 # New mode, default base: main after a fast-forward.
 fresh_repo
