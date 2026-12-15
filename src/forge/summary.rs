@@ -1,5 +1,5 @@
-//! The summary fetch: one `glab api graphql` call for each forge round of a repo, and for each
-//! debug check. It gives the PR summaries of the watched PRs and, for the hub, the open-PR list.
+//! The summary fetch: one `glab api graphql` call for each 50 watched PRs, for each forge round
+//! of a repo and for each debug check. It gives the PR summaries of the watched PRs and, for the hub, the open-PR list.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -7,18 +7,22 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::ForgeError;
-use super::hub::RestMr;
+use super::hub::{RestMr, iid_texts};
+use super::{ForgeError, all_ok};
 use super::prs::{GqlMrBase, Nodes, Username, mr_base_fields};
-use crate::glab;
+use crate::glab::{self, Task};
 use crate::interval::is_network_error;
 
 /// With an empty `iids` list, `mergeRequests` gives all MRs, thus `$watch` skips the field.
+/// Complexity score 195 of the limit 250, with `$hub` and 50 iids. GitLab counts each field of
+/// `watched` once for each MR of `first`, and with no `first` for 100 MRs. To measure the score
+/// again, add `queryComplexity { score limit }` and run the query with a token that is not
+/// fine-grained: a fine-grained token gets `null`.
 const SUMMARY_QUERY: &str = concat!(
-    "query Summary($path: ID!, $iids: [String!], $watch: Boolean!, $hub: Boolean!) {
+    "query Summary($path: ID!, $iids: [String!], $count: Int!, $watch: Boolean!, $hub: Boolean!) {
   currentUser { username }
   project(fullPath: $path) {
-    watched: mergeRequests(iids: $iids) @include(if: $watch) { nodes {
+    watched: mergeRequests(iids: $iids, first: $count) @include(if: $watch) { nodes {
     ",
     mr_base_fields!(),
     "
@@ -31,6 +35,8 @@ const SUMMARY_QUERY: &str = concat!(
   }
 }"
 );
+
+const PRS_PER_SUMMARY: usize = 50;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrSummary {
@@ -133,42 +139,52 @@ fn permanent(text: impl std::fmt::Display) -> ForgeError {
     ForgeError::Permanent(format!("graphql: {text}"))
 }
 
-/// `project` is the project path, and `project_ref` its encoded form for REST paths.
+/// `project` is the project path, and `project_ref` its encoded form for REST paths. Only the first
+/// call asks for the open-PR list.
 pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs) -> Result<Summary, ForgeError> {
-    let iids = &args.prs;
-    let iid_texts: Vec<String> = iids.iter().map(u64::to_string).collect();
-    let query = format!("query={SUMMARY_QUERY}");
-    let path = format!("path={project}");
-    let iids_field = format!("iids={}", serde_json::to_string(&iid_texts).expect("strings serialize"));
-    let watch = format!("watch={}", !iids.is_empty());
-    let hub = format!("hub={}", args.hub);
-    let graphql_args = [
-        "api",
-        "graphql",
-        "-f",
-        &query,
-        "-f",
-        &path,
-        "-F",
-        &iids_field,
-        "-F",
-        &watch,
-        "-F",
-        &hub,
-    ];
-    let data: Data = response_data(glab::run(&args.repo, &graphql_args).await)?;
-    let project = data.project.ok_or_else(|| permanent("no project data"))?;
-    let prs = watched_prs(project.watched, iids);
-    let opened = match args.hub {
-        true => Some(opened_mrs(project.opened)?),
-        false => None,
+    let pages: Vec<&[u64]> = match args.prs.is_empty() {
+        true => vec![&[]],
+        false => args.prs.chunks(PRS_PER_SUMMARY).collect(),
     };
-    Ok(Summary {
-        me: data.current_user.map(|user| user.username).unwrap_or_default(),
+    let tasks: Vec<Task<Result<Data, ForgeError>>> = pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let repo = args.repo.clone();
+            let variables = [
+                "-f".to_string(),
+                format!("path={project}"),
+                "-F".to_string(),
+                format!("iids={}", iid_texts(page)),
+                "-F".to_string(),
+                format!("count={}", page.len()),
+                "-F".to_string(),
+                format!("watch={}", !page.is_empty()),
+                "-F".to_string(),
+                format!("hub={}", args.hub && index == 0),
+            ];
+            Box::pin(async move {
+                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
+                graphql::<Data>(&repo, SUMMARY_QUERY, &variables).await
+            }) as Task<_>
+        })
+        .collect();
+    let mut summary = Summary {
         project_ref: project_ref.to_string(),
-        prs,
-        opened,
-    })
+        ..Summary::default()
+    };
+    for (index, data) in all_ok(glab::parallel(tasks).await)?.into_iter().enumerate() {
+        let project = data.project.ok_or_else(|| permanent("no project data"))?;
+        summary.prs.extend(watched_prs(project.watched, pages[index]));
+        if index == 0 {
+            summary.me = data.current_user.map(|user| user.username).unwrap_or_default();
+            summary.opened = match args.hub {
+                true => Some(opened_mrs(project.opened)?),
+                false => None,
+            };
+        }
+    }
+    Ok(summary)
 }
 
 /// One GraphQL call of the hub check. `variables` are `glab` fields, for example `["-f", "path=a/b"]`.
@@ -333,8 +349,24 @@ mod tests {
         let args = std::fs::read_to_string(fake_glab().join("summary-good/args")).unwrap();
         assert!(args.contains("query=query Summary("), "{args}");
         assert!(args.lines().any(|line| line == r#"iids=["1","2"]"#), "{args}");
+        assert!(args.lines().any(|line| line == "count=2"), "{args}");
         assert!(args.lines().any(|line| line == "watch=true"), "{args}");
         assert!(args.lines().any(|line| line == "hub=true"), "{args}");
+    }
+
+    #[tokio::test]
+    async fn more_than_50_prs_take_one_call_for_each_50() {
+        let body = response(vec![watched(1, json!(0)), watched(51, json!(0))], vec![opened(3, &[])]);
+        respond("summary-pages", &body, None);
+
+        let summary = summary("summary-pages", (1..=51).collect()).await.unwrap();
+
+        assert_eq!(summary.prs.keys().copied().collect::<Vec<_>>(), vec![1, 51]);
+        assert_eq!(summary.opened.unwrap().len(), 1);
+        let args = std::fs::read_to_string(fake_glab().join("summary-pages/args")).unwrap();
+        let count = |text: &str| args.lines().filter(|line| *line == text).count();
+        assert_eq!((count("count=50"), count("count=1")), (1, 1), "{args}");
+        assert_eq!((count("hub=true"), count("hub=false")), (1, 1), "{args}");
     }
 
     #[tokio::test]

@@ -318,9 +318,10 @@ flowchart TB
   cap. A `wait` of a session sets the interval back to 120 seconds, or to the shorter cap. A poke
   sets the interval back too, and ends it early. After a network error or a system sleep, the loop
   waits for the network.
-- Summary fetch: a forge round with a target starts with one `glab api graphql` call
-  (`src/forge/summary.rs`). It gives the PR summary of each watched PR and, with a hub target, the
-  open-PR list for the hub check. A round with no target makes no summary fetch. A failed summary
+- Summary fetch: a forge round with a target starts with one `glab api graphql` call for each 50
+  watched PRs (`src/forge/summary.rs`). It gives the PR summary of each watched PR and, with a hub
+  target, the open-PR list for the hub check. Each call stays under the GitLab complexity limit of
+  250. A round with no target makes no summary fetch. A failed summary
   fetch fails each check of the round with its error. A network error takes the network path. The
   next round tries again.
 - PR detail and detail cache: the PR summary is fresh in each round. The PR detail is the REST PR,

@@ -178,7 +178,7 @@ async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Ve
     Ok((items, own))
 }
 
-fn iid_texts(iids: &[u64]) -> String {
+pub(super) fn iid_texts(iids: &[u64]) -> String {
     let texts: Vec<String> = iids.iter().map(u64::to_string).collect();
     serde_json::to_string(&texts).expect("strings serialize")
 }
