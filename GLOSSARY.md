@@ -174,7 +174,7 @@ and sets the kind. Each term answers one question.
 | `existing` | Opens a branch that exists, in its own worktree, workspace, and agent |
 | `stack` | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. |
 | `split` | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. |
-| `here` | In this session: no new branch, worktree, or agent. The only mode outside a git repo. |
+| `here` | In this session: no new worktree or agent. On trunk, the work gets a branch before the first commit. The only mode outside a git repo. |
 | handoff | The context that one agent gives the next agent. It has two forms: the handoff file of `/handoff`, and the handoff prompt of `/work`. Every handoff prompt has a summary. |
 | refresh, park | `/handoff` refresh: a new agent continues the same work from the file. Park: write the file and stop. |
 

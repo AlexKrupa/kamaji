@@ -50,7 +50,7 @@ work that gets stack mode uses split mode, because stack mode replaces this sess
 
 ## Here mode
 
-The work runs in this session: no new branch, worktree, or agent. Use it in two cases:
+The work runs in this session: no new worktree or agent. Use it in two cases:
 
 - The message has `--here`, or its launch instructions ask for it, for example "here" or "in this
   session".
@@ -65,6 +65,10 @@ Do these steps in place of the sections below:
 2. Run `classify`, then record the kind with `watchd kind <kind>`. The model is in the `Workflow`
    section of the user instructions.
 3. Start the entry phase of the kind.
+
+If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
+before the first commit. Do not ask. Exception: the chezmoi source repo, where the work stays on
+trunk.
 
 Here mode has no model or effort setting. If the user gave one, tell the user to set it in this
 session. Several works cannot run here: ask the user which one to start.
