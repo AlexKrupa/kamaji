@@ -66,8 +66,7 @@ pub struct WorktreeState {
     /// The files and URLs of the work that clients recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<StoredArtifact>,
-    /// The ended PRs of the stack, in end order. They stay while the stack has a branch that did
-    /// not end.
+    /// The ended PRs of the work, in end order. They stay until the worktree has other work.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended_watches: Vec<EndedWatch>,
 }
@@ -82,6 +81,9 @@ pub struct EndedWatch {
     pub url: String,
     /// `merged` or `closed`.
     pub state: String,
+    /// The branches of the work when the PR ended.
+    #[serde(default)]
+    pub stack: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +246,14 @@ impl WorktreeState {
         self.key == key && (self.prs.is_empty() || !self.branch_prs.is_empty())
     }
 
+    /// The stack, or the checked-out branch with no stack.
+    pub fn work_branches(&self) -> &[String] {
+        match self.stack.is_empty() {
+            true => self.branch.as_slice(),
+            false => &self.stack,
+        }
+    }
+
     /// The other fields have other writers. `read.ended_branches` has the ended branches of the
     /// conflict test.
     pub fn set_local(&mut self, read: WorktreeState) {
@@ -258,9 +268,20 @@ impl WorktreeState {
         self.prs = read.prs;
         self.branch_prs = read.branch_prs;
         self.conflict = read.conflict;
-        if stack_ended(self) {
+        if self.has_other_work() {
             self.ended_watches.clear();
         }
+    }
+
+    /// No branch was in the work of an ended PR. A detached HEAD has no branch: a rebase or
+    /// `git-spice repo sync` runs, and the work is the same.
+    fn has_other_work(&self) -> bool {
+        let branches = self.work_branches();
+        !branches.is_empty()
+            && !self
+                .ended_watches
+                .iter()
+                .any(|ended| branches.iter().any(|branch| ended.stack.contains(branch)))
     }
 }
 
@@ -420,28 +441,50 @@ mod tests {
     }
 
     #[test]
-    fn ended_watches_stay_while_a_stack_branch_did_not_end() {
-        let read = |stack: &[&str]| WorktreeState {
+    fn ended_watches_stay_until_the_worktree_has_other_work() {
+        let read = |branch: Option<&str>, stack: &[&str]| WorktreeState {
+            branch: branch.map(str::to_string),
             stack: stack.iter().map(|name| name.to_string()).collect(),
             ..worktree("/w", &[], &[])
         };
-        let mut state = WorktreeState {
-            ended_branches: vec!["a".into()],
-            ended_watches: vec![EndedWatch {
-                branch: "a".into(),
-                number: 1,
-                title: None,
-                url: "u".into(),
-                state: "merged".into(),
-            }],
-            ..worktree("/w", &[], &[1])
+        let kept_after = |ended_stack: &[&str], reads: &[(Option<&str>, &[&str])]| {
+            let mut state = WorktreeState {
+                ended_branches: vec!["a".into()],
+                ended_watches: vec![EndedWatch {
+                    branch: "a".into(),
+                    number: 1,
+                    title: None,
+                    url: "u".into(),
+                    state: "merged".into(),
+                    stack: ended_stack.iter().map(|name| name.to_string()).collect(),
+                }],
+                ..worktree("/w", &[], &[1])
+            };
+            for (branch, stack) in reads {
+                state.set_local(read(*branch, stack));
+            }
+            !state.ended_watches.is_empty()
         };
 
-        state.set_local(read(&["a", "b"]));
-        let kept = state.ended_watches.len();
-        state.set_local(read(&["a"]));
-
-        assert_eq!((kept, state.ended_watches.len()), (1, 0));
+        assert!(kept_after(&["a"], &[(Some("a"), &["a"])]), "the last PR ended");
+        assert!(kept_after(&["a"], &[(None, &[])]), "a sync deleted the branch");
+        assert!(
+            kept_after(&["a", "b"], &[(Some("b"), &["b"])]),
+            "a branch above is open"
+        );
+        assert!(
+            kept_after(&["a", "b"], &[(None, &[]), (Some("b"), &["b"])]),
+            "a rebase detached HEAD"
+        );
+        assert!(!kept_after(&["a"], &[(Some("c"), &["c"])]), "a new stack");
+        assert!(
+            !kept_after(&["a"], &[(None, &[]), (Some("c"), &["c"])]),
+            "a new stack after a sync"
+        );
+        assert!(
+            !kept_after(&["a"], &[(Some("c"), &[])]),
+            "a new branch with no git-spice stack"
+        );
     }
 
     fn own(numbers: &[u64]) -> Vec<OwnPr> {

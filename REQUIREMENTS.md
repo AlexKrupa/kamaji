@@ -1168,10 +1168,11 @@ from a design spec that the user approved.
   PR title or description, a branch with a PR shows the draft. Else the draft hides. The forge
   state of a PR has the time of that change, and the time of the first check for a new PR.
 - W27.11 (spec) watchd keeps the ended PRs of a worktree. Each merged or closed PR has its branch,
-  number, title, URL, and end state. They stay while the stack has a branch that did not end. An
-  ended branch shows its end state as the only PR status, and keeps its PR, ticket, spec, and
-  plan artifacts. It drops the pipeline, PR draft, ticket draft, review, and handoff artifacts,
-  and an artifact of an unknown kind.
+  number, title, URL, end state, and the stack at its end. They stay, also after the last PR ends
+  and with a detached HEAD, until the worktree has a branch or stack with no branch of those
+  stacks. An ended branch shows its end state as the only PR status, and keeps its PR, ticket,
+  spec, and plan artifacts. It drops the pipeline, PR draft, ticket draft, review, and handoff
+  artifacts, and an artifact of an unknown kind.
 
 ## W28 Routes
 

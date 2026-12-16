@@ -435,21 +435,16 @@ fn empty_branch(name: Option<String>, number: Option<u64>) -> Branch {
     }
 }
 
-/// The PR while it is open, and its pipeline while it runs or after it fails.
+/// The PR, and the pipeline of an open PR while it runs or after it fails.
 fn pr_artifacts(pr: &PrState) -> Vec<Artifact> {
     let open = !matches!(pr.state.as_deref(), Some("merged" | "closed"));
-    let Some(url) = pr
-        .url
-        .as_deref()
-        .map(without_anchor)
-        .filter(|url| open && !url.is_empty())
-    else {
+    let Some(url) = pr.url.as_deref().map(without_anchor).filter(|url| !url.is_empty()) else {
         return Vec::new();
     };
     let pipeline = pr
         .pipeline
         .as_ref()
-        .filter(|pipeline| pipeline.status != "success")
+        .filter(|pipeline| open && pipeline.status != "success")
         .and_then(|pipeline| {
             let project = url.split_once("/-/merge_requests/")?.0;
             Some(artifact("pipeline", &format!("{project}/-/pipelines/{}", pipeline.id)))
@@ -655,6 +650,7 @@ mod tests {
             title: Some("Extract repo".into()),
             url: format!("{PR_URL}#note_1"),
             state: "merged".into(),
+            stack: vec![branch.into()],
         }
     }
 
@@ -728,6 +724,25 @@ mod tests {
             ("Extract repo", ["merged".to_string()].as_slice())
         );
         assert_eq!(ended.artifacts, [artifact("PR", PR_URL)]);
+    }
+
+    #[test]
+    fn merged_pr_with_no_ended_watch_keeps_its_link() {
+        let merged = PrState {
+            state: Some("merged".into()),
+            ..open_pr(Some((7, "failed")))
+        };
+
+        let view = compose(
+            "app",
+            &worktree(&["a/x"], &[("a/x", 410)]),
+            &forge(410, merged),
+            &[],
+            &no_drafts(),
+            None,
+        );
+
+        assert_eq!(view.branches[0].artifacts, [artifact("PR", PR_URL)]);
     }
 
     #[test]

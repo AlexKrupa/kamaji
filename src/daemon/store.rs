@@ -1244,6 +1244,7 @@ impl Store {
                     title: event.title.clone(),
                     url: event.url.clone(),
                     state: state_name.to_string(),
+                    stack: state.work_branches().to_vec(),
                 });
             }
             state
@@ -2345,6 +2346,7 @@ mod tests {
                 title: Some("Add foo".to_string()),
                 url: "https://g/-/merge_requests/7".to_string(),
                 state: "merged".to_string(),
+                stack: vec!["a/x".to_string()],
             }]
         );
     }
