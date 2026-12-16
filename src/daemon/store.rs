@@ -1244,7 +1244,7 @@ impl Store {
                     title: event.title.clone(),
                     url: event.url.clone(),
                     state: state_name.to_string(),
-                    stack: state.work_branches().to_vec(),
+                    stack: state.stack.clone(),
                 });
             }
             state
@@ -2346,8 +2346,38 @@ mod tests {
                 title: Some("Add foo".to_string()),
                 url: "https://g/-/merge_requests/7".to_string(),
                 state: "merged".to_string(),
-                stack: vec!["a/x".to_string()],
+                stack: Vec::new(),
             }]
+        );
+    }
+
+    #[test]
+    fn an_ended_watch_stays_only_for_the_work_of_the_worktree() {
+        let kept_after = |name: &str, checked_out: &str, ended: &str| {
+            let (store, path) = artifact_store(name);
+            let on_branch =
+                || WorktreeState::new(path.clone(), path.clone(), Some(checked_out.into()), "k".into(), &[]);
+            store.update_worktree(&path, |state| state.set_local(on_branch()));
+            let target = Target {
+                key: "app".to_string(),
+                slug: "app".to_string(),
+                role: Role::Mine,
+                repo: path.clone(),
+                prs: vec![7],
+            };
+            let merged = RowEvent {
+                event: Event::new(EventKind::Merged, Some(7), None, "u", "bob", "merged", ended),
+                row: 1,
+            };
+            store.end_prs(&target, &[merged]);
+            store.update_worktree(&path, |state| state.set_local(on_branch()));
+            !store.worktree(&path).unwrap().ended_watches.is_empty()
+        };
+
+        assert!(kept_after("ended-own", "a/x", "a/x"));
+        assert!(
+            !kept_after("ended-other", "main", "a/x"),
+            "a PR with no worktree ends in the main worktree"
         );
     }
 }

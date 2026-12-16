@@ -81,7 +81,7 @@ pub struct EndedWatch {
     pub url: String,
     /// `merged` or `closed`.
     pub state: String,
-    /// The branches of the work when the PR ended.
+    /// The git-spice stack of the worktree when the PR ended.
     #[serde(default)]
     pub stack: Vec<String>,
 }
@@ -246,14 +246,6 @@ impl WorktreeState {
         self.key == key && (self.prs.is_empty() || !self.branch_prs.is_empty())
     }
 
-    /// The stack, or the checked-out branch with no stack.
-    pub fn work_branches(&self) -> &[String] {
-        match self.stack.is_empty() {
-            true => self.branch.as_slice(),
-            false => &self.stack,
-        }
-    }
-
     /// The other fields have other writers. `read.ended_branches` has the ended branches of the
     /// conflict test.
     pub fn set_local(&mut self, read: WorktreeState) {
@@ -273,15 +265,18 @@ impl WorktreeState {
         }
     }
 
-    /// No branch was in the work of an ended PR. A detached HEAD has no branch: a rebase or
-    /// `git-spice repo sync` runs, and the work is the same.
+    /// A detached HEAD has no branch, and is not other work: a rebase or a sync can detach it.
     fn has_other_work(&self) -> bool {
-        let branches = self.work_branches();
-        !branches.is_empty()
-            && !self
-                .ended_watches
+        let branches = match self.stack.is_empty() {
+            true => self.branch.as_slice(),
+            false => &self.stack,
+        };
+        let is_known = |branch: &String| {
+            self.ended_watches
                 .iter()
-                .any(|ended| branches.iter().any(|branch| ended.stack.contains(branch)))
+                .any(|ended| ended.branch == *branch || ended.stack.contains(branch))
+        };
+        !branches.is_empty() && !branches.iter().any(is_known)
     }
 }
 
