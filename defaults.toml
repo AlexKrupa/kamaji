@@ -12,15 +12,12 @@ args = "{url}"
 notify = true
 
 [routes.debug]
-prompt = """Run `watchd kind problem` first.
+prompt = """Run `watchd kind problem` first. Then read `~/.config/agents/workflow/workflow.md` and follow it.
 
 Find why the trunk pipeline {url} fails, and fix it.
 
 Findings of a first triage. Use them as a start, and make sure that they are correct:
-{note}
-
-You have approval to commit the fix. Then finish the branch as the global instructions
-tell: `review-me` in auto mode, then `draft-pr`."""
+{note}"""
 ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
 notify = false
 
