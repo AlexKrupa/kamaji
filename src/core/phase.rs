@@ -99,7 +99,7 @@ pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
 }
 
 /// An older work gets a phase only from its PRs and their watch: its artifacts and commits are of
-/// the past. With no such phase, it keeps `stored`.
+/// the past. With no such phase, it keeps `stored`, but a `watching` with no live watch stops.
 pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     if facts.all_ended {
         return Some(Phase::Done);
@@ -107,9 +107,10 @@ pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     if facts.watch_stopped && !facts.watch_live && facts.prs_open {
         return Some(Phase::Stopped);
     }
-    match facts.watch_live {
-        true => Some(Phase::Watching),
-        false => stored,
+    match (facts.watch_live, stored) {
+        (true, _) => Some(Phase::Watching),
+        (false, Some(Phase::Watching)) => facts.prs_open.then_some(Phase::Stopped),
+        (false, stored) => stored,
     }
 }
 
@@ -701,6 +702,7 @@ mod tests {
             Some(Phase::Watching)
         );
         assert_eq!(older_phase(&facts(&[]), Some(Phase::Implement)), Some(Phase::Implement));
+        assert_eq!(older_phase(&facts(&[]), Some(Phase::Watching)), Some(Phase::Stopped));
         assert_eq!(
             older_phase(
                 &phase_facts(&state, &state.works[0], &recorded, &[], &[], false, false),

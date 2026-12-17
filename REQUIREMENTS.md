@@ -888,6 +888,7 @@ from a design spec that the user approved.
   9. No kind: no phase.
 
   An older work gets the phase of rules 1, 2, and 4 from its own PRs, else it keeps its last phase.
+  A last phase `watching` with no live watch becomes `stopped` while PRs are open, else no phase.
   `progress.sh` and the commit check run only for the active work. A worktree with no work gets a
   work if the rules give it a phase. The sidebar shows the phase of the active work.
 - W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the

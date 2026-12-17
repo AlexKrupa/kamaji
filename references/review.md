@@ -43,10 +43,10 @@ Handle a `pushed` event first. Then the other events read the new code.
 3. Review only the lines of the output. Read the files at `new_head` with
    `git show <new_head>:<path>`, because the working tree can have the old version. Use the severity
    rules and the finding format of `review-diff`. Do not use `review-diff` for the full PR again.
-4. Add a section to the end of the report: `## Update <date> <first 8 characters of new_head>`.
+4. Add a section to the end of the review file: `## Update <date> <first 8 characters of new_head>`.
    It has the findings that the push fixed, the new findings, and the findings that stay open.
-5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, report
-   updated." Under Info: the findings that the push fixed.
+5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, review
+   file updated." Under Info: the findings that the push fixed.
 6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the
    PR. The review read the files at the PR head."
 

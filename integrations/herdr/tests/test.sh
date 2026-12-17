@@ -269,13 +269,13 @@ jq -n --argjson pid $$ '{version: 5, harness_pid: $pid, harness_gone_at: null}' 
 mkdir -p "$watchd/forge"
 echo '{"version": 5, "status": ["pipeline-failed", "unaddressed"]}' >"$watchd/forge/app-x.json"
 for _ in $(seq 100); do
-  [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].phase // empty')" = watching ] \
+  [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].works[-1].phase // empty')" = watching ] \
     && break
   sleep 0.1
 done
 sweep
 check "live mine watch" \
-  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=watching --token watch_status=pipeline-failed,unaddressed --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=watching --token watch_status=unaddressed,pipeline-failed --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata)"
 sweep
 check "no change: no herdr call" '' "$(metadata)"
@@ -304,7 +304,7 @@ mv "$watchd/watches/app-x.json" "$tmp/app-x.json"
 state=$(ls "$watchd"/worktrees/*.json)
 jq '.stage = "done"' "$state" >"$state.tmp" && mv "$state.tmp" "$state"
 for _ in $(seq 100); do
-  [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].phase // empty')" = done ] \
+  [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].works[-1].phase // empty')" = done ] \
     && break
   sleep 0.1
 done
