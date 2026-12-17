@@ -31,8 +31,8 @@ pub struct TodoTarget {
 
 /// Complexity score 54 of the limit 250. To measure it again, add `queryComplexity { score limit }`
 /// and run the query with a token that is not fine-grained: a fine-grained token gets `null`.
-/// GitLab creates no to-do item when users request their own review, so the MRs that wait for the
-/// review of the user come from `reviewRequestedMergeRequests`.
+/// GitLab creates no to-do item when users request their own review. `reviewRequestedMergeRequests`
+/// gives these requests.
 const TODOS_QUERY: &str = "query HubTodos($pid: ID!, $path: String!) {
   currentUser {
     todos(state: [pending], type: [MERGEREQUEST], projectId: [$pid], first: 100) { nodes {
@@ -46,7 +46,7 @@ const TODOS_QUERY: &str = "query HubTodos($pid: ID!, $path: String!) {
 }";
 
 /// The to-do id of a review request with no to-do item is this value plus the MR number. GitLab
-/// to-do ids are Postgres `bigint` values, so they stay below it.
+/// to-do ids are Postgres `bigint` values and stay below it.
 const REVIEW_ID_BASE: u64 = 1 << 63;
 
 #[derive(Deserialize)]
@@ -74,8 +74,8 @@ struct GqlReviewMr {
 }
 
 impl GqlReviewMr {
-    /// The requester is unknown. GitLab gives a to-do item to each other requester, so it is
-    /// usually the user.
+    /// The query gives no requester. It is usually the user, because a request from another user
+    /// also gives a to-do item.
     fn into_todo(self, me: &str) -> Todo {
         let iid = num(&self.iid);
         Todo {
@@ -516,7 +516,6 @@ impl RestNote {
 }
 
 impl HubInput {
-    /// The to-do items on the PRs of other authors, and the review requests with no to-do item.
     fn requests(&self) -> Vec<&Todo> {
         let todos = self.todos.iter();
         let reviews = self.reviews.iter().filter(|review| {
