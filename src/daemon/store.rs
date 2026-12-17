@@ -654,7 +654,7 @@ impl Store {
             {
                 return;
             }
-            let work = state.active_work_id(branch.clone(), now_seconds());
+            let work = state.active_work_mut(branch.clone(), now_seconds()).id;
             let branch = branch.filter(|_| is_branch_scope(&kind));
             state.artifacts.push(StoredArtifact {
                 kind,

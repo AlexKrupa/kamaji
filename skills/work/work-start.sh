@@ -102,11 +102,11 @@ short_slug() {
 
 # The work and the role are only for the herdr sidebar, the band, and the watch: an error does not
 # stop the work.
-set_role() {
+register_work() {
   local title_args=()
   [[ -z $ticket_title ]] || title_args=(--title "$ticket_title")
-  (cd "$1" && "$watch_client" work "${title_args[@]}" \
-    && "$watch_client" role "$role" \
+  (cd "$1" && "$watch_client" work "${title_args[@]}") >/dev/null 2>&1 || true
+  (cd "$1" && "$watch_client" role "$role" \
     && { [[ $role != theirs ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
 }
 
@@ -276,7 +276,7 @@ if [[ -z $existing$split && $(mode_of) == stack ]]; then
     fi
     die "git-spice branch create failed: $out"
   fi
-  set_role "$PWD"
+  register_work "$PWD"
 
   handoff="---
 Handoff from the previous session in this worktree:
@@ -387,7 +387,7 @@ if [[ -n $existing ]]; then
   fi
   role=${role:-$(pr_role)}
   add_role_lines
-  set_role "$worktree"
+  register_work "$worktree"
   mode=existing base=""
 else
   git -C "$main" fetch --quiet origin || die "git fetch origin failed"
@@ -418,7 +418,7 @@ else
   made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
   IFS=$'\t' read -r worktree workspace pane <<<"$made"
   mode=new
-  set_role "$worktree"
+  register_work "$worktree"
 fi
 
 # herdr agent names: a lowercase letter first, then [a-z0-9_-], 32 characters max, unique among

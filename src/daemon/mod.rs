@@ -772,11 +772,11 @@ impl Daemon {
                     (progress, commits)
                 }
             };
-            measured.push((state.path.clone(), progress, commits));
+            measured.push((state.path.clone(), work.id, progress, commits));
         }
         let memory = self.lock().await;
         let mut moved = false;
-        for (path, progress, commits) in measured {
+        for (path, measured_id, progress, commits) in measured {
             let Some(stored) = memory.store.worktree(&path) else {
                 continue;
             };
@@ -784,6 +784,11 @@ impl Daemon {
             state.ensure_work(now);
             let dated = block_in_place(|| dated(&state.artifacts, file_time));
             let active_id = state.active_work().map(|work| work.id);
+            // A `watchd work` between the two locks makes another work active.
+            let (progress, commits) = match active_id == Some(measured_id) {
+                true => (progress, commits),
+                false => (None, false),
+            };
             let phases: Vec<Option<Phase>> = state
                 .works
                 .iter()

@@ -8,7 +8,6 @@ use crate::core::role::Role;
 use crate::core::watches::Watch;
 use crate::core::worktrees::{ReviewLink, Stage, Work, WorktreeState};
 
-/// Where a work is now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Phase {
@@ -119,7 +118,7 @@ fn is_ended(state: &WorktreeState, number: u64) -> bool {
 }
 
 /// The open and ended PRs of the branches of `work`.
-pub fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
+fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
     let mut prs: Vec<u64> = Vec::new();
     for branch in &work.branches {
         let ended = state.ended_watches.iter().filter(|ended| ended.branch == *branch);
@@ -140,7 +139,7 @@ pub fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
 
 /// The work-scope artifacts of `work`, and the PR drafts of its branches that did not end. A PR
 /// draft of a branch in no work is of the work of its record.
-pub fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Vec<&'a Dated> {
+fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Vec<&'a Dated> {
     dated
         .iter()
         .filter(|artifact| match &artifact.branch {
@@ -235,7 +234,7 @@ pub fn phase_facts(
         prs_open,
         all_ended: had_prs && !prs_open && branches_ended,
         watch_live: !work_watches.is_empty(),
-        watch_stopped: state.stage == Some(Stage::Stopped),
+        watch_stopped: active && state.stage == Some(Stage::Stopped),
     }
 }
 
@@ -709,6 +708,23 @@ mod tests {
             ),
             None,
             "the artifacts of an older work do not change its phase"
+        );
+    }
+
+    #[test]
+    fn an_older_work_keeps_its_phase_when_the_watch_of_another_work_stops() {
+        let state = WorktreeState {
+            stage: Some(Stage::Stopped),
+            ..two_works(&[])
+        };
+
+        assert_eq!(work_facts(&state, 1, &[], &[]), (true, false, false, false));
+        assert_eq!(
+            older_phase(
+                &phase_facts(&state, &state.works[0], &[], &[], &[], false, false),
+                Some(Phase::Plan)
+            ),
+            Some(Phase::Plan)
         );
     }
 

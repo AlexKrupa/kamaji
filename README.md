@@ -300,8 +300,9 @@ flowchart TB
   starts one, with the checked-out branch as its first branch, or none on trunk. `watchd kind` sets
   the kind of the active work, the newest one, and starts a work if there is none. Each local round
   puts each stack branch that is in no work into the work of the nearest branch below it that has a
-  work, else into the active work. A branch stays in its work after it leaves the stack. A state
-  file from before works loads with its kind, stack, and artifacts in work 1.
+  work, else of the nearest branch above it, else into the active work. A branch stays in its work
+  after it leaves the stack. A state file from before works loads with its kind, stack, and
+  artifacts in work 1.
 - Artifacts: the mod sends each `Write` and `Edit` of a file under `~/.ai/<repo>/<folder>/`, and a
   `Read` of a handoff, with `watchd artifact <kind> <path>`. The entry gets the active work. A PR
   draft also gets the branch that git reads at the time of the call. The daemon reads the file time

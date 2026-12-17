@@ -597,8 +597,9 @@ from a design spec that the user approved.
 - W12.17 (spec) After a report, the agent writes one short line in the chat, or nothing. A row that
   needs a decision or a conversation goes to Needs you, and the agent writes to the user.
 - W12.18 (spec) `watchd rows` prints the view of the watch as text, in the layout of the band
-  (W13.10): each branch with its rows and artifacts. A row has its id, kind, text, result, and URL. With no view, it
-  prints nothing. The agent reads it to find a row that the user names in a prompt.
+  (W13.10): the ticket, the stack, each work, and each branch with its rows and artifacts. A row has
+  its id, kind, text, result, and URL. With no view, it prints nothing. The agent reads it to find
+  a row that the user names in a prompt.
 - W12.19 When the daemon removes a pending item, for example after the user reacts to the last
   comment of a thread or resolves the thread, the view drops its Needs you row with no new report.
 - W12.20 The pending items of a merged or closed PR, also the items that the agent added, stay for
@@ -1212,6 +1213,7 @@ from a design spec that the user approved.
   PR ends and while HEAD is detached. If the worktree has other work, watchd removes them. Other
   work is a branch or stack with no ended branch and no branch of those stacks. An ended branch is
   one line with its PR link (W13.10). An ended work keeps its spec, plan, and report artifacts.
+
 ## W28 Routes
 
 - W28.1 (spec) The config has a map `[routes.<name>]`. The built-in routes are `review`, `bump`, and

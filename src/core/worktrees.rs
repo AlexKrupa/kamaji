@@ -290,12 +290,7 @@ impl WorktreeState {
 
     /// With no work, it starts one with `first`.
     pub fn set_kind(&mut self, kind: WorkKind, first: Option<String>, now: i64) {
-        if self.works.is_empty() {
-            self.start_work(first, None, now);
-        }
-        if let Some(work) = self.works.last_mut() {
-            work.kind = Some(kind);
-        }
+        self.active_work_mut(first, now).kind = Some(kind);
     }
 
     /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
@@ -308,12 +303,12 @@ impl WorktreeState {
         }
     }
 
-    /// The id of the active work. With no work, it starts one with `first`.
-    pub fn active_work_id(&mut self, first: Option<String>, now: i64) -> u64 {
+    /// With no work, it starts one with `first`.
+    pub fn active_work_mut(&mut self, first: Option<String>, now: i64) -> &mut Work {
         if self.works.is_empty() {
             self.start_work(first, None, now);
         }
-        self.works.last().map_or(1, |work| work.id)
+        self.works.last_mut().expect("a work was started")
     }
 
     /// Puts each branch of `branches`, bottom first, that is in no work into the work of the
@@ -339,7 +334,7 @@ impl WorktreeState {
     /// A state file from before `works` puts its kind, its stack, and its artifacts into work 1.
     pub fn upgraded(mut self) -> WorktreeState {
         let kind = self.old_work_kind.take();
-        let old = self.works.is_empty() && (kind.is_some() || !self.artifacts.is_empty() || !self.stack.is_empty());
+        let old = self.works.is_empty() && (kind.is_some() || self.artifacts.iter().any(|artifact| artifact.work == 0));
         if !old {
             return self;
         }
@@ -378,27 +373,29 @@ impl WorktreeState {
         self.prs = read.prs;
         self.branch_prs = read.branch_prs;
         self.conflict = read.conflict;
-        let work_branches = match self.stack.is_empty() {
-            true => self
-                .branch
-                .iter()
-                .filter(|branch| Some(branch.as_str()) != trunk)
-                .cloned()
-                .collect(),
-            false => self.stack.clone(),
-        };
+        let work_branches: Vec<String> = self
+            .own_branches()
+            .iter()
+            .filter(|branch| Some(branch.as_str()) != trunk)
+            .cloned()
+            .collect();
         self.assign_branches(&work_branches);
         if self.has_other_work() {
             self.ended_watches.clear();
         }
     }
 
-    /// A detached HEAD has no branch, and is not other work: a rebase or a sync can detach it.
-    fn has_other_work(&self) -> bool {
-        let branches = match self.stack.is_empty() {
+    /// The stack, else the checked-out branch.
+    fn own_branches(&self) -> &[String] {
+        match self.stack.is_empty() {
             true => self.branch.as_slice(),
             false => &self.stack,
-        };
+        }
+    }
+
+    /// A detached HEAD has no branch, and is not other work: a rebase or a sync can detach it.
+    fn has_other_work(&self) -> bool {
+        let branches = self.own_branches();
         let is_known = |branch: &String| {
             self.ended_watches
                 .iter()
@@ -1156,7 +1153,11 @@ mod tests {
 
     #[test]
     fn a_state_with_no_work_and_no_old_fields_stays_with_no_work() {
-        let state = worktree("/w", &[], &[]).upgraded();
+        let state = WorktreeState {
+            stack: strings(&["a", "b"]),
+            ..worktree("/w", &[], &[])
+        }
+        .upgraded();
 
         assert!(state.works.is_empty());
     }

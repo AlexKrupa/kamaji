@@ -85,12 +85,12 @@ pub struct Artifact {
     pub target: String,
 }
 
-/// A file that a client recorded for a work. Only a PR draft has a branch.
+/// A file that a client recorded for a work.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StoredArtifact {
     pub kind: String,
     pub target: String,
-    /// The id of the work. 0 in a state from before works.
+    /// The id of the work. 0 in a state from before works, until the upgrade puts it into work 1.
     #[serde(default)]
     pub work: u64,
     pub branch: Option<String>,
@@ -345,7 +345,12 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
         works[index].artifacts.push(entry);
     }
     for work in &mut works {
-        let ended = !work.branches.is_empty() && work.branches.iter().all(|branch| branch.ended.is_some());
+        let stored_done = worktree
+            .works
+            .iter()
+            .any(|stored| stored.id == work.id && stored.phase == Some(Phase::Done));
+        let ended =
+            stored_done || (!work.branches.is_empty() && work.branches.iter().all(|branch| branch.ended.is_some()));
         if ended {
             work.artifacts.retain(|artifact| is_kept_after_end(&artifact.kind));
         }
@@ -361,8 +366,8 @@ fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], url: Option<&
         let title = worktree
             .works
             .iter()
-            .find(|work| work.branches.first().and_then(|first| ticket_key(first)).as_ref() == Some(&id))
-            .and_then(|work| work.ticket_title.clone());
+            .filter(|work| work.branches.first().and_then(|first| ticket_key(first)).as_ref() == Some(&id))
+            .find_map(|work| work.ticket_title.clone());
         let url = url.and_then(|url| fill(url, &[("id", &id)]).ok());
         Ticket { id, title, url }
     };
@@ -948,6 +953,36 @@ mod tests {
         assert!(branch.rows.is_empty());
         assert_eq!(branch.artifacts, [artifact("PR", PR_URL)]);
         assert_eq!(view.works[1].branches[0].name.as_deref(), Some("APP-2-y"));
+    }
+
+    #[test]
+    fn a_done_work_with_no_branch_left_keeps_only_its_kept_kinds() {
+        let worktree = WorktreeState {
+            works: vec![
+                Work {
+                    phase: Some(Phase::Done),
+                    ..work(1, &["APP-1-x"], None)
+                },
+                work(2, &["APP-2-y"], None),
+            ],
+            ..worktree(&["APP-2-y"], &[])
+        };
+        let recorded = [
+            dated("spec", "/s/spec.md", 1, None, 1),
+            dated("review", "/s/review.md", 1, None, 2),
+        ];
+
+        let view = compose(
+            "app",
+            &worktree,
+            &recorded,
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            None,
+        );
+
+        assert_eq!(view.works[0].artifacts, [artifact("spec", "/s/spec.md")]);
     }
 
     #[test]

@@ -262,7 +262,6 @@ export const register: Register = on => {
     const labelColumns = Math.max(0, ...kinds) + LABEL_GAP
     const isOneWork = view.works.length === 1
 
-    // The ticket text links to the ticket with a ticket URL.
     const ticketElement = (ticket: Ticket) =>
       ticket.url === null ? <Text>{ticketText(ticket)}</Text> : <Link href={ticket.url}>{ticketText(ticket)}</Link>
     const stackText = view.stack_count > 1 ? `stack of ${view.stack_count}` : null
@@ -314,7 +313,6 @@ export const register: Register = on => {
         </Text>,
       )
     }
-    // An ended branch is one line: its PR, with the end state, the title, and the number.
     const endedLine = (key: string, branch: Branch) => {
       const text = [branch.ended, branch.title, ...(branch.number === null ? [] : [`!${branch.number}`])].join(' ')
       const url = branch.artifacts.find(artifact => artifact.kind === 'PR')?.target

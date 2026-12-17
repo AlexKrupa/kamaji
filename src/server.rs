@@ -19,7 +19,7 @@ use tokio::task::block_in_place;
 use crate::core::eventlog::{LogLine, id_of, route_line};
 use crate::core::role::Role;
 use crate::core::watches::SessionKey;
-use crate::core::worktrees::{ReviewLink, set_role};
+use crate::core::worktrees::{ReviewLink, WorktreeState, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
 use crate::key::{is_review_key, worktree_top};
@@ -137,10 +137,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         }
         // A client of format version 1 sends no folder: its workspace has no worktree path.
         Request::Role { role, .. } => {
-            let top = folder
+            if let Some(top) = folder
                 .as_deref()
-                .and_then(|folder| block_in_place(|| worktree_top(folder)).ok());
-            if let Some(top) = top.and_then(|top| top.canonicalize().ok()) {
+                .and_then(|folder| block_in_place(|| canonical_top(folder)))
+            {
                 let memory = daemon.lock().await;
                 let live = memory
                     .store
@@ -156,31 +156,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             Response::Ok
         }
         Request::Kind { kind } => {
-            if let Some(top) = folder
-                .as_deref()
-                .and_then(|folder| block_in_place(|| canonical_top(folder)))
-            {
-                let first = block_in_place(|| work_branch(&top));
-                let memory = daemon.lock().await;
-                memory
-                    .store
-                    .update_worktree(&top, |state| state.set_kind(kind, first, now_seconds()));
-                daemon.changed.notify_waiters();
-            }
+            update_work(&daemon, folder.as_deref(), |state, first| {
+                state.set_kind(kind, first, now_seconds())
+            })
+            .await;
             Response::Ok
         }
         Request::Work { title } => {
-            if let Some(top) = folder
-                .as_deref()
-                .and_then(|folder| block_in_place(|| canonical_top(folder)))
-            {
-                let first = block_in_place(|| work_branch(&top));
-                let memory = daemon.lock().await;
-                memory
-                    .store
-                    .update_worktree(&top, |state| state.start_work(first, title, now_seconds()));
-                daemon.changed.notify_waiters();
-            }
+            update_work(&daemon, folder.as_deref(), |state, first| {
+                state.start_work(first, title, now_seconds())
+            })
+            .await;
             Response::Ok
         }
         Request::View { key } => Response::View {
@@ -241,6 +227,22 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         }
     };
     let _ = send(&mut write, &response).await;
+}
+
+/// `change` gets the work branch of the worktree of `folder`. Outside a git worktree, nothing
+/// changes.
+async fn update_work(
+    daemon: &Arc<Daemon>,
+    folder: Option<&Path>,
+    change: impl FnOnce(&mut WorktreeState, Option<String>),
+) {
+    let Some(top) = folder.and_then(|folder| block_in_place(|| canonical_top(folder))) else {
+        return;
+    };
+    let first = block_in_place(|| work_branch(&top));
+    let memory = daemon.lock().await;
+    memory.store.update_worktree(&top, |state| change(state, first));
+    daemon.changed.notify_waiters();
 }
 
 /// The top of the git worktree of `folder`, with no symlinks. Outside a git worktree, none.
