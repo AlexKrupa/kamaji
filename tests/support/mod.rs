@@ -385,7 +385,8 @@ pub fn todos(env: &TestEnv, todos: &[Value]) {
                 "targetUrl": todo["target_url"], "author": todo["author"], "targetEntity": entity})
         })
         .collect();
-    let body = json!({"data": {"currentUser": {"todos": {"nodes": nodes}}}});
+    let body = json!({"data": {"currentUser": {"todos": {"nodes": nodes},
+        "reviewRequestedMergeRequests": {"nodes": []}}}});
     env.fixture("gql_HubTodos", &body.to_string());
 }
 

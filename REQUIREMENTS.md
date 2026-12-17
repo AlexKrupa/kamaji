@@ -361,7 +361,8 @@ from a design spec that the user approved.
   URL), in a new worktree of the PR source branch.
 - W8.21 (spec) Auto-review starts on a `todo` event with the detail `review_requested`. It starts
   at the first hub check after the check that saw the request, and only while the PR is not a
-  draft.
+  draft. If users add themselves as reviewers, GitLab creates no to-do item. An open MR that waits
+  for the review of the user and has no `review_requested` to-do item gives the same event.
 - W8.22 If a review report for the PR exists, the router starts no agent, the row shows `Already
   reviewed: <path>`, and the to-do item stays pending, also after new commits.
 - W8.23 A new PR that is not a bump and requests no review of the user gets no row, no output, and

@@ -29,14 +29,25 @@ pub struct TodoTarget {
     pub draft: bool,
 }
 
-/// Complexity score 34 of the limit 250. To measure it again, add `queryComplexity { score limit }`
+/// Complexity score 54 of the limit 250. To measure it again, add `queryComplexity { score limit }`
 /// and run the query with a token that is not fine-grained: a fine-grained token gets `null`.
-const TODOS_QUERY: &str = "query HubTodos($pid: ID!) {
-  currentUser { todos(state: [pending], type: [MERGEREQUEST], projectId: [$pid], first: 100) { nodes {
-    id action targetUrl author { username }
-    targetEntity { ... on MergeRequest { iid title sourceBranch draft author { username } } }
-  } } }
+/// GitLab creates no to-do item when users request their own review, so the MRs that wait for the
+/// review of the user come from `reviewRequestedMergeRequests`.
+const TODOS_QUERY: &str = "query HubTodos($pid: ID!, $path: String!) {
+  currentUser {
+    todos(state: [pending], type: [MERGEREQUEST], projectId: [$pid], first: 100) { nodes {
+      id action targetUrl author { username }
+      targetEntity { ... on MergeRequest { iid title sourceBranch draft author { username } } }
+    } }
+    reviewRequestedMergeRequests(projectPath: $path, state: opened, reviewStates: [UNREVIEWED], first: 100) {
+      nodes { iid title sourceBranch draft webUrl author { username } }
+    }
+  }
 }";
+
+/// The to-do id of a review request with no to-do item is this value plus the MR number. GitLab
+/// to-do ids are Postgres `bigint` values, so they stay below it.
+const REVIEW_ID_BASE: u64 = 1 << 63;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,8 +56,44 @@ struct TodosData {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct TodosUser {
     todos: Nodes<GqlTodo>,
+    review_requested_merge_requests: Nodes<GqlReviewMr>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlReviewMr {
+    iid: String,
+    title: String,
+    source_branch: String,
+    draft: bool,
+    web_url: String,
+    author: Option<Username>,
+}
+
+impl GqlReviewMr {
+    /// The requester is unknown. GitLab gives a to-do item to each other requester, so it is
+    /// usually the user.
+    fn into_todo(self, me: &str) -> Todo {
+        let iid = num(&self.iid);
+        Todo {
+            id: REVIEW_ID_BASE + iid,
+            action_name: "review_requested".to_string(),
+            author: Username {
+                username: me.to_string(),
+            },
+            target: TodoTarget {
+                iid,
+                title: self.title,
+                source_branch: self.source_branch,
+                author: self.author,
+                draft: self.draft,
+            },
+            target_url: self.web_url,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -89,11 +136,22 @@ impl GqlTodo {
     }
 }
 
-async fn fetch_todos(ctx: &CheckContext, project_id: u64) -> Result<Vec<Todo>, ForgeError> {
+/// The pending to-do items, and the review requests of the MRs that wait for the review of `me`.
+async fn fetch_todos(ctx: &CheckContext, project_id: u64, me: &str) -> Result<(Vec<Todo>, Vec<Todo>), ForgeError> {
     let pid = format!("pid={project_id}");
-    let data: TodosData = graphql(&ctx.repo, TODOS_QUERY, &["-f", &pid]).await?;
-    let nodes = data.current_user.map(|user| user.todos.nodes).unwrap_or_default();
-    Ok(nodes.into_iter().filter_map(GqlTodo::into_todo).collect())
+    let path = format!("path={}", ctx.project);
+    let data: TodosData = graphql(&ctx.repo, TODOS_QUERY, &["-f", &pid, "-f", &path]).await?;
+    let Some(user) = data.current_user else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let todos = user.todos.nodes.into_iter().filter_map(GqlTodo::into_todo).collect();
+    let reviews = user
+        .review_requested_merge_requests
+        .nodes
+        .into_iter()
+        .map(|mr| mr.into_todo(me))
+        .collect();
+    Ok((todos, reviews))
 }
 
 /// Complexity score 192 of the limit 250, for the first query of a check with 100 iids. `$withItems`
@@ -420,6 +478,8 @@ pub struct HubInput {
     pub me: String,
     pub trunk: String,
     pub todos: Vec<Todo>,
+    /// A review request for each MR that waits for the review of the user, also with a to-do item.
+    pub reviews: Vec<Todo>,
     pub opened: Vec<RestMr>,
     /// The PRs that the user commented on.
     pub watched: Vec<RestMr>,
@@ -452,6 +512,20 @@ struct Reaction {
 impl RestNote {
     fn is_system(&self) -> bool {
         self.system == Some(true)
+    }
+}
+
+impl HubInput {
+    /// The to-do items on the PRs of other authors, and the review requests with no to-do item.
+    fn requests(&self) -> Vec<&Todo> {
+        let todos = self.todos.iter();
+        let reviews = self.reviews.iter().filter(|review| {
+            !self
+                .todos
+                .iter()
+                .any(|todo| todo.is_review_request() && todo.target.iid == review.target.iid)
+        });
+        todos.chain(reviews).filter(|todo| !todo.on_own_pr(&self.me)).collect()
     }
 }
 
@@ -515,7 +589,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
     let old: Option<HubState> = state::load(&ctx.state)?;
     let since = utc_date(now_seconds() - 14 * 86400);
     let (todos, events, trunk_pipelines) = tokio::join!(
-        fetch_todos(ctx, pid),
+        fetch_todos(ctx, pid, &me),
         api_pages::<UserEvent>(ctx.call(&[
             &format!("users/{}/events?target_type=note&after={since}&per_page=100", user.id),
             "--paginate",
@@ -525,7 +599,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
             uri_encode(&project.default_branch)
         )])),
     );
-    let (todos, events) = (todos?, events?);
+    let ((todos, reviews), events) = (todos?, events?);
 
     let commented: Vec<u64> = events
         .iter()
@@ -574,6 +648,7 @@ pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
         me,
         trunk: project.default_branch,
         todos,
+        reviews,
         opened,
         watched,
         notes,
@@ -700,7 +775,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         prs.insert(pr.iid.to_string(), state);
     }
 
-    let others_todos: Vec<&Todo> = input.todos.iter().filter(|todo| !todo.on_own_pr(me)).collect();
+    let others_todos = input.requests();
     let mut status = Vec::new();
     if !others_todos.is_empty() {
         status.push(WorktreeStatus::Todo);
@@ -750,7 +825,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         labels_events(input, old.labels.as_ref(), known, &labels)
     });
     let state = HubState {
-        todos: input.todos.iter().map(|todo| todo.id).collect(),
+        todos: input.todos.iter().chain(&input.reviews).map(|todo| todo.id).collect(),
         opened: Some(opened.iter().map(|pr| pr.iid).collect()),
         prs,
         trunk_pipeline: Some(trunk_pipeline),
@@ -818,7 +893,7 @@ fn hub_events(
 ) -> Vec<Event> {
     let me = input.me.as_str();
     let mut events = Vec::new();
-    for todo in input.todos.iter().filter(|todo| !todo.on_own_pr(me)) {
+    for todo in input.requests() {
         if !old.todos.contains(&todo.id) {
             events.push(todo_event(todo));
         } else if old.waiting.contains(&todo.id) && !todo.target.draft {
@@ -1021,7 +1096,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("round")).unwrap();
         let project = json!({"id": 9105, "default_branch": "main"});
         std::fs::write(dir.join("projects_hubsummary.json"), project.to_string()).unwrap();
-        let todos = json!({"data": {"currentUser": {"todos": {"nodes": []}}}});
+        let todos =
+            json!({"data": {"currentUser": {"todos": {"nodes": []}, "reviewRequestedMergeRequests": {"nodes": []}}}});
         std::fs::create_dir_all(fake_glab().join("9105")).unwrap();
         std::fs::write(fake_glab().join("9105/graphql.out"), todos.to_string()).unwrap();
         let mrs = json!({"data": {"project": {"own": {"nodes": []}}}});
@@ -1264,6 +1340,63 @@ mod tests {
         let (state, events) = hub_compare(&input(json!([todo])), Some(&old), &[]);
         assert!(events.is_empty());
         assert!(state.waiting.is_empty());
+    }
+
+    fn reviewer_mr(number: u64) -> Todo {
+        let mr = json!({"iid": number.to_string(), "title": "Add foo", "sourceBranch": "ABC-1/foo",
+                        "draft": false, "webUrl": format!("{URL}/{number}"), "author": {"username": "bob"}});
+        serde_json::from_value::<GqlReviewMr>(mr).unwrap().into_todo("me")
+    }
+
+    #[test]
+    fn hub_reviewer_mr_with_no_todo_gives_a_review_request() {
+        let input = HubInput {
+            reviews: vec![reviewer_mr(5)],
+            ..input(json!([]))
+        };
+
+        let (state, events) = hub_compare(&input, Some(&HubState::default()), &[]);
+
+        let item = format!("todo:{}", REVIEW_ID_BASE + 5);
+        assert_eq!(
+            lines(&events),
+            vec![format!(
+                r#"{{"kind":"todo","number":5,"title":"Add foo","url":"{URL}/5","actor":"me","detail":"review_requested","branch":"ABC-1/foo","item":"{item}","author":"bob","draft":false}}"#
+            )]
+        );
+        assert_eq!(state.present, vec![item]);
+    }
+
+    #[test]
+    fn hub_reviewer_mr_with_a_review_todo_gives_only_the_todo_event() {
+        let input = HubInput {
+            reviews: vec![reviewer_mr(5)],
+            ..input(json!([review_todo(11, 5, false)]))
+        };
+
+        let (state, events) = hub_compare(&input, Some(&HubState::default()), &[]);
+
+        let items: Vec<_> = events.iter().map(|event| event.item.clone()).collect();
+        assert_eq!(items, vec![Some("todo:11".to_string())]);
+        assert_eq!(state.present, vec!["todo:11"]);
+        assert_eq!(state.todos, vec![11, REVIEW_ID_BASE + 5]);
+    }
+
+    #[test]
+    fn hub_reviewer_mr_gives_no_event_after_its_todo_ends() {
+        let old = HubState {
+            todos: vec![11, REVIEW_ID_BASE + 5],
+            ..HubState::default()
+        };
+        let input = HubInput {
+            reviews: vec![reviewer_mr(5)],
+            ..input(json!([]))
+        };
+
+        let (state, events) = hub_compare(&input, Some(&old), &[]);
+
+        assert!(events.is_empty());
+        assert_eq!(state.present, vec![format!("todo:{}", REVIEW_ID_BASE + 5)]);
     }
 
     #[test]
