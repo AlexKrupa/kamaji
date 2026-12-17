@@ -79,6 +79,8 @@
 //! removes the other items.
 //!   item                     event                        present while
 //!   todo:<to-do id>          todo                         the to-do item is pending
+//!   todo:<2^63 + PR number>  todo (review request with    the open PR waits for the review of
+//!                            no to-do item)               the user
 //!   note:<note id>           note                         the PR is open, the note is not
 //!                                                         resolved, the user has no reaction on
 //!                                                         it, and the user has no later note on
