@@ -2,13 +2,14 @@
 # Usage: work-start.sh mode
 #        work-start.sh tops
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
-#          [--split] [--role ROLE] [-- <agent flags>...]
+#          [--split] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--placeholder ID] [--harness HARNESS]
-#          [--skill SKILL ARGS] [--role ROLE] [-- <agent flags>...]
+#          [--skill SKILL ARGS] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID] [--pr URL]
-#          [--role ROLE]
+#          [--role ROLE] [--ticket-title TITLE]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
-#          [--harness HARNESS] [--skill SKILL ARGS] [--role ROLE] [-- <agent flags>...]
+#          [--harness HARNESS] [--skill SKILL ARGS] [--role ROLE] [--ticket-title TITLE]
+#          [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
 # <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
 # "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
@@ -45,6 +46,8 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go.
+# In each mode, `watchd work` starts a new work in the worktree of the branch, before `watchd role`.
+# --ticket-title TITLE gives it the title of the ticket, with `--title`.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
 # --role, existing mode gets the role from the author of the open PR of the branch. The glab user
 # gives mine. An author that contains a line of `watchd config get bots.authors` gives bot. Another
@@ -97,9 +100,13 @@ short_slug() {
   printf '%s' "$s"
 }
 
-# The role is only for the herdr sidebar and the watch: an error does not stop the work.
+# The work and the role are only for the herdr sidebar, the band, and the watch: an error does not
+# stop the work.
 set_role() {
-  (cd "$1" && "$watch_client" role "$role" \
+  local title_args=()
+  [[ -z $ticket_title ]] || title_args=(--title "$ticket_title")
+  (cd "$1" && "$watch_client" work "${title_args[@]}" \
+    && "$watch_client" role "$role" \
     && { [[ $role != theirs ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
 }
 
@@ -139,7 +146,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
-reset_local="" no_track="" harness="" skill="" skill_args="" role=""
+reset_local="" no_track="" harness="" skill="" skill_args="" role="" ticket_title=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -158,6 +165,7 @@ while (($#)); do
     --role)
       [[ $# -ge 2 && -n $2 ]] || die "--role needs mine, theirs, or bot"
       role=$2; shift 2 ;;
+    --ticket-title) [[ $# -ge 2 ]] || die "--ticket-title needs a title"; ticket_title=$2; shift 2 ;;
     --) shift; agent_args=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *)

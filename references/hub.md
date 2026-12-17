@@ -63,7 +63,7 @@ The user starts work on it with `/work`.
 
 The daemon starts the review and bump agents, and the view shows the result. A bump agent starts
 for each new PR or to-do item of a bot: a PR author whose username has `renovate` or
-`dependabot`. A review agent starts for each review request of a person, unless a review report
+`dependabot`. A review agent starts for each review request of a person, unless a review file
 `~/.ai/<repo>/reviews/*-pr-<number>-*.md` exists. The review agent starts at the next check after
 the review request, while the PR is not a draft. A draft PR waits until it is ready. Each agent
 works in its own herdr workspace. After a bump agent starts, the view shows

@@ -18,11 +18,19 @@ fn views(output: &std::path::Path, key: &str) -> Vec<Value> {
         .collect()
 }
 
-fn row_kinds(view: &Value) -> Vec<String> {
-    view["branches"]
+/// The branches of all works of the view.
+fn branches(view: &Value) -> Vec<Value> {
+    view["works"]
         .as_array()
         .into_iter()
         .flatten()
+        .flat_map(|work| work["branches"].as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
+fn row_kinds(view: &Value) -> Vec<String> {
+    branches(view)
+        .iter()
         .flat_map(|branch| branch["rows"].as_array().cloned().unwrap_or_default())
         .map(|row| support::raw(&row["kind"]))
         .collect()
@@ -50,7 +58,7 @@ fn follow_gets_a_view_after_an_event() {
 
     assert!(found, "{}", std::fs::read_to_string(&output).unwrap_or_default());
     let view = views(&output, &author).pop().unwrap();
-    assert_eq!(view["branches"].as_array().map(Vec::len), Some(1), "{view}");
+    assert_eq!(branches(&view).len(), 1, "{view}");
     assert_eq!(row_kinds(&view), ["comment"]);
 }
 
@@ -127,30 +135,43 @@ fn artifact(w: &Watchd, args: &[&str]) -> support::Run {
 }
 
 #[test]
-fn artifact_before_the_first_scan_gets_the_checked_out_branch() {
-    let w = Watchd::new();
-
-    let run = artifact(&w, &["spec", "/x/spec.md"]);
-
-    assert_eq!(run.code, 0, "{}", run.err);
-    let state = w.worktree_state(&w.env.repo);
-    assert_eq!(state["artifacts"][0]["branch"], "main", "{state}");
-}
-
-#[test]
-fn artifact_shows_in_the_view() {
+fn pr_draft_right_after_a_checkout_gets_the_new_branch() {
     let w = Watchd::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
-    // The branch of an artifact with no `--branch` is the branch that the local round read.
     wait_for(10, || w.worktree_state(&w.env.repo)["branch"] == "main");
+    w.env.git(&w.env.repo, &["checkout", "-q", "-b", "a/new"]);
+    let draft = w.env.dir.join("draft.md");
+    std::fs::write(&draft, "# Show sync\n").unwrap();
 
-    let run = artifact(&w, &["spec", "/x/spec.md"]);
+    let run = artifact(&w, &["PR draft", draft.to_str().unwrap()]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = w.worktree_state(&w.env.repo);
+    assert_eq!(state["artifacts"][0]["branch"], "a/new", "{state}");
+    let titled = wait_for(10, || {
+        views(&output, &author)
+            .last()
+            .is_some_and(|view| branches(view).iter().any(|branch| branch["title"] == "Show sync"))
+    });
+    assert!(titled, "{}", std::fs::read_to_string(&output).unwrap_or_default());
+}
+
+#[test]
+fn spec_shows_in_the_view_of_the_work() {
+    let w = Watchd::new();
+    let author = reported_comment(&w);
+    let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
+    let spec = w.env.dir.join("spec.md");
+    std::fs::write(&spec, "# Spec\n").unwrap();
+    let target = spec.to_str().unwrap();
+
+    let run = artifact(&w, &["spec", target]);
     let found = wait_for(10, || {
         views(&output, &author).last().is_some_and(|view| {
-            view["branches"][0]["artifacts"].as_array().is_some_and(|list| {
+            view["works"][0]["artifacts"].as_array().is_some_and(|list| {
                 list.iter()
-                    .any(|item| item["kind"] == "spec" && item["target"] == "/x/spec.md")
+                    .any(|item| item["kind"] == "spec" && item["target"] == target)
             })
         })
     });
@@ -160,26 +181,30 @@ fn artifact_shows_in_the_view() {
 }
 
 #[test]
-fn pr_draft_title_names_a_branch_with_no_pr() {
+fn a_missing_file_leaves_the_view() {
     let w = Watchd::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
-    let draft = w.env.dir.join("draft.md");
-    std::fs::write(&draft, "Notes\n# Show sync\n\nBody\n").unwrap();
+    let spec = w.env.dir.join("spec.md");
+    std::fs::write(&spec, "# Spec\n").unwrap();
+    let has_spec = |view: &Value| {
+        view["works"][0]["artifacts"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+    };
 
-    let run = artifact(&w, &["PR draft", draft.to_str().unwrap(), "--branch", "main"]);
-    let titled = wait_for(10, || {
-        views(&output, &author).last().is_some_and(|view| {
-            view["branches"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|branch| branch["title"] == "Show sync")
-        })
+    assert_eq!(artifact(&w, &["spec", spec.to_str().unwrap()]).code, 0);
+    let shown = wait_for(10, || views(&output, &author).last().is_some_and(has_spec));
+    std::fs::remove_file(&spec).unwrap();
+    let gone = wait_for(10, || {
+        views(&output, &author).last().is_some_and(|view| !has_spec(view))
     });
 
-    assert_eq!(run.code, 0, "{}", run.err);
-    assert!(titled, "{}", std::fs::read_to_string(&output).unwrap_or_default());
+    assert!(
+        shown && gone,
+        "{}",
+        std::fs::read_to_string(&output).unwrap_or_default()
+    );
 }
 
 #[test]
@@ -205,7 +230,7 @@ fn rows_prints_the_view() {
     assert!(
         run.out
             .lines()
-            .any(|line| line.starts_with("  1  comment  @anna: \"Why?\"")),
+            .any(|line| line.starts_with("    1  comment  @anna: \"Why?\"")),
         "{}",
         run.out
     );

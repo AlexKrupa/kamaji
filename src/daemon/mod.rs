@@ -15,10 +15,11 @@ use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::Store;
 use crate::config::Matcher;
+use crate::core::artifacts::dated;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
-use crate::core::phase::{design_time, newest_plan, phase, phase_before_programs, phase_facts};
+use crate::core::phase::{Phase, design_time, newest_plan, older_phase, phase, phase_before_programs, phase_facts};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Watch, assignment_role};
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
@@ -30,7 +31,7 @@ use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
-    follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
+    file_time, follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::{StateDirs, home};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
@@ -708,10 +709,10 @@ impl Daemon {
         if moved {
             // The git calls ran with no lock: other writers can have changed the state since then.
             let memory = self.lock().await;
-            for state in changed {
-                memory
-                    .store
-                    .update_worktree(&state.path.clone(), |current| current.set_local(state));
+            for (state, trunk) in changed {
+                memory.store.update_worktree(&state.path.clone(), |current| {
+                    current.set_local(state, trunk.as_deref());
+                });
             }
             for path in gone {
                 memory.store.remove_worktree(path);
@@ -722,8 +723,8 @@ impl Daemon {
         }
     }
 
-    /// Runs `progress.sh` and `git log` with no lock, only for worktrees whose phase needs them.
-    /// Returns true if a phase or a progress changed.
+    /// Runs `progress.sh` and `git log` with no lock, only for the active work, and only if its phase
+    /// needs them. Drops the artifacts of missing files. Returns true if a state changed.
     async fn phase_round(&self) -> bool {
         let (states, watches, reviews) = {
             let memory = self.lock().await;
@@ -748,19 +749,26 @@ impl Daemon {
             });
             (states, watches, memory.store.reviews())
         };
+        let now = now_seconds();
         let mut measured = Vec::new();
         for (state, adapter) in &states {
-            let early = phase_before_programs(&phase_facts(state, &watches, &reviews, false, false));
+            let mut state = state.clone();
+            state.ensure_work(now);
+            let Some(work) = state.active_work() else {
+                continue;
+            };
+            let dated = block_in_place(|| dated(&state.artifacts, file_time));
+            let early = phase_before_programs(&phase_facts(&state, work, &dated, &watches, &reviews, false, false));
             let (progress, commits) = match early {
                 Some(_) => (None, false),
                 None => {
                     let script = self.workflow.join(adapter).join("progress.sh");
-                    let progress = match newest_plan(state) {
+                    let progress = match newest_plan(&state, work, &dated) {
                         Some(plan) => progress(&script, &state.path, plan, PROGRESS_TIMEOUT).await,
                         None => None,
                     };
-                    let commits =
-                        block_in_place(|| design_time(state).is_some_and(|time| has_commits_since(&state.path, time)));
+                    let time = design_time(&state, work, &dated);
+                    let commits = block_in_place(|| time.is_some_and(|time| has_commits_since(&state.path, time)));
                     (progress, commits)
                 }
             };
@@ -769,13 +777,44 @@ impl Daemon {
         let memory = self.lock().await;
         let mut moved = false;
         for (path, progress, commits) in measured {
-            let Some(mut state) = memory.store.worktree(&path) else {
+            let Some(stored) = memory.store.worktree(&path) else {
                 continue;
             };
-            let phase = phase(&phase_facts(&state, &watches, &reviews, progress.is_some(), commits));
-            if (state.phase, state.progress) != (phase, progress) {
-                state.phase = phase;
-                state.progress = progress;
+            let mut state = stored.clone();
+            state.ensure_work(now);
+            let dated = block_in_place(|| dated(&state.artifacts, file_time));
+            let active_id = state.active_work().map(|work| work.id);
+            let phases: Vec<Option<Phase>> = state
+                .works
+                .iter()
+                .map(|work| match Some(work.id) == active_id {
+                    true => phase(&phase_facts(
+                        &state,
+                        work,
+                        &dated,
+                        &watches,
+                        &reviews,
+                        progress.is_some(),
+                        commits,
+                    )),
+                    false => older_phase(
+                        &phase_facts(&state, work, &dated, &watches, &reviews, false, false),
+                        work.phase,
+                    ),
+                })
+                .collect();
+            for (work, phase) in state.works.iter_mut().zip(phases) {
+                work.phase = phase;
+            }
+            // A work that only `ensure_work` started stays only with a phase.
+            if stored.works.is_empty() && state.works.iter().all(|work| work.phase.is_none()) {
+                state.works.clear();
+            }
+            state
+                .artifacts
+                .retain(|entry| block_in_place(|| file_time(&entry.target)).is_some());
+            state.progress = progress;
+            if state != stored {
                 memory.store.write_worktree(&state);
                 moved = true;
             }
@@ -783,12 +822,13 @@ impl Daemon {
         moved
     }
 
-    /// The git calls of a local round. Returns the new states and the paths of all worktrees.
+    /// The git calls of a local round. Returns the new states with the trunk of their repo, and the
+    /// paths of all worktrees.
     fn scan_worktrees(
         &self,
         known: &HashMap<PathBuf, WorktreeState>,
         repos: Vec<PathBuf>,
-    ) -> (Vec<WorktreeState>, HashSet<PathBuf>) {
+    ) -> (Vec<(WorktreeState, Option<String>)>, HashSet<PathBuf>) {
         let mut seen = HashSet::new();
         let mut changed = Vec::new();
         for repo in repos {
@@ -830,7 +870,7 @@ impl Daemon {
                     state.conflict.sort();
                     state.conflict.dedup();
                 }
-                changed.push(state);
+                changed.push((state, refs.trunk.clone()));
             }
         }
         (changed, seen)

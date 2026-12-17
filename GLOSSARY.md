@@ -38,7 +38,8 @@ the GitLab-specific files use GitLab words.
 | trunk | The branch that `origin/HEAD` of the repo points to |
 | multiplexer | herdr or Rex. `bin/mux.sh` is its interface. |
 | workspace, tab, pane | Multiplexer parts. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
-| work | The task of one branch, or of one session outside a git repo, with a ticket or with no ticket. `/work` starts it. It has a kind, a phase, and a size. |
+| work | A task in a worktree: a range of 0 to N stack branches, from its first branch up to the first branch of the next work, or one session outside a git repo. It has a ticket or no ticket, a kind, a phase, and a size. `/work` starts it with `watchd work`. A work with 0 branches is a probe or a report on trunk. |
+| active work | The newest work of a worktree |
 
 ## Forge
 
@@ -103,12 +104,13 @@ the GitLab-specific files use GitLab words.
 | pending item | An open point that waits for an action. The daemon or the agent must act on it. |
 | row | One line of a report or a view, in one section: Needs you, Agent, or Info |
 | report | The JSON of the actions of an agent, sent with `watchd report`. It gives the rows. |
-| view | The display data of one key: branches, rows, artifacts |
+| view | The display data of one key: the ticket, the stack count, and the works with their phase, artifacts, and branches with rows |
 | worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`) |
 | PR status | The display text of one PR in the view (`pr_status`) |
 | sidebar | The herdr sidebar |
 | band | The Claude Code strip above the prompt that draws the view |
-| artifact | A file or URL of the work of a branch: ticket, PR, spec, plan, review, report, handoff, PR draft |
+| artifact | A file of a work under `~/.ai/<repo>/<folder>/`: spec, plan, handoff, report, ticket draft, review, or PR draft. A PR draft is of its branch, the other kinds of the work. |
+| link | A URL that watchd derives for a branch: PR, pipeline, and ticket. A client never sends one. |
 | stage | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase. |
 | event log | `events.jsonl`, with the line types `event`, `stopped`, `route`, and `start-failed` |
 
@@ -170,11 +172,11 @@ and sets the kind. Each term answers one question.
 | Term | Definition |
 | --- | --- |
 | mode | Where the new work goes: `new`, `existing`, `stack`, `split`, `here` |
-| `new` | From the main worktree: a new branch from trunk, in a new linked worktree, workspace, and agent |
-| `existing` | Opens a branch that exists, in its own worktree, workspace, and agent |
-| `stack` | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. |
-| `split` | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. |
-| `here` | In this session: no new worktree or agent. On trunk, the work gets a branch before the first commit. The only mode outside a git repo. |
+| `new` | From the main worktree: a new branch from trunk, in a new linked worktree, workspace, and agent. It starts a new work. |
+| `existing` | Opens a branch that exists, in its own worktree, workspace, and agent. It starts a new work. |
+| `stack` | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. It starts a new work. |
+| `split` | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. It starts a new work. |
+| `here` | In this session: no new worktree or agent, and no new work: the active work continues. On trunk, the work gets a branch before the first commit. The only mode outside a git repo. |
 | handoff | The context that one agent gives the next agent. It has two forms: the handoff file of `/handoff`, and the handoff prompt of `/work`. Every handoff prompt has a summary. |
 | refresh, park | `/handoff` refresh: a new agent continues the same work from the file. Park: write the file and stop. |
 

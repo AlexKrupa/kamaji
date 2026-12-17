@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod eventlog;
 pub mod filter;
 pub mod items;

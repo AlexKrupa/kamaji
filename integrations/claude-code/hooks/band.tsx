@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Artifact, Branch, View, ViewRow } from '../types'
+import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
 
-const shownView = atom({ plugin: 'watchd', key: 'view' } as const, null, { shape: 'view-4' })
+const shownView = atom({ plugin: 'watchd', key: 'view' } as const, null, { shape: 'view-5' })
 
 const RESTART_MS = 2000
 /** A slow daemon start must not hold the tool call. */
@@ -36,10 +36,23 @@ function pick(views: Map<string, View>, folder: string, session: string): View |
 
 function isEmpty(view: View): boolean {
   return (
-    view.phase === null &&
-    view.artifacts.length === 0 &&
-    view.branches.every(branch => branch.rows.length === 0 && branch.artifacts.length === 0)
+    view.ticket === null &&
+    view.works.every(
+      work =>
+        work.ticket === null &&
+        work.phase === null &&
+        work.artifacts.length === 0 &&
+        work.branches.every(
+          branch =>
+            branch.ended === null && branch.ticket === null && branch.rows.length === 0 && branch.artifacts.length === 0,
+        ),
+    )
   )
+}
+
+/** `[<id>] <title>` with a title, else the bare id. */
+function ticketText(ticket: Ticket): string {
+  return ticket.title === null ? ticket.id : `[${ticket.id}] ${ticket.title}`
 }
 
 const views = new Map<string, View>()
@@ -166,7 +179,9 @@ const WRITTEN_KINDS: Record<string, string> = {
   reports: 'report',
 }
 
-function artifactKind(home: string, path: string, tool: 'Write' | 'Read'): string | null {
+type RecordedTool = 'Write' | 'Edit' | 'Read'
+
+function artifactKind(home: string, path: string, tool: RecordedTool): string | null {
   const prefix = `${home}/.ai/`
   if (!path.startsWith(prefix)) {
     return null
@@ -176,11 +191,11 @@ function artifactKind(home: string, path: string, tool: 'Write' | 'Read'): strin
   if (!repo || kind === undefined || file.join('/') === '') {
     return null
   }
-  return tool === 'Write' || kind === 'handoff' ? kind : null
+  return tool !== 'Read' || kind === 'handoff' ? kind : null
 }
 
 /** A failed call goes to the debug log. */
-async function record($: EngineInterface, tool: 'Write' | 'Read', path: string) {
+async function record($: EngineInterface, tool: RecordedTool, path: string) {
   const home = await $.env.get('HOME')
   const kind = home === undefined ? null : artifactKind(home, path, tool)
   if (kind === null) {
@@ -212,6 +227,14 @@ export const register: Register = on => {
     return result
   })
 
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.deny === undefined && result.isError !== true) {
+      await record($, 'Edit', e.file_path)
+    }
+    return result
+  })
+
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true) {
@@ -230,21 +253,30 @@ export const register: Register = on => {
     if (e.props.hasSurvey || view === null || isEmpty(view)) {
       return next(e)
     }
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Link } = $.ui.resolve(e)
+    const branches = view.works.flatMap(work => work.branches)
     const kinds = [
-      ...view.artifacts,
-      ...view.branches.flatMap(branch => [...branch.rows, ...branch.artifacts]),
+      ...view.works.flatMap(work => work.artifacts),
+      ...branches.flatMap(branch => [...branch.rows, ...branch.artifacts]),
     ].map(item => item.kind.length)
-    const labelColumns = Math.max(...kinds) + LABEL_GAP
-    const heading =
-      view.heading === null ? (
-        view.phase === null ? null : (
-          <Text bold>{view.phase}</Text>
+    const labelColumns = Math.max(0, ...kinds) + LABEL_GAP
+    const isOneWork = view.works.length === 1
+
+    // The ticket text links to the ticket with a ticket URL.
+    const ticketElement = (ticket: Ticket) =>
+      ticket.url === null ? <Text>{ticketText(ticket)}</Text> : <Link href={ticket.url}>{ticketText(ticket)}</Link>
+    const stackText = view.stack_count > 1 ? `stack of ${view.stack_count}` : null
+    const firstPhase = isOneWork ? (view.works[0]?.phase ?? null) : null
+    const ticketLine = view.ticket === null ? null : <Text bold>{ticketElement(view.ticket)}</Text>
+    const stackLine =
+      stackText === null ? (
+        firstPhase === null ? null : (
+          <Text bold>{firstPhase}</Text>
         )
       ) : (
         <Text>
-          <Text bold>{view.heading}</Text>
-          {view.phase === null ? null : <Text dimColor> · {view.phase}</Text>}
+          <Text bold>{stackText}</Text>
+          {firstPhase === null ? null : <Text dimColor> · {firstPhase}</Text>}
         </Text>
       )
 
@@ -282,12 +314,33 @@ export const register: Register = on => {
         </Text>,
       )
     }
+    // An ended branch is one line: its PR, with the end state, the title, and the number.
+    const endedLine = (key: string, branch: Branch) => {
+      const text = [branch.ended, branch.title, ...(branch.number === null ? [] : [`!${branch.number}`])].join(' ')
+      const url = branch.artifacts.find(artifact => artifact.kind === 'PR')?.target
+      return line(
+        key,
+        <Text dimColor>↗</Text>,
+        'PR',
+        url === undefined ? <Text wrap="wrap">{text}</Text> : <Link href={url}>{text}</Link>,
+      )
+    }
     const branchBlock = (branch: Branch, index: number) => {
+      if (branch.ended !== null) {
+        return endedLine(`branch-${index}`, branch)
+      }
       const meta = [...(branch.number === null ? [] : [`!${branch.number}`]), ...branch.pr_status]
       return (
         <Box key={`branch-${index}`} flexDirection="column">
           <Text wrap="wrap">
+            {branch.position === null ? null : <Text dimColor>{branch.position} </Text>}
             <Text bold>{branch.title}</Text>
+            {branch.ticket === null ? null : (
+              <Text dimColor>
+                {' · '}
+                {ticketElement(branch.ticket)}
+              </Text>
+            )}
             <Text dimColor>{meta.map(part => ` · ${part}`).join('')}</Text>
           </Text>
           {branch.rows.map(row => rowLine(`row-${row.id}`, row))}
@@ -295,12 +348,35 @@ export const register: Register = on => {
         </Box>
       )
     }
+    const workLine = (work: Work) => (
+      <Text>
+        <Text bold>work {work.id}</Text>
+        {work.ticket === null ? null : (
+          <Text>
+            {' · '}
+            {ticketElement(work.ticket)}
+          </Text>
+        )}
+        {work.phase === null ? null : <Text dimColor> · {work.phase}</Text>}
+      </Text>
+    )
+    // One index for the branches of all works keeps each key unique.
+    const firstIndex = (work: Work) => branches.indexOf(work.branches[0]!)
+    const workBlock = (work: Work) => (
+      <Box key={`work-${work.id}`} flexDirection="column">
+        {isOneWork ? null : workLine(work)}
+        <Box flexDirection="column" paddingLeft={isOneWork ? 0 : 2}>
+          {work.artifacts.map((artifact, at) => artifactLine(`work-${work.id}-${at}`, artifact))}
+          {work.branches.map((branch, at) => branchBlock(branch, firstIndex(work) + at))}
+        </Box>
+      </Box>
+    )
 
     return (
       <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
-        {heading}
-        {view.artifacts.map((artifact, at) => artifactLine(`common-${at}`, artifact))}
-        {view.branches.map(branchBlock)}
+        {ticketLine}
+        {stackLine}
+        {view.works.map(workBlock)}
       </Box>
     )
   })

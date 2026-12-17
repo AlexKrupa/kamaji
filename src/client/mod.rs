@@ -20,7 +20,7 @@ use crate::local::{git, repo_of, shared_refs};
 use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
 use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, WatchRequest, receive, send};
-use crate::view::{ArtifactBranch, view_text};
+use crate::view::view_text;
 
 fn die(message: &str) -> i32 {
     eprintln!("watchd: {message}");
@@ -433,6 +433,20 @@ pub async fn kind(args: Vec<String>) -> i32 {
     }
 }
 
+/// `work [--title TEXT]`.
+pub async fn work(args: Vec<String>) -> i32 {
+    let mut args = args.into_iter();
+    let mut title = None;
+    while let Some(arg) = args.next() {
+        match (arg.as_str(), args.next()) {
+            ("--title", Some(text)) => title = Some(text),
+            ("--title", None) => return die("--title needs a title"),
+            (other, _) => return die(&format!("unexpected argument: {other}")),
+        }
+    }
+    ask_ok(&current_client(), &Request::Work { title }).await
+}
+
 fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> Result<T, String> {
     let mut args = args.into_iter();
     let Some(value) = args.next() else {
@@ -495,23 +509,10 @@ pub async fn artifact(args: Vec<String>) -> i32 {
     let (Some(kind), Some(target)) = (args.next(), args.next()) else {
         return die("artifact needs a kind and a target");
     };
-    let mut branch = ArtifactBranch::CheckedOut;
-    while let Some(arg) = args.next() {
-        let next = match arg.as_str() {
-            "--branch" => match args.next() {
-                Some(name) => ArtifactBranch::Named(name),
-                None => return die("--branch needs a branch name"),
-            },
-            "--common" => ArtifactBranch::Common,
-            other => return die(&format!("unexpected argument: {other}")),
-        };
-        if branch != ArtifactBranch::CheckedOut {
-            return die("give one --branch or one --common");
-        }
-        branch = next;
+    if let Some(arg) = args.next() {
+        return die(&format!("unexpected argument: {arg}"));
     }
-    let request = Request::Artifact { kind, target, branch };
-    ask_ok(&current_client(), &request).await
+    ask_ok(&current_client(), &Request::Artifact { kind, target }).await
 }
 
 pub async fn route(args: Vec<String>) -> i32 {

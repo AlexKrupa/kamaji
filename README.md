@@ -61,8 +61,9 @@ Callers:
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
 - `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role of the
-  worktree of the current folder. `watchd kind change|problem|question` sets the work kind of the
-  worktree in the same way.
+  worktree of the current folder. `skills/work/work-start.sh` first runs `watchd work`, which starts
+  a new work in the worktree. `watchd kind change|problem|question` sets the kind of the active
+  work.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -179,8 +180,8 @@ adapter = "superpowers"
   `match`, `author` with `label` or `trunk-job`, and a bad regex (the error names
   `routes.<name>.match`). `author` alone is the PR author, and `author` with `comment` is the author
   of the note.
-- The view of a branch whose name has a ticket id gets a ticket artifact with `ticket.url`. The
-  skills read `ticket.url` and `ticket.placeholder` with `watchd config get`.
+- The ticket id of a branch name links to `ticket.url`. The skills read `ticket.url` and
+  `ticket.placeholder` with `watchd config get`.
 - `workflow.adapter` is a folder name under `~/.config/agents/workflow/`. The default is
   `superpowers`. `exec.sh` reads it with `watchd config get workflow.adapter`.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
@@ -295,13 +296,26 @@ flowchart TB
   and `origin/<trunk>`. The test does not use trunk or the branches of merged or closed PRs. If a
   branch below the top has an ended PR, only the commits above that branch count. When a PR ends,
   the next local round runs the test again.
-- Phase round: after each local round, the daemon computes the phase of each `work` worktree from
-  facts (`src/core/phase.rs`): the PRs, the watch, the newest artifact, the commits after the spec
-  or plan, and the `watchd kind` value. The first matching rule gives the phase (`design`,
-  `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`, `watching`,
-  `stopped`, or `done`). Only the watch of a live session gives `watching`. A hub has no phase. A
-  worktree with no kind and no artifact has none. The daemon stores the phase in the worktree
-  state. For a worktree with a plan, it runs
+- Works: a worktree keeps a list of works (`src/core/worktrees.rs`). `watchd work [--title TITLE]`
+  starts one, with the checked-out branch as its first branch, or none on trunk. `watchd kind` sets
+  the kind of the active work, the newest one, and starts a work if there is none. Each local round
+  puts each stack branch that is in no work into the work of the nearest branch below it that has a
+  work, else into the active work. A branch stays in its work after it leaves the stack. A state
+  file from before works loads with its kind, stack, and artifacts in work 1.
+- Artifacts: the mod sends each `Write` and `Edit` of a file under `~/.ai/<repo>/<folder>/`, and a
+  `Read` of a handoff, with `watchd artifact <kind> <path>`. The entry gets the active work. A PR
+  draft also gets the branch that git reads at the time of the call. The daemon reads the file time
+  at each build of the view and the phase, and drops the entry of a missing file. A work keeps only
+  the newest plan, handoff, and review, and a branch only its newest PR draft
+  (`src/core/artifacts.rs`).
+- Phase round: after each local round, the daemon computes the phase of each work from facts
+  (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, the newest artifact of the
+  work, the commits after the spec or plan, and the kind. The first matching rule gives the phase
+  (`design`, `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`,
+  `watching`, `stopped`, or `done`). Only the active work gets all rules. An older work gets `done`,
+  `stopped`, or `watching` from its PRs, else it keeps its phase. Only the watch of a live session
+  gives `watching`. A hub has no phase. The sidebar gets the kind and the phase of the active work.
+  For an active work with a plan, the daemon runs
   `progress.sh <plan>` of the adapter in the worktree folder. The script prints `N M` or nothing,
   and the daemon stores it as `progress`. The view shows `implement N/M` for the phase `implement`.
   The adapter folder is `$WATCHD_WORKFLOW/<workflow.adapter>/`. `WATCHD_WORKFLOW` is the folder of
@@ -497,7 +511,7 @@ the `changed` signal, and the waiting connections read the files again.
 | `src/daemon/` | The main loop, the local round, the managed loops, the checks, the lock, the restart. `store.rs` writes the state files. |
 | `src/local/` | The `git` and `git-spice` calls: worktree list, shared refs, stack, conflict test, fetch, fast-forward |
 | `src/report.rs` | The Markdown text of `watchd report` |
-| `src/view.rs` | The view of a watch key for `watchd follow` and `watchd rows`: the branches in stack order, their PR status, rows, and artifacts, and the common artifacts |
+| `src/view.rs` | The view of a watch key for `watchd follow` and `watchd rows`: the ticket, the stack count, and the works with their phase, artifacts, and branches in stack order with their PR status, rows, and artifacts |
 | `src/core/` | Logic with no input or output: watches, pending items, event log lines, worktree state and targets, the event kinds, status values, and wake sets of each role (`filter.rs`) |
 | `src/forge/` | The GitLab checks. `hub.rs` watches the project. `prs.rs` watches the PRs of a worktree or a review. `summary.rs` makes the summary fetch. `lookup.rs` finds the open PR of a branch. The module doc of `mod.rs` has the table of events. |
 | `src/router/` | Selects the action of each hub event |
@@ -523,7 +537,7 @@ watch) also has a hash of the worktree. A review key also has `-review-NUMBER` a
 | `watchd/format` | The format version of the state (see "Migration") |
 | `watchd/events.jsonl` | The event log, which `follow` reads |
 | `watchd/repos.json` | The managed set |
-| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, work kind, stage (`done` or `stopped`), phase, progress, artifacts with the time of their last record, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
+| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, and phase, stage (`done` or `stopped`), progress, the artifacts with their work, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the PR that it reviews |
 | `watchd/watches/KEY.json` | One watch, with the ID of its session |
 | `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. |
@@ -559,7 +573,7 @@ The folder `integrations/claude-code/` is a Claude Code plugin. It has all Claud
 | `wait.test.sh` | The test of `wait.sh`, with a fake `watchd` in `WATCHD` |
 | `context.sh` | Runs `watchd watches` with `CLAUDE_CODE_SESSION_ID`. If the session has watches, it prints the `SessionStart` JSON with `additionalContext`: the watches, the path of `watch-harness.md`, and the rule for `watchd error:`. Else it prints nothing. |
 | `context.test.sh` | The test of `context.sh`, with a fake `watchd` in `WATCHD` |
-| `hooks/band.tsx` | The hooks module. At session start, or at the first draw of the band when no view is in `$.state`, it runs `watchd follow` one time and keeps the view of the session folder, and starts the stream again 2 seconds after an end. In the main worktree, it keeps only the view whose watch has the session ID. After a failure, it draws nothing until a new stream sends lines. It draws the view in the band above the prompt. After a `Write` under `~/.ai/<repo>/<folder>/`, or a `Read` of a handoff, it runs `watchd artifact`. |
+| `hooks/band.tsx` | The hooks module. At session start, or at the first draw of the band when no view is in `$.state`, it runs `watchd follow` one time and keeps the view of the session folder, and starts the stream again 2 seconds after an end. In the main worktree, it keeps only the view whose watch has the session ID. After a failure, it draws nothing until a new stream sends lines. It draws the view in the band above the prompt. After a `Write` or an `Edit` under `~/.ai/<repo>/<folder>/`, or a `Read` of a handoff, it runs `watchd artifact`. |
 | `hooks/band.test.tsx` | The tests of `band.tsx`, for `claude plugin test` |
 | `types/index.d.ts`, `tsconfig.json` | The `View` type of the view lines and the `$.state` contract, and the type check configuration. When the harness loads the plugin, it writes `.claude-plugin/types/`. |
 | `watch-harness.md` | The harness file: how the agent starts the watch and reads the results |

@@ -28,26 +28,51 @@ function stack(): View {
     hub: false,
     main: false,
     session: null,
-    heading: 'APP-1 · stack of 2',
-    phase: null,
-    artifacts: [{ kind: 'ticket', target: 'https://t/APP-1' }],
-    branches: [
+    ticket: { id: 'APP-1', title: null, url: 'https://t/APP-1' },
+    stack_count: 2,
+    works: [
       {
-        name: 'a/APP-1-x',
-        title: 'Extract repo',
-        number: 410,
-        pr_status: ['ready to merge'],
-        rows: [
-          { id: 2, section: 'NeedsYou', kind: 'comment', what: '@bob: "Why?"', result: 'Reply', url: null },
-        ],
-        artifacts: [
-          { kind: 'PR', target: PR },
-          { kind: 'pipeline', target: 'https://g/a/b/-/pipelines/7' },
+        id: 1,
+        ticket: null,
+        phase: null,
+        artifacts: [],
+        branches: [
+          {
+            name: 'a/APP-1-x',
+            title: 'Extract repo',
+            number: 410,
+            position: 1,
+            ended: null,
+            ticket: null,
+            pr_status: ['ready to merge'],
+            rows: [
+              { id: 2, section: 'NeedsYou', kind: 'comment', what: '@bob: "Why?"', result: 'Reply', url: null },
+            ],
+            artifacts: [
+              { kind: 'PR', target: PR },
+              { kind: 'pipeline', target: 'https://g/a/b/-/pipelines/7' },
+            ],
+          },
+          {
+            name: 'a/APP-1-y',
+            title: 'a/APP-1-y',
+            number: null,
+            position: 2,
+            ended: null,
+            ticket: null,
+            pr_status: [],
+            rows: [],
+            artifacts: [],
+          },
         ],
       },
-      { name: 'a/APP-1-y', title: 'a/APP-1-y', number: null, pr_status: [], rows: [], artifacts: [] },
     ],
   }
+}
+
+/** The view with its one work changed. */
+function withWork(view: View, change: Partial<View['works'][number]>): View {
+  return { ...view, works: [{ ...view.works[0]!, ...change }] }
 }
 
 function line(view: View): string {
@@ -98,31 +123,46 @@ test('draws_a_stack_view', async ($, on) => {
     const ui = await $.ui.mount({ ...BAND, surface })
     const all = (await texts(ui)).join('\n')
 
-    for (const part of ['APP-1 · stack of 2', 'Extract repo · !410 · ready to merge', '● comment', '→ Reply', '↗ PR', PR]) {
+    for (const part of ['APP-1', 'stack of 2', '1 Extract repo · !410 · ready to merge', '2 a/APP-1-y', '● comment', '→ Reply', '↗ PR', PR]) {
       expect(all).toContain(part)
     }
+    expect(all).not.toContain('work 1')
     await ui.unmount()
   }
 })
 
-test('draws_the_phase_after_the_heading', async ($, on) => {
+test('draws_the_ticket_title_as_a_link', async ($, on) => {
   const clock = mock.clock(on)
-  follow(on, [line({ ...stack(), phase: 'implement 3/7' })])
+  follow(on, [line({ ...stack(), ticket: { id: 'APP-1', title: 'Retry requests', url: 'https://t/APP-1' } })])
+  await start($, '/r-wt')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const link = await ui.find({ type: 'Link' })
+
+  expect(link?.props.href).toBe('https://t/APP-1')
+  expect((await texts(ui)).join('\n')).toContain('[APP-1] Retry requests')
+  await ui.unmount()
+})
+
+test('draws_the_phase_after_the_stack', async ($, on) => {
+  const clock = mock.clock(on)
+  follow(on, [line(withWork(stack(), { phase: 'implement 3/7' }))])
   await start($, '/r-wt')
   await clock.settle()
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   const all = await texts(ui)
 
-  expect(all).toContain('APP-1 · stack of 2')
+  expect(all).toContain('stack of 2')
   expect(all).toContain(' · implement 3/7')
-  expect(all.indexOf(' · implement 3/7')).toBe(all.indexOf('APP-1 · stack of 2') + 1)
+  expect(all.indexOf(' · implement 3/7')).toBe(all.indexOf('stack of 2') + 1)
   await ui.unmount()
 })
 
-test('draws_the_phase_as_the_heading_with_no_heading', async ($, on) => {
+test('draws_the_phase_alone_with_no_ticket_and_no_stack', async ($, on) => {
   const clock = mock.clock(on)
-  follow(on, [line({ ...stack(), heading: null, phase: 'spec' })])
+  follow(on, [line(withWork({ ...stack(), ticket: null, stack_count: 1 }, { phase: 'spec' }))])
   await start($, '/r-wt')
   await clock.settle()
 
@@ -135,7 +175,7 @@ test('draws_the_phase_as_the_heading_with_no_heading', async ($, on) => {
 
 test('draws_a_phase_with_no_rows_or_artifacts', async ($, on) => {
   const clock = mock.clock(on)
-  const view: View = { ...stack(), heading: null, phase: 'design', artifacts: [], branches: [] }
+  const view = withWork({ ...stack(), ticket: null, stack_count: 0 }, { phase: 'design', branches: [] })
   follow(on, [line(view)])
   await start($, '/r-wt')
   await clock.settle()
@@ -143,6 +183,50 @@ test('draws_a_phase_with_no_rows_or_artifacts', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
 
   expect(await texts(ui)).toEqual(['design'])
+  await ui.unmount()
+})
+
+test('draws_a_group_for_each_of_several_works', async ($, on) => {
+  const clock = mock.clock(on)
+  const view = stack()
+  const [open, other] = view.works[0]!.branches
+  view.stack_count = 3
+  view.works = [
+    {
+      id: 1,
+      ticket: null,
+      phase: 'watching',
+      artifacts: [{ kind: 'spec', target: '/home/u/.ai/app/specs/s.md' }],
+      branches: [
+        { ...open!, title: 'Add login form', number: 40, position: null, ended: 'merged', pr_status: [], rows: [],
+          artifacts: [{ kind: 'PR', target: 'https://g/a/b/-/merge_requests/40' }] },
+        { ...open! },
+      ],
+    },
+    {
+      id: 2,
+      ticket: null,
+      phase: 'plan',
+      artifacts: [{ kind: 'plan', target: '/home/u/.ai/app/plans/p.md' }],
+      branches: [{ ...other!, artifacts: [{ kind: 'PR draft', target: '/home/u/.ai/app/prs/d.md' }] }],
+    },
+  ]
+  follow(on, [line(view)])
+  await start($, '/r-wt')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const all = await texts(ui)
+  const joined = all.join('\n')
+
+  expect(all).toContain('stack of 3')
+  for (const part of ['work 1', ' · watching', 'work 2', ' · plan', '~/.ai/app/specs/s.md', '~/.ai/app/prs/d.md']) {
+    expect(joined).toContain(part)
+  }
+  expect(all.indexOf('work 1')).toBeLessThan(all.indexOf('work 2'))
+  const links = await ui.findAll({ type: 'Link' })
+  const ended = links.find(link => link.props.href === 'https://g/a/b/-/merge_requests/40')
+  expect(ended?.text).toContain('merged Add login form !40')
   await ui.unmount()
 })
 
@@ -188,7 +272,7 @@ test('wraps_a_long_target', async ($, on) => {
   const clock = mock.clock(on)
   const url = 'https://g/' + 'x'.repeat(190)
   const view = stack()
-  view.branches = view.branches.map(branch => ({ ...branch, artifacts: [{ kind: 'PR', target: url }] }))
+  view.works[0]!.branches = view.works[0]!.branches.map(branch => ({ ...branch, artifacts: [{ kind: 'PR', target: url }] }))
   follow(on, [line(view)])
   await start($, '/r-wt')
   await clock.settle()
@@ -217,11 +301,14 @@ test('starts_follow_again_after_the_end', async ($, on) => {
 
 test('picks_the_view_of_the_session_folder', async ($, on) => {
   const clock = mock.clock(on)
-  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: SESSION, heading: null, phase: null }
-  hub.branches = [{ ...stack().branches[0]!, title: 'Hub PR' }]
+  const first = stack().works[0]!.branches[0]!
+  const hub: View = withWork({ ...stack(), key: 'app', path: '/r', hub: true, main: true, session: SESSION, ticket: null }, {
+    branches: [{ ...first, title: 'Hub PR' }],
+  })
   const worktree: View = { ...stack(), key: 'app-wt', path: '/r-wt' }
-  const root: View = { ...stack(), key: 'app-root', path: '/r', main: true }
-  root.branches = [{ ...stack().branches[0]!, title: 'Root PR' }]
+  const root: View = withWork({ ...stack(), key: 'app-root', path: '/r', main: true }, {
+    branches: [{ ...first, title: 'Root PR' }],
+  })
   follow(on, [line(hub) + line(worktree) + line(root), line(hub) + line(worktree) + line(root)])
 
   await start($, '/r-wt/src')
@@ -239,7 +326,7 @@ test('picks_the_view_of_the_session_folder', async ($, on) => {
 
 test('hides_a_main_worktree_view_of_a_different_session', async ($, on) => {
   const clock = mock.clock(on)
-  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: 's2', heading: null, phase: null }
+  const hub: View = { ...stack(), key: 'app', path: '/r', hub: true, main: true, session: 's2', ticket: null }
   const root: View = { ...stack(), key: 'app-root', path: '/r', main: true }
   follow(on, [line(hub) + line(root)])
   await start($, '/r/src')
@@ -322,6 +409,14 @@ test('records_a_written_spec', async ($, on) => {
   expect(calls).toEqual([['watchd', 'artifact', 'spec', `${HOME}/.ai/app/specs/a.md`]])
 })
 
+test('records_an_edited_pr_draft', async ($, on) => {
+  const calls = runs(on)
+
+  await $.tool.call({ tool: 'Edit', file_path: `${HOME}/.ai/app/prs/p.md`, old_string: 'a', new_string: 'b' })
+
+  expect(calls).toEqual([['watchd', 'artifact', 'PR draft', `${HOME}/.ai/app/prs/p.md`]])
+})
+
 test('records_a_written_report', async ($, on) => {
   const calls = runs(on)
 
@@ -399,8 +494,7 @@ test('draws_nothing_when_follow_fails', async ($, on) => {
 
 test('shows_a_file_under_home_with_a_tilde', async ($, on) => {
   const clock = mock.clock(on)
-  const view = stack()
-  view.artifacts = [{ kind: 'spec', target: '/home/u/.ai/app/specs/a.md' }]
+  const view = withWork(stack(), { artifacts: [{ kind: 'spec', target: '/home/u/.ai/app/specs/a.md' }] })
   follow(on, [line(view)])
   await start($, '/r-wt')
   await clock.settle()
@@ -414,7 +508,7 @@ test('shows_a_file_under_home_with_a_tilde', async ($, on) => {
 test('puts_a_target_that_does_not_fit_under_its_label', async ($, on) => {
   const clock = mock.clock(on)
   const view = stack()
-  view.branches = view.branches.map(branch => ({
+  view.works[0]!.branches = view.works[0]!.branches.map(branch => ({
     ...branch,
     artifacts: [{ kind: 'PR', target: 'https://g/' + 'x'.repeat(40) }],
   }))

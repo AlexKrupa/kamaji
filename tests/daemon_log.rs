@@ -59,6 +59,24 @@ const STACK: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 {"name":"c","current":true,"down":{"name":"b"}}
 "#;
 
+/// The id, kind, and ticket title of each work of the worktree of the repo.
+fn works(w: &Watchd) -> String {
+    let state = w.worktree_state(&w.env.repo);
+    let works: Vec<serde_json::Value> = state["works"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|work| {
+            let mut summary = serde_json::json!({"id": work["id"], "kind": work["kind"]});
+            if !work["ticket_title"].is_null() {
+                summary["ticket_title"] = work["ticket_title"].clone();
+            }
+            summary
+        })
+        .collect();
+    norm(&serde_json::Value::Array(works).to_string())
+}
+
 fn log_and_worktrees() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
@@ -183,9 +201,28 @@ fn log_and_worktrees() -> &'static Checks {
         c.check("kind outside a git repo does nothing", "0", run.code.to_string());
         let run = kind(&w, &w.env.repo, &["problem"]);
         c.check(
-            "kind sets the work kind of the worktree",
-            format!("0 {}", norm(r#""problem""#)),
-            format!("{} {}", run.code, w.worktree_state(&w.env.repo)["work_kind"]),
+            "kind with no work starts a work with the kind",
+            format!("0 {}", norm(r#"[{"id":1,"kind":"problem"}]"#)),
+            format!("{} {}", run.code, works(&w)),
+        );
+        let mut command = w.command();
+        command.current_dir(&w.env.repo).args(["work", "--title", "Add login"]);
+        let run = w.run(command);
+        let run_kind = kind(&w, &w.env.repo, &["change"]);
+        c.check(
+            "work starts a new work, and kind sets the kind of the active work",
+            format!(
+                "0 0 {}",
+                norm(r#"[{"id":1,"kind":"problem"},{"id":2,"kind":"change","ticket_title":"Add login"}]"#)
+            ),
+            format!("{} {} {}", run.code, run_kind.code, works(&w)),
+        );
+        let mut command = w.command();
+        command.current_dir(&w.env.dir).arg("work");
+        c.check(
+            "work outside a git repo does nothing",
+            "0",
+            w.run(command).code.to_string(),
         );
         let run = kind(&w, &w.env.repo, &["foo"]);
         c.check(
@@ -479,8 +516,18 @@ fn kind_outside_a_git_repo_does_nothing() {
 }
 
 #[test]
-fn kind_sets_the_work_kind_of_the_worktree() {
-    log_and_worktrees().assert("kind sets the work kind of the worktree");
+fn kind_with_no_work_starts_a_work_with_the_kind() {
+    log_and_worktrees().assert("kind with no work starts a work with the kind");
+}
+
+#[test]
+fn work_starts_a_new_work_and_kind_sets_the_kind_of_the_active_work() {
+    log_and_worktrees().assert("work starts a new work, and kind sets the kind of the active work");
+}
+
+#[test]
+fn work_outside_a_git_repo_does_nothing() {
+    log_and_worktrees().assert("work outside a git repo does nothing");
 }
 
 #[test]

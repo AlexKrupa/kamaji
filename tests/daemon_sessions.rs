@@ -367,12 +367,13 @@ fn an_away_session_does_not_make_its_worktree_watching() {
     let first = session();
     let waiter = w.start(w.as_session(w.wait_command(), &id, first.id()));
     wait_for(10, || w.waiting(&id));
-    let watching = wait_for(10, || w.worktree_state(&repo)["phase"] == "watching");
+    let phase = || w.worktree_state(&repo)["works"][0]["phase"].clone();
+    let watching = wait_for(10, || phase() == "watching");
 
     end(first);
     let away = wait_for(5, || !harness_gone_at(&w, &id).is_null());
     let exited = waiter.wait(5).map(|run| run.code);
-    let left = wait_for(10, || w.worktree_state(&repo)["phase"] != "watching");
+    let left = wait_for(10, || phase() != "watching");
 
     assert!(watching, "{}", w.worktree_state(&repo));
     assert!(away, "{}", w.state());

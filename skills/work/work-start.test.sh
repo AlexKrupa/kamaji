@@ -244,7 +244,8 @@ $classify_line --wait --until working --until blocked --timeout 10000" "$(grep -
 check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo-wt-p1" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "new: sets the role mine in the new worktree" "watchd role mine $tmp/wt-path" \
+check "new: sets the role mine in the new worktree" "watchd work
+watchd role mine $tmp/wt-path" \
   "$(grep '^watchd' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
 # New mode, default base: a trunk that is not main.
@@ -440,7 +441,8 @@ Summary of the previous session:
 s" "$(wait_after_turn)"
 check "stack: no worktree create" "" "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "stack: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "stack: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "stack: sets the role mine" "watchd work
+watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 
 # Stack mode with no sandbox: after-turn.sh is detached. In a nono sandbox: the JSON, then
 # after-turn.sh in the foreground.
@@ -700,7 +702,8 @@ herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep -E '^(git-spice|herdr worktree create)' "$MOCK_LOG")"
 check "existing: main not moved" "$before" "$(git -C "$work" rev-parse main)"
 check "existing: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "existing: sets the role mine in the worktree" "watchd role mine $tmp/wt-path" \
+check "existing: sets the role mine in the worktree" "watchd work
+watchd role mine $tmp/wt-path" \
   "$(grep '^watchd' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
 fresh_repo
@@ -964,7 +967,8 @@ run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track --skill revie
 check "existing with --skill: exit 0" 0 "$code"
 check "existing with --skill: the prompt is the adapter skill line and the classify line" \
   $'SKILL <review-pr> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
-check "existing with --skill and no PR: sets the role mine" "watchd role mine" \
+check "existing with --skill and no PR: sets the role mine" "watchd work
+watchd role mine" \
   "$(grep '^watchd' "$MOCK_LOG")"
 fresh_repo
 push_branch ABC-5/review-me
@@ -1005,7 +1009,8 @@ fresh_repo
 push_branch ABC-5/bump-it
 run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5
 check "role bot: exit 0" 0 "$code"
-check "role bot: sets the role, no kind" "watchd role bot" \
+check "role bot: sets the role, no kind" "watchd work
+watchd role bot" \
   "$(grep '^watchd' "$MOCK_LOG")"
 check "role bot: the prompt has the classify line, then the watch line" \
   $'SKILL <bump> <https://g/mr/5>\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
@@ -1013,7 +1018,7 @@ fresh_repo
 push_branch ABC-5/review-me
 run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
 check "role theirs: exit 0" 0 "$code"
-check "role theirs: sets the role, then the kind" $'watchd role theirs\nwatchd kind change' \
+check "role theirs: sets the role, then the kind" $'watchd work\nwatchd role theirs\nwatchd kind change' \
   "$(grep '^watchd' "$MOCK_LOG")"
 check "role theirs: no PR lookup" "" "$(grep '^glab' "$MOCK_LOG")"
 check "role theirs: the prompt has the watch line" \
@@ -1022,7 +1027,8 @@ fresh_repo
 push_branch ABC-5/debug-it
 run '' 'Debug it' --branch ABC-5/debug-it --no-track --role mine --skill debug https://g/mr/5
 check "role mine with skill: exit 0" 0 "$code"
-check "role mine with skill: sets the role, no kind" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "role mine with skill: sets the role, no kind" "watchd work
+watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 check "role mine with skill: the classify line, no watch line" \
   $'SKILL <debug> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
@@ -1037,7 +1043,8 @@ fresh_repo
 push_branch ABC-5/own
 MOCK_GLAB_MRS=$(mrs_of tester) MOCK_GLAB_USER=Tester run 'task' 'Own' --branch ABC-5/own --no-track
 check "PR of the user: exit 0" 0 "$code"
-check "PR of the user: sets the role mine, case-insensitive" "watchd role mine" \
+check "PR of the user: sets the role mine, case-insensitive" "watchd work
+watchd role mine" \
   "$(grep '^watchd' "$MOCK_LOG")"
 check "PR of the user: looks up the PR of the branch" \
   "glab mr list --source-branch ABC-5/own --output json" "$(grep '^glab mr' "$MOCK_LOG")"
@@ -1063,15 +1070,37 @@ check "PR of another person: the prompt has the watch line" \
 fresh_repo
 push_branch ABC-5/no-user
 MOCK_GLAB_MRS=$(mrs_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track
-check "PR with no glab user: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "PR with no glab user: sets the role mine" "watchd work
+watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 fresh_repo
 push_branch ABC-5/no-pr
 MOCK_GLAB_USER=tester run 'task' 'No PR' --branch ABC-5/no-pr --no-track
 check "no PR: no user lookup" "" "$(grep '^glab api' "$MOCK_LOG")"
 
+# --ticket-title: `watchd work` gets the title in each mode.
+fresh_repo
+run 'task' ABC-7 'Add login' --ticket-title 'Add login form'
+check "new with a ticket title: watchd work has the title" \
+  "watchd work --title Add login form" "$(grep '^watchd work' "$MOCK_LOG")"
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+: >"$MOCK_LOG"
+summary=s cwd="$d/linked" run p ABC-8 'Next part' --ticket-title 'Next part'
+check "stack with a ticket title: watchd work has the title" \
+  "watchd work --title Next part" "$(grep '^watchd work' "$MOCK_LOG")"
+: >"$MOCK_LOG"
+summary=s cwd="$d/linked" run p ABC-9 'Other part' --split --ticket-title 'Other part'
+check "split with a ticket title: watchd work has the title" \
+  "watchd work --title Other part" "$(grep '^watchd work' "$MOCK_LOG")"
+: >"$MOCK_LOG"
+push_branch ABC-5/titled
+MOCK_GLAB_USER=tester run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'
+check "existing with a ticket title: watchd work has the title" \
+  "watchd work --title Titled" "$(grep '^watchd work' "$MOCK_LOG")"
+
 fresh_repo
 run 'task' 'Fix typo'
-check "no role: sets the role mine" "watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "no role: sets the role mine" "watchd work
+watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 check "no role: the prompt is stdin and the classify line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 run 'task' 'Fix typo two' --role foo
 check "role foo: exit 1" 1 "$code"

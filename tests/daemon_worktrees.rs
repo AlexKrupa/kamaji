@@ -1001,7 +1001,7 @@ fn progress_of_a_plan_comes_from_the_adapter_run_in_the_worktree() {
     assert_eq!(run.code, 0, "{}", run.err);
     let state = w.worktree_state(&wt);
     assert_eq!(
-        (state["progress"].clone(), state["phase"].clone()),
+        (state["progress"].clone(), state["works"][0]["phase"].clone()),
         (json!([2, 5]), json!("implement")),
         "{state}"
     );

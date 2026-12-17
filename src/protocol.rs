@@ -16,7 +16,7 @@ use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_inte
 use crate::core::worktrees::WorktreeState;
 use crate::forge::event::EventKind;
 use crate::report::ReportInput;
-use crate::view::{ArtifactBranch, View};
+use crate::view::View;
 
 /// A line of an older client has no folder.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -53,6 +53,11 @@ pub enum Request {
     Kind {
         kind: WorkKind,
     },
+    /// A new work in the worktree of the folder.
+    Work {
+        #[serde(default)]
+        title: Option<String>,
+    },
     Route {
         key: String,
         number: u64,
@@ -78,11 +83,10 @@ pub enum Request {
     View {
         key: String,
     },
-    /// An artifact of the worktree of the folder.
+    /// A file of the active work of the worktree of the folder.
     Artifact {
         kind: String,
         target: String,
-        branch: ArtifactBranch,
     },
 }
 

@@ -57,13 +57,19 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Start a new work in the worktree of the current folder: [--title TICKET_TITLE].
+    #[command(disable_help_flag = true)]
+    Work {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// One value of the merged config of the repo of the current folder: get KEY [--repo PATH].
     #[command(disable_help_flag = true)]
     Config {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Record a file or URL of the work of the worktree of the current folder: KIND TARGET [--branch NAME | --common].
+    /// Record a file of the active work of the worktree of the current folder: KIND PATH.
     #[command(disable_help_flag = true)]
     Artifact {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -118,6 +124,7 @@ async fn main() {
         Commands::Watches { args } => client::watches(args),
         Commands::Role { args } => client::role(args).await,
         Commands::Kind { args } => client::kind(args).await,
+        Commands::Work { args } => client::work(args).await,
         Commands::Config { args } => client::config(args),
         Commands::Route { args } => client::route(args).await,
         Commands::Artifact { args } => client::artifact(args).await,

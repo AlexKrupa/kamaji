@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ConfigCache, user_file};
+use crate::core::artifacts::{Dated, PR_DRAFT, dated, is_branch_scope};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::{STATUS_ORDER, status};
 use crate::core::items::{
@@ -22,14 +23,14 @@ use crate::core::worktrees::{
 use crate::forge::event::{Ask, Event, EventKind};
 use crate::forge::state::{PrsState, WorktreeStatus};
 use crate::key::{author_key, is_review_key, is_worktree_key, review_key};
-use crate::local::{git, repo_of};
+use crate::local::{file_time, repo_of};
 use crate::paths::{StateDirs, session_id};
 use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, write_atomic, write_json};
 use crate::platform::{first_line, local_time, now_seconds, process_alive, utc_timestamp};
 use crate::protocol::{DebugState, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
 use crate::router::{RouteStart, Routing};
-use crate::view::{ArtifactBranch, StoredArtifact, View, compose, compose_hub, is_one_per_branch};
+use crate::view::{StoredArtifact, View, compose, compose_hub};
 
 pub const ALL_ENDED: &str = "all PRs merged or closed";
 
@@ -64,12 +65,12 @@ fn remove(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// The branch of each `PR draft` artifact, and the first `# ` line of its file. A file that is
-/// missing or has no such line gives no title.
-fn draft_titles(artifacts: &[StoredArtifact]) -> BTreeMap<String, String> {
-    artifacts
+/// The branch of each PR draft, and the first `# ` line of its file. A file with no such line
+/// gives no title.
+fn draft_titles(dated: &[Dated]) -> BTreeMap<String, String> {
+    dated
         .iter()
-        .filter(|artifact| artifact.kind == "PR draft")
+        .filter(|artifact| artifact.kind == PR_DRAFT)
         .filter_map(|artifact| {
             let text = std::fs::read_to_string(&artifact.target).ok()?;
             let title = text.lines().find_map(|line| line.strip_prefix("# "))?;
@@ -503,11 +504,11 @@ impl Store {
 
     pub fn worktrees(&self) -> Vec<WorktreeState> {
         let states: BTreeMap<String, WorktreeState> = self.json_files(&self.dirs.watchd.join("worktrees"), ".json");
-        states.into_values().collect()
+        states.into_values().map(WorktreeState::upgraded).collect()
     }
 
     pub fn worktree(&self, path: &Path) -> Option<WorktreeState> {
-        self.read(&self.dirs.worktree(path))
+        self.read(&self.dirs.worktree(path)).map(WorktreeState::upgraded)
     }
 
     pub fn write_worktree(&self, state: &WorktreeState) {
@@ -641,31 +642,25 @@ impl Store {
         self.write_worktree(&state);
     }
 
-    /// The same kind and target again replaces the old entry. A kind of `is_one_per_branch`
-    /// replaces the old entry of its kind and branch. Before the first local round, git gives the
-    /// checked-out branch.
-    pub fn add_artifact(&self, folder: &Path, kind: String, target: String, branch: ArtifactBranch) {
+    /// The entry gets the active work, and a branch only for a kind of branch scope. The same kind
+    /// and target again adds nothing: the file time gives the change. `branch` is the checked-out
+    /// branch at the time of the record.
+    pub fn add_artifact(&self, folder: &Path, kind: String, target: String, branch: Option<String>) {
         self.update_worktree(folder, |state| {
-            let branch = match branch {
-                ArtifactBranch::CheckedOut => state.branch.clone().or_else(|| {
-                    let name = tokio::task::block_in_place(|| git(folder, &["branch", "--show-current"]));
-                    name.ok()
-                        .map(|name| name.trim().to_string())
-                        .filter(|name| !name.is_empty())
-                }),
-                ArtifactBranch::Named(name) => Some(name),
-                ArtifactBranch::Common => None,
-            };
-            let one_per_branch = is_one_per_branch(&kind);
-            state.artifacts.retain(|old| {
-                let replaced = old.kind == kind && (old.target == target || (one_per_branch && old.branch == branch));
-                !replaced
-            });
+            if state
+                .artifacts
+                .iter()
+                .any(|old| old.kind == kind && old.target == target)
+            {
+                return;
+            }
+            let work = state.active_work_id(branch.clone(), now_seconds());
+            let branch = branch.filter(|_| is_branch_scope(&kind));
             state.artifacts.push(StoredArtifact {
                 kind,
                 target,
+                work,
                 branch,
-                written_at: Some(now_seconds()),
             });
         });
     }
@@ -1533,12 +1528,14 @@ impl Store {
     }
 
     fn worktree_view(&self, key: &str, worktree: &WorktreeState) -> View {
+        let dated = dated(&worktree.artifacts, file_time);
         compose(
             key,
             worktree,
+            &dated,
             &self.forge_state(key),
             &self.rows(key),
-            &draft_titles(&worktree.artifacts),
+            &draft_titles(&dated),
             self.config.get(&worktree.repo).ticket.url.as_deref(),
         )
     }
@@ -1632,10 +1629,18 @@ impl Store {
                 value
             })
             .collect();
-        let worktrees: BTreeMap<String, WorktreeState> = self
+        // The sidebar shows the kind and the phase of the active work.
+        let worktrees: BTreeMap<String, serde_json::Value> = self
             .worktrees()
             .into_iter()
-            .map(|state| (state.path.display().to_string(), state))
+            .map(|state| {
+                let active = state.active_work();
+                let (kind, phase) = (active.and_then(|work| work.kind), active.and_then(|work| work.phase));
+                let mut value = serde_json::to_value(&state).expect("a worktree state serializes");
+                value["work_kind"] = serde_json::json!(kind);
+                value["phase"] = serde_json::json!(phase);
+                (state.path.display().to_string(), value)
+            })
             .collect();
         serde_json::json!({
             "type": "sidebar",
@@ -1698,6 +1703,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::kind::WorkKind;
     use crate::core::watches::HubMode;
     use crate::report::{Add, AddSection};
 
@@ -1840,7 +1846,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("repo")).unwrap();
         let repo = base.join("repo").canonicalize().unwrap();
-        git(&repo, &["init", "-q"]).unwrap();
+        crate::local::git(&repo, &["init", "-q"]).unwrap();
         std::fs::write(repo.join(".watchd.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
@@ -1869,14 +1875,8 @@ mod tests {
 
         let view = &store.views()[&author_key("app", &repo)];
 
-        let tickets: Vec<&str> = view
-            .artifacts
-            .iter()
-            .chain(view.branches.iter().flat_map(|branch| &branch.artifacts))
-            .filter(|artifact| artifact.kind == "ticket")
-            .map(|artifact| artifact.target.as_str())
-            .collect();
-        assert_eq!(tickets, ["https://t/ABC-1"]);
+        let ticket = view.ticket.as_ref().and_then(|ticket| ticket.url.as_deref());
+        assert_eq!(ticket, Some("https://t/ABC-1"));
     }
 
     #[test]
@@ -2230,87 +2230,80 @@ mod tests {
         (store, path)
     }
 
-    fn stored(kind: &str, target: &str, branch: Option<&str>) -> (String, String, Option<String>) {
-        (kind.to_string(), target.to_string(), branch.map(str::to_string))
+    fn stored(kind: &str, target: &str, work: u64, branch: Option<&str>) -> (String, String, u64, Option<String>) {
+        (kind.to_string(), target.to_string(), work, branch.map(str::to_string))
     }
 
-    fn add(store: &Store, path: &Path, kind: &str, target: &str, branch: ArtifactBranch) {
-        store.add_artifact(path, kind.to_string(), target.to_string(), branch);
+    fn add(store: &Store, path: &Path, kind: &str, target: &str, branch: Option<&str>) {
+        store.add_artifact(path, kind.to_string(), target.to_string(), branch.map(str::to_string));
     }
 
-    fn artifacts(store: &Store, path: &Path) -> Vec<(String, String, Option<String>)> {
+    fn artifacts(store: &Store, path: &Path) -> Vec<(String, String, u64, Option<String>)> {
         let artifacts = store.worktree(path).unwrap().artifacts;
-        assert!(artifacts.iter().all(|artifact| artifact.written_at.is_some()));
         artifacts
             .into_iter()
-            .map(|artifact| (artifact.kind, artifact.target, artifact.branch))
+            .map(|artifact| (artifact.kind, artifact.target, artifact.work, artifact.branch))
             .collect()
     }
 
     #[test]
-    fn artifact_gets_the_checked_out_branch() {
+    fn artifact_gets_the_active_work_and_a_pr_draft_gets_the_branch_of_the_record() {
         let (store, path) = artifact_store("artifact-branch");
 
-        add(&store, &path, "spec", "/s.md", ArtifactBranch::CheckedOut);
-        add(&store, &path, "plan", "/p.md", ArtifactBranch::Named("a/y".to_string()));
+        add(&store, &path, "spec", "/s.md", Some("a/x"));
+        store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1));
+        add(&store, &path, "PR draft", "/d.md", Some("a/y"));
 
         assert_eq!(
             artifacts(&store, &path),
             [
-                stored("spec", "/s.md", Some("a/x")),
-                stored("plan", "/p.md", Some("a/y"))
+                stored("spec", "/s.md", 1, None),
+                stored("PR draft", "/d.md", 2, Some("a/y"))
             ]
+        );
+        assert_eq!(
+            store.worktree(&path).unwrap().works[0].branches,
+            ["a/x"],
+            "the first artifact started a work"
         );
     }
 
     #[test]
-    fn artifact_with_common_has_no_branch() {
-        let (store, path) = artifact_store("artifact-common");
-
-        add(&store, &path, "spec", "/s.md", ArtifactBranch::Common);
-
-        assert_eq!(artifacts(&store, &path), [stored("spec", "/s.md", None)]);
-    }
-
-    #[test]
-    fn same_artifact_again_replaces_it() {
+    fn same_artifact_again_adds_nothing() {
         let (store, path) = artifact_store("artifact-again");
 
-        add(&store, &path, "spec", "/s.md", ArtifactBranch::CheckedOut);
-        add(&store, &path, "review", "/r.md", ArtifactBranch::CheckedOut);
-        add(&store, &path, "spec", "/s.md", ArtifactBranch::Common);
+        add(&store, &path, "spec", "/s.md", Some("a/x"));
+        add(&store, &path, "review", "/r.md", Some("a/x"));
+        add(&store, &path, "spec", "/s.md", None);
 
         assert_eq!(
             artifacts(&store, &path),
-            [stored("review", "/r.md", Some("a/x")), stored("spec", "/s.md", None)]
+            [stored("spec", "/s.md", 1, None), stored("review", "/r.md", 1, None)]
         );
     }
 
     #[test]
-    fn new_review_replaces_the_review_of_its_branch_only() {
-        let (store, path) = artifact_store("artifact-review");
-
-        add(&store, &path, "review", "/r1.md", ArtifactBranch::CheckedOut);
-        add(
-            &store,
-            &path,
-            "review",
-            "/r2.md",
-            ArtifactBranch::Named("a/y".to_string()),
+    fn old_state_file_loads_into_work_1() {
+        let (store, path) = artifact_store("artifact-old");
+        let text = format!(
+            r#"{{"version":{FORMAT_VERSION},"path":"{}","repo":"/r","branch":"a/y","key":"k","stack":["a/x","a/y"],"prs":[],"work_kind":"problem","phase":"spec","artifacts":[{{"kind":"spec","target":"/s.md","branch":"a/x","written_at":5}}]}}"#,
+            path.display()
         );
-        add(&store, &path, "spec", "/s1.md", ArtifactBranch::CheckedOut);
-        add(&store, &path, "spec", "/s2.md", ArtifactBranch::CheckedOut);
-        add(&store, &path, "review", "/r3.md", ArtifactBranch::CheckedOut);
+        std::fs::write(store.dirs.worktree(&path), text).unwrap();
 
+        let state = store.worktree(&path).unwrap();
+
+        assert_eq!(state.works.len(), 1);
+        let work = &state.works[0];
         assert_eq!(
-            artifacts(&store, &path),
-            [
-                stored("review", "/r2.md", Some("a/y")),
-                stored("spec", "/s1.md", Some("a/x")),
-                stored("spec", "/s2.md", Some("a/x")),
-                stored("review", "/r3.md", Some("a/x"))
-            ]
+            (work.id, work.branches.as_slice(), work.kind),
+            (
+                1,
+                ["a/x".to_string(), "a/y".to_string()].as_slice(),
+                Some(WorkKind::Problem)
+            )
         );
+        assert_eq!(artifacts(&store, &path), [stored("spec", "/s.md", 1, Some("a/x"))]);
     }
 
     #[test]
@@ -2357,7 +2350,7 @@ mod tests {
             let (store, path) = artifact_store(name);
             let on_branch =
                 || WorktreeState::new(path.clone(), path.clone(), Some(checked_out.into()), "k".into(), &[]);
-            store.update_worktree(&path, |state| state.set_local(on_branch()));
+            store.update_worktree(&path, |state| state.set_local(on_branch(), None));
             let target = Target {
                 key: "app".to_string(),
                 slug: "app".to_string(),
@@ -2370,7 +2363,7 @@ mod tests {
                 row: 1,
             };
             store.end_prs(&target, &[merged]);
-            store.update_worktree(&path, |state| state.set_local(on_branch()));
+            store.update_worktree(&path, |state| state.set_local(on_branch(), None));
             !store.worktree(&path).unwrap().ended_watches.is_empty()
         };
 

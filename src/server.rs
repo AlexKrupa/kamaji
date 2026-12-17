@@ -23,7 +23,7 @@ use crate::core::worktrees::{ReviewLink, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
 use crate::key::{is_review_key, worktree_top};
-use crate::local::repo_of;
+use crate::local::{repo_of, work_branch};
 use crate::paths::session_id;
 use crate::platform::{now_seconds, process_alive};
 use crate::protocol::{
@@ -156,12 +156,29 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             Response::Ok
         }
         Request::Kind { kind } => {
-            let top = folder
+            if let Some(top) = folder
                 .as_deref()
-                .and_then(|folder| block_in_place(|| worktree_top(folder)).ok());
-            if let Some(top) = top.and_then(|top| top.canonicalize().ok()) {
+                .and_then(|folder| block_in_place(|| canonical_top(folder)))
+            {
+                let first = block_in_place(|| work_branch(&top));
                 let memory = daemon.lock().await;
-                memory.store.update_worktree(&top, |state| state.work_kind = Some(kind));
+                memory
+                    .store
+                    .update_worktree(&top, |state| state.set_kind(kind, first, now_seconds()));
+                daemon.changed.notify_waiters();
+            }
+            Response::Ok
+        }
+        Request::Work { title } => {
+            if let Some(top) = folder
+                .as_deref()
+                .and_then(|folder| block_in_place(|| canonical_top(folder)))
+            {
+                let first = block_in_place(|| work_branch(&top));
+                let memory = daemon.lock().await;
+                memory
+                    .store
+                    .update_worktree(&top, |state| state.start_work(first, title, now_seconds()));
                 daemon.changed.notify_waiters();
             }
             Response::Ok
@@ -172,10 +189,13 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 block_in_place(|| memory.store.views()).remove(&key)
             },
         },
-        Request::Artifact { kind, target, branch } => {
+        Request::Artifact { kind, target } => {
             match folder.as_deref().map(|folder| block_in_place(|| worktree_top(folder))) {
                 Some(Ok(top)) => {
                     let top = top.canonicalize().unwrap_or(top);
+                    // The branch at the time of the write: the state can have the branch of
+                    // before a checkout.
+                    let branch = block_in_place(|| work_branch(&top));
                     daemon.lock().await.store.add_artifact(&top, kind, target, branch);
                     daemon.changed.notify_waiters();
                     Response::Ok
@@ -223,6 +243,11 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     let _ = send(&mut write, &response).await;
 }
 
+/// The top of the git worktree of `folder`, with no symlinks. Outside a git worktree, none.
+fn canonical_top(folder: &Path) -> Option<std::path::PathBuf> {
+    worktree_top(folder).ok()?.canonicalize().ok()
+}
+
 /// The session ID is a file name of the daemon. A request that does not come from the client can
 /// have any text.
 fn session_of(request: &Request) -> Option<&str> {
@@ -233,6 +258,7 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::Status
         | Request::Role { .. }
         | Request::Kind { .. }
+        | Request::Work { .. }
         | Request::Route { .. }
         | Request::Answer { .. }
         | Request::Artifact { .. }
@@ -595,16 +621,15 @@ mod tests {
 
     #[test]
     fn view_lines_sends_a_changed_view_and_a_removed_key() {
-        let view = |key: &str, heading: &str| View {
+        let view = |key: &str, session: &str| View {
             key: key.to_string(),
             path: std::path::PathBuf::from("/r"),
             hub: false,
             main: false,
-            session: None,
-            heading: Some(heading.to_string()),
-            phase: None,
-            artifacts: Vec::new(),
-            branches: Vec::new(),
+            session: Some(session.to_string()),
+            ticket: None,
+            stack_count: 0,
+            works: Vec::new(),
         };
         let sent = BTreeMap::from([("a".to_string(), view("a", "A-1")), ("b".to_string(), view("b", "B-1"))]);
         let now = BTreeMap::from([("a".to_string(), view("a", "A-2"))]);
@@ -612,7 +637,7 @@ mod tests {
         let lines = view_lines(&sent, &now);
 
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert_eq!((&lines[0]["key"], &lines[0]["heading"]), (&json!("a"), &json!("A-2")));
+        assert_eq!((&lines[0]["key"], &lines[0]["session"]), (&json!("a"), &json!("A-2")));
         assert_eq!(lines[1], json!({"type": "view", "key": "b", "removed": true}));
     }
 

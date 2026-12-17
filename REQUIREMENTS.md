@@ -596,8 +596,8 @@ from a design spec that the user approved.
 - W12.16 Reports show a merged PR but do not suggest to remove the worktree.
 - W12.17 (spec) After a report, the agent writes one short line in the chat, or nothing. A row that
   needs a decision or a conversation goes to Needs you, and the agent writes to the user.
-- W12.18 (spec) `watchd rows` prints the view of the watch as text: the heading, then each branch
-  with its rows and artifacts. A row has its id, kind, text, result, and URL. With no view, it
+- W12.18 (spec) `watchd rows` prints the view of the watch as text, in the layout of the band
+  (W13.10): each branch with its rows and artifacts. A row has its id, kind, text, result, and URL. With no view, it
   prints nothing. The agent reads it to find a row that the user names in a prompt.
 - W12.19 When the daemon removes a pending item, for example after the user reacts to the last
   comment of a thread or resolves the thread, the view drops its Needs you row with no new report.
@@ -613,15 +613,20 @@ from a design spec that the user approved.
   of that view, and `{"type": "view", "key": K, "removed": true}` for a removed view. Two ticks with
   no change send no line.
 - W13.3 (spec) A view has the key, the worktree path, whether the path is the main worktree, the
-  session of the watch of the key or null, the heading (W13.10), the phase (W19.33) or null, the
-  common artifacts, and the branches: the ended branches that left the stack in end order (W27.11),
-  then the stack order.
+  session of the watch of the key or null, the ticket (W27.3) or null, the count of open stack
+  branches, and the works, oldest first. A work has its id, its ticket or null, its phase (W19.33)
+  or null, its artifacts of work scope (W27.5), and its branches: the ended branches that left the
+  stack in end order (W27.11), then the stack order. A branch is in its work, else in the active
+  work. A worktree with no work has one work with id 0. A work with no branch and no artifact does
+  not show, but the active work does.
 - W13.4 (spec) A branch has its name, its title (the PR title, else the title of its ended PR,
-  else the PR draft title, else the branch name), the PR number or null, the PR status, the rows
-  with Needs you first, and the artifacts. A stack branch with no PR shows no PR and no pipeline
-  artifact. An ended branch has no rows.
-- W13.5 (spec) The hub view has one entry for each PR or trunk pipeline, and no common artifacts.
-  Only a PR of the user has a PR status.
+  else the PR draft title, else the branch name), the PR number or null, its place in the stack or
+  null, its end state or null, its ticket or null, the PR status, the rows with Needs you first, and
+  the artifacts: the links and its PR draft. An open branch of a stack of 2 or more has a place,
+  from 1 at the trunk end. A stack branch with no PR shows no PR and no pipeline link. An ended
+  branch has no rows, and its PR link is its only artifact.
+- W13.5 (spec) The hub view is one work with no ticket and no artifacts. It has one entry for each
+  PR or trunk pipeline. Only a PR of the user has a PR status.
 - W13.6 (spec) A row has its id, section, kind, text, result, and URL. The kind comes from the
   event: `comment`, `pipeline`, `review`, `thread`, `commits`, `conflict`, `PR`, `reaction`,
   `pull`, or `status`, and `agent` for a row with no event.
@@ -631,14 +636,18 @@ from a design spec that the user approved.
   folder: the view with the longest path that contains it, and the hub view at the same path. If
   the stream ends, the mod starts it again after 2 seconds and keeps the last view until the first
   new line. The first lines of a new stream replace all views.
-- W13.9 (spec) The band draws nothing for a folder with no view, for a view with no rows and no
-  artifacts, for a view of the main worktree that is not of the session, and while a survey holds
-  the band. A session in the main worktree with no `/hub` gets no band.
-- W13.10 (spec) The band has a dim rounded border and 1 column of padding. A stack heading shows the
-  ticket id and `stack of N`, or `Stack of N` with no shared ticket id. The phase shows after the
-  heading as dim ` · phase`, or as a bold heading if the view has no other heading. The phase
-  `implement` with a plan that has progress shows `implement N/M`: N tasks done of M. Each branch
-  shows its title in bold, then dim ` · !number · ` and the PR status, then its rows and artifacts.
+- W13.9 (spec) The band draws nothing for a folder with no view, for a view with no ticket, no
+  phase, no rows, and no artifacts, for a view of the main worktree that is not of the session, and
+  while a survey holds the band. A session in the main worktree with no `/hub` gets no band.
+- W13.10 (spec) The band has a dim rounded border and 1 column of padding. Line 1 is the ticket of
+  the view in bold, with no ticket no line. Line 2 is `stack of N` with 2 or more open stack
+  branches, then the phase as dim ` · phase` if the view has one work. With no `stack of N`, the
+  phase is bold. With one work, there is no work line. With several works, each work has a group: a
+  bold `work <id>` line with the ticket of the work and a dim ` · phase`, then its artifacts and
+  branches, indented. The phase `implement` with a plan that has progress shows `implement N/M`: N
+  tasks done of M. Each open branch shows its place, its title in bold, then dim ` · ` with its
+  ticket, `!number`, and the PR status, then its rows and artifacts. An ended branch is one line:
+  the kind `PR`, then the end state, the title, and `!number`, as a link to the PR.
 - W13.11 (spec) A row shows a `●` in the theme color `permission` for Needs you or a dim `·` for the
   others, the kind, the text, and a yellow `→ result`. A red bullet looks like an error. An artifact
   shows a dim `↗`, the kind, and the full target. A file under `HOME` shows as `~/...`.
@@ -859,9 +868,12 @@ from a design spec that the user approved.
 - W19.30 After an agent session ends, the sidebar still shows the status of the PRs of its worktree.
 - W19.31 A worktree with a stack of 2 or more own branches shows a `stack` glyph.
 - W19.32 The `stack` glyph shows for the full life of the workspace, not only while a watch is live.
-- W19.33 (spec) The daemon computes the phase of each `work` worktree from facts on disk and from
-  the forge. The agent never reports it. The first matching rule gives the phase:
-  1. All PRs of the work ended: `done`.
+- W19.33 (spec) The daemon computes the phase of each work from facts on disk and from the forge.
+  The agent never reports it. The facts of a work are its artifacts, the PRs of its branches, and a
+  watch of the worktree whose PRs are of the work. A watch or a review link with no PR of another
+  work is of the active work. The active work gets the phase of the first matching rule:
+  1. All PRs of the work ended: `done`. A branch of the work in the stack with no ended PR keeps
+     the work open.
   2. The watch ended and PRs are open: `stopped`.
   3. The role is `theirs` and there is no review artifact: `review`.
   4. A watch runs: `watching`.
@@ -873,10 +885,20 @@ from a design spec that the user approved.
   8. A work kind and no artifact: the entry phase of the kind (`design` for `change`, `diagnose` for
      `problem`, `probe` for `question`).
   9. No kind: no phase.
-- W19.34 (spec) `watchd kind change|problem|question` sets the work kind of the worktree of the
-  current folder, in the same way as `watchd role` (W11.6). Outside a git worktree it does nothing
-  and exits 0. An unknown value exits 1 with an error that has the value. A state file with no
-  work kind still loads.
+
+  An older work gets the phase of rules 1, 2, and 4 from its own PRs, else it keeps its last phase.
+  `progress.sh` and the commit check run only for the active work. A worktree with no work gets a
+  work if the rules give it a phase. The sidebar shows the phase of the active work.
+- W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the
+  current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
+  the work that had it. `watchd kind change|problem|question` sets the kind of the active work, the
+  newest work of the worktree. With no work, it starts one, as `watchd work` with no title does.
+  Outside a git worktree, both do nothing and exit 0. An unknown kind exits 1 with an error that has
+  the value. Each local round puts each stack branch that is in no work into the work of the
+  nearest branch below it that has a work, else of the nearest branch above it, else into the
+  active work. A branch that is not in the git-spice stack goes to the active work. A branch stays
+  in its work after it leaves the stack. A state file from before works loads with its kind, its
+  stack, and its artifacts in work 1.
 - W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter in `workflow.adapter`,
   with the worktree as its current folder. Output `N M` gives `N/M` for `implement`. Other output,
   a missing script, or a failure gives no progress.
@@ -1137,27 +1159,43 @@ from a design spec that the user approved.
 
 ## W27 Artifacts
 
-- W27.1 (spec) An artifact is a file or a URL of the work in a worktree or on one branch, with a
-  kind and a target.
-- W27.2 (spec) watchd adds the PR, and the pipeline of an open PR while it runs and after it
-  fails. A passed pipeline has no artifact.
-- W27.3 (spec) watchd adds a ticket for the ticket id of each branch name: the first match of
-  `[A-Z][A-Z0-9]+-[0-9]+`. The URL comes from `ticket.url` of the config of the repo, a URL with
-  `{id}`. With no value, there is no ticket artifact, and the heading still shows the id. Each
+- W27.1 (spec) An artifact is a file of a work under `~/.ai/<repo>/<folder>/`, with a kind and a
+  target. A link is a URL that watchd derives: PR, pipeline, and ticket. A client never sends a
+  link, and its scope is a branch.
+- W27.2 (spec) watchd adds the PR link, and the pipeline link of an open PR while it runs and after
+  it fails. A passed pipeline has no link.
+- W27.3 (spec) The ticket id of a branch name is the first match of `[A-Z][A-Z0-9]+-[0-9]+`. The
+  view has the ticket at the highest level that all branches below that level share: the view, the
+  work, or the branch. Its text is `[<id>] <title>` with a title, else the bare `<id>`. The title is
+  the ticket title of the work whose first branch has that id. The ticket text links to the URL of
+  `ticket.url` of the config of the repo, a URL with `{id}`. With no value, it is plain text. Each
   build of the views uses the config of the repo, which the daemon reads again after a change.
-- W27.4 (spec) `watchd artifact <kind> <target> [--branch <name> | --common]` records an artifact
-  for the worktree of the current folder. Its branch is the checked-out branch, the `--branch`
-  value, or none with `--common`. The same kind and target again replaces the old entry. A
-  `review` or a `handoff` replaces the old entry of its kind and branch. Each entry has the time of
-  its last record. Outside a git worktree, the command exits 1 with the folder in the error.
-- W27.5 (spec) An artifact that all branches of a stack share shows in the common list. One branch
-  keeps its artifacts.
-- W27.6 (spec) The artifacts stay with the worktree state and go away with it.
+- W27.4 (spec) `watchd artifact <kind> <path>` records an artifact for the active work of the
+  worktree of the current folder. A PR draft also gets the branch that `git branch --show-current`
+  gives at the time of the call, never a cached branch. The same kind and target again adds
+  nothing: the file time gives the change. Outside a git worktree, the command exits 1 with the
+  folder in the error.
+- W27.5 (spec) The kinds, their folders, their scope, and how many files show:
+
+  | Kind | Folder | Scope | One or many | After the work ends |
+  | --- | --- | --- | --- | --- |
+  | spec | `specs` | work | many | kept |
+  | plan | `plans` | work | one, newest wins | kept |
+  | handoff | `handoffs` | work | one, newest wins | dropped |
+  | report | `reports` | work | many | kept |
+  | ticket draft | `tickets` | work | many | dropped |
+  | review | `reviews` | work | one, newest wins | dropped |
+  | PR draft | `prs` | branch | one per branch | dropped with its branch |
+
+  "Newest wins" compares file times. A work ends when it has PRs and all of them ended.
+- W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
+  view and the phase, the daemon reads the file time of each artifact. A missing file drops its
+  entry. A later change by any writer counts. A file that only Bash created has no entry.
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of the file of its `PR draft`
   artifact.
-- W27.8 (spec) The mod records a `Write` of a file under `~/.ai/<repo>/<folder>/`: `specs` spec,
-  `plans` plan, `reviews` review, `handoffs` handoff, `prs` PR draft, `tickets` ticket draft, and
-  `reports` report. A `Read` records only a handoff. A failed call does not block the tool call.
+- W27.8 (spec) The mod records each successful `Write` and `Edit` of a file under
+  `~/.ai/<repo>/<folder>/` with the kind of its folder (W27.5). A `Read` records only a handoff. A
+  failed call does not block the tool call. The skills make no `watchd artifact` calls.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with `watchd
   config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder, there is
   no ticket id. A tracker URL in the message still gives the ticket and its site. A repo with no
@@ -1165,17 +1203,15 @@ from a design spec that the user approved.
   message or the branch name, or a branch name has a ticket id when `/hub` starts.
   `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each managed repo to the project file, one
   time on each computer.
-- W27.10 (spec) If the last record of a `PR draft` artifact is newer than the last change of the
-  PR title or description, a branch with a PR shows the draft. Else the draft hides. The forge
-  state of a PR has the time of that change, and the time of the first check for a new PR.
+- W27.10 (spec) If the file time of the PR draft of a branch with an open PR is newer than the last
+  change of the PR title or description, the draft shows. Else the draft hides. The forge state of
+  a PR has the time of that change, and the time of the first check for a new PR. A PR draft of a
+  branch that is not in the view does not show.
 - W27.11 (spec) watchd keeps the ended PRs of a worktree. Each merged or closed PR has its branch,
   number, title, URL, end state, and the stack of the worktree at its end. They stay after the last
   PR ends and while HEAD is detached. If the worktree has other work, watchd removes them. Other
-  work is a branch or stack with no ended branch and no branch of those stacks. An ended branch
-  shows its end state as the only PR status, and keeps its PR, ticket, spec, and plan artifacts. It
-  drops the pipeline, PR draft, ticket draft, review, and handoff artifacts, and an artifact of an
-  unknown kind.
-
+  work is a branch or stack with no ended branch and no branch of those stacks. An ended branch is
+  one line with its PR link (W13.10). An ended work keeps its spec, plan, and report artifacts.
 ## W28 Routes
 
 - W28.1 (spec) The config has a map `[routes.<name>]`. The built-in routes are `review`, `bump`, and

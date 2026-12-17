@@ -63,7 +63,8 @@ Do these steps in place of the sections below:
 1. The task is the task text of the message, or the item of this session that it names. If it has a
    ticket id, read the ticket.
 2. Read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with
-   `watchd kind <kind>`.
+   `watchd kind <kind>`. Here mode starts no new watchd work: the kind goes to the active work of
+   the worktree.
 3. Start the entry phase of the kind.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
@@ -222,6 +223,11 @@ session. Several works cannot run here: ask the user which one to start.
    <the prompt>
    PROMPT
    ```
+
+   If step 4 read the ticket title from the tracker, add `--ticket-title '<title>'` before `--`,
+   with the title as the tracker gives it and each `'` replaced by a space. The script gives it to
+   the new work of watchd. A PR title, a placeholder id, or words of your own give no
+   `--ticket-title`.
 
    With no ticket id, leave out the ticket id: the slug text is the first argument.
    Split mode: the new mode command with `--split` before `--`, and the summary on fd 3 as in

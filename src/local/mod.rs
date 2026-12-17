@@ -89,6 +89,20 @@ pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs) -> String {
     )
 }
 
+/// The file time of `path`, none for a missing file.
+pub fn file_time(path: &str) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let seconds = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    i64::try_from(seconds).ok()
+}
+
+/// The checked-out branch of the worktree of `folder`. The trunk and a detached HEAD give none.
+pub fn work_branch(folder: &Path) -> Option<String> {
+    let branch = git(folder, &["branch", "--show-current"]).ok()?.trim().to_string();
+    let trunk = shared_refs(folder).trunk;
+    (!branch.is_empty() && trunk.as_deref() != Some(branch.as_str())).then_some(branch)
+}
+
 pub fn shared_refs(repo: &Path) -> SharedRefs {
     let format = "--format=%(refname) %(objectname) %(symref)";
     let text = git(
@@ -807,5 +821,11 @@ mod tests {
         assert!(has_commits_since(&clone, time));
         assert!(!has_commits_since(&clone, time + 1));
         assert!(!has_commits_since(&repo_with_commit(&scratch("commits-no-origin")), 0));
+    }
+
+    #[test]
+    fn file_time_of_a_missing_file_is_none() {
+        assert_eq!(file_time("/no/such/file"), None);
+        assert!(file_time(env!("CARGO_MANIFEST_DIR")).is_some());
     }
 }

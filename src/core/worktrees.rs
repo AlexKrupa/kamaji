@@ -47,16 +47,17 @@ pub struct WorktreeState {
     /// switch to `mine` gets the role to go back to.
     #[serde(default)]
     pub first_role: Option<Role>,
-    /// From `watchd kind`.
-    #[serde(default)]
-    pub work_kind: Option<WorkKind>,
+    /// Oldest first. The last one is the active work.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub works: Vec<Work>,
+    /// Only in a state file from before `works`.
+    #[serde(default, rename = "work_kind", skip_serializing)]
+    pub old_work_kind: Option<WorkKind>,
     /// The end of the last agent.
     #[serde(default)]
     pub stage: Option<Stage>,
-    /// From the facts of the last local round.
-    #[serde(default)]
-    pub phase: Option<Phase>,
-    /// The done and total tasks of the plan, from the `progress.sh` of the workflow adapter.
+    /// The done and total tasks of the plan of the active work, from the `progress.sh` of the
+    /// workflow adapter.
     #[serde(default)]
     pub progress: Option<(u32, u32)>,
     /// The status values of the last check of each author or review key, for the sidebar with no
@@ -69,6 +70,25 @@ pub struct WorktreeState {
     /// The ended PRs of the work, in end order. They stay until the worktree has other work.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended_watches: Vec<EndedWatch>,
+}
+
+/// A range of stack branches, from its first branch up to the first branch of the next work.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Work {
+    /// 1, 2, ... in each worktree.
+    pub id: u64,
+    pub started_at: i64,
+    /// The first branch is first.
+    #[serde(default)]
+    pub branches: Vec<String>,
+    /// The title of the ticket id of the first branch.
+    #[serde(default)]
+    pub ticket_title: Option<String>,
+    #[serde(default)]
+    pub kind: Option<WorkKind>,
+    /// The last computed phase.
+    #[serde(default)]
+    pub phase: Option<Phase>,
 }
 
 /// A merged or closed PR. The view takes the branch, title, and URL from here: the forge drops
@@ -230,14 +250,111 @@ impl WorktreeState {
             lookup_branch: None,
             role: None,
             first_role: None,
-            work_kind: None,
+            works: Vec::new(),
+            old_work_kind: None,
             stage: None,
-            phase: None,
             progress: None,
             status: BTreeMap::new(),
             artifacts: Vec::new(),
             ended_watches: Vec::new(),
         }
+    }
+
+    pub fn active_work(&self) -> Option<&Work> {
+        self.works.last()
+    }
+
+    pub fn work_of(&self, branch: &str) -> Option<&Work> {
+        self.works
+            .iter()
+            .find(|work| work.branches.iter().any(|known| known == branch))
+    }
+
+    /// `first` leaves the work that has it: a branch is in one work.
+    pub fn start_work(&mut self, first: Option<String>, ticket_title: Option<String>, now: i64) {
+        if let Some(first) = &first {
+            for work in &mut self.works {
+                work.branches.retain(|branch| branch != first);
+            }
+        }
+        let id = self.works.last().map_or(1, |work| work.id + 1);
+        self.works.push(Work {
+            id,
+            started_at: now,
+            branches: first.into_iter().collect(),
+            ticket_title,
+            kind: None,
+            phase: None,
+        });
+    }
+
+    /// With no work, it starts one with `first`.
+    pub fn set_kind(&mut self, kind: WorkKind, first: Option<String>, now: i64) {
+        if self.works.is_empty() {
+            self.start_work(first, None, now);
+        }
+        if let Some(work) = self.works.last_mut() {
+            work.kind = Some(kind);
+        }
+    }
+
+    /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
+    /// a worktree that `watchd work` did not start.
+    pub fn ensure_work(&mut self, now: i64) {
+        if self.works.is_empty() {
+            self.start_work(None, None, now);
+            let stack = self.stack.clone();
+            self.assign_branches(&stack);
+        }
+    }
+
+    /// The id of the active work. With no work, it starts one with `first`.
+    pub fn active_work_id(&mut self, first: Option<String>, now: i64) -> u64 {
+        if self.works.is_empty() {
+            self.start_work(first, None, now);
+        }
+        self.works.last().map_or(1, |work| work.id)
+    }
+
+    /// Puts each branch of `branches`, bottom first, that is in no work into the work of the
+    /// nearest branch below it that has a work, else of the nearest branch above it, else into the
+    /// active work. With no work, the branches stay in no work.
+    pub fn assign_branches(&mut self, branches: &[String]) {
+        if self.works.is_empty() {
+            return;
+        }
+        for (index, branch) in branches.iter().enumerate() {
+            if self.work_of(branch).is_some() {
+                continue;
+            }
+            let below = branches[..index].iter().rev().find_map(|other| self.work_of(other));
+            let above = || branches[index + 1..].iter().find_map(|other| self.work_of(other));
+            let id = below.or_else(above).or(self.works.last()).map(|work| work.id);
+            if let Some(work) = self.works.iter_mut().find(|work| Some(work.id) == id) {
+                work.branches.push(branch.clone());
+            }
+        }
+    }
+
+    /// A state file from before `works` puts its kind, its stack, and its artifacts into work 1.
+    pub fn upgraded(mut self) -> WorktreeState {
+        let kind = self.old_work_kind.take();
+        let old = self.works.is_empty() && (kind.is_some() || !self.artifacts.is_empty() || !self.stack.is_empty());
+        if !old {
+            return self;
+        }
+        self.works.push(Work {
+            id: 1,
+            started_at: 0,
+            branches: self.stack.clone(),
+            ticket_title: None,
+            kind,
+            phase: None,
+        });
+        for artifact in &mut self.artifacts {
+            artifact.work = 1;
+        }
+        self
     }
 
     /// The local state of `key` is read. A state from before `branch_prs` has PRs and no
@@ -247,8 +364,9 @@ impl WorktreeState {
     }
 
     /// The other fields have other writers. `read.ended_branches` has the ended branches of the
-    /// conflict test.
-    pub fn set_local(&mut self, read: WorktreeState) {
+    /// conflict test. The stack branches, else the checked-out branch if it is not `trunk`, go to
+    /// works.
+    pub fn set_local(&mut self, read: WorktreeState, trunk: Option<&str>) {
         self.repo = read.repo;
         self.branch = read.branch;
         // A PR that ended during the git calls makes the next local round test again.
@@ -260,6 +378,16 @@ impl WorktreeState {
         self.prs = read.prs;
         self.branch_prs = read.branch_prs;
         self.conflict = read.conflict;
+        let work_branches = match self.stack.is_empty() {
+            true => self
+                .branch
+                .iter()
+                .filter(|branch| Some(branch.as_str()) != trunk)
+                .cloned()
+                .collect(),
+            false => self.stack.clone(),
+        };
+        self.assign_branches(&work_branches);
         if self.has_other_work() {
             self.ended_watches.clear();
         }
@@ -456,7 +584,7 @@ mod tests {
                 ..worktree("/w", &[], &[1])
             };
             for (branch, stack) in reads {
-                state.set_local(read(*branch, stack));
+                state.set_local(read(*branch, stack), None);
             }
             !state.ended_watches.is_empty()
         };
@@ -921,20 +1049,115 @@ mod tests {
             );
             let state: WorktreeState = serde_json::from_str(&text).unwrap();
             let written = serde_json::to_value(&state).unwrap();
-            (state.role, state.stage, written["role"].clone(), state.phase)
+            (state.role, state.stage, written["role"].clone(), state.works.len())
         };
 
         assert_eq!(
             read("author"),
-            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), None)
+            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), 0)
         );
         assert_eq!(
             read("review"),
-            (Some(Role::Theirs), Some(Stage::Stopped), "theirs".into(), None)
+            (Some(Role::Theirs), Some(Stage::Stopped), "theirs".into(), 0)
         );
         assert_eq!(
             read("debug"),
-            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), None)
+            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), 0)
         );
+    }
+
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn work_branches(state: &WorktreeState) -> Vec<(u64, Vec<String>)> {
+        state
+            .works
+            .iter()
+            .map(|work| (work.id, work.branches.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_new_work_takes_its_first_branch_from_an_older_work() {
+        let mut state = worktree("/w", &[], &[]);
+
+        state.start_work(Some("a".into()), Some("Add login".into()), 1);
+        state.start_work(None, None, 2);
+        state.start_work(Some("a".into()), None, 3);
+
+        assert_eq!(
+            work_branches(&state),
+            [(1, strings(&[])), (2, strings(&[])), (3, strings(&["a"]))]
+        );
+        assert_eq!(state.works[0].ticket_title.as_deref(), Some("Add login"));
+    }
+
+    #[test]
+    fn kind_with_no_work_starts_one_and_else_sets_the_active_work() {
+        let mut state = worktree("/w", &[], &[]);
+
+        state.set_kind(WorkKind::Problem, Some("a".into()), 1);
+        state.start_work(Some("b".into()), None, 2);
+        state.set_kind(WorkKind::Change, Some("b".into()), 3);
+
+        let kinds: Vec<Option<WorkKind>> = state.works.iter().map(|work| work.kind).collect();
+        assert_eq!(kinds, [Some(WorkKind::Problem), Some(WorkKind::Change)]);
+        assert_eq!(work_branches(&state), [(1, strings(&["a"])), (2, strings(&["b"]))]);
+    }
+
+    #[test]
+    fn stack_branches_go_to_the_work_of_their_range() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("b".into()), None, 1);
+        state.start_work(Some("d".into()), None, 2);
+
+        state.assign_branches(&strings(&["a", "b", "c", "d", "e"]));
+
+        assert_eq!(
+            work_branches(&state),
+            [(1, strings(&["b", "a", "c"])), (2, strings(&["d", "e"]))]
+        );
+    }
+
+    #[test]
+    fn branches_stay_in_their_work_after_the_bottom_branches_merge() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("a".into()), None, 1);
+        state.assign_branches(&strings(&["a", "b"]));
+        state.start_work(Some("c".into()), None, 2);
+        state.assign_branches(&strings(&["a", "b", "c"]));
+
+        state.assign_branches(&strings(&["b", "c", "x"]));
+        state.assign_branches(&strings(&["y", "c", "x"]));
+
+        assert_eq!(
+            work_branches(&state),
+            [(1, strings(&["a", "b"])), (2, strings(&["c", "x", "y"]))]
+        );
+    }
+
+    #[test]
+    fn local_round_puts_a_branch_with_no_stack_into_the_active_work_but_not_the_trunk() {
+        let read = |branch: &str| WorktreeState {
+            branch: Some(branch.to_string()),
+            ..worktree("/w", &[], &[])
+        };
+        let mut state = worktree("/w", &[], &[]);
+        state.set_local(read("x"), Some("main"));
+        assert!(state.works.is_empty(), "no work: the branch stays in no work");
+
+        state.start_work(None, None, 1);
+        state.set_local(read("main"), Some("main"));
+        state.set_local(read("x"), Some("main"));
+
+        assert_eq!(work_branches(&state), [(1, strings(&["x"]))]);
+    }
+
+    #[test]
+    fn a_state_with_no_work_and_no_old_fields_stays_with_no_work() {
+        let state = worktree("/w", &[], &[]).upgraded();
+
+        assert!(state.works.is_empty());
     }
 }

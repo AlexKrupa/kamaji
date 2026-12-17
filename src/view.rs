@@ -1,5 +1,5 @@
-//! The view of a watch key: its branches, their rows, and the artifacts of the work. `watchd
-//! follow` sends it to clients.
+//! The view of a watch key: its works, their branches and rows, and the artifacts of each work.
+//! `watchd follow` sends it to clients.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::fill;
+use crate::core::artifacts::{Dated, PR_DRAFT, is_branch_scope, is_kept_after_end};
 use crate::core::phase::Phase;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
 use crate::forge::event::EventKind;
@@ -24,9 +25,29 @@ pub struct View {
     /// The session of the watch of `key`. `None` with no watch.
     #[serde(default)]
     pub session: Option<String>,
-    pub heading: Option<String>,
-    /// The phase of the work, like `spec` or `implement 3/7`.
-    #[serde(default)]
+    /// The ticket that all branches of the view share.
+    pub ticket: Option<Ticket>,
+    /// The open branches of the git-spice stack.
+    pub stack_count: usize,
+    /// Oldest first.
+    pub works: Vec<ViewWork>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Ticket {
+    pub id: String,
+    pub title: Option<String>,
+    /// From `ticket.url` of the config.
+    pub url: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ViewWork {
+    /// 0 for a worktree with no work, and for the hub.
+    pub id: u64,
+    /// The ticket that all branches of the work share, if the view has no ticket.
+    pub ticket: Option<Ticket>,
+    /// Like `spec` or `implement 3/7`.
     pub phase: Option<String>,
     pub artifacts: Vec<Artifact>,
     pub branches: Vec<Branch>,
@@ -37,6 +58,12 @@ pub struct Branch {
     pub name: Option<String>,
     pub title: String,
     pub number: Option<u64>,
+    /// The place in the stack, from 1 at the trunk end, for an open branch of a stack of 2 or more.
+    pub position: Option<usize>,
+    /// `merged` or `closed`.
+    pub ended: Option<String>,
+    /// The ticket of the branch, if its work and the view have no ticket.
+    pub ticket: Option<Ticket>,
     pub pr_status: Vec<String>,
     pub rows: Vec<ViewRow>,
     pub artifacts: Vec<Artifact>,
@@ -58,51 +85,79 @@ pub struct Artifact {
     pub target: String,
 }
 
-/// An artifact that a client recorded for a worktree. `branch: None` puts it in the common list.
+/// A file that a client recorded for a work. Only a PR draft has a branch.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StoredArtifact {
     pub kind: String,
     pub target: String,
-    pub branch: Option<String>,
-    /// The time of the last record, as Unix time. `None` in a state from before this field.
+    /// The id of the work. 0 in a state from before works.
     #[serde(default)]
-    pub written_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ArtifactBranch {
-    CheckedOut,
-    Named(String),
-    Common,
+    pub work: u64,
+    pub branch: Option<String>,
 }
 
 const SHOWN_APPROVERS: usize = 3;
 
-/// The view as text: the heading, the common artifacts, then each branch with its rows and
-/// artifacts. A row has its id, which the report takes.
+fn ticket_text(ticket: &Ticket) -> String {
+    match &ticket.title {
+        Some(title) => format!("[{}] {title}", ticket.id),
+        None => ticket.id.clone(),
+    }
+}
+
+/// The view as text, in the layout of the band. A row has its id, which the report takes.
 pub fn view_text(view: &View) -> String {
     let artifact_line = |artifact: &Artifact| format!("  {}  {}", artifact.kind, artifact.target);
-    let mut lines: Vec<String> = view.heading.iter().cloned().collect();
-    lines.extend(view.artifacts.iter().map(artifact_line));
-    for branch in &view.branches {
-        let number = branch.number.map(|number| format!("!{number}"));
-        let parts: Vec<String> = [branch.title.clone()]
-            .into_iter()
-            .chain(number)
-            .chain(branch.pr_status.iter().cloned())
-            .collect();
-        lines.push(parts.join(" · "));
-        for row in &branch.rows {
-            let result = row
-                .result
-                .as_ref()
-                .map(|result| format!(" -> {result}"))
-                .unwrap_or_default();
-            let url = row.url.as_ref().map(|url| format!("  {url}")).unwrap_or_default();
-            lines.push(format!("  {}  {}  {}{result}{url}", row.id, row.kind, row.what));
+    let one_work = view.works.len() == 1;
+    let mut lines: Vec<String> = view.ticket.iter().map(ticket_text).collect();
+    let stack = (view.stack_count > 1).then(|| format!("stack of {}", view.stack_count));
+    let phase = view
+        .works
+        .first()
+        .filter(|_| one_work)
+        .and_then(|work| work.phase.clone());
+    let second: Vec<String> = stack.into_iter().chain(phase).collect();
+    if !second.is_empty() {
+        lines.push(second.join(" · "));
+    }
+    for work in &view.works {
+        if !one_work {
+            let parts: Vec<String> = [format!("work {}", work.id)]
+                .into_iter()
+                .chain(work.ticket.iter().map(ticket_text))
+                .chain(work.phase.clone())
+                .collect();
+            lines.push(parts.join(" · "));
         }
-        lines.extend(branch.artifacts.iter().map(artifact_line));
+        lines.extend(work.artifacts.iter().map(artifact_line));
+        for branch in &work.branches {
+            if let Some(ended) = &branch.ended {
+                let number = branch.number.map(|number| format!(" !{number}")).unwrap_or_default();
+                lines.push(format!("  PR  {ended} {}{number}", branch.title));
+                continue;
+            }
+            let title = match &branch.position {
+                Some(position) => format!("{position} {}", branch.title),
+                None => branch.title.clone(),
+            };
+            let parts: Vec<String> = [title]
+                .into_iter()
+                .chain(branch.ticket.iter().map(ticket_text))
+                .chain(branch.number.map(|number| format!("!{number}")))
+                .chain(branch.pr_status.iter().cloned())
+                .collect();
+            lines.push(format!("  {}", parts.join(" · ")));
+            for row in &branch.rows {
+                let result = row
+                    .result
+                    .as_ref()
+                    .map(|result| format!(" -> {result}"))
+                    .unwrap_or_default();
+                let url = row.url.as_ref().map(|url| format!("  {url}")).unwrap_or_default();
+                lines.push(format!("    {}  {}  {}{result}{url}", row.id, row.kind, row.what));
+            }
+            lines.extend(branch.artifacts.iter().map(artifact_line));
+        }
     }
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
@@ -110,10 +165,12 @@ pub fn view_text(view: &View) -> String {
 /// The branches come in stack order, after the ended branches that left the stack. With no stack,
 /// the checked-out branch has the first PR. A PR or a row of a PR that no branch has gets a
 /// branch with no name. A row with no PR goes to the checked-out branch. An ended branch has no
-/// rows.
+/// rows. A branch is in its work, else in the active work. A PR draft of a branch that is not in
+/// the view does not show.
 pub fn compose(
     key: &str,
     worktree: &WorktreeState,
+    dated: &[Dated],
     forge: &PrsState,
     rows: &[Row],
     drafts: &BTreeMap<String, String>,
@@ -165,16 +222,6 @@ pub fn compose(
         };
         branches[index].rows.push(view_row(row));
     }
-    let ended_watches: Vec<Option<&EndedWatch>> = branches
-        .iter()
-        .map(|branch| {
-            // A new PR of the branch of an ended PR is live.
-            worktree
-                .ended_watches
-                .iter()
-                .find(|ended| branch.name.as_ref() == Some(&ended.branch) && branch.number == Some(ended.number))
-        })
-        .collect();
     // The local conflict test is of the top branch of the stack.
     let top = worktree
         .stack
@@ -182,99 +229,184 @@ pub fn compose(
         .checked_sub(1)
         .map(|top| stack_start + top)
         .filter(|_| !worktree.conflict.is_empty());
-    let mut common: Vec<Artifact> = Vec::new();
     for (index, branch) in branches.iter_mut().enumerate() {
         let pr = branch.number.and_then(|number| forge.prs.get(&number.to_string()));
-        let ended = ended_watches[index];
+        // A new PR of the branch of an ended PR is live.
+        let ended_watch = worktree
+            .ended_watches
+            .iter()
+            .find(|ended| branch.name.as_ref() == Some(&ended.branch) && branch.number == Some(ended.number));
         let name = branch.name.as_deref();
         branch.title = pr
             .and_then(|pr| pr.title.clone())
-            .or_else(|| ended.and_then(|ended| ended.title.clone()))
+            .or_else(|| ended_watch.and_then(|ended| ended.title.clone()))
             .or_else(|| name.and_then(|name| drafts.get(name).cloned()))
             .or_else(|| name.map(str::to_string))
             .or_else(|| branch.number.map(|number| format!("!{number}")))
             .unwrap_or_default();
-        let ticket = ticket_url.zip(name.and_then(ticket_key));
-        branch
-            .artifacts
-            .extend(ticket.and_then(|(url, id)| Some(artifact("ticket", &fill(url, &[("id", &id)]).ok()?))));
-        match ended {
-            Some(ended) => {
-                branch.pr_status = vec![ended.state.clone()];
-                branch.rows.clear();
-                branch.artifacts.push(artifact("PR", &without_anchor(&ended.url)));
-            }
-            None => {
+        branch.ended = ended_watch
+            .map(|ended| ended.state.clone())
+            .or_else(|| pr.and_then(ended_state));
+        match branch.ended.is_some() {
+            true => end_branch(branch, ended_watch, pr),
+            false => {
                 branch.pr_status = pr_status_parts(pr.unwrap_or(&PrState::default()), top == Some(index));
                 branch.rows.sort_by_key(|row| urgency(row.section));
                 branch.artifacts.extend(pr.map(pr_artifacts).unwrap_or_default());
-            }
-        }
-    }
-    for stored in &worktree.artifacts {
-        let index = stored
-            .branch
-            .as_ref()
-            .and_then(|name| branches.iter().position(|branch| branch.name.as_ref() == Some(name)));
-        let list = match index {
-            Some(index) => {
-                let pr = branches[index]
-                    .number
-                    .and_then(|number| forge.prs.get(&number.to_string()));
-                if !is_shown(stored, ended_watches[index].is_some(), pr) {
-                    continue;
+                let pr_draft = dated.iter().rev().find(|artifact| {
+                    artifact.kind == PR_DRAFT && artifact.branch.is_some() && artifact.branch.as_deref() == name
+                });
+                if let Some(pr_draft) = pr_draft.filter(|pr_draft| is_draft_shown(pr_draft, pr)) {
+                    branch.artifacts.push(artifact(&pr_draft.kind, &pr_draft.target));
                 }
-                &mut branches[index].artifacts
             }
-            None => &mut common,
-        };
-        list.retain(|other| (&other.kind, &other.target) != (&stored.kind, &stored.target));
-        list.push(artifact(&stored.kind, &stored.target));
-    }
-    if branches.len() > 1 {
-        let shared: Vec<Artifact> = branches[0]
-            .artifacts
-            .iter()
-            .filter(|artifact| branches.iter().all(|branch| branch.artifacts.contains(artifact)))
-            .cloned()
-            .collect();
-        for branch in &mut branches {
-            branch.artifacts.retain(|artifact| !shared.contains(artifact));
         }
-        common.retain(|artifact| !shared.contains(artifact));
-        common.splice(0..0, shared);
     }
-    common.sort_by_key(|artifact| artifact.kind != "ticket");
-    let keys: Vec<Option<String>> = branches
+    let open_stack: Vec<&String> = worktree
+        .stack
         .iter()
-        .map(|branch| branch.name.as_deref().and_then(ticket_key))
+        .filter(|name| {
+            let branch = branches.iter().find(|branch| branch.name.as_ref() == Some(*name));
+            branch.is_some_and(|branch| branch.ended.is_none())
+        })
         .collect();
-    let key_of_all = keys[0].clone().filter(|_| keys.iter().all(|key| *key == keys[0]));
-    let heading = match (branches.len(), key_of_all) {
-        (0 | 1, key_of_all) => key_of_all,
-        (count, Some(key_of_all)) => Some(format!("{key_of_all} · stack of {count}")),
-        (count, None) => Some(format!("Stack of {count}")),
-    };
+    if open_stack.len() > 1 {
+        for branch in &mut branches {
+            branch.position = open_stack
+                .iter()
+                .position(|name| branch.name.as_ref() == Some(*name))
+                .map(|index| index + 1);
+        }
+    }
+    let mut works = view_works(worktree, dated, branches);
+    let ticket = place_tickets(worktree, &mut works, ticket_url);
     View {
         key: key.to_string(),
         path: worktree.path.clone(),
         hub: false,
         main: worktree.path == worktree.repo,
         session: None,
-        heading,
-        phase: phase_text(worktree),
-        artifacts: common,
-        branches,
+        ticket,
+        stack_count: open_stack.len(),
+        works,
     }
 }
 
+/// An ended branch is one line: its PR. It has no rows and no other artifacts.
+fn end_branch(branch: &mut Branch, ended_watch: Option<&EndedWatch>, pr: Option<&PrState>) {
+    branch.rows.clear();
+    let url = ended_watch
+        .map(|ended| ended.url.clone())
+        .or_else(|| pr.and_then(|pr| pr.url.clone()));
+    branch.artifacts = url.iter().map(|url| artifact("PR", &without_anchor(url))).collect();
+}
+
+fn ended_state(pr: &PrState) -> Option<String> {
+    pr.state
+        .clone()
+        .filter(|state| matches!(state.as_str(), "merged" | "closed"))
+}
+
+/// Puts each branch into its work, else into the active work. A work with no branch and no
+/// artifact does not show, but the active work does. An ended work keeps only the artifacts that
+/// tell what it was.
+fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) -> Vec<ViewWork> {
+    let active_id = worktree.active_work().map_or(0, |work| work.id);
+    let mut works: Vec<ViewWork> = match worktree.works.is_empty() {
+        true => vec![empty_work(0, None)],
+        false => worktree
+            .works
+            .iter()
+            .map(|work| {
+                let progress = worktree.progress.filter(|_| work.id == active_id);
+                empty_work(work.id, phase_text(work.phase, progress))
+            })
+            .collect(),
+    };
+    let index_of = |id: u64| works.iter().position(|work| work.id == id).unwrap_or(works.len() - 1);
+    let mut placed: Vec<(usize, Branch)> = Vec::new();
+    for branch in branches {
+        let id = branch
+            .name
+            .as_deref()
+            .and_then(|name| worktree.work_of(name))
+            .map_or(active_id, |work| work.id);
+        placed.push((index_of(id), branch));
+    }
+    let entries: Vec<(usize, Artifact)> = dated
+        .iter()
+        .filter(|entry| !is_branch_scope(&entry.kind))
+        .map(|entry| (index_of(entry.work), artifact(&entry.kind, &entry.target)))
+        .collect();
+    for (index, branch) in placed {
+        works[index].branches.push(branch);
+    }
+    for (index, entry) in entries {
+        works[index].artifacts.push(entry);
+    }
+    for work in &mut works {
+        let ended = !work.branches.is_empty() && work.branches.iter().all(|branch| branch.ended.is_some());
+        if ended {
+            work.artifacts.retain(|artifact| is_kept_after_end(&artifact.kind));
+        }
+    }
+    works.retain(|work| work.id == active_id || !work.branches.is_empty() || !work.artifacts.is_empty());
+    works
+}
+
+/// The ticket goes to the highest level that all branches below it share: the view, the work, or
+/// the branch. Returns the ticket of the view.
+fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], url: Option<&str>) -> Option<Ticket> {
+    let ticket_of = |id: String| {
+        let title = worktree
+            .works
+            .iter()
+            .find(|work| work.branches.first().and_then(|first| ticket_key(first)).as_ref() == Some(&id))
+            .and_then(|work| work.ticket_title.clone());
+        let url = url.and_then(|url| fill(url, &[("id", &id)]).ok());
+        Ticket { id, title, url }
+    };
+    let key_of = |branch: &Branch| branch.name.as_deref().and_then(ticket_key);
+    let shared = |branches: Vec<&Branch>| -> Option<String> {
+        let first = key_of(branches.first()?)?;
+        branches
+            .iter()
+            .all(|branch| key_of(branch).as_ref() == Some(&first))
+            .then_some(first)
+    };
+    if let Some(id) = shared(works.iter().flat_map(|work| &work.branches).collect()) {
+        return Some(ticket_of(id));
+    }
+    for work in works.iter_mut() {
+        match shared(work.branches.iter().collect()) {
+            Some(id) => work.ticket = Some(ticket_of(id)),
+            None => {
+                for branch in &mut work.branches {
+                    branch.ticket = key_of(branch).map(ticket_of);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Only `implement` shows the progress: the state keeps it after the plan ends.
-fn phase_text(worktree: &WorktreeState) -> Option<String> {
-    let phase = worktree.phase?;
+fn phase_text(phase: Option<Phase>, progress: Option<(u32, u32)>) -> Option<String> {
+    let phase = phase?;
     let name = serde_json::to_value(phase).ok()?.as_str()?.to_string();
-    match (phase, worktree.progress) {
+    match (phase, progress) {
         (Phase::Implement, Some((done, total))) => Some(format!("{name} {done}/{total}")),
         _ => Some(name),
+    }
+}
+
+fn empty_work(id: u64, phase: Option<String>) -> ViewWork {
+    ViewWork {
+        id,
+        ticket: None,
+        phase,
+        artifacts: Vec::new(),
+        branches: Vec::new(),
     }
 }
 
@@ -313,6 +445,9 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
                     name: trunk,
                     title,
                     number: row.number,
+                    position: None,
+                    ended: None,
+                    ticket: None,
                     pr_status: pr.map(|pr| pr_status_parts(pr, false)).unwrap_or_default(),
                     rows: Vec::new(),
                     artifacts,
@@ -331,10 +466,12 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
         hub: true,
         main: true,
         session: None,
-        heading: None,
-        phase: None,
-        artifacts: Vec::new(),
-        branches,
+        ticket: None,
+        stack_count: 0,
+        works: vec![ViewWork {
+            branches,
+            ..empty_work(0, None)
+        }],
     }
 }
 
@@ -376,25 +513,12 @@ fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
     .collect()
 }
 
-/// A merged or closed branch keeps only the kinds that tell what the work was.
-fn is_kept_after_end(kind: &str) -> bool {
-    matches!(kind, "ticket" | "PR" | "spec" | "plan")
-}
-
-/// A new artifact of these kinds replaces the old one of the same kind on its branch.
-pub fn is_one_per_branch(kind: &str) -> bool {
-    matches!(kind, "review" | "handoff")
-}
-
-/// A PR draft of an open PR shows only after a write that is newer than the last change of the PR
-/// text: the user edits the draft again.
-fn is_shown(stored: &StoredArtifact, ended: bool, pr: Option<&PrState>) -> bool {
-    if ended {
-        return is_kept_after_end(&stored.kind);
-    }
-    match (stored.kind.as_str(), pr) {
-        ("PR draft", Some(pr)) => stored.written_at > pr.text_changed_at,
-        _ => true,
+/// A PR draft of an open PR shows only if its file is newer than the last change of the PR text:
+/// the user edits the draft again.
+fn is_draft_shown(pr_draft: &Dated, pr: Option<&PrState>) -> bool {
+    match pr {
+        Some(pr) => Some(pr_draft.modified) > pr.text_changed_at,
+        None => true,
     }
 }
 
@@ -429,6 +553,9 @@ fn empty_branch(name: Option<String>, number: Option<u64>) -> Branch {
         name,
         title: String::new(),
         number,
+        position: None,
+        ended: None,
+        ticket: None,
         pr_status: Vec::new(),
         rows: Vec::new(),
         artifacts: Vec::new(),
@@ -508,11 +635,14 @@ fn urgency(section: RowSection) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::kind::WorkKind;
+    use crate::core::worktrees::Work;
     use crate::forge::event::Event;
     use crate::forge::state::PipelineState;
 
     const PR_URL: &str = "https://g/a/b/-/merge_requests/410";
 
+    /// One work with all branches of the stack.
     fn worktree(stack: &[&str], branch_prs: &[(&str, u64)]) -> WorktreeState {
         WorktreeState {
             stack: stack.iter().map(|name| name.to_string()).collect(),
@@ -521,6 +651,7 @@ mod tests {
                 .iter()
                 .map(|(name, number)| (name.to_string(), *number))
                 .collect(),
+            works: vec![work(1, stack, None)],
             ..WorktreeState::new(
                 "/r-wt".into(),
                 "/r".into(),
@@ -528,6 +659,17 @@ mod tests {
                 "app".into(),
                 &[],
             )
+        }
+    }
+
+    fn work(id: u64, branches: &[&str], ticket_title: Option<&str>) -> Work {
+        Work {
+            id,
+            started_at: 0,
+            branches: branches.iter().map(|name| name.to_string()).collect(),
+            ticket_title: ticket_title.map(str::to_string),
+            kind: Some(WorkKind::Change),
+            phase: None,
         }
     }
 
@@ -551,12 +693,13 @@ mod tests {
         }
     }
 
-    fn stored(kind: &str, target: &str, branch: Option<&str>) -> StoredArtifact {
-        StoredArtifact {
+    fn dated(kind: &str, target: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
+        Dated {
             kind: kind.into(),
             target: target.into(),
+            work,
             branch: branch.map(str::to_string),
-            written_at: None,
+            modified,
         }
     }
 
@@ -594,15 +737,31 @@ mod tests {
         BTreeMap::new()
     }
 
+    fn plain(worktree: &WorktreeState, forge: &PrsState, rows: &[Row]) -> View {
+        compose("app", worktree, &[], forge, rows, &no_drafts(), None)
+    }
+
+    fn branches(view: &View) -> Vec<&Branch> {
+        view.works.iter().flat_map(|work| &work.branches).collect()
+    }
+
+    fn ticket(id: &str, title: Option<&str>) -> Option<Ticket> {
+        Some(Ticket {
+            id: id.to_string(),
+            title: title.map(str::to_string),
+            url: Some(format!("https://t/{id}")),
+        })
+    }
+
     #[test]
-    fn view_phase_has_the_progress_of_implement_only() {
+    fn view_phase_has_the_progress_of_the_active_work_only() {
         let at = |phase, progress| {
-            let worktree = WorktreeState {
-                phase,
+            let mut worktree = WorktreeState {
                 progress,
                 ..worktree(&["a/APP-1-x"], &[])
             };
-            compose("app", &worktree, &PrsState::default(), &[], &no_drafts(), None).phase
+            worktree.works[0].phase = phase;
+            plain(&worktree, &PrsState::default(), &[]).works[0].phase.clone()
         };
 
         assert_eq!(
@@ -615,32 +774,121 @@ mod tests {
     }
 
     #[test]
-    fn stack_view_has_common_and_branch_artifacts() {
+    fn one_work_has_its_artifacts_its_numbered_branches_and_the_shared_ticket() {
         let worktree = WorktreeState {
-            artifacts: vec![
-                stored("spec", "/s/spec.md", None),
-                stored("review", "/s/review.md", Some("a/APP-1-y")),
-            ],
+            works: vec![work(1, &["a/APP-1-x", "a/APP-1-y"], Some("Retry requests"))],
             ..worktree(&["a/APP-1-x", "a/APP-1-y"], &[("a/APP-1-x", 410)])
         };
         let forge = forge(410, open_pr(Some((7, "running"))));
+        let recorded = [
+            dated("spec", "/s/spec.md", 1, None, 1),
+            dated("review", "/s/review.md", 1, None, 2),
+        ];
 
-        let view = compose("app", &worktree, &forge, &[], &no_drafts(), Some("https://t/{id}"));
-
-        assert_eq!(view.heading.as_deref(), Some("APP-1 · stack of 2"));
-        assert_eq!(
-            view.artifacts,
-            [artifact("ticket", "https://t/APP-1"), artifact("spec", "/s/spec.md")]
+        let view = compose(
+            "app",
+            &worktree,
+            &recorded,
+            &forge,
+            &[],
+            &no_drafts(),
+            Some("https://t/{id}"),
         );
-        assert_eq!(view.branches[0].number, Some(410));
+
+        assert_eq!(view.ticket, ticket("APP-1", Some("Retry requests")));
+        assert_eq!(view.stack_count, 2);
+        assert_eq!(view.works.len(), 1);
+        let work = &view.works[0];
         assert_eq!(
-            view.branches[0].artifacts,
+            work.artifacts,
+            [artifact("spec", "/s/spec.md"), artifact("review", "/s/review.md")]
+        );
+        let positions: Vec<Option<usize>> = work.branches.iter().map(|branch| branch.position).collect();
+        assert_eq!(positions, [Some(1), Some(2)]);
+        assert_eq!(
+            work.branches[0].artifacts,
             [
                 artifact("PR", PR_URL),
                 artifact("pipeline", "https://g/a/b/-/pipelines/7")
             ]
         );
-        assert_eq!(view.branches[1].artifacts, [artifact("review", "/s/review.md")]);
+        assert_eq!(work.branches[1].ticket, None);
+    }
+
+    #[test]
+    fn two_works_have_their_own_artifacts_and_branches() {
+        let worktree = WorktreeState {
+            works: vec![work(1, &["APP-1-x"], None), work(2, &["APP-1-y", "APP-1-z"], None)],
+            ..worktree(&["APP-1-x", "APP-1-y", "APP-1-z"], &[])
+        };
+        let recorded = [
+            dated("spec", "/s.md", 1, None, 1),
+            dated("plan", "/p.md", 2, None, 2),
+            dated("PR draft", "/d.md", 1, Some("APP-1-y"), 3),
+        ];
+
+        let view = compose(
+            "app",
+            &worktree,
+            &recorded,
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            None,
+        );
+
+        let summary: Vec<(u64, Vec<&str>, Vec<&str>)> = view
+            .works
+            .iter()
+            .map(|work| {
+                let names = work
+                    .branches
+                    .iter()
+                    .filter_map(|branch| branch.name.as_deref())
+                    .collect();
+                (work.id, kinds(&work.artifacts), names)
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (1, vec!["spec"], vec!["APP-1-x"]),
+                (2, vec!["plan"], vec!["APP-1-y", "APP-1-z"])
+            ]
+        );
+        assert_eq!(
+            kinds(&view.works[1].branches[0].artifacts),
+            ["PR draft"],
+            "the work of its branch"
+        );
+        assert_eq!(view.stack_count, 3);
+    }
+
+    #[test]
+    fn a_ticket_goes_to_the_highest_level_that_all_branches_below_share() {
+        let worktree = WorktreeState {
+            works: vec![
+                work(1, &["APP-1-x", "APP-1-y"], Some("Add login")),
+                work(2, &["APP-2-z", "w"], None),
+            ],
+            ..worktree(&["APP-1-x", "APP-1-y", "APP-2-z", "w"], &[])
+        };
+
+        let view = compose(
+            "app",
+            &worktree,
+            &[],
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            Some("https://t/{id}"),
+        );
+
+        assert_eq!(view.ticket, None);
+        assert_eq!(view.works[0].ticket, ticket("APP-1", Some("Add login")));
+        assert_eq!(view.works[1].ticket, None);
+        let tickets: Vec<&Option<Ticket>> = view.works[1].branches.iter().map(|branch| &branch.ticket).collect();
+        assert_eq!(tickets, [&ticket("APP-2", None), &None]);
     }
 
     fn ended(branch: &str, number: u64) -> EndedWatch {
@@ -655,16 +903,18 @@ mod tests {
     }
 
     #[test]
-    fn ended_branch_that_left_the_stack_keeps_what_the_work_was() {
+    fn an_ended_work_keeps_its_kept_kinds_and_its_pr_line() {
         let worktree = WorktreeState {
             ended_watches: vec![ended("APP-1-x", 410)],
-            artifacts: vec![
-                stored("spec", "/s/spec.md", Some("APP-1-x")),
-                stored("review", "/s/review.md", Some("APP-1-x")),
-                stored("PR draft", "/s/draft.md", Some("APP-1-x")),
-            ],
+            works: vec![work(1, &["APP-1-x"], None), work(2, &["APP-2-y"], None)],
             ..worktree(&["APP-2-y"], &[])
         };
+        let recorded = [
+            dated("spec", "/s/spec.md", 1, None, 1),
+            dated("review", "/s/review.md", 1, None, 2),
+            dated("handoff", "/s/handoff.md", 1, None, 3),
+            dated("PR draft", "/s/draft.md", 1, Some("APP-1-x"), 4),
+        ];
         let rows = [row(
             1,
             RowSection::Info,
@@ -675,74 +925,61 @@ mod tests {
         let view = compose(
             "app",
             &worktree,
+            &recorded,
             &PrsState::default(),
             &rows,
             &no_drafts(),
-            Some("https://t/{id}"),
+            None,
         );
 
-        assert_eq!(view.heading.as_deref(), Some("Stack of 2"));
-        assert!(view.artifacts.is_empty());
-        let ended = &view.branches[0];
+        assert_eq!(view.stack_count, 1);
+        let ended = &view.works[0];
+        assert_eq!(ended.artifacts, [artifact("spec", "/s/spec.md")]);
+        let branch = &ended.branches[0];
         assert_eq!(
-            (ended.title.as_str(), ended.number, ended.pr_status.as_slice()),
-            ("Extract repo", Some(410), ["merged".to_string()].as_slice())
+            (
+                branch.title.as_str(),
+                branch.number,
+                branch.ended.as_deref(),
+                branch.position
+            ),
+            ("Extract repo", Some(410), Some("merged"), None)
         );
-        assert!(ended.rows.is_empty());
-        assert_eq!(
-            ended.artifacts,
-            [
-                artifact("ticket", "https://t/APP-1"),
-                artifact("PR", PR_URL),
-                artifact("spec", "/s/spec.md")
-            ]
-        );
-        assert_eq!(view.branches[1].name.as_deref(), Some("APP-2-y"));
+        assert!(branch.rows.is_empty());
+        assert_eq!(branch.artifacts, [artifact("PR", PR_URL)]);
+        assert_eq!(view.works[1].branches[0].name.as_deref(), Some("APP-2-y"));
     }
 
     #[test]
-    fn ended_branch_in_the_stack_takes_the_ended_watch() {
+    fn ended_branch_in_the_stack_takes_the_ended_watch_and_loses_its_number() {
         let worktree = WorktreeState {
             ended_watches: vec![ended("APP-1-x", 410)],
             ..worktree(&["APP-1-x", "APP-1-y"], &[("APP-1-x", 410)])
         };
 
-        let view = compose(
-            "app",
-            &worktree,
-            &PrsState::default(),
-            &[],
-            &no_drafts(),
-            Some("https://t/{id}"),
-        );
+        let view = plain(&worktree, &PrsState::default(), &[]);
 
-        assert_eq!(view.heading.as_deref(), Some("APP-1 · stack of 2"));
-        assert_eq!(view.artifacts, [artifact("ticket", "https://t/APP-1")]);
-        let ended = &view.branches[0];
+        let all = branches(&view);
         assert_eq!(
-            (ended.title.as_str(), ended.pr_status.as_slice()),
-            ("Extract repo", ["merged".to_string()].as_slice())
+            (all[0].title.as_str(), all[0].ended.as_deref(), all[0].position),
+            ("Extract repo", Some("merged"), None)
         );
-        assert_eq!(ended.artifacts, [artifact("PR", PR_URL)]);
+        assert_eq!(all[0].artifacts, [artifact("PR", PR_URL)]);
+        assert_eq!((all[1].position, view.stack_count), (None, 1));
     }
 
     #[test]
-    fn merged_pr_with_no_ended_watch_keeps_its_link() {
+    fn merged_pr_with_no_ended_watch_is_an_ended_branch_with_its_link() {
         let merged = PrState {
             state: Some("merged".into()),
             ..open_pr(Some((7, "failed")))
         };
 
-        let view = compose(
-            "app",
-            &worktree(&["a/x"], &[("a/x", 410)]),
-            &forge(410, merged),
-            &[],
-            &no_drafts(),
-            None,
-        );
+        let view = plain(&worktree(&["a/x"], &[("a/x", 410)]), &forge(410, merged), &[]);
 
-        assert_eq!(view.branches[0].artifacts, [artifact("PR", PR_URL)]);
+        let branch = branches(&view)[0];
+        assert_eq!(branch.ended.as_deref(), Some("merged"));
+        assert_eq!(branch.artifacts, [artifact("PR", PR_URL)]);
     }
 
     #[test]
@@ -752,21 +989,15 @@ mod tests {
             ..worktree(&["a/x", "a/y"], &[("a/x", 410)])
         };
 
-        let view = compose("app", &worktree, &forge(410, open_pr(None)), &[], &no_drafts(), None);
+        let view = plain(&worktree, &forge(410, open_pr(None)), &[]);
 
-        let branch = &view.branches[0];
-        assert_eq!((branch.number, branch.pr_status.is_empty()), (Some(410), true));
+        let branch = branches(&view)[0];
+        assert_eq!((branch.number, branch.ended.is_none()), (Some(410), true));
     }
 
     #[test]
-    fn pr_draft_shows_after_a_write_that_is_newer_than_the_pr_text() {
-        let draft = |written_at: i64| WorktreeState {
-            artifacts: vec![StoredArtifact {
-                written_at: Some(written_at),
-                ..stored("PR draft", "/s/draft.md", Some("a/x"))
-            }],
-            ..worktree(&["a/x"], &[("a/x", 410)])
-        };
+    fn pr_draft_shows_if_its_file_is_newer_than_the_pr_text() {
+        let worktree = worktree(&["a/x"], &[("a/x", 410)]);
         let forge = forge(
             410,
             PrState {
@@ -774,60 +1005,62 @@ mod tests {
                 ..open_pr(None)
             },
         );
-        let kinds_at = |written_at: i64| {
-            let view = compose("app", &draft(written_at), &forge, &[], &no_drafts(), None);
-            kinds(&view.branches[0].artifacts).join(" ")
+        let kinds_at = |modified: i64| {
+            let recorded = [dated("PR draft", "/s/draft.md", 1, Some("a/x"), modified)];
+            let view = compose("app", &worktree, &recorded, &forge, &[], &no_drafts(), None);
+            kinds(&branches(&view)[0].artifacts).join(" ")
         };
-        let no_pr = WorktreeState {
-            artifacts: vec![stored("PR draft", "/s/draft.md", Some("a/x"))],
-            ..worktree(&["a/x"], &[])
-        };
+        let no_pr = super::tests::worktree(&["a/x"], &[]);
+        let recorded = [dated("PR draft", "/s/draft.md", 1, Some("a/x"), 1)];
 
-        let without_pr = compose("app", &no_pr, &PrsState::default(), &[], &no_drafts(), None);
+        let without_pr = compose("app", &no_pr, &recorded, &PrsState::default(), &[], &no_drafts(), None);
 
-        assert_eq!(kinds(&without_pr.branches[0].artifacts), ["PR draft"]);
+        assert_eq!(kinds(&branches(&without_pr)[0].artifacts), ["PR draft"]);
         assert_eq!(kinds_at(50), "PR");
         assert_eq!(kinds_at(150), "PR PR draft");
     }
 
     #[test]
-    fn different_ticket_keys_stay_with_their_branches() {
-        let worktree = worktree(&["APP-1-x", "APP-2-y"], &[]);
+    fn pr_draft_of_a_branch_that_is_not_in_the_view_is_hidden() {
+        let worktree = worktree(&["a/x"], &[]);
+        let recorded = [dated("PR draft", "/s/draft.md", 1, Some("a/gone"), 1)];
 
         let view = compose(
             "app",
             &worktree,
+            &recorded,
             &PrsState::default(),
             &[],
             &no_drafts(),
-            Some("https://t/{id}"),
+            None,
         );
 
-        assert_eq!(view.heading.as_deref(), Some("Stack of 2"));
-        assert!(view.artifacts.is_empty());
-        assert_eq!(view.branches[0].artifacts, [artifact("ticket", "https://t/APP-1")]);
-        assert_eq!(view.branches[1].artifacts, [artifact("ticket", "https://t/APP-2")]);
+        assert!(view.works.iter().all(|work| work.artifacts.is_empty()));
+        assert!(branches(&view).iter().all(|branch| branch.artifacts.is_empty()));
     }
 
     #[test]
     fn branch_with_no_pr_uses_the_branch_name() {
         let worktree = worktree(&["a/sync"], &[]);
 
-        let plain = compose("app", &worktree, &PrsState::default(), &[], &no_drafts(), None);
+        let plain_view = plain(&worktree, &PrsState::default(), &[]);
         let drafts = BTreeMap::from([("a/sync".to_string(), "Show sync".to_string())]);
-        let drafted = compose("app", &worktree, &PrsState::default(), &[], &drafts, None);
+        let drafted = compose("app", &worktree, &[], &PrsState::default(), &[], &drafts, None);
 
-        let branch = &plain.branches[0];
-        assert_eq!((branch.title.as_str(), branch.number), ("a/sync", None));
+        let branch = branches(&plain_view)[0];
+        assert_eq!(
+            (branch.title.as_str(), branch.number, branch.position),
+            ("a/sync", None, None)
+        );
         assert!(branch.artifacts.is_empty());
-        assert!(plain.artifacts.is_empty());
-        assert_eq!(drafted.branches[0].title, "Show sync");
+        assert_eq!(branches(&drafted)[0].title, "Show sync");
     }
 
     #[test]
-    fn worktree_with_no_stack_puts_its_first_pr_on_the_checked_out_branch() {
+    fn worktree_with_no_work_has_one_view_work() {
         let worktree = WorktreeState {
             branch: Some("main".into()),
+            works: Vec::new(),
             ..worktree(&[], &[])
         };
         let rows = [row(
@@ -837,10 +1070,11 @@ mod tests {
             Some(event(EventKind::Comment, Some(5))),
         )];
 
-        let view = compose("app", &worktree, &PrsState::default(), &rows, &no_drafts(), None);
+        let view = plain(&worktree, &PrsState::default(), &rows);
 
-        assert_eq!(view.branches.len(), 1);
-        let branch = &view.branches[0];
+        assert_eq!(view.works.len(), 1);
+        assert_eq!(view.works[0].id, 0);
+        let branch = branches(&view)[0];
         assert_eq!(
             (branch.name.as_deref(), branch.number, branch.rows.len()),
             (Some("main"), Some(5), 1)
@@ -850,25 +1084,11 @@ mod tests {
     #[test]
     fn passed_pipeline_is_hidden() {
         let worktree = worktree(&["a/x"], &[("a/x", 410)]);
-        let passed = compose(
-            "app",
-            &worktree,
-            &forge(410, open_pr(Some((7, "success")))),
-            &[],
-            &no_drafts(),
-            None,
-        );
-        let failed = compose(
-            "app",
-            &worktree,
-            &forge(410, open_pr(Some((7, "failed")))),
-            &[],
-            &no_drafts(),
-            None,
-        );
+        let passed = plain(&worktree, &forge(410, open_pr(Some((7, "success")))), &[]);
+        let failed = plain(&worktree, &forge(410, open_pr(Some((7, "failed")))), &[]);
 
-        assert_eq!(kinds(&passed.branches[0].artifacts), ["PR"]);
-        assert_eq!(kinds(&failed.branches[0].artifacts), ["PR", "pipeline"]);
+        assert_eq!(kinds(&branches(&passed)[0].artifacts), ["PR"]);
+        assert_eq!(kinds(&branches(&failed)[0].artifacts), ["PR", "pipeline"]);
     }
 
     #[test]
@@ -894,9 +1114,10 @@ mod tests {
             agent,
         ];
 
-        let view = compose("app", &worktree, &PrsState::default(), &rows, &no_drafts(), None);
+        let view = plain(&worktree, &PrsState::default(), &rows);
 
-        let first: Vec<(u64, RowSection, &str)> = view.branches[0]
+        let all = branches(&view);
+        let first: Vec<(u64, RowSection, &str)> = all[0]
             .rows
             .iter()
             .map(|row| (row.id, row.section, row.kind.as_str()))
@@ -905,9 +1126,35 @@ mod tests {
             first,
             [(2, RowSection::NeedsYou, "comment"), (1, RowSection::Info, "pipeline")]
         );
-        assert_eq!(view.branches[0].rows[0].what, "@bob: \"fix it\"");
-        let second = &view.branches[1].rows[0];
+        assert_eq!(all[0].rows[0].what, "@bob: \"fix it\"");
+        let second = &all[1].rows[0];
         assert_eq!((second.kind.as_str(), second.what.as_str()), ("agent", "Fixed lint"));
+    }
+
+    #[test]
+    fn view_text_has_the_layout_of_the_band() {
+        let mut worktree = WorktreeState {
+            works: vec![work(1, &["APP-1-x"], Some("Add login")), work(2, &["APP-1-y"], None)],
+            ended_watches: vec![ended("APP-1-x", 40)],
+            ..worktree(&["APP-1-y", "APP-1-z"], &[])
+        };
+        worktree.works[1].phase = Some(Phase::Plan);
+        let recorded = [dated("plan", "/p.md", 2, None, 1)];
+
+        let view = compose(
+            "app",
+            &worktree,
+            &recorded,
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            None,
+        );
+
+        assert_eq!(
+            view_text(&view),
+            "[APP-1] Add login\nstack of 2\nwork 1\n  PR  merged Extract repo !40\nwork 2 · plan\n  plan  /p.md\n  1 APP-1-y\n  2 APP-1-z\n"
+        );
     }
 
     #[test]
@@ -973,12 +1220,11 @@ mod tests {
         let view = compose_hub("app-hub", Path::new("/r"), &rows, &PrsState::default());
 
         assert!(view.hub);
-        let numbers: Vec<Option<u64>> = view.branches.iter().map(|branch| branch.number).collect();
+        assert_eq!((view.works.len(), view.ticket.is_none()), (1, true));
+        let all = branches(&view);
+        let numbers: Vec<Option<u64>> = all.iter().map(|branch| branch.number).collect();
         assert_eq!(numbers, [Some(12), Some(14), None]);
-        assert_eq!(view.branches[2].title, "main");
-        assert_eq!(
-            view.branches[2].artifacts,
-            [artifact("pipeline", "https://g/a/b/-/pipelines/9")]
-        );
+        assert_eq!(all[2].title, "main");
+        assert_eq!(all[2].artifacts, [artifact("pipeline", "https://g/a/b/-/pipelines/9")]);
     }
 }
