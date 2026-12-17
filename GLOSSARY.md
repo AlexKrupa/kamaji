@@ -38,7 +38,7 @@ the GitLab-specific files use GitLab words.
 | trunk | The branch that `origin/HEAD` of the repo points to |
 | multiplexer | herdr or Rex. `bin/mux.sh` is its interface. |
 | workspace, tab, pane | Multiplexer parts. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
-| work | A task in a worktree: a range of 0 to N stack branches, from its first branch up to the first branch of the next work, or one session outside a git repo. It has a ticket or no ticket, a kind, a phase, and a size. `/work` starts it with `watchd work`. A work with 0 branches is a probe or a report on trunk. |
+| work | A task in a worktree: 0 to N stack branches, or one session outside a git repo. A branch is in one work and stays in it. A new work takes only its first branch. It has a ticket or no ticket, a kind, a phase, and a size. `/work` starts it with `watchd work`. A work with 0 branches is a probe or a report on trunk. |
 | active work | The newest work of a worktree |
 
 ## Forge

@@ -72,7 +72,7 @@ pub struct WorktreeState {
     pub ended_watches: Vec<EndedWatch>,
 }
 
-/// A range of stack branches, from its first branch up to the first branch of the next work.
+/// Stack branches of a worktree. A branch is in one work and stays in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Work {
     /// 1, 2, ... in each worktree.
