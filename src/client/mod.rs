@@ -517,7 +517,6 @@ pub fn config(args: Vec<String>) -> i32 {
     0
 }
 
-/// The skill of `phase` in `phases.toml` of the adapter, resolved with `[skills]`.
 fn phase_skill(config: &crate::config::Config, phase: &str) -> Result<String, String> {
     let path = workflow_folder().join(&config.workflow.adapter).join("phases.toml");
     let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
