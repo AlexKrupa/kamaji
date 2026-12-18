@@ -88,3 +88,21 @@ fn config_get_prints_a_list_one_item_on_each_line() {
     );
     assert_eq!((empty.code, empty.out.as_str()), (0, ""), "{}", empty.err);
 }
+
+#[test]
+fn config_get_prints_the_mapped_skill_or_the_same_name() {
+    let env = TestEnv::new();
+    write_user_file(
+        &env,
+        "[skills]\ndraft-pr = \"mr\"\ndraft-ticket = \"work:jira-ticket\"\n",
+    );
+    std::fs::write(env.repo.join(".watchd.toml"), "[skills]\ndraft-pr = \"repo-mr\"\n").unwrap();
+
+    let mapped = config_get(&env, &env.repo, &["skills.draft-pr"]);
+    let plugin = config_get(&env, &env.repo, &["skills.draft-ticket"]);
+    let same = config_get(&env, &env.repo, &["skills.review-me"]);
+
+    assert_eq!((mapped.code, mapped.out.as_str()), (0, "repo-mr"), "{}", mapped.err);
+    assert_eq!(plugin.out, "work:jira-ticket");
+    assert_eq!((same.code, same.out.as_str()), (0, "review-me"), "{}", same.err);
+}

@@ -566,6 +566,10 @@ from a design spec that the user approved.
 - W11.11 (spec) `watchd config get <key> [--repo PATH]` prints one merged config value, or nothing
   for an unset key. It needs no daemon. With an invalid file or an unknown key, it prints the error
   and exits with code 1.
+- W11.12 (spec) The `[skills]` table of the config maps a skill name to the skill that runs in its
+  place, for example a wrapper with local conventions. `watchd config get skills.<name>` prints the
+  mapped skill, or `<name>` with no entry. A key or a value that is not a skill name (`a-z`, `0-9`,
+  `-`, with an optional `plugin:` prefix) is a config error that names `skills.<name>`.
 
 ## W12 Reports
 

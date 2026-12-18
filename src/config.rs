@@ -23,6 +23,7 @@ pub struct Config {
     pub routes: Routes,
     pub ticket: Ticket,
     pub workflow: Workflow,
+    pub skills: Skills,
 }
 
 impl Default for Config {
@@ -192,6 +193,18 @@ pub struct Workflow {
     pub adapter: String,
 }
 
+/// A skill that runs in place of another skill, for example a wrapper with local conventions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Skills(pub BTreeMap<String, String>);
+
+impl Skills {
+    /// The skill to run for `name`: its mapped skill, else `name`.
+    pub fn resolve<'a>(&'a self, name: &'a str) -> &'a str {
+        self.0.get(name).map_or(name, String::as_str)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ticket {
@@ -339,6 +352,14 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     if !is_name(&config.workflow.adapter) {
         return Err(error("workflow.adapter", ConfigError::new(path, NAME_RULE)));
     }
+    for (name, skill) in &config.skills.0 {
+        if !is_skill_name(name) || !is_skill_name(skill) {
+            return Err(error(
+                &format!("skills.{name}"),
+                ConfigError::new(path, SKILL_NAME_RULE),
+            ));
+        }
+    }
     Ok(config)
 }
 
@@ -349,6 +370,15 @@ fn is_name(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+const SKILL_NAME_RULE: &str = "a skill name has only a-z, 0-9, and -, with an optional `plugin:` prefix";
+
+fn is_skill_name(text: &str) -> bool {
+    match text.split_once(':') {
+        Some((plugin, skill)) => is_name(plugin) && is_name(skill),
+        None => is_name(text),
+    }
 }
 
 /// The message with the line, because the full text of the toml crate has several lines.
@@ -573,6 +603,13 @@ mod tests {
         let text = error.to_string();
         assert!(text.starts_with(&format!("{}: ", user.display())), "{text}");
         assert!(text.contains("nope"), "{text}");
+    }
+
+    #[test]
+    fn skill_value_with_a_bad_name_is_an_error() {
+        let text = project_error("skill-name", "[skills]\ndraft-pr = \"My MR\"\n");
+
+        assert!(text.contains("skills.draft-pr"), "{text}");
     }
 
     fn project_error(name: &str, text: &str) -> String {

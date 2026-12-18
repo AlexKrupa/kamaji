@@ -460,6 +460,7 @@ fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> R
 }
 
 /// `config get KEY [--repo PATH]`: the merged value, one line for each item of a list of strings,
+/// the skill to run for `skills.<name>`,
 /// or nothing for an unset key. It needs no daemon.
 pub fn config(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
@@ -487,6 +488,10 @@ pub fn config(args: Vec<String>) -> i32 {
         Ok(config) => config,
         Err(error) => return die(&error.to_string()),
     };
+    if let Some(name) = key.strip_prefix("skills.") {
+        println!("{}", config.skills.resolve(name));
+        return 0;
+    }
     let tree = serde_json::to_value(config).unwrap_or_default();
     let value = key.split('.').try_fold(&tree, |value, part| value.get(part));
     match value {

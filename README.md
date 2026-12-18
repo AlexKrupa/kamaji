@@ -184,6 +184,9 @@ adapter = "superpowers"
   `ticket.placeholder` with `watchd config get`.
 - `workflow.adapter` is a folder name under `~/.config/agents/workflow/`. The default is
   `superpowers`. `exec.sh` reads it with `watchd config get workflow.adapter`.
+- `[skills]` maps a skill name to the skill that runs in its place, for example a wrapper with
+  local conventions: `draft-pr = "mr"`. `watchd config get skills.draft-pr` prints `mr`, and a name
+  with no entry prints the same name. The workflow resolves each skill of `phases.toml` this way.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.

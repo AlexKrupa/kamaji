@@ -25,3 +25,5 @@ notify = false
 
 [workflow]
 adapter = "superpowers"
+
+[skills]
