@@ -151,12 +151,15 @@ and sets the kind. Each term answers one question.
 | `trivial` | A size with no spec. The review runs only after the user approves it. |
 | `bounded` | A size with a spec and no plan |
 | `architectural` | A size with a spec and a plan |
+| main session | The session of a work that talks to the user. It runs the pipeline from the entry phase to the PR draft, and starts the subagents of the implementation and the review. |
+| subagent | A session that the main session starts with a fresh context for one part of the work. It reports to the main session. |
+| chain | A sequence of plan tasks that depend on each other. One subagent implements one chain. A bounded spec is one chain. |
 | adapter | The folder `workflow/<adapter>/` that connects one set of workflow skills, from a plugin or own. `workflow.adapter` of the config has its name. |
 | `phases.toml` | An adapter file: the skill of each phase |
 | `rules.md` | An adapter file: the rules that override other skills and hooks, from the entry phase on |
 | `progress.sh` | An adapter file: `<plan>` prints `N M`, the done and total tasks, or nothing. `watchd` runs it. |
-| `execution.sh`, `execution.md` | Adapter files for `exec`: the modes and the skill of each, and the rule to pick a mode |
-| `open-findings.sh` | An adapter file: it lists the open findings for the review session |
+| `execution.md` | An adapter file: the plan handoff, the execution skill of a chain subagent, the end of execution, the plan workspace, and the open findings |
+| `open-findings.sh` | An adapter file: it lists the open findings for the review subagent |
 | progress | The done and total tasks of a plan (`N/M`) |
 
 ## Tickets

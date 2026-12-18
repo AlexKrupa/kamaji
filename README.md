@@ -183,7 +183,7 @@ adapter = "superpowers"
 - The ticket id of a branch name links to `ticket.url`. The skills read `ticket.url` and
   `ticket.placeholder` with `watchd config get`.
 - `workflow.adapter` is a folder name under `~/.config/agents/workflow/`. The default is
-  `superpowers`. `exec.sh` reads it with `watchd config get workflow.adapter`.
+  `superpowers`. The workflow reads it with `watchd config get workflow.adapter`.
 - `[skills]` maps a skill name to the skill that runs in its place, for example a wrapper with
   local conventions: `draft-pr = "mr"`. `watchd config get skills.draft-pr` prints `mr`, and a name
   with no entry prints the same name. The workflow resolves each skill of `phases.toml` this way.
