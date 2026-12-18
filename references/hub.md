@@ -31,10 +31,11 @@ items and removes them when GitLab shows that their cause is gone.
 
 For each result with exit `0`, do these steps:
 
-1. For each `trunk-failed` event, do "Auto-debug". For each other event with `ask`, do "Ask of a
-   custom route". Start no agent for an `opened` or `todo` event with no `ask`. The daemon starts
-   the review and bump agents (see "Review and bump agents"). Such an event comes if the daemon
-   cannot read the PR author. A new hub session also gets the pending items of the hub. Each
+1. For each event whose `ask` has `failed`, do "Failed agent start". For each other `trunk-failed`
+   event, do "Auto-debug". For each other event with `ask`, do "Ask of a custom route". Start no
+   agent for an `opened` or `todo` event with no `ask`. The daemon starts the review and bump
+   agents (see "Review and bump agents"). Such an event comes if the daemon cannot read the PR
+   author. A new hub session also gets the pending items of the hub. Each
    action gives a cell: the Proposal or result text of a row.
 2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
    success. The view of the watch shows the rows. Then write one short line in the chat, or
@@ -69,8 +70,45 @@ the review request, while the PR is not a draft. A draft PR waits until it is re
 works in its own herdr workspace. After a bump agent starts, the view shows
 `The bump agent of <old branch> is stale` for each older bump agent of the same dependency. Its
 workspace stays, because it can contain changes. The `opened` event of a PR of a person goes away
-with no row. If the start fails, the view shows the error text, and the row stays a pending item.
-The user fixes the cause.
+with no row. If the start fails, the event comes to you with `ask` (see "Failed agent start"), and
+the row stays a pending item.
+
+## Failed agent start
+
+An event whose `ask` has `failed` is a failed agent start of the daemon, of any route. `failed` is
+the stderr text of the start, and `route` is the route. The row stays a pending item in Needs you
+until you answer the ask, and `failed` is its cell. Run the command "Answer an ask" of the forge
+file, in the repo, as in "Answer the ask":
+
+- `failed` has `diverged`, and the event has a `number`: do "Stale branch".
+- Else, write the error to the user. The user fixes the cause. If the user asks for the start,
+  answer with `--action start`. If the user starts the work in another way, or does not want it,
+  answer with `--action skip`.
+
+After `start` with exit `0`, use the printed cell and put the row in `agent`. After exit `1`, the
+stderr text is the cell, and the ask stays.
+
+### Stale branch
+
+The local branch `<branch>` (the `branch` of the event) and `origin/<branch>` diverged. A bot can
+use the branch name of an older PR again, and the local branch can be from that older PR.
+
+1. Run `git fetch origin <default>` in the repo. `<default>` is the trunk.
+2. Get the author email of each commit of the old branch that is not on the trunk:
+   `git log --format=%ae origin/<default>..<branch>`. Get the email of the user:
+   `git config user.email`.
+3. Find the worktree of the branch: the `worktree` line before `branch refs/heads/<branch>` in
+   `git worktree list --porcelain`. If it exists, `git -C <worktree> status --porcelain` shows its
+   local changes.
+4. If no commit has the email of the user, and the branch has no worktree or a worktree with no
+   local changes, the branch is stale:
+   1. Keep the old commits: `git branch <branch>-stale-<YYYY-MM-DD> <branch>`, with the date of
+      today.
+   2. Answer with `--action start --reset-local`. The start moves `<branch>` and its worktree to
+      `origin/<branch>`.
+   3. Add `, old commits in <branch>-stale-<YYYY-MM-DD>` to the cell.
+5. Else, ask the user, and tell what you found: the commits of the user, or the local changes. Then
+   answer as the user decides.
 
 ## Manual mode
 

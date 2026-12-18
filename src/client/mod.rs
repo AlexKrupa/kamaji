@@ -524,6 +524,7 @@ pub async fn route(args: Vec<String>) -> i32 {
     let mut number = None;
     let mut row = None;
     let mut note = None;
+    let mut reset_local = false;
     let mut action = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -544,6 +545,7 @@ pub async fn route(args: Vec<String>) -> i32 {
                 Some(text) => note = Some(text),
                 None => return die("--note needs a text"),
             },
+            "--reset-local" => reset_local = true,
             "--action" => match args.next() {
                 Some(value) => action = Some(value),
                 None => return die("--action needs an action"),
@@ -562,6 +564,7 @@ pub async fn route(args: Vec<String>) -> i32 {
     let choice = match (number, row) {
         (Some(_), Some(_)) => return die("give one of --pr and --row"),
         (None, None) => return die("route needs --pr or --row"),
+        (Some(_), None) if reset_local => return die("--reset-local needs --row"),
         (Some(number), None) => match (RouteAction::parse(&action_text), &note) {
             (_, Some(_)) => return die("--note needs --row"),
             (Some(action), None) => RouteChoice::Action(number, action),
@@ -585,7 +588,14 @@ pub async fn route(args: Vec<String>) -> i32 {
         RouteChoice::Action(number, action) => ask_ok(&client, &Request::Route { key, number, action }).await,
         RouteChoice::Answer(row, action) => {
             let note = note.unwrap_or_default();
-            match ask(&client, &Request::Answer { key, row, action, note }, true).await {
+            let answer = Request::Answer {
+                key,
+                row,
+                action,
+                note,
+                reset_local,
+            };
+            match ask(&client, &answer, true).await {
                 Ok(Response::Cell { text }) => {
                     println!("{text}");
                     0

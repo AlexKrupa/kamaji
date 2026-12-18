@@ -369,7 +369,8 @@ from a design spec that the user approved.
   no notification.
 - W8.24 (spec) When an agent already works on the branch, the router starts no agent, and the cell
   is `An agent works on the branch` in the Agent section.
-- W8.25 When an agent start fails, its stderr text is the cell, and the row stays pending.
+- W8.25 When an agent start fails, its stderr text is the cell, the row stays pending, and the hub
+  agent gets the event with the error (W28.25).
 - W8.26 (spec) If the list of agents fails in the stale check, the report shows no stale rows, and
   the daemon log has the error.
 - W8.27 The router starts review and bump agents on the existing branch with no ticket id or
@@ -537,7 +538,8 @@ from a design spec that the user approved.
 - W10.24 The error text of an ended watch contains its key, except the upgrade error of W10.17.
 - W10.25 (spec) The first event line of a row with an agent start of the hub has a `route` field
   with the action and the `notify` value of the route. The other event lines have no `route`
-  field. The router decides before the daemon writes the event lines.
+  field. A row with an ask, also after a failed start, has no `route` field. The router decides
+  before the daemon writes the event lines.
 - W10.26 (spec) A failed agent start, or a start on a branch with an agent, writes a
   `start-failed` line with the title, the route name as the action, the error text, and the PR
   number. The number is null for a start with no PR, for example `debug`.
@@ -1242,9 +1244,9 @@ from a design spec that the user approved.
   goes to the hub inbox as a `trunk-failed` event with `ask`: `route`, `text`, and `workspaces`, the
   branches of the open `*/debug-*` workspaces. If the list of workspaces failed, `ask` has `error`
   with the error text in place of the branches.
-- W28.7 (spec) `watchd route --row <row> --action start|skip [--note <text>] [--repo PATH]` answers
-  an ask. `--pr` and `--row` exclude each other. `watchd route --pr <number> --action
-  bump|review|none` sets the route of a PR.
+- W28.7 (spec) `watchd route --row <row> --action start|skip [--note <text>] [--reset-local]
+  [--repo PATH]` answers an ask. `--pr` and `--row` exclude each other. `watchd route --pr
+  <number> --action bump|review|none` sets the route of a PR.
 - W28.8 (spec) `start` makes the daemon start the agent of the route, with the note as `{note}`.
   The command prints the cell (`Route debug: agent started`) and exits 0. If the start fails, it
   prints the cell on stderr and exits 1, and the ask stays for a retry.
@@ -1253,7 +1255,8 @@ from a design spec that the user approved.
   error text has the row number.
 - W28.11 (spec) With no `ticket.placeholder`, the daemon asks no question. The row is a handled row
   with the cell `No placeholder id in the watchd config, no <name> agent`, and the hub agent gets no
-  event. If the config loses the placeholder id before the answer, the daemon starts no agent and
+  event. If the config loses the placeholder id before the answer to a route that starts a new
+  branch, the daemon starts no agent and
   writes no `start-failed` line. The command prints the cell `No placeholder id in the watchd
   config, no <name> agent` on stderr and exits 1, and the ask stays.
 - W28.12 (spec) A failed start, or exit code 5, writes a `start-failed` line (W10.26). The cell is
@@ -1281,15 +1284,16 @@ from a design spec that the user approved.
   watched MRs. An own comment matches a comment route only on an MR that a session watches. A
   comment route with no `author` matches the comments of each user.
 - W28.18 (spec) Each MR and route pair starts one agent. The pairs are in `routes/KEY.json` of the
-  state folder and survive a restart. The daemon reserves a pair before the start and frees it after
-  a failed start. A label that is removed and added again starts no second agent. An ask also
-  reserves its pair: after `skip`, no later match starts that route for the MR.
+  state folder and survive a restart. The daemon reserves a pair before the start, and frees it
+  only after a start on a branch with an agent (exit code 5). A label that is removed and added
+  again starts no second agent. An ask also reserves its pair: after `skip`, no later match starts
+  that route for the MR. A failed start is an ask (W28.25), so it keeps its pair.
 - W28.19 (spec) With a live hub in `auto` mode, a matched event of a watch starts the route from the
   main repo of the hub, on a new branch from the trunk, and does not wake the watch agent. An ask
   goes to the hub inbox. With no live hub, a matched event of a watch is an ask with the daemon item
   `ask:<route>:<number>` (W28.20), and the next hub session gets it. In `manual` mode, a comment
   event goes to the watch, and a `labels` event is an Info row of the watch. A failed start on a
-  watch row is a handled row with the error cell.
+  watch row is an ask in the hub inbox (W28.25).
 - W28.20 (spec) An asked row with no hub item gets the daemon item `ask:<route>:<number>`. `watchd
   route --row` finds it by this item, and a new hub session gets it again. `skip` and a successful
   `start` remove the item.
@@ -1304,6 +1308,14 @@ from a design spec that the user approved.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
   list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With no
   `ticket.placeholder` there is no ask (W28.11).
+
+- W28.25 (spec) An agent start of any route that fails (exit code 1, not 5) is an ask. The event
+  goes to the hub inbox and wakes the hub agent. Its `ask` has `route`, `text`, and `failed`, the
+  stderr text of the start. The stderr text is the cell of the row. An asked row with no hub item
+  gets the daemon item `ask:<route>:<number>` (W28.20), so the row stays in Needs you until an
+  answer or the end of the PR. `start` tries the start again. With `--reset-local`, a start on the
+  PR branch gives `work-start.sh` the flag `--reset-local`. A start on the PR branch (`review`,
+  `bump`, or a route with the role `bot`) needs no `ticket.placeholder`.
 
 ## W29 Assignment
 

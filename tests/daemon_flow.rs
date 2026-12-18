@@ -645,6 +645,65 @@ fn answer_after_a_daemon_restart_starts() {
     assert_eq!(run.out.trim(), "Route debug: agent started");
 }
 
+/// A new bump PR of a bot. The user has no to-do item of it.
+const BUMP_OPENED: &str = r#"{"kind":"opened","number":21,"title":"Update bar to v3","url":"u/21","actor":"renovate-bot","detail":"opened","branch":"renovate/bar-3.x","author":"renovate-bot"}"#;
+
+const DIVERGED: &str = "work-start: cannot update renovate/bar-3.x: fetch-gitlab-mr: local renovate/bar-3.x \
+and origin/renovate/bar-3.x diverged, reconcile them and re-run";
+
+/// A live hub with a waiting client gets the bump PR, and the bump agent does not start. Returns
+/// the first event of the client.
+fn failed_bump_start(w: &Watchd) -> serde_json::Value {
+    live_hub(w);
+    std::fs::write(w.workspaces().join("start"), DIVERGED).unwrap();
+    let hub = w.start(w.wait_command());
+    wait_for(5, || w.waiting(&w.session_id()));
+
+    w.events("app", &[BUMP_OPENED.to_string()]);
+    let run = hub.wait(10).expect("the hub client gets the failed start");
+
+    serde_json::from_str(run.out.lines().next().unwrap_or_default()).unwrap()
+}
+
+#[test]
+fn failed_bump_start_wakes_the_hub_with_the_error_and_stays_in_needs_you() {
+    let w = Watchd::new();
+
+    let event = failed_bump_start(&w);
+    let report = w.report("{}", &["--print"]);
+
+    assert_eq!(event["kind"], "opened", "{event}");
+    assert_eq!(event["ask"]["route"], "bump", "{event}");
+    assert_eq!(event["ask"]["failed"], DIVERGED, "{event}");
+    let row = report
+        .out
+        .lines()
+        .find(|line| line.contains("Update bar to v3"))
+        .unwrap_or_default();
+    assert!(row.contains("Needs you") && row.contains("diverged"), "{}", report.out);
+    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    assert!(items.contains("ask:bump:21"), "{items}");
+}
+
+#[test]
+fn answer_start_with_reset_local_starts_the_bump_agent_with_no_placeholder() {
+    let w = Watchd::new();
+    let row = failed_bump_start(&w)["row"].to_string();
+    std::fs::write(w.workspaces().join("start"), "ok").unwrap();
+
+    let run = w.client(&["route", "--row", &row, "--action", "start", "--reset-local"]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(run.out.trim(), "Route bump: agent started");
+    let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
+    assert!(
+        calls.contains("start_agent renovate/bar-3.x --reset-local bump u/21"),
+        "{calls}"
+    );
+    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    assert!(!items.contains("ask:bump:21"), "{items}");
+}
+
 /// A released review request of a PR of another author, which starts a review agent.
 const REVIEW_REQUEST: &str = r#"{"kind":"todo","number":6,"title":"Add bar","url":"u/6","actor":"anna","detail":"review_requested","branch":"ABC-2/bar","item":"todo:12","author":"bob","waited":true}"#;
 

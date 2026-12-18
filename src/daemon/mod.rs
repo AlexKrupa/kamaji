@@ -36,7 +36,7 @@ use crate::local::{
 use crate::paths::{StateDirs, home};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
 use crate::protocol::Answer;
-use crate::router::execute::{ExecuteContext, event_routes, execute, new_start, run_start};
+use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start};
 use crate::router::retry::Retry;
 use crate::router::{self, Action, Facts, RouteStart, Routing};
 use crate::view::View;
@@ -522,21 +522,26 @@ impl Daemon {
             Some((decisions, config)) => event_routes(decisions, config),
             None => BTreeMap::new(),
         };
+        // Each agent start can ask after a failed start.
         let route_starts: BTreeMap<u64, RouteStart> = hub
             .iter()
             .flat_map(|(decisions, _)| decisions)
-            .filter_map(|decision| {
-                let Action::StartRoute(start) = &decision.action else {
-                    return None;
-                };
-                Some((decision.row, start.clone()))
-            })
+            .filter_map(|decision| Some((decision.row, decision.action.route_start()?)))
             .collect();
         // The hub and a watch can route one MR at the same time. A pair counts as started before
         // the lock is free.
-        let reserved: Vec<(String, u64)> = route_starts
-            .values()
-            .filter_map(|start| Some((start.route.clone(), start.number?)))
+        let reserved: Vec<(String, u64)> = hub
+            .iter()
+            .flat_map(|(decisions, _)| decisions)
+            .filter_map(|decision| match &decision.action {
+                Action::StartRoute(start) => Some((start.route.clone(), start.number?)),
+                Action::StartReview { .. }
+                | Action::StartBump { .. }
+                | Action::RetryJob { .. }
+                | Action::ReportOnly { .. }
+                | Action::Dismiss
+                | Action::AskAgent => None,
+            })
             .collect();
         for (route, number) in &reserved {
             memory.store.mark_started(&target.slug, route, *number);
@@ -618,7 +623,14 @@ impl Daemon {
 
     /// Each asked row has an item. A row with no item is resolved and loses its ask entry. The lock
     /// is free during the start, as in `route`.
-    pub async fn answer(&self, key: &str, row: u64, action: Answer, note: &str) -> Result<Option<String>, String> {
+    pub async fn answer(
+        &self,
+        key: &str,
+        row: u64,
+        action: Answer,
+        note: &str,
+        reset_local: bool,
+    ) -> Result<Option<String>, String> {
         let no_ask = || format!("no pending ask for row {row}");
         let (start, ask, repo, config) = {
             let memory = self.lock().await;
@@ -641,20 +653,21 @@ impl Daemon {
             }
             Answer::Start => {
                 // A config error is no failed start: the ask stays, with no `start-failed` line.
-                let new_start = match new_start(&config, &start, note) {
-                    Ok(new_start) => new_start,
+                let launch = match new_start(&config, &start, note, reset_local) {
+                    Ok(launch) => launch,
                     Err(cell) => {
                         let memory = self.lock().await;
                         memory.store.save_ask(key, row, &start, &ask);
                         return Err(cell);
                     }
                 };
-                match run_start(self.workspaces.as_ref(), &repo, &start, new_start) {
+                match run_start(self.workspaces.as_ref(), &repo, &start.route, launch) {
                     Ok((cell, _)) => {
                         self.lock().await.store.remove_ask_item(key, &start);
                         Ok(Some(cell))
                     }
-                    Err(cell) => {
+                    Err(error) => {
+                        let cell = error_cell(error);
                         let line =
                             start_failed_line(now_seconds(), key, start.number, &start.route, &start.title, &cell);
                         let memory = self.lock().await;

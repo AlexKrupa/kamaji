@@ -83,10 +83,14 @@ sleep "${MOCK_SLEEP:-0}"
 { printf '%s\n' "$@"; cat; } >"$MOCK_AFTER_TURN.part" && mv "$MOCK_AFTER_TURN.part" "$MOCK_AFTER_TURN"
 EOF
 # Fake glab: fetch-gitlab-mr.sh needs it on PATH. The fetch subcommand makes no glab call.
+# MOCK_GLAB_COMMIT_MRS is the MR list of each commit (default: none).
 cat >"$tmp/bin/glab" <<'EOF'
 #!/bin/sh
 printf 'glab %s\n' "$*" >>"$MOCK_LOG"
 if [ "$1 $2" = "mr list" ] && [ -n "${MOCK_GLAB_MRS:-}" ]; then echo "$MOCK_GLAB_MRS"; exit 0; fi
+case "$1 $2" in
+  "api projects/:id/repository/commits/"*/merge_requests) echo "${MOCK_GLAB_COMMIT_MRS:-[]}"; exit 0 ;;
+esac
 if [ "$1 $2" = "api user" ] && [ -n "${MOCK_GLAB_USER:-}" ]; then
   echo "{\"username\":\"$MOCK_GLAB_USER\"}"; exit 0
 fi
@@ -769,7 +773,61 @@ check "existing diverged: exit 1" 1 "$code"
 check "existing diverged: message" "work-start: cannot update ABC-5/review-me: fetch-gitlab-mr: local \
 ABC-5/review-me and origin/ABC-5/review-me diverged, reconcile them and re-run" "$err"
 check "existing diverged: branch not moved" "$before" "$(git -C "$work" rev-parse ABC-5/review-me)"
-check "existing diverged: no herdr call" "" "$(side_calls)"
+check "existing diverged: no herdr call" "" "$(side_calls | grep '^herdr')"
+
+# A bot reuses the branch name of a merged MR: the local branch is the head of that MR, and origin
+# has a new branch from trunk. Sets $old_head and $merged, the MR list of the old head.
+reused_branch() {
+  fresh_repo
+  push_branch renovate/foo
+  git -C "$work" fetch -q origin
+  git -C "$work" branch -q --no-track renovate/foo origin/renovate/foo
+  old_head=$(git -C "$work" rev-parse renovate/foo)
+  git -C "$d/other" switch -q -C renovate/foo main
+  git -C "$d/other" commit -q --allow-empty -m 'new bump'
+  git -C "$d/other" push -q --force-with-lease origin renovate/foo
+  merged=$(printf '[{"iid":4,"state":"merged","source_branch":"renovate/foo","sha":"%s"}]' "$old_head")
+}
+
+reused_branch
+MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+check "existing merged head: exit 0" 0 "$code"
+check "existing merged head: local branch at the remote tip" \
+  "$(remote_tip renovate/foo)" "$(git -C "$work" rev-parse renovate/foo)"
+check "existing merged head: one glab call for the MRs of the local tip" \
+  "glab api projects/:id/repository/commits/$old_head/merge_requests" "$(grep '^glab' "$MOCK_LOG")"
+
+reused_branch
+git -C "$work" worktree add -q "$d/old" renovate/foo
+MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+check "existing merged head in a clean worktree: exit 0" 0 "$code"
+check "existing merged head in a clean worktree: worktree at the remote tip" \
+  "$(remote_tip renovate/foo)" "$(git -C "$d/old" rev-parse HEAD)"
+
+reused_branch
+git -C "$work" worktree add -q "$d/old" renovate/foo
+touch "$d/old/draft.txt"
+MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+check "existing merged head with local changes: exit 1" 1 "$code"
+check "existing merged head with local changes: the diverged error" "work-start: cannot update \
+renovate/foo: fetch-gitlab-mr: local renovate/foo and origin/renovate/foo diverged, reconcile them \
+and re-run" "$err"
+check "existing merged head with local changes: branch not moved" \
+  "$old_head" "$(git -C "$work" rev-parse renovate/foo)"
+
+reused_branch
+git -C "$work" switch -q renovate/foo
+git -C "$work" commit -q --allow-empty -m local
+git -C "$work" switch -q main
+before=$(git -C "$work" rev-parse renovate/foo)
+MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+check "existing diverged local commit: exit 1" 1 "$code"
+check "existing diverged local commit: the diverged error" "work-start: cannot update \
+renovate/foo: fetch-gitlab-mr: local renovate/foo and origin/renovate/foo diverged, reconcile them \
+and re-run" "$err"
+check "existing diverged local commit: branch not moved" \
+  "$before" "$(git -C "$work" rev-parse renovate/foo)"
+check "existing diverged local commit: no herdr call" "" "$(side_calls | grep '^herdr')"
 
 # Existing local branch diverged from origin, with --reset-local.
 fresh_repo

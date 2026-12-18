@@ -45,7 +45,9 @@
 # creates it from origin. Then the same as "new" mode. --no-track skips the git-spice tracking, for
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
-# with no local changes. The local commits go.
+# with no local changes. The local commits go. With no --reset-local, a local NAME that diverged
+# from origin moves to the origin tip only if it is the head of a merged MR of NAME and its
+# worktree has no local changes: a bot can reuse the branch name of a merged MR.
 # In each mode, `watchd work` starts a new work in the worktree of the branch, before `watchd role`.
 # --ticket-title TITLE gives it the title of the ticket, with `--title`.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
@@ -352,21 +354,43 @@ track() {
     || fail "git-spice branch track failed"
 }
 
+# Moves the local branch to the origin tip, also in its worktree with no local changes.
+reset_branch() {
+  local checkout
+  checkout=$(worktree_of "$branch")
+  if [[ -n $checkout ]]; then
+    [[ -z $(git -C "$checkout" status --porcelain) ]] \
+      || die "cannot reset $branch: $checkout has local changes"
+    git -C "$checkout" reset --hard --quiet "origin/$branch"
+  else
+    git -C "$main" branch --force --quiet "$branch" "origin/$branch"
+  fi
+}
+
+# True if the local branch is the head of a merged MR of the branch, and its worktree has no local
+# changes. A bot that reuses the branch name of a merged MR gives this case. The forge keeps the
+# head of the MR, so a reset loses no commit.
+merged_head() {
+  local checkout tip
+  checkout=$(worktree_of "$branch")
+  [[ -z $checkout || -z $(git -C "$checkout" status --porcelain) ]] || return 1
+  tip=$(git -C "$main" rev-parse "refs/heads/$branch")
+  (cd "$main" && glab api "projects/:id/repository/commits/$tip/merge_requests" 2>/dev/null) \
+    | jq -e --arg tip "$tip" --arg branch "$branch" \
+      'any(.[]; .state == "merged" and .source_branch == $branch and .sha == $tip)' >/dev/null
+}
+
 if [[ -n $existing ]]; then
   if git -C "$main" ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
     if [[ -n $reset_local ]]; then
       git -C "$main" fetch --quiet origin "$branch" || die "git fetch origin $branch failed"
-      checkout=$(worktree_of "$branch")
-      if [[ -n $checkout ]]; then
-        [[ -z $(git -C "$checkout" status --porcelain) ]] \
-          || die "cannot reset $branch: $checkout has local changes"
-        git -C "$checkout" reset --hard --quiet "origin/$branch"
-      else
-        git -C "$main" branch --force --quiet "$branch" "origin/$branch"
-      fi
+      reset_branch
     fi
-    out=$(cd "$main" && "$bin/fetch-gitlab-mr.sh" fetch "$branch" 2>&1) \
-      || die "cannot update $branch: $out"
+    # The fetch updates origin/<branch> also when the branches diverged.
+    if ! out=$(cd "$main" && "$bin/fetch-gitlab-mr.sh" fetch "$branch" 2>&1); then
+      if [[ $out != *diverged* ]] || ! merged_head; then die "cannot update $branch: $out"; fi
+      reset_branch
+    fi
   elif ! git -C "$main" show-ref --verify --quiet "refs/heads/$branch"; then
     die "branch not found in the local repo or on origin: $branch"
   fi

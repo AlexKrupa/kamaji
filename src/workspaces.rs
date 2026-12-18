@@ -23,6 +23,8 @@ pub struct AgentStart {
     pub branch: String,
     pub role: Role,
     pub launch: Launch,
+    /// Moves a local branch that diverged from origin to the origin tip first.
+    pub reset_local: bool,
 }
 
 pub struct NewStart {
@@ -133,12 +135,15 @@ impl ScriptWorkspaces {
 
 impl Workspaces for ScriptWorkspaces {
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError> {
-        let args: Vec<&std::ffi::OsStr> = vec![
+        let mut args: Vec<&std::ffi::OsStr> = vec![
             start.title.as_ref(),
             "--branch".as_ref(),
             start.branch.as_ref(),
             "--no-track".as_ref(),
         ];
+        if start.reset_local {
+            args.push("--reset-local".as_ref());
+        }
         self.run_launch(args, start.role, &start.launch, repo).map(|_| ())
     }
 
@@ -213,7 +218,12 @@ fn launch_text(launch: &Launch) -> String {
 #[cfg(feature = "test-support")]
 impl Workspaces for FakeWorkspaces {
     fn start_agent(&self, _repo: &Path, start: &AgentStart) -> Result<(), StartError> {
-        self.call(&format!("start_agent {} {}", start.branch, launch_text(&start.launch)));
+        let reset = if start.reset_local { " --reset-local" } else { "" };
+        self.call(&format!(
+            "start_agent {}{reset} {}",
+            start.branch,
+            launch_text(&start.launch)
+        ));
         self.start_result()
     }
 
@@ -279,6 +289,7 @@ mod tests {
                 skill: "review-pr".to_string(),
                 args: "https://g/pr/5 focus on the API".to_string(),
             },
+            reset_local: false,
         };
         let busy = scripts("busy", 5, "work-start: ABC-1/foo is open in workspace w1 already");
         let failed = scripts("failed", 1, "work-start: not a git repo: /x");
@@ -301,6 +312,34 @@ mod tests {
         assert_eq!(
             args.unwrap(),
             "Add foo\n--branch\nABC-1/foo\n--no-track\n--role\ntheirs\n--skill\nreview-pr\nhttps://g/pr/5 focus on the API\n"
+        );
+    }
+
+    #[test]
+    fn a_start_with_reset_local_passes_the_flag() {
+        let start = AgentStart {
+            title: "Bump foo".to_string(),
+            branch: "renovate/foo".to_string(),
+            role: Role::Bot,
+            launch: Launch::Skill {
+                skill: "bump".to_string(),
+                args: "https://g/pr/7".to_string(),
+            },
+            reset_local: true,
+        };
+        let folder = scripts("reset-local", 0, "");
+
+        let result = ScriptWorkspaces {
+            scripts: folder.clone(),
+        }
+        .start_agent(&folder, &start);
+        let args = std::fs::read_to_string(folder.join("args"));
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            args.unwrap(),
+            "Bump foo\n--branch\nrenovate/foo\n--no-track\n--reset-local\n--role\nbot\n--skill\nbump\nhttps://g/pr/7\n"
         );
     }
 

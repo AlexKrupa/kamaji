@@ -69,6 +69,8 @@ pub enum Request {
         row: u64,
         action: Answer,
         note: String,
+        #[serde(default)]
+        reset_local: bool,
     },
     Report {
         key: String,

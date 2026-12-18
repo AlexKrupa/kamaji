@@ -899,7 +899,8 @@ impl Store {
                         .collect();
                     self.append_lines(&self.dirs.inbox(&key), &events);
                     let stale = saved.handled.iter().any(|row| waking.contains(row));
-                    if stale || !routing.handled.is_empty() {
+                    // The cell of a failed start is the cell of its asked row.
+                    if stale || !routing.handled.is_empty() || !routing.input.cells.is_empty() {
                         saved.add(routing.clone());
                         saved.handled.retain(|row| !waking.contains(row));
                         self.write_routing(&key, &saved);
@@ -1083,7 +1084,7 @@ impl Store {
 
     fn write_routing(&self, key: &str, routing: &Routing) {
         let path = self.dirs.routing(key);
-        if routing.handled.is_empty() {
+        if routing.handled.is_empty() && routing.input.cells.is_empty() {
             remove(&path);
             return;
         }
@@ -1975,6 +1976,7 @@ mod tests {
             text: "Find the cause.".to_string(),
             workspaces: Vec::new(),
             error: None,
+            failed: None,
         };
         store.save_ask("app", 3, &start(7), &ask);
         store.save_ask("app", 4, &start(8), &ask);

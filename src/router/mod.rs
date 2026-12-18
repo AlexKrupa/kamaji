@@ -55,6 +55,36 @@ pub struct RouteStart {
     pub url: String,
 }
 
+impl Action {
+    /// The start of an agent action as a route start, which an ask saves for its answer.
+    pub fn route_start(&self) -> Option<RouteStart> {
+        let (route, number, title, branch, url) = match self {
+            Action::StartReview {
+                number,
+                title,
+                branch,
+                url,
+            } => ("review", number, title, branch, url),
+            Action::StartBump {
+                number,
+                title,
+                branch,
+                url,
+            } => ("bump", number, title, branch, url),
+            Action::StartRoute(start) => return Some(start.clone()),
+            Action::RetryJob { .. } | Action::ReportOnly { .. } | Action::Dismiss | Action::AskAgent => return None,
+        };
+        Some(RouteStart {
+            route: route.to_string(),
+            number: Some(*number),
+            title: title.clone(),
+            pr_title: title.clone(),
+            branch: branch.clone(),
+            url: url.clone(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decision {
     pub row: u64,

@@ -201,7 +201,13 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             daemon.changed.notify_waiters();
             Response::Ok
         }
-        Request::Answer { key, row, action, note } => match daemon.answer(&key, row, action, &note).await {
+        Request::Answer {
+            key,
+            row,
+            action,
+            note,
+            reset_local,
+        } => match daemon.answer(&key, row, action, &note, reset_local).await {
             Ok(Some(text)) => Response::Cell { text },
             Ok(None) => Response::Ok,
             Err(text) => Response::Error { text },

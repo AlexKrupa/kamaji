@@ -416,19 +416,20 @@ flowchart TB
   "Config"). The integration gives the harness and the prompt that runs a skill. Exit code 5 is a
   branch that is open in a workspace already. A failed or busy start writes a `start-failed` line to
   the event log, after the route line. Its `action` is the route name, and its `number` is null for
-  a start with no PR. A failed trunk job with a runner failure gets 2 retries at most, in a task of
-  its own. A handled event does not go to the hub inbox. If a forge round has only handled events,
-  the daemon writes the rows of the hub report, and the view shows them. Else all events go to the
-  inbox, and the client gets only the events that the router did not handle. The next hub report
-  also shows the handled rows. In the manual mode of `/hub` (`watchd watch --manual`), the router
-  starts no agent and retries no job: see the table below.
+  a start with no PR. A failed start with another exit code is an ask with `failed` (see "Ask"). A
+  failed trunk job with a runner failure gets 2 retries at most, in a task of its own. A handled
+  event does not go to the hub inbox. If a forge round has only handled events, the daemon writes
+  the rows of the hub report, and the view shows them. Else all events go to the inbox, and the
+  client gets only the events that the router did not handle. The next hub report also shows the
+  handled rows. In the manual mode of `/hub` (`watchd watch --manual`), the router starts no agent
+  and retries no job: see the table below.
 - Ask: a failed trunk job gives a `RetryJob` for a runner failure, else a start of the `debug`
   route. With `ticket.placeholder` in the config, `debug` always asks. With no placeholder id, the
   row is a handled row with the cell `No placeholder id in the watchd config, no debug agent`, and
   the hub agent gets no event. The event goes to the hub inbox as a `trunk-failed` event with `ask`:
   `route`, `text`, `workspaces` (the branches of the open `*/debug-*` workspaces), and `error` only
   if the list of workspaces failed. The row is pending. The agent answers with
-  `watchd route --row <row> --action start|skip [--note <text>] [--repo PATH]`:
+  `watchd route --row <row> --action start|skip [--note <text>] [--reset-local] [--repo PATH]`:
   - `start`: the daemon starts the agent of the route with the note as `{note}`. On success, it
     prints the cell (`Route debug: agent started`) and exits 0. On failure, it writes a
     `start-failed` line, prints the cell on stderr, and exits 1. The ask stays for a retry. A start
@@ -441,6 +442,12 @@ flowchart TB
     number. `--pr` and `--row` exclude each other.
   - Pending asks are in `asks/KEY.json` of the state folder. They survive a restart. A new hub
     session gets the ask again with its pending event.
+  - A failed agent start of any route (exit code 1, not 5) is also an ask. Its event goes to the
+    hub inbox, and `ask` has `route`, `text`, and `failed`, the stderr text of the start. The error
+    is the cell of the row, and the row stays in Needs you until the answer. The hub agent fixes
+    the cause or asks the user, then answers. `start --reset-local` gives `work-start.sh` the flag
+    `--reset-local` for a start on the PR branch. A start on the PR branch (`review`, `bump`, or a
+    route with the role `bot`) needs no `ticket.placeholder`.
   - A custom route with `ask` gives the same flow, but it asks only if a workspace of the route is
     open, or if the list of workspaces failed. Else it starts at once. With no
     `ticket.placeholder` there is no ask. Its event has `ask` with the `route`, the `text`, and
@@ -466,8 +473,9 @@ flowchart TB
     watches. A comment route with no `author` matches the comments of each user: each person who
     can comment on the MR can start the agent.
   - One start per MR and route: the daemon saves each pair in `routes/KEY.json` of the state
-    folder. The pairs survive a restart. It reserves a pair before the start and frees it after
-    a failed start. A label that is removed and added again does not start a second agent for the
+    folder. The pairs survive a restart. It reserves a pair before the start, and frees it only
+    after a start on a branch with an agent (exit code 5). A failed start is an ask and keeps its
+    pair. A label that is removed and added again does not start a second agent for the
     same MR. An ask also reserves its pair: after `skip`, no later match starts that route for
     the MR.
   - Watched MRs: with a live hub in `auto` mode, a matched event of a watch starts the route from
@@ -476,7 +484,7 @@ flowchart TB
     keep it as `ask:<route>:<number>`, and the next hub session gets it. Its text is the `ask` of
     the route, else `No hub session ran when route <name> matched. Start it?`. It does not wake the
     watch agent. In `manual` mode, a comment event goes to the watch, and a `labels` event is an
-    Info row of the watch. A failed start on a watch row is a handled row with the error cell.
+    Info row of the watch. A failed start on a watch row is an ask in the hub inbox.
   - Start: the title is `route <name> mr <number>` or `route <name> pipeline <id>`. The branch has
     the pattern `*/route-<name>-mr-*` or `*/route-<name>-pipeline-*`. These patterns find the
     workspaces of the route.

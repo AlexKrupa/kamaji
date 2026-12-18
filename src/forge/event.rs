@@ -99,6 +99,9 @@ pub struct Ask {
     /// The error of the workspace list, in place of the branches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The error text of an agent start that failed. The answer `start` tries again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 /// Gives `Some(None)` for a `null` field, so that `null` and absent stay different.

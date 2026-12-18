@@ -264,11 +264,10 @@ session. Several works cannot run here: ask the user which one to start.
    more tool calls after the report. The stale bump branch below is the only exception. If step 2
    asks for its config line, add it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
-     branch can be from an older bump with the same branch name. Run `git fetch origin`. Find each
-     dependency version that `git diff origin/<default>...<branch>` changes. If
-     `origin/<default>` has the same version or a newer version of each dependency, the local
-     branch is stale. Run the script again with `--reset-local` after `--branch <name>`, then
-     report its result. Else, report the error.
+     branch can be from an older bump with the same branch name. Follow "Stale branch" of
+     `~/.config/agents/references/watch/hub.md`. In place of the answer with `--reset-local`, run
+     the script again with `--reset-local` after `--branch <name>`, and report its result. If the
+     rule asks the user, report the error and what you found.
    - Exit `0`, new, split, or existing mode: one line from the JSON:
      `<branch> - <worktree> - <model or "default model"> - <effort> (<picked or given>)`.
    - Exit `0`, stack mode: "`<branch>` on `<base>`. This session clears after this turn and starts

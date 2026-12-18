@@ -118,19 +118,24 @@ pub async fn execute(
                     routing.started.extend(pair);
                     continue;
                 }
-                let new_start = match new_start(ctx.config, &start, "") {
-                    Ok(new_start) => new_start,
+                let launch = match new_start(ctx.config, &start, "", false) {
+                    Ok(launch) => launch,
                     Err(cell) => {
                         route_cell(&mut routing, row, cell);
                         continue;
                     }
                 };
-                let result = run_start(ctx.workspaces, ctx.repo, &start, new_start);
-                if let Ok((_, branch)) = &result {
-                    routing.started.extend(pair);
-                    if let Ok(branches) = open {
-                        branches.push(branch.clone());
+                let result = run_start(ctx.workspaces, ctx.repo, &start.route, launch);
+                match &result {
+                    Ok((_, branch)) => {
+                        routing.started.extend(pair);
+                        if let Ok(branches) = open {
+                            branches.push(branch.clone());
+                        }
                     }
+                    // The ask of the failed start keeps the pair, as each ask does.
+                    Err(StartError::Failed(_)) => routing.started.extend(pair),
+                    Err(StartError::Busy) => {}
                 }
                 let result = result.map(|(cell, _)| cell);
                 lines.extend(route_result(ctx, &mut routing, row, &start, result).map(LogLine::StartFailed));
@@ -185,6 +190,7 @@ pub fn queue(decisions: &[Decision], config: &Config) -> Routing {
             text,
             workspaces: Vec::new(),
             error: None,
+            failed: None,
         };
         routing.asks.insert(decision.row, ask);
         routing
@@ -222,19 +228,48 @@ fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String
         text,
         workspaces,
         error,
+        failed: None,
     })
 }
 
-/// The error of a config that cannot start the route is the cell of the row.
-pub fn new_start(config: &Config, start: &RouteStart, note: &str) -> Result<NewStart, String> {
+/// The hub agent decides on a new start after a failed one.
+fn failed_ask(route: &str, error: &str) -> Ask {
+    Ask {
+        route: route.to_string(),
+        text: format!("The {route} agent did not start. Start it again?"),
+        workspaces: Vec::new(),
+        error: None,
+        failed: Some(error.to_string()),
+    }
+}
+
+/// The agent start of a route: on the PR branch, or on a new branch.
+pub enum RouteLaunch {
+    Existing(AgentStart),
+    New(NewStart),
+}
+
+/// The error of a config that cannot start the route is the cell of the row. A route with the role
+/// `bot` or `theirs` works on the PR branch, as the bump and review agents do. The other routes
+/// start a new branch, which needs the placeholder id. `reset_local` applies only to the PR branch.
+pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: bool) -> Result<RouteLaunch, String> {
     let Some(route) = config.routes.get(&start.route) else {
         return Err(format!("No route {} in the watchd config", start.route));
     };
-    let Some(placeholder) = &config.ticket.placeholder else {
-        return Err(format!(
-            "No placeholder id in the watchd config, no {} agent",
-            start.route
-        ));
+    let role = route_role(&start.route, route);
+    let on_pr_branch = match role {
+        Role::Bot | Role::Theirs => start.number.is_some(),
+        Role::Mine | Role::Hub => false,
+    };
+    let placeholder = match on_pr_branch {
+        true => None,
+        false => Some(
+            config
+                .ticket
+                .placeholder
+                .clone()
+                .ok_or_else(|| format!("No placeholder id in the watchd config, no {} agent", start.route))?,
+        ),
     };
     let number = start.number.map(|number| number.to_string()).unwrap_or_default();
     let vars = Vars {
@@ -244,62 +279,75 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str) -> Result<NewS
         branch: &start.branch,
         note,
     };
-    Ok(NewStart {
-        placeholder: placeholder.clone(),
-        title: start.title.clone(),
-        role: route_role(&start.route, route),
-        launch: route.launch(&vars).map_err(|error| error.to_string())?,
+    let launch = route.launch(&vars).map_err(|error| error.to_string())?;
+    let title = start.title.clone();
+    Ok(match placeholder {
+        None => RouteLaunch::Existing(AgentStart {
+            title,
+            branch: start.branch.clone(),
+            role,
+            launch,
+            reset_local,
+        }),
+        Some(placeholder) => RouteLaunch::New(NewStart {
+            placeholder,
+            title,
+            role,
+            launch,
+        }),
     })
 }
 
-/// Gives the cell and the branch of the started agent, or the cell of the failed start. A `bot`
-/// route works on the PR branch, as the bump agent does. The other routes start a new branch.
+/// Gives the cell and the branch of the started agent.
 pub fn run_start(
     workspaces: &dyn Workspaces,
     repo: &Path,
-    start: &RouteStart,
-    new_start: NewStart,
-) -> Result<(String, String), String> {
-    let result = match (new_start.role, start.number) {
-        (Role::Bot, Some(_)) => {
-            let agent = AgentStart {
-                title: new_start.title,
-                branch: start.branch.clone(),
-                role: new_start.role,
-                launch: new_start.launch,
-            };
-            tokio::task::block_in_place(|| workspaces.start_agent(repo, &agent)).map(|()| start.branch.clone())
+    route: &str,
+    launch: RouteLaunch,
+) -> Result<(String, String), StartError> {
+    let branch = match launch {
+        RouteLaunch::Existing(agent) => {
+            tokio::task::block_in_place(|| workspaces.start_agent(repo, &agent))?;
+            agent.branch
         }
-        _ => tokio::task::block_in_place(|| workspaces.start_new(repo, &new_start)),
+        RouteLaunch::New(new_start) => tokio::task::block_in_place(|| workspaces.start_new(repo, &new_start))?,
     };
-    match result {
-        Ok(branch) => Ok((format!("Route {}: agent started", start.route), branch)),
-        Err(StartError::Busy) => Err(BUSY_CELL.to_string()),
-        Err(StartError::Failed(text)) => Err(text),
+    Ok((format!("Route {route}: agent started"), branch))
+}
+
+/// The cell of a failed start.
+pub fn error_cell(error: StartError) -> String {
+    match error {
+        StartError::Busy => BUSY_CELL.to_string(),
+        StartError::Failed(text) => text,
     }
 }
 
+/// A failed start, not a busy branch, asks the hub agent.
 fn route_result(
     ctx: &ExecuteContext<'_>,
     routing: &mut Routing,
     row: u64,
     start: &RouteStart,
-    result: Result<String, String>,
+    result: Result<String, StartError>,
 ) -> Option<StartFailedLine> {
-    let (cell, failed) = match result {
+    let cell = match result {
         Ok(cell) => {
             if !routing.input.agent.contains(&row.into()) {
                 routing.input.agent.push(row.into());
             }
-            (cell, None)
+            route_cell(routing, row, cell);
+            return None;
         }
-        Err(cell) => {
-            let line = start_failed_line(now_seconds(), ctx.key, start.number, &start.route, &start.title, &cell);
-            (cell, Some(line))
+        Err(StartError::Busy) => BUSY_CELL.to_string(),
+        Err(StartError::Failed(text)) => {
+            routing.asks.insert(row, failed_ask(&start.route, &text));
+            text
         }
     };
+    let line = start_failed_line(now_seconds(), ctx.key, start.number, &start.route, &start.title, &cell);
     route_cell(routing, row, cell);
-    failed
+    Some(line)
 }
 
 fn route_cell(routing: &mut Routing, row: u64, cell: String) {
@@ -365,7 +413,7 @@ fn built_in<'a>(config: &'a Config, name: &str) -> &'a Route {
     config.routes.get(name).expect("the defaults have each built-in route")
 }
 
-/// Only a new agent gives true. A failed start stays a pending item, with the error text as its
+/// Only a new agent gives true. A failed start is an ask with the error text, which is also its
 /// cell, and gives a `start-failed` line.
 fn start_agent(
     ctx: &ExecuteContext<'_>,
@@ -391,6 +439,7 @@ fn start_agent(
                 branch: start.branch.clone(),
                 role: route_role(start.route, route),
                 launch,
+                reset_local: false,
             };
             tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, &start))
         });
@@ -403,7 +452,10 @@ fn start_agent(
             routing.input.agent.push(row.into());
             (BUSY_CELL.to_string(), false)
         }
-        Err(StartError::Failed(text)) => (text, false),
+        Err(StartError::Failed(text)) => {
+            routing.asks.insert(row, failed_ask(start.route, &text));
+            (text, false)
+        }
     };
     let failed = (!ok).then(|| {
         start_failed_line(
@@ -559,8 +611,8 @@ mod tests {
         let (routing, _) = execute(vec![start_review(3)], &[], &setup.context()).await;
 
         assert_eq!(setup.calls(), "");
-        assert_eq!(routing.handled, [3]);
         assert_eq!(routing.input.cells["3"], "unknown variable: {nope}");
+        assert!(routing.asks.contains_key(&3));
         assert!(routing.input.agent.is_empty());
     }
 
@@ -576,15 +628,64 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn failed_start_gives_its_text_and_keeps_the_item() {
+    async fn failed_start_gives_its_text_and_asks_the_hub_agent() {
         let setup = Setup::new("failed", "work-start: not a git repo: /x");
 
         let (routing, _) = execute(vec![start_review(3)], &[], &setup.context()).await;
 
-        assert_eq!(routing.handled, [3]);
+        assert!(routing.handled.is_empty());
         assert_eq!(routing.input.cells["3"], "work-start: not a git repo: /x");
         assert!(routing.input.agent.is_empty());
         assert!(routing.input.dismiss.is_empty());
+        assert_eq!(routing.asks[&3].route, "review");
+        assert_eq!(
+            routing.asks[&3].failed.as_deref(),
+            Some("work-start: not a git repo: /x")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failed_bump_start_asks_the_hub_agent_with_the_error() {
+        let setup = Setup::new("failed-bump", "work-start: diverged");
+        let bump = Decision {
+            row: 4,
+            action: Action::StartBump {
+                number: 7,
+                title: "Update foo to v2".to_string(),
+                branch: "renovate/foo-2.x".to_string(),
+                url: "https://g/pr/7".to_string(),
+            },
+        };
+
+        let (routing, _) = execute(vec![bump], &[], &setup.context()).await;
+
+        assert!(routing.handled.is_empty());
+        assert_eq!(
+            routing.asks[&4],
+            Ask {
+                route: "bump".to_string(),
+                text: "The bump agent did not start. Start it again?".to_string(),
+                workspaces: Vec::new(),
+                error: None,
+                failed: Some("work-start: diverged".to_string()),
+            }
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failed_route_start_asks_and_keeps_its_pair() {
+        let setup = route_setup("route-failed", "work-start: no remote", None);
+        let start = RouteStart {
+            number: Some(5),
+            ..trunk_start("lint", "route lint mr 5")
+        };
+
+        let (routing, lines) = execute(vec![start_route_at(3, start)], &[], &setup.context()).await;
+
+        assert!(routing.handled.is_empty());
+        assert_eq!(routing.asks[&3].failed.as_deref(), Some("work-start: no remote"));
+        assert_eq!(routing.started, [("lint".to_string(), 5)]);
+        assert_eq!(start_failed(&lines).len(), 1);
     }
 
     /// The fields of the `start-failed` lines, with no time.
@@ -750,6 +851,7 @@ mod tests {
                 text: setup.config.routes.get("debug").unwrap().ask.clone().unwrap(),
                 workspaces: vec!["ABC-0/debug-main-pipeline-5".to_string()],
                 error: None,
+                failed: None,
             }
         );
         assert!(routing.handled.is_empty());
@@ -804,6 +906,7 @@ mod tests {
                 text: "Same test?".to_string(),
                 workspaces: Vec::new(),
                 error: Some("hub-status: no multiplexer".to_string()),
+                failed: None,
             }
         );
         assert!(routing.handled.is_empty());
@@ -862,8 +965,8 @@ mod tests {
         let context = setup.context();
         let start = trunk_start("lint", "route lint pipeline 7");
 
-        let cell = new_start(context.config, &start, " Flaky DB.")
-            .and_then(|new| run_start(context.workspaces, context.repo, &start, new))
+        let cell = new_start(context.config, &start, " Flaky DB.", false)
+            .and_then(|launch| run_start(context.workspaces, context.repo, &start.route, launch).map_err(error_cell))
             .map(|(cell, _)| cell);
 
         assert_eq!(cell.as_deref(), Ok("Route lint: agent started"));
