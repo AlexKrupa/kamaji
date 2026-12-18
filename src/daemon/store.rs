@@ -911,13 +911,13 @@ impl Store {
         self.log(&target.slug, &target.key, &format!("routed {} event(s)", routed.len()));
     }
 
-    pub fn add_rows(&self, target: &Target, input: &ReportInput) {
+    pub fn add_rows(&self, slug: &str, key: &str, input: &ReportInput) {
         for add in &input.add {
             let text = add.what.as_deref().or(add.result.as_deref()).unwrap_or_default();
-            self.log(&target.slug, &target.key, &format!("row: {text}"));
+            self.log(slug, key, &format!("row: {text}"));
         }
-        if let Err(error) = self.build(&target.slug, Role::Hub, &[], input, &[]) {
-            self.log(&target.slug, &target.key, &format!("rows: {error}"));
+        if let Err(error) = self.build(slug, Role::Hub, &[], input, &[]) {
+            self.log(slug, key, &format!("rows: {error}"));
         }
     }
 

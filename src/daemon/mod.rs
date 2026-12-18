@@ -36,7 +36,8 @@ use crate::local::{
 use crate::paths::{StateDirs, home};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
 use crate::protocol::Answer;
-use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start};
+use crate::report::ReportInput;
+use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start, stale_agents};
 use crate::router::retry::Retry;
 use crate::router::{self, Action, Facts, RouteStart, Routing};
 use crate::view::View;
@@ -663,7 +664,21 @@ impl Daemon {
                 };
                 match run_start(self.workspaces.as_ref(), &repo, &start.route, launch) {
                     Ok((cell, _)) => {
-                        self.lock().await.store.remove_ask_item(key, &start);
+                        let stale = match start.route.as_str() {
+                            "bump" => block_in_place(|| {
+                                stale_agents(self.workspaces.as_ref(), &repo, &self.dirs, key, &start.branch)
+                            }),
+                            _ => Vec::new(),
+                        };
+                        let memory = self.lock().await;
+                        memory.store.remove_ask_item(key, &start);
+                        if !stale.is_empty() {
+                            let input = ReportInput {
+                                add: stale,
+                                ..ReportInput::default()
+                            };
+                            memory.store.add_rows(key, key, &input);
+                        }
                         Ok(Some(cell))
                     }
                     Err(error) => {

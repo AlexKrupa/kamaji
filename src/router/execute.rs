@@ -106,7 +106,10 @@ pub async fn execute(
                 let (started, failed) = start_agent(ctx, &mut routing, row, &start, "Bump agent started");
                 lines.extend(failed.map(LogLine::StartFailed));
                 if started {
-                    tokio::task::block_in_place(|| stale_agents(ctx, &mut routing, &start.branch));
+                    let stale = tokio::task::block_in_place(|| {
+                        stale_agents(ctx.workspaces, ctx.repo, ctx.dirs, ctx.key, &start.branch)
+                    });
+                    routing.input.add.extend(stale);
                 }
             }
             Action::StartRoute(start) => {
@@ -374,29 +377,28 @@ fn dependency(branch: &str) -> Option<String> {
 }
 
 /// The old workspace stays open, because it can have changes.
-fn stale_agents(ctx: &ExecuteContext<'_>, routing: &mut Routing, branch: &str) {
+pub fn stale_agents(workspaces: &dyn Workspaces, repo: &Path, dirs: &StateDirs, key: &str, branch: &str) -> Vec<Add> {
     let Some(name) = dependency(branch) else {
-        return;
+        return Vec::new();
     };
-    let branches = match ctx.workspaces.agent_branches(ctx.repo) {
+    let branches = match workspaces.agent_branches(repo) {
         Ok(branches) => branches,
         Err(error) => {
-            store::log(ctx.dirs, ctx.key, ctx.key, &format!("stale check: {error}"));
-            return;
+            store::log(dirs, key, key, &format!("stale check: {error}"));
+            return Vec::new();
         }
     };
-    for old in branches
+    branches
         .iter()
         .filter(|old| old.as_str() != branch && dependency(old).as_ref() == Some(&name))
-    {
-        routing.input.add.push(Add {
+        .map(|old| Add {
             section: AddSection::Agent,
             number: None,
             what: Some(format!("The bump agent of {old} is stale")),
             result: None,
             url: None,
-        });
-    }
+        })
+        .collect()
 }
 
 const BUSY_CELL: &str = "An agent works on the branch";

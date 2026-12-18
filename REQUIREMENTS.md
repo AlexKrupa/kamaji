@@ -1314,7 +1314,8 @@ from a design spec that the user approved.
   gets the daemon item `ask:<route>:<number>` (W28.20), so the row stays in Needs you until an
   answer or the end of the PR. `start` tries the start again. With `--reset-local`, a start on the
   PR branch gives `work-start.sh` the flag `--reset-local`. A start on the PR branch (`review`,
-  `bump`, or a route with the role `bot`) needs no `ticket.placeholder`.
+  `bump`, or a route with the role `bot`) needs no `ticket.placeholder`. After a successful `start`
+  of `bump`, the report shows the stale bump agents, as after a bump start of the router.
 
 ## W29 Assignment
 

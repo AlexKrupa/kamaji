@@ -167,7 +167,7 @@ async fn add_row(daemon: &Daemon, target: &Target, text: String, url: &str) {
         ..ReportInput::default()
     };
     let memory = daemon.lock().await;
-    memory.store.add_rows(target, &input);
+    memory.store.add_rows(&target.slug, &target.key, &input);
     drop(memory);
     daemon.changed.notify_waiters();
 }

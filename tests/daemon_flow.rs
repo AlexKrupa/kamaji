@@ -704,6 +704,24 @@ fn answer_start_with_reset_local_starts_the_bump_agent_with_no_placeholder() {
     assert!(!items.contains("ask:bump:21"), "{items}");
 }
 
+#[test]
+fn answer_start_of_a_bump_reports_the_stale_bump_agent() {
+    let w = Watchd::new();
+    let row = failed_bump_start(&w)["row"].to_string();
+    std::fs::write(w.workspaces().join("start"), "ok").unwrap();
+    std::fs::write(w.workspaces().join("branches"), "renovate/bar-2.x\nrenovate/foo-1.x\n").unwrap();
+
+    let run = w.client(&["route", "--row", &row, "--action", "start"]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(
+        rows(&w).contains("The bump agent of renovate/bar-2.x is stale"),
+        "{}",
+        rows(&w)
+    );
+    assert!(!rows(&w).contains("renovate/foo-1.x"), "{}", rows(&w));
+}
+
 /// A released review request of a PR of another author, which starts a review agent.
 const REVIEW_REQUEST: &str = r#"{"kind":"todo","number":6,"title":"Add bar","url":"u/6","actor":"anna","detail":"review_requested","branch":"ABC-2/bar","item":"todo:12","author":"bob","waited":true}"#;
 
