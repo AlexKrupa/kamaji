@@ -1256,9 +1256,9 @@ from a design spec that the user approved.
 - W28.11 (spec) With no `ticket.placeholder`, the daemon asks no question. The row is a handled row
   with the cell `No placeholder id in the watchd config, no <name> agent`, and the hub agent gets no
   event. If the config loses the placeholder id before the answer to a route that starts a new
-  branch, the daemon starts no agent and
-  writes no `start-failed` line. The command prints the cell `No placeholder id in the watchd
-  config, no <name> agent` on stderr and exits 1, and the ask stays.
+  branch, the daemon starts no agent and writes no `start-failed` line. The command prints the cell
+  `No placeholder id in the watchd config, no <name> agent` on stderr and exits 1, and the ask
+  stays.
 - W28.12 (spec) A failed start, or exit code 5, writes a `start-failed` line (W10.26). The cell is
   the stderr text, and the row stays pending (W8.25).
 - W28.13 (spec) A pending ask is in a file of the state folder (`asks/KEY.json`). It survives a
@@ -1308,7 +1308,6 @@ from a design spec that the user approved.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
   list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With no
   `ticket.placeholder` there is no ask (W28.11).
-
 - W28.25 (spec) An agent start of any route that fails (exit code 1, not 5) is an ask. The event
   goes to the hub inbox and wakes the hub agent. Its `ask` has `route`, `text`, and `failed`, the
   stderr text of the start. The stderr text is the cell of the row. An asked row with no hub item

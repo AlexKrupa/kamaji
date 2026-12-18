@@ -899,7 +899,7 @@ impl Store {
                         .collect();
                     self.append_lines(&self.dirs.inbox(&key), &events);
                     let stale = saved.handled.iter().any(|row| waking.contains(row));
-                    // The cell of a failed start is the cell of its asked row.
+                    // An asked row is not handled, but the next report needs its cell.
                     if stale || !routing.handled.is_empty() || !routing.input.cells.is_empty() {
                         saved.add(routing.clone());
                         saved.handled.retain(|row| !waking.contains(row));

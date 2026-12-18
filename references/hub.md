@@ -35,8 +35,8 @@ For each result with exit `0`, do these steps:
    event, do "Auto-debug". For each other event with `ask`, do "Ask of a custom route". Start no
    agent for an `opened` or `todo` event with no `ask`. The daemon starts the review and bump
    agents (see "Review and bump agents"). Such an event comes if the daemon cannot read the PR
-   author. A new hub session also gets the pending items of the hub. Each
-   action gives a cell: the Proposal or result text of a row.
+   author. A new hub session also gets the pending items of the hub. Each action gives a cell: the
+   Proposal or result text of a row.
 2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
    success. The view of the watch shows the rows. Then write one short line in the chat, or
    nothing. If a row needs a decision or a conversation, add it to Needs you, and write to the

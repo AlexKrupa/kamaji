@@ -42,12 +42,12 @@ pub enum Action {
     AskAgent,
 }
 
-/// The start of a route agent on a new branch from the trunk.
+/// The start of a route agent: on the PR branch, or on a new branch from the trunk.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RouteStart {
     pub route: String,
     pub number: Option<u64>,
-    /// The title of the workspace, which also gives the branch name.
+    /// The title of the workspace. It also gives the name of a new branch.
     pub title: String,
     /// The value of `{title}`: empty for a pipeline.
     pub pr_title: String,

@@ -249,18 +249,20 @@ pub enum RouteLaunch {
     New(NewStart),
 }
 
-/// The error of a config that cannot start the route is the cell of the row. A route with the role
-/// `bot` or `theirs` works on the PR branch, as the bump and review agents do. The other routes
-/// start a new branch, which needs the placeholder id. `reset_local` applies only to the PR branch.
+/// The error of a config that cannot start the route is the cell of the row. The bump and review
+/// agents and a route with the role `bot` work on the PR branch. The other routes start a new
+/// branch, which needs the placeholder id. `reset_local` applies only to the PR branch.
 pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: bool) -> Result<RouteLaunch, String> {
     let Some(route) = config.routes.get(&start.route) else {
         return Err(format!("No route {} in the watchd config", start.route));
     };
     let role = route_role(&start.route, route);
-    let on_pr_branch = match role {
-        Role::Bot | Role::Theirs => start.number.is_some(),
-        Role::Mine | Role::Hub => false,
-    };
+    // `start_agent` starts bump on the PR branch with each role.
+    let on_pr_branch = start.number.is_some()
+        && match role {
+            Role::Bot | Role::Theirs => true,
+            Role::Mine | Role::Hub => start.route == "bump",
+        };
     let placeholder = match on_pr_branch {
         true => None,
         false => Some(
@@ -315,7 +317,6 @@ pub fn run_start(
     Ok((format!("Route {route}: agent started"), branch))
 }
 
-/// The cell of a failed start.
 pub fn error_cell(error: StartError) -> String {
     match error {
         StartError::Busy => BUSY_CELL.to_string(),
@@ -973,6 +974,31 @@ mod tests {
         assert_eq!(
             setup.starts(),
             ["start_new route lint pipeline 7 prompt Fix https://g/-/pipelines/7 on main. Flaky DB."]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_start_of_a_bump_with_the_role_mine_uses_the_pr_branch() {
+        let mut setup = Setup::new("bump-mine", "ok");
+        setup.config.routes.0.get_mut("bump").unwrap().role = Some(RouteRole::Mine);
+        let start = RouteStart {
+            route: "bump".to_string(),
+            number: Some(7),
+            title: "Update foo to v2".to_string(),
+            pr_title: "Update foo to v2".to_string(),
+            branch: "renovate/foo-2.x".to_string(),
+            url: "https://g/pr/7".to_string(),
+        };
+        let context = setup.context();
+
+        let cell = new_start(context.config, &start, "", true)
+            .and_then(|launch| run_start(context.workspaces, context.repo, &start.route, launch).map_err(error_cell))
+            .map(|(cell, _)| cell);
+
+        assert_eq!(cell.as_deref(), Ok("Route bump: agent started"));
+        assert_eq!(
+            setup.calls(),
+            "start_agent renovate/foo-2.x --reset-local bump https://g/pr/7\n"
         );
     }
 

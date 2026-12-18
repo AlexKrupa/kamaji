@@ -367,9 +367,8 @@ reset_branch() {
   fi
 }
 
-# True if the local branch is the head of a merged MR of the branch, and its worktree has no local
-# changes. A bot that reuses the branch name of a merged MR gives this case. The forge keeps the
-# head of the MR, so a reset loses no commit.
+# True if the local branch is the head of a merged MR of the branch, with no local changes in its
+# worktree. The forge keeps the MR head, thus a reset loses no commit.
 merged_head() {
   local checkout tip
   checkout=$(worktree_of "$branch")
