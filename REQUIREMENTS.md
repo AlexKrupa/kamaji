@@ -572,6 +572,10 @@ from a design spec that the user approved.
   place, for example a wrapper with local conventions. `watchd config get skills.<name>` prints the
   mapped skill, or `<name>` with no entry. A key or a value that is not a skill name (`a-z`, `0-9`,
   `-`, with an optional `plugin:` prefix) is a config error that names `skills.<name>`.
+- W11.13 (spec) `watchd config get phases.<phase> [--repo PATH]` reads `phases.toml` of the adapter
+  of the repo, in `$WATCHD_WORKFLOW` or `~/.config/agents/workflow/`, and prints the skill of
+  `<phase>` resolved with `[skills]`. A phase that the file does not have, or a missing or invalid
+  file, is an error with the file path, exit code 1.
 
 ## W12 Reports
 

@@ -186,7 +186,9 @@ adapter = "superpowers"
   `superpowers`. The workflow reads it with `watchd config get workflow.adapter`.
 - `[skills]` maps a skill name to the skill that runs in its place, for example a wrapper with
   local conventions: `draft-pr = "mr"`. `watchd config get skills.draft-pr` prints `mr`, and a name
-  with no entry prints the same name. The workflow resolves each skill of `phases.toml` this way.
+  with no entry prints the same name. `watchd config get phases.<phase>` prints the skill of a phase
+  in `phases.toml` of the adapter, resolved this way. A phase that the file does not have is an
+  error, exit code 1.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.

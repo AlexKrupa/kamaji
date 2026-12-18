@@ -106,3 +106,31 @@ fn config_get_prints_the_mapped_skill_or_the_same_name() {
     assert_eq!(plugin.out, "work:jira-ticket");
     assert_eq!((same.code, same.out.as_str()), (0, "review-me"), "{}", same.err);
 }
+
+#[test]
+fn config_get_resolves_the_skill_of_a_phase() {
+    let mut env = TestEnv::new();
+    let workflow = env.dir.join("workflow");
+    std::fs::create_dir_all(workflow.join("superpowers")).unwrap();
+    std::fs::write(
+        workflow.join("superpowers/phases.toml"),
+        "pr-draft = \"draft-pr\"\nplan = \"breakdown\"\n",
+    )
+    .unwrap();
+    env.set_env("WATCHD_WORKFLOW", workflow.to_str().unwrap());
+    write_user_file(&env, "[skills]\ndraft-pr = \"mr\"\n");
+
+    let mapped = config_get(&env, &env.repo, &["phases.pr-draft"]);
+    let unmapped = config_get(&env, &env.repo, &["phases.plan"]);
+    let unknown = config_get(&env, &env.repo, &["phases.nope"]);
+
+    assert_eq!((mapped.code, mapped.out.as_str()), (0, "mr"), "{}", mapped.err);
+    assert_eq!(
+        (unmapped.code, unmapped.out.as_str()),
+        (0, "breakdown"),
+        "{}",
+        unmapped.err
+    );
+    assert_eq!(unknown.code, 1);
+    assert!(unknown.err.contains("phases.toml"), "{}", unknown.err);
+}

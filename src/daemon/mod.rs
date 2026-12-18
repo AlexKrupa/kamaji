@@ -33,7 +33,7 @@ use crate::local::{
     FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
     file_time, follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
-use crate::paths::{StateDirs, home};
+use crate::paths::{StateDirs, home, workflow_folder};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
 use crate::protocol::Answer;
 use crate::report::ReportInput;
@@ -228,9 +228,7 @@ impl Daemon {
             test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
             forge,
             workspaces,
-            workflow: std::env::var_os("WATCHD_WORKFLOW")
-                .filter(|value| !value.is_empty())
-                .map_or_else(|| home().join(".config/agents/workflow"), PathBuf::from),
+            workflow: workflow_folder(),
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),

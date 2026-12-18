@@ -152,3 +152,10 @@ pub fn session_id(value: Option<String>) -> Result<String, String> {
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
+
+/// The folder of the workflow adapters: `WATCHD_WORKFLOW`, or `~/.config/agents/workflow`.
+pub fn workflow_folder() -> PathBuf {
+    std::env::var_os("WATCHD_WORKFLOW")
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| home().join(".config/agents/workflow"), PathBuf::from)
+}

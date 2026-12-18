@@ -17,7 +17,7 @@ use crate::forge::event::EventKind;
 use crate::forge::pr_number;
 use crate::key::{digits, repo_slug, watch_key, worktree_top};
 use crate::local::{git, repo_of, shared_refs};
-use crate::paths::{ClientDirs, StateDirs, session_id};
+use crate::paths::{ClientDirs, StateDirs, session_id, workflow_folder};
 use crate::platform::{local_time, process_alive, spawn_detached};
 use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, WatchRequest, receive, send};
 use crate::view::view_text;
@@ -491,6 +491,15 @@ pub fn config(args: Vec<String>) -> i32 {
         println!("{}", config.skills.resolve(name));
         return 0;
     }
+    if let Some(phase) = key.strip_prefix("phases.") {
+        return match phase_skill(&config, phase) {
+            Ok(skill) => {
+                println!("{skill}");
+                0
+            }
+            Err(message) => die(&message),
+        };
+    }
     let tree = serde_json::to_value(config).unwrap_or_default();
     let value = key.split('.').try_fold(&tree, |value, part| value.get(part));
     match value {
@@ -506,6 +515,17 @@ pub fn config(args: Vec<String>) -> i32 {
         _ => return die(&format!("unknown key: {key}")),
     }
     0
+}
+
+/// The skill of `phase` in `phases.toml` of the adapter, resolved with `[skills]`.
+fn phase_skill(config: &crate::config::Config, phase: &str) -> Result<String, String> {
+    let path = workflow_folder().join(&config.workflow.adapter).join("phases.toml");
+    let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let phases: toml::Table = toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    match phases.get(phase) {
+        Some(toml::Value::String(skill)) => Ok(config.skills.resolve(skill).to_string()),
+        _ => Err(format!("{}: no phase {phase}", path.display())),
+    }
 }
 
 pub async fn artifact(args: Vec<String>) -> i32 {
