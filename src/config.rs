@@ -193,13 +193,12 @@ pub struct Workflow {
     pub adapter: String,
 }
 
-/// A skill that runs in place of another skill, for example a wrapper with local conventions.
+/// Maps a skill name to the skill that runs in its place, for example a wrapper.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Skills(pub BTreeMap<String, String>);
 
 impl Skills {
-    /// The skill to run for `name`: its mapped skill, else `name`.
     pub fn resolve<'a>(&'a self, name: &'a str) -> &'a str {
         self.0.get(name).map_or(name, String::as_str)
     }
@@ -610,6 +609,13 @@ mod tests {
         let text = project_error("skill-name", "[skills]\ndraft-pr = \"My MR\"\n");
 
         assert!(text.contains("skills.draft-pr"), "{text}");
+    }
+
+    #[test]
+    fn skill_key_with_a_bad_name_is_an_error() {
+        let text = project_error("skill-key", "[skills]\n\"My PR\" = \"mr\"\n");
+
+        assert!(text.contains("skills.My PR"), "{text}");
     }
 
     fn project_error(name: &str, text: &str) -> String {
