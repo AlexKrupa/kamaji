@@ -121,6 +121,7 @@ the GitLab-specific files use GitLab words.
 | hub | The role of the agent in the main worktree. It watches the project target and the own target, and starts other agents. |
 | hub mode | `auto`: the router starts agents and retries jobs. `manual`: rows only. |
 | router | The daemon part that selects an action for each hub event |
+| route | A rule of the hub: an event match and the agent that it starts. Built-in: `review`, `bump`, `debug`. Others are custom routes. The agent of a route has its name, for example the debug agent. |
 | route action | The route of an `opened` PR: `review`, `bump`, or `none` |
 | retry | The router starts a failed trunk job again after a runner failure, 2 times at most |
 | triage | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent |
