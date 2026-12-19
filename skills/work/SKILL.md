@@ -244,9 +244,9 @@ session. Several works cannot run here: ask the user which one to start.
 
    Stack mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run
    the script as a background task, because `nono` blocks `herdr` calls from a detached helper.
-   Then read the output file of the task once. If the file is empty, read it again. JSON is exit `0`. A line that starts
-   with `work-start:` is an error. If the line has `agent not ready`, it is exit `4`. Else, it is
-   exit `1`.
+   Then read the output file of the task once. If the file is empty, read it again. JSON is exit
+   `0`. A line that starts with `work-start:` is an error. If the line has `agent not ready`, it is
+   exit `4`. Else, it is exit `1`.
 
    Existing mode: if the slug text is a PR title or a ticket title, add it. Then add
    `--branch <name>`. Do not add `--base`. The script gets the worktree role from the PR author:
@@ -257,8 +257,8 @@ session. Several works cannot run here: ask the user which one to start.
    <the prompt>
    PROMPT
    ```
-8. Report the result of each work, then end the turn. The user fixes each error: the turn has no more
-   tool calls after the report. The stale bump branch below is the only exception. If step 2
+8. Report the result of each work, then end the turn. The user fixes each error: the turn has no
+   more tool calls after the report. The stale bump branch below is the only exception. If step 2
    asks for its config line, add it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
      branch can be from an older bump with the same branch name. Follow "Stale branch" of
