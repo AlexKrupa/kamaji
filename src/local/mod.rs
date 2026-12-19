@@ -21,7 +21,6 @@ pub struct SharedRefs {
     pub spice: Option<String>,
     pub trunk: Option<String>,
     pub origin_trunk: Option<String>,
-    /// The local branch names.
     pub heads: Vec<String>,
 }
 

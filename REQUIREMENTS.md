@@ -883,7 +883,8 @@ from a design spec that the user approved.
   The agent never reports it. The facts of a work are its artifacts, the PRs of its branches, and a
   watch of the worktree whose PRs are of the work. A watch or a review link with no PR of another
   work is of the active work. The active work gets the phase of the first matching rule:
-  1. The work has one or more branches, no PR, and no local branch of its branches: no phase.
+  1. The work has one or more branches, none of its branches has an open or ended PR, and none of
+     them exists as a local branch: no phase.
      After the deletion, the daemon cannot tell a merged branch from an abandoned one.
   2. All PRs of the work ended: `done`. A branch of the work in the stack with no ended PR keeps
      the work open.
@@ -1203,7 +1204,7 @@ from a design spec that the user approved.
   | PR draft | `prs` | branch | one per branch | dropped with its branch |
 
   "Newest wins" compares file times. A work ends when it has PRs and all of them ended. A work
-  with branches, no PR, and no local branch of its branches does not end: it gets no phase
+  with branches, no open or ended PR, and no local branch of its branches does not end: it gets no phase
   (W19.33), and its artifacts stay.
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
   view and the phase, the daemon reads the file time of each artifact. A missing file drops its

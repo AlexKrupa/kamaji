@@ -27,7 +27,8 @@ pub enum Phase {
 
 /// `has_progress`: `progress.sh` printed the progress of a plan. `all_ended`: the work had PRs, and
 /// none is open. `watch_stopped`: the last watch of the worktree ended before all PRs ended.
-/// `branches_deleted`: the work has branches and no PR, and none of its branches is a local branch.
+/// `branches_deleted`: the work has branches and no PR, and none of its branches is a local branch
+/// or the branch of an ended PR.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseFacts {
     pub role: Option<Role>,
@@ -77,8 +78,8 @@ pub fn phase(facts: &PhaseFacts) -> Option<Phase> {
     }
 }
 
-/// The rules before `has_progress` and `commits_after_spec`. With a phase here, or with
-/// `branches_deleted`, the daemon runs no program for these two facts.
+/// The rules before `has_progress` and `commits_after_spec`. With a phase here, the daemon runs no
+/// program for these two facts.
 pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
     if facts.all_ended {
         return Some(Phase::Done);
@@ -244,7 +245,7 @@ pub fn phase_facts(
             && work
                 .branches
                 .iter()
-                .all(|branch| state.deleted_branches.contains(branch)),
+                .all(|branch| state.deleted_branches.contains(branch) && !state.ended_branches.contains(branch)),
         watch_live: !work_watches.is_empty(),
         watch_stopped: active && state.stage == Some(Stage::Stopped),
     }
@@ -816,6 +817,19 @@ mod tests {
             Some(Phase::Done),
             "its PRs merged"
         );
+    }
+
+    #[test]
+    fn an_older_work_with_ended_prs_keeps_its_phase_after_its_branches_are_deleted() {
+        let state = WorktreeState {
+            deleted_branches: vec!["a".to_string(), "b".to_string()],
+            ended_watches: Vec::new(),
+            ..two_works(&["a", "b"])
+        };
+
+        let facts = phase_facts(&state, &state.works[0], &[], &[], &[], false, false);
+
+        assert_eq!(older_phase(&facts, Some(Phase::Done)), Some(Phase::Done));
     }
 
     #[test]
