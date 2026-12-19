@@ -613,13 +613,6 @@ Run `make check` before `build.sh`. It runs three targets, and each target also 
   tests.
 - `make test`: `test.sh`, which starts all test binaries at the same time
 
-The full suite is slow. During work, run `cargo test <name filter>` for the changed module only. Run
-`make check` one time, at the end of the work. Do not run the evals unless the user asks.
-
-In docs, replies, and code, use only the terms of the [glossary](../GLOSSARY.md) and of the code.
-If no term exists, describe the thing in plain words, or propose a new term and ask. Name a script
-together with its skill or tool, for example "the `/mine-claude-sessions` script (`sessions.sh`)".
-
 ## Migration
 
 Clients that are older than an upgrade stay in use: agent sessions keep the old skill text, and a
