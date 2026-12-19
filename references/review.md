@@ -62,7 +62,7 @@ The user joined the assignees: the PR is now `mine`.
 Read the code at `path:line` at the PR head, and the thread.
 
 - A reply in a thread that the user started or replied in: assess the reply. Does it answer the
-  point of the user? Propose a response. Put it under Needs you.
+  user's point? Propose a response. Put it under Needs you.
 - A different comment about the code of a finding, or against the review: give your assessment
   and the id of the finding. Put it under Needs you.
 - All other comments: one line under Info.
@@ -70,9 +70,9 @@ Read the code at `path:line` at the PR head, and the thread.
 ## Resolved threads
 
 Run `git diff <reviewed_head> <remote>/<source_branch> -- <path>`. Then compare the change with
-the point of the thread. Use `reviewed_head`, not the last reviewed head: the fix can be in a push
+the thread's point. Use `reviewed_head`, not the last reviewed head: the fix can be in a push
 that you reviewed.
 
 - The change fixes the point: one line under Info.
 - There is no change, or the change does not fix the point: put "resolved with no fix" under
-  Needs you, with the point of the thread.
+  Needs you, with the thread's point.

@@ -16,8 +16,8 @@ allowed-tools:
 
 # work
 
-Starts work on a ticket, or work with no ticket. It can start several works from one message. The
-agent that does a work gets its task. If the work has a ticket, the agent reads the ticket itself.
+Starts work on a ticket, or work with no ticket. It can start several works from one message. Each
+work's agent gets its task. If the work has a ticket, the agent reads it itself.
 
 Input: the skill arguments are the user's message. It has two parts:
 
@@ -29,8 +29,8 @@ Input: the skill arguments are the user's message. It has two parts:
   branch names, and PR URLs are also task text: the new agent reads them.
 
 A new agent gets only its task, never the launch instructions (step 7). If you are not sure which
-part a word is, or how many works the message asks for, ask the user before you start anything.
-Then end the turn and continue after the answer. Examples:
+part a word is, or how many works the message asks for, ask the user and end the turn. Start
+nothing before the answer. Examples:
 
 ```text
 /work --split /debug the flaky FooTest on main
@@ -82,9 +82,9 @@ session. Several works cannot run here: ask the user which one to start.
 ## Modes
 
 - `existing`: the message names a branch that exists (step 1). The work opens that branch in its own
-  worktree, with a new agent. This mode applies in the main worktree and in a linked worktree.
+  worktree, with a new agent, from the main worktree or a linked worktree.
 - `split`: the message has `--split`, or its launch instructions ask for a split. The work starts as
-  in `new` mode, also from a linked worktree. This session stays as it is. It sends a handoff to the
+  in `new` mode, also from a linked worktree. This session stays as it is and sends a handoff to the
   new agent. Use it for a different issue that this session found, for example a flaky test on
   trunk.
 - Else, `work-start.sh mode` in the skill folder prints the mode:
@@ -134,7 +134,7 @@ session. Several works cannot run here: ask the user which one to start.
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
    there is output, ask the user: stack on the current branch, or on a top branch? If there is more
    than one top branch, ask which. Then end the turn and continue after the answer.
-4. Slug text, always in English. If its source is in another language, translate it. Keep code
+4. Slug text, always in English: translate a source in another language. Keep code
    identifiers and product names as they are. The script also makes the session name from it.
    - A PR from step 1: the slug text is the PR title, in English.
    - Real ticket id: read only the ticket title, with the tracker tool from the project
@@ -152,8 +152,8 @@ session. Several works cannot run here: ask the user which one to start.
    - Model and effort: `--model` and `--effort`, or words in the text, for example "opus high"
      gives `--model opus --effort high`. The user can give only one of the two.
    - Effort: if the user gave none, pick it for each work from its task: the task text, and the
-     ticket title in new mode. Start at `medium`. If the task clearly matches a different level,
-     use that level. If you are not sure, use the lower level.
+     ticket title in new mode. Start at `medium`. Use a different level only if the task clearly
+     matches it. If unsure, use the lower level.
      - `low`, less common: a trivial change. The task names the change and its location, for
        example a typo, a text change, or a version bump.
      - `medium`, the default for most changes: features and bug fixes where the answer is in
@@ -186,14 +186,13 @@ session. Several works cannot run here: ask the user which one to start.
      - the related spec and plan files that are important, and why
    - If the user selected a top branch in step 3, add `--onto <branch>`.
 
-   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode. The
-   summary tells only what the new work needs:
+   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode, that
+   tells only what the new work needs:
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found about the cause, and what it did not find
    - the files and the commands that are important
-7. Run the script. The prompt goes on stdin in a quoted heredoc. The prompt of a work has only its
-   task:
-   - The task text of the user for this work, word for word. Do not summarize or fix it.
+7. Run the script. The prompt goes on stdin in a quoted heredoc. A work's prompt has only its task:
+   - The user's task text for this work, word for word. Do not summarize or fix it.
    - If the message has no task text for this work, write a short prompt from the message and
      this session: the item of the work and what the user wants done with it.
    - If a `/skill` prefix is on the first line, the prefix stays first.
@@ -225,9 +224,8 @@ session. Several works cannot run here: ask the user which one to start.
    ```
 
    If step 4 read the ticket title from the tracker, add `--ticket-title '<title>'` before `--`,
-   with the title as the tracker gives it and each `'` replaced by a space. The script gives it to
-   the new work of watchd. A PR title, a placeholder id, or words of your own give no
-   `--ticket-title`.
+   with the title as the tracker gives it and each `'` replaced by a space. A PR title, a
+   placeholder id, or words of your own give no `--ticket-title`.
 
    With no ticket id, leave out the ticket id: the slug text is the first argument.
    Split mode: the new mode command with `--split` before `--`, and the summary on fd 3 as in
@@ -245,9 +243,8 @@ session. Several works cannot run here: ask the user which one to start.
    ```
 
    Stack mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run
-   the script as a background task. `nono` blocks `herdr` calls from a detached helper. There,
-   the script runs its helper in the foreground of the background task. Then read the output file
-   of the task once. If the file is empty, read it again. JSON is exit `0`. A line that starts
+   the script as a background task, because `nono` blocks `herdr` calls from a detached helper.
+   Then read the output file of the task once. If the file is empty, read it again. JSON is exit `0`. A line that starts
    with `work-start:` is an error. If the line has `agent not ready`, it is exit `4`. Else, it is
    exit `1`.
 
@@ -260,8 +257,8 @@ session. Several works cannot run here: ask the user which one to start.
    <the prompt>
    PROMPT
    ```
-8. Report the result of each work, then end the turn. The user fixes each error, so the turn has no
-   more tool calls after the report. The stale bump branch below is the only exception. If step 2
+8. Report the result of each work, then end the turn. The user fixes each error: the turn has no more
+   tool calls after the report. The stale bump branch below is the only exception. If step 2
    asks for its config line, add it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
      branch can be from an older bump with the same branch name. Follow "Stale branch" of

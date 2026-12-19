@@ -17,9 +17,8 @@ that PR, the watch gives only the review request, the `opened` event, and the `l
 agent reports the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
-view of the watch shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own
-worktrees.
-The next report also has their rows.
+watch view shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own
+worktrees. The next report also has their rows.
 
 A `trunk-failed` event is a failed pipeline of the trunk. Its `number` and `title` are null. Its
 `previous` is the status of the earlier trunk pipeline. All other events are PR events. The `actor`
@@ -38,7 +37,7 @@ For each result with exit `0`, do these steps:
    author. A new hub session also gets the pending items of the hub. Each action gives a cell: the
    Proposal or result text of a row.
 2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
-   success. The view of the watch shows the rows. Then write one short line in the chat, or
+   success. The watch view shows the rows. Then write one short line in the chat, or
    nothing. If a row needs a decision or a conversation, add it to Needs you, and write to the
    user. The JSON fields:
    - `cells`: the text for each row, for example `{"2": "Review agent started"}`.
@@ -66,7 +65,7 @@ The daemon starts the review and bump agents, and the view shows the result. A b
 for each new PR or to-do item of a bot: a PR author whose username has `renovate` or
 `dependabot`. A review agent starts for each review request of a person, unless a review file
 `~/.ai/<repo>/reviews/*-pr-<number>-*.md` exists. The review agent starts at the next check after
-the review request, while the PR is not a draft. A draft PR waits until it is ready. Each agent
+the review request. A draft PR waits until it is ready. Each agent
 works in its own herdr workspace. After a bump agent starts, the view shows
 `The bump agent of <old branch> is stale` for each older bump agent of the same dependency. Its
 workspace stays, because it can contain changes. The `opened` event of a PR of a person goes away
@@ -95,19 +94,18 @@ use the branch name of an older PR again, and the local branch can be from that 
 
 1. Run `git fetch origin <default>` in the repo. `<default>` is the trunk.
 2. Get the author email of each commit of the old branch that is not on the trunk:
-   `git log --format=%ae origin/<default>..<branch>`. Get the email of the user:
+   `git log --format=%ae origin/<default>..<branch>`. Get the user's email:
    `git config user.email`.
 3. Find the worktree of the branch: the `worktree` line before `branch refs/heads/<branch>` in
    `git worktree list --porcelain`. If it exists, `git -C <worktree> status --porcelain` shows its
    local changes.
-4. If no commit has the email of the user, and the branch has no worktree or a worktree with no
+4. If no commit has the user's email, and the branch has no worktree or a worktree with no
    local changes, the branch is stale:
-   1. Keep the old commits: `git branch <branch>-stale-<YYYY-MM-DD> <branch>`, with the date of
-      today.
+   1. Keep the old commits: `git branch <branch>-stale-<YYYY-MM-DD> <branch>`, with today's date.
    2. Answer with `--action start --reset-local`. The start moves `<branch>` and its worktree to
       `origin/<branch>`.
    3. Add `, old commits in <branch>-stale-<YYYY-MM-DD>` to the cell.
-5. Else, ask the user, and tell what you found: the commits of the user, or the local changes. Then
+5. Else, ask the user, and tell what you found: the user's commits, or the local changes. Then
    answer as the user decides.
 
 ## Manual mode
@@ -136,8 +134,8 @@ after the report.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
 open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-pipeline-*`, or
-`*/debug-*` for `debug`). It has `error` in place of the branch list if the list failed. In that
-case, treat the incident as new.
+`*/debug-*` for `debug`). If the branch list failed, it has `error` in its place. Then treat the
+incident as new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
    command for the logs of the failed jobs. `<jobs>` is the `jobs` list of the event.

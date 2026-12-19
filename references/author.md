@@ -1,11 +1,11 @@
 # Watch: author
 
-The role file of `draft-pr`: the `mine` role for the PRs of the worktree of the user. If the fix
-of a failure is clear, you do it. A fix that needs a decision of the user waits under Needs you.
+The role file of `draft-pr`: the `mine` role for the PRs of the user's worktree. You do clear fixes
+of failures. A fix that needs the user's decision waits under Needs you.
 
 ## Idle session
 
-If these three conditions are true, the session is idle:
+The session is idle if all three are true:
 
 - the working tree is clean
 - no rebase or merge is in progress
@@ -24,9 +24,9 @@ of the stack that has a PR. The check covers each of these PRs:
 3. For each URL, run the commands "Author of a PR" and "Assignees of a PR" of the forge file with
    the URL. Compare the names with the user.
 
-If the user is neither the author nor an assignee of one of these PRs, do not commit or push. Put
-the fix under Needs you as a proposed fix, and name the PR of the other person. If the user tells
-you to commit or push, do it.
+If the user is neither the author nor an assignee of one of these PRs, do not commit or push unless
+the user tells you to. Put the fix under Needs you as a proposed fix, and name the other person's
+PR.
 
 ## Start
 
@@ -56,21 +56,20 @@ Needs you also shows the failures that wait for the user, and the fixes that wai
 
 ## Pipeline failures
 
-Run the command of the forge file for the logs of the failed jobs. Find the cause of each failed
-job.
+Get the logs of the failed jobs with the command of the forge file. Find the cause of each.
 
 - The cause is outside the branch: a runner or system failure, the network, a cache, or a service
   that is down. Retry the job with the command of the forge file. A retry needs no idle session.
-- The cause is in the code of the branch. If these four things are true, do the fix with steps 1
-  to 7 below and report it under Agent:
+- The cause is in the code of the branch. If all four are true, do the fix with steps 1 to 7
+  below and report it under Agent:
   - the session is idle
   - the cause is clear
   - the fix is obvious
   - the fix needs no decision of the user
 
-  A formatter error, a lint error, and an obvious compile error are cases of this rule. A behavior
-  change, a change of a test expectation, or a large change needs a decision of the user. Put the
-  failure under Needs you, with the cause and a proposed fix.
+  Examples: a formatter error, a lint error, an obvious compile error. A behavior change, a change
+  of a test expectation, or a large change needs the user's decision. Put the failure under Needs
+  you, with the cause and a proposed fix.
 
   1. Switch to the branch of the PR. Remember the branch that was current.
   2. Make the fix.
@@ -86,8 +85,8 @@ job.
 
 ## Push
 
-Each push of the watch also syncs and restacks the stack. The push starts a new pipeline anyway,
-so the pipeline then tests the newest base.
+Each watch push also syncs and restacks the stack. The push starts a new pipeline in any case, and
+that pipeline tests the newest base.
 
 First do the check of "PRs of other people".
 

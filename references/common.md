@@ -17,7 +17,7 @@ Read this file, the forge file, and the role file that the skill names. All file
 
 - Forge file: the commands of the forge. Select it from the host of the `origin` remote:
   `gitlab.md` for GitLab. If the prompt or a wrapper skill names a different forge file, use that
-  file. If no forge file agrees with the host, do not start the watch. Tell it in one line.
+  file. If no forge file matches the host, do not start the watch. Tell it in one line.
 - Role file: the events of the role, and the action for each event.
 - Harness file: how the agent runs the watch command and gets its results. For Claude Code, it is
   `~/.config/agents/watchd/integrations/claude-code/watch-harness.md`.
@@ -25,20 +25,20 @@ Read this file, the forge file, and the role file that the skill names. All file
 | Role file   | Skill                                 | Watches                                            |
 | ----------- | ------------------------------------- | -------------------------------------------------- |
 | `hub.md`    | `hub`                                 | The project: to-do items, new PRs, comments, trunk |
-| `author.md` | `draft-pr`                            | The PRs of the worktree of the user                |
+| `author.md` | `draft-pr`                            | The PRs of the user's worktree                     |
 | `review.md` | `review-pr`                           | One PR of a different person, for its reviewer     |
 | `bot.md`    | `bump`, or the skill of a `bot` route | One PR of a bot, for example a dependency bump     |
 
 ## Task
 
 - Run the watch command of the forge file for the role, as the harness file tells.
-- A session has one watch. If the session has a watch, do not start a new one. If it watches a
-  different PR, tell it in one line.
+- A session has one watch. Do not start a second one. If the existing watch is on a different PR,
+  say so in one line.
 - If the user says "watch", start the watch. If the user says "stop watch", run the unwatch
   command of the forge file.
 - The watch pauses during system sleep. During a network outage, it waits for the network with no
   report.
-- The `watchd` herdr plugin sends all notifications of the watch. Do not send a notification.
+- The `watchd` herdr plugin sends all watch notifications. Do not send any.
 
 ## Result
 
@@ -74,7 +74,7 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md
 - An `assigned` event comes when the user joins the assignees of the PR. An `unassigned` event
   comes when the user leaves them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes
   back on `unassigned`. For a watch that starts as `mine`, both events are Info rows. The role file
-  of the role tells the action.
+  tells the action.
 
 Each role gets only the kinds of its list. The lists are in `~/.config/agents/watchd/src/core/filter.rs`.
 
@@ -86,11 +86,8 @@ Each role gets only the kinds of its list. The lists are in `~/.config/agents/wa
 
 The watch wakes you only for the kinds of the event table of the role file, and in the `mine`,
 `theirs`, and `bot` roles also for `own-comment` (see "Own comments"). The daemon handles the other
-events.
-They are Info rows of the view of the watch, and you do not see them. The wake set of each role is
-in `~/.config/agents/watchd/src/core/filter.rs`. The watch gives no event for a change of the user.
-The full event list with the exceptions is in the doc comment of
-`~/.config/agents/watchd/src/forge/mod.rs`.
+events. They are Info rows of the watch view, and you do not see them. The full event list with the
+exceptions is in the doc comment of `~/.config/agents/watchd/src/forge/mod.rs`.
 
 The user does these actions, never you: reply to a comment, resolve a thread, react, approve,
 merge, close, mark a PR ready, or change its title, description, or labels.
@@ -120,7 +117,7 @@ Do not rewrite the full comment. The user edits it on the forge.
 ### Report
 
 Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
-success. The view of the watch shows the rows to the user. The JSON fields, all optional:
+success. The watch view shows the rows to the user. The JSON fields, all optional:
 
 - `cells`: your text for each row id, for example `{"2": "Valid. Fix: replace the field"}`. A
   pending item keeps its text for the next reports.

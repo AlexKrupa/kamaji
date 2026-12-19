@@ -17,15 +17,14 @@ allowed-tools:
 
 # hub
 
-This session is the hub of the repo. The hub manages the agents in the repo's workspaces. It tells
-the user about GitLab events for PRs of other people and the trunk. The draft-pr watch reports the
+This session is the repo's hub: it manages the agents in the repo's workspaces. It tells the user
+about GitLab events for other people's PRs and the trunk. The draft-pr watch reports the
 user's own PRs. The hub reports the pending items of own worktrees with no agent. The session runs
 in the main worktree, which stays on the trunk. The daemon `watchd` keeps the main worktree on the
-newest commit of the trunk. If it cannot fast-forward the main worktree, the watch gives a
+newest commit of the trunk. If it cannot fast-forward it, the watch gives a
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
-At the start, run `watchd role hub`. It sets the role of the current worktree for the herdr sidebar.
-Outside a git repo, it does nothing.
+At the start, run `watchd role hub`. Outside a git repo, it does nothing.
 
 Then check the ticket config. If `watchd config get ticket.url` prints nothing, and a branch name in
 `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
@@ -40,7 +39,7 @@ The first word of the argument is the mode. With no argument, the mode is `auto`
 - `auto`: the daemon starts the review, bump, and debug agents, and retries failed runner jobs.
 - `manual`: the daemon starts no agent and retries no job. The user starts each agent with `/work`.
 
-If the word is a different word, tell the user the two modes and stop.
+For any other word, tell the user the two modes and stop.
 
 ## Role
 
@@ -58,8 +57,8 @@ Give the status when `/hub` starts, and each time the user asks for it.
    cwd, title. If the script exits `1`, report its stderr text.
 2. For each agent, find what it does:
    - If the title tells it, use the title.
-   - Else, run `~/.config/agents/bin/mux.sh pane-read <pane-id> 60`. Find the last message of
-     the agent on the screen. Use one short sentence from it.
+   - Else, run `~/.config/agents/bin/mux.sh pane-read <pane-id> 60`. Find the agent's last
+     message on the screen and use one short sentence from it.
 3. Output one line for each agent:
 
    ```text
