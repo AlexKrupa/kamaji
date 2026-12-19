@@ -75,7 +75,7 @@ Get the logs of the failed jobs with the command of the forge file. Find the cau
   2. Make the fix.
   3. Run `~/.config/agents/bin/git-diff-context.sh --parent-only` and get `parent`.
   4. Run `~/.config/agents/bin/git-absorb-fixes.sh <parent> <file>...` with the changed files.
-     Commit each file that it reports under `needs-message` with a one-line message.
+     Commit its `needs-message` files as the `git-fixup` skill tells.
   5. Run `~/.config/agents/bin/git-squash-fixups.sh "$(git merge-base <parent> HEAD)"`.
   6. Do "Push".
   7. Switch back to the branch that was current.
