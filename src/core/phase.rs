@@ -27,6 +27,7 @@ pub enum Phase {
 
 /// `has_progress`: `progress.sh` printed the progress of a plan. `all_ended`: the work had PRs, and
 /// none is open. `watch_stopped`: the last watch of the worktree ended before all PRs ended.
+/// `branches_deleted`: the work has branches and no PR, and none of its branches is a local branch.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseFacts {
     pub role: Option<Role>,
@@ -36,6 +37,7 @@ pub struct PhaseFacts {
     pub commits_after_spec: bool,
     pub prs_open: bool,
     pub all_ended: bool,
+    pub branches_deleted: bool,
     pub watch_live: bool,
     pub watch_stopped: bool,
 }
@@ -59,7 +61,7 @@ fn entry_phase(kind: WorkKind) -> Phase {
 }
 
 pub fn phase(facts: &PhaseFacts) -> Option<Phase> {
-    if facts.role == Some(Role::Hub) {
+    if facts.role == Some(Role::Hub) || facts.branches_deleted {
         return None;
     }
     if let Some(phase) = phase_before_programs(facts) {
@@ -75,8 +77,8 @@ pub fn phase(facts: &PhaseFacts) -> Option<Phase> {
     }
 }
 
-/// The rules before `has_progress` and `commits_after_spec`. With a phase here, the daemon runs no
-/// program for these two facts.
+/// The rules before `has_progress` and `commits_after_spec`. With a phase here, or with
+/// `branches_deleted`, the daemon runs no program for these two facts.
 pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
     if facts.all_ended {
         return Some(Phase::Done);
@@ -101,6 +103,9 @@ pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
 /// An older work gets a phase only from its PRs and their watch: its artifacts and commits are of
 /// the past. With no such phase, it keeps `stored`, but a `watching` with no live watch stops.
 pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
+    if facts.branches_deleted {
+        return None;
+    }
     if facts.all_ended {
         return Some(Phase::Done);
     }
@@ -234,6 +239,12 @@ pub fn phase_facts(
         commits_after_spec,
         prs_open,
         all_ended: had_prs && !prs_open && branches_ended,
+        branches_deleted: !had_prs
+            && !work.branches.is_empty()
+            && work
+                .branches
+                .iter()
+                .all(|branch| state.deleted_branches.contains(branch)),
         watch_live: !work_watches.is_empty(),
         watch_stopped: active && state.stage == Some(Stage::Stopped),
     }
@@ -755,6 +766,56 @@ mod tests {
 
         assert_eq!(pr_facts(&partly, &[], &[]), (false, false, false, false));
         assert_eq!(pr_facts(&merged, &[], &[]), (false, true, false, false));
+    }
+
+    #[test]
+    fn a_work_with_no_pr_and_no_local_branch_gets_no_phase() {
+        let one_work = |branches: &[&str], deleted: &[&str]| WorktreeState {
+            deleted_branches: deleted.iter().map(|name| name.to_string()).collect(),
+            works: vec![work(1, branches, Some(WorkKind::Change))],
+            ..state(&[], &[], None)
+        };
+        let review = [dated("review", "/r.md", 1, None, 4)];
+        let cases = [
+            ("branch a deleted", one_work(&["a"], &["a"]), None),
+            ("branch a exists", one_work(&["a"], &[]), Some(Phase::Review)),
+            (
+                "branch a deleted, branch b exists",
+                one_work(&["a", "b"], &["a"]),
+                Some(Phase::Review),
+            ),
+            ("no branch", one_work(&[], &[]), Some(Phase::Review)),
+        ];
+
+        for (name, state, expected) in cases {
+            let facts = phase_facts(&state, &state.works[0], &review, &[], &[], false, false);
+            assert_eq!(phase(&facts), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_older_work_with_no_pr_and_no_local_branch_loses_its_phase() {
+        let older = |works: Vec<Work>, ended: &[&str], deleted: &[&str]| {
+            let state = WorktreeState {
+                deleted_branches: deleted.iter().map(|name| name.to_string()).collect(),
+                works,
+                ..two_works(ended)
+            };
+            older_phase(
+                &phase_facts(&state, &state.works[0], &[], &[], &[], false, false),
+                Some(Phase::Review),
+            )
+        };
+        let no_pr = || vec![work(1, &["e"], None), work(2, &["c", "d"], None)];
+        let with_prs = || vec![work(1, &["a", "b"], None), work(2, &["c", "d"], None)];
+
+        assert_eq!(older(no_pr(), &[], &["e"]), None);
+        assert_eq!(older(no_pr(), &[], &[]), Some(Phase::Review));
+        assert_eq!(
+            older(with_prs(), &["a", "b"], &["a", "b"]),
+            Some(Phase::Done),
+            "its PRs merged"
+        );
     }
 
     #[test]

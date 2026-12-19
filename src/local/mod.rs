@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::core::worktrees::{SpiceBranch, current_stack, parse_spice_log};
 use crate::interval::is_network_error;
+use crate::platform::shasum12;
 
 /// A detached or bare entry has no branch.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +21,8 @@ pub struct SharedRefs {
     pub spice: Option<String>,
     pub trunk: Option<String>,
     pub origin_trunk: Option<String>,
+    /// The local branch names.
+    pub heads: Vec<String>,
 }
 
 pub fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
@@ -77,15 +80,16 @@ pub fn repo_of(folder: &Path) -> Option<PathBuf> {
     worktrees.into_iter().next().map(|worktree| worktree.path)
 }
 
-/// A new HEAD, branch, git-spice data, or `origin/HEAD` changes the key.
+/// A new HEAD, branch, git-spice data, `origin/HEAD`, or local branch name changes the key.
 pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs) -> String {
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
     format!(
-        "{} {} {} {}",
+        "{} {} {} {} {}",
         text(&worktree.head),
         text(&worktree.branch),
         text(&refs.spice),
-        text(&refs.origin_trunk)
+        text(&refs.origin_trunk),
+        shasum12(&refs.heads.join("\n"))
     )
 }
 
@@ -107,7 +111,13 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
     let format = "--format=%(refname) %(objectname) %(symref)";
     let text = git(
         repo,
-        &["for-each-ref", format, "refs/spice/data", "refs/remotes/origin/HEAD"],
+        &[
+            "for-each-ref",
+            format,
+            "refs/spice/data",
+            "refs/remotes/origin/HEAD",
+            "refs/heads",
+        ],
     )
     .unwrap_or_default();
     let mut refs = SharedRefs::default();
@@ -125,7 +135,7 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
                     .and_then(|target| target.strip_prefix("refs/remotes/origin/"))
                     .map(str::to_string);
             }
-            _ => {}
+            _ => refs.heads.extend(name.strip_prefix("refs/heads/").map(str::to_string)),
         }
     }
     refs
@@ -751,11 +761,15 @@ mod tests {
     }
 
     #[test]
-    fn shared_refs_reads_spice_data_and_the_trunk_of_origin() {
+    fn shared_refs_reads_spice_data_the_trunk_of_origin_and_the_local_branches() {
         let dir = scratch("shared-refs");
         let repo = repo_with_commit(&dir);
         let head = git(&repo, &["rev-parse", "HEAD"]);
-        assert_eq!(shared_refs(&repo), SharedRefs::default());
+        let main_only = SharedRefs {
+            heads: vec!["main".to_string()],
+            ..SharedRefs::default()
+        };
+        assert_eq!(shared_refs(&repo), main_only);
 
         git(&repo, &["update-ref", "refs/remotes/origin/dev/x", "HEAD"]);
         git(
@@ -763,13 +777,28 @@ mod tests {
             &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev/x"],
         );
         git(&repo, &["update-ref", "refs/spice/data", "HEAD"]);
+        git(&repo, &["branch", "a/b"]);
 
         let expected = SharedRefs {
             spice: Some(head.clone()),
             trunk: Some("dev/x".to_string()),
             origin_trunk: Some(head),
+            heads: vec!["a/b".to_string(), "main".to_string()],
         };
         assert_eq!(shared_refs(&repo), expected);
+    }
+
+    #[test]
+    fn a_deleted_branch_changes_the_worktree_key() {
+        let dir = scratch("key-heads");
+        let repo = repo_with_commit(&dir);
+        git(&repo, &["branch", "a"]);
+        let worktree = list_worktrees(&repo).unwrap().remove(0);
+        let before = worktree_key(&worktree, &shared_refs(&repo));
+
+        git(&repo, &["branch", "-D", "a"]);
+
+        assert_ne!(worktree_key(&worktree, &shared_refs(&repo)), before);
     }
 
     #[test]

@@ -883,24 +883,27 @@ from a design spec that the user approved.
   The agent never reports it. The facts of a work are its artifacts, the PRs of its branches, and a
   watch of the worktree whose PRs are of the work. A watch or a review link with no PR of another
   work is of the active work. The active work gets the phase of the first matching rule:
-  1. All PRs of the work ended: `done`. A branch of the work in the stack with no ended PR keeps
+  1. The work has one or more branches, no PR, and no local branch of its branches: no phase.
+     After the deletion, the daemon cannot tell a merged branch from an abandoned one.
+  2. All PRs of the work ended: `done`. A branch of the work in the stack with no ended PR keeps
      the work open.
-  2. The watch ended and PRs are open: `stopped`.
-  3. The role is `theirs` and there is no review artifact: `review`.
-  4. A watch runs: `watching`.
-  5. The newest artifact is a PR draft, a review, or a report: `pr-draft`, `review`, or `report`.
-  6. A plan exists and `progress.sh` prints `N M`, or own commits are newer than the spec or the
+  3. The watch ended and PRs are open: `stopped`.
+  4. The role is `theirs` and there is no review artifact: `review`.
+  5. A watch runs: `watching`.
+  6. The newest artifact is a PR draft, a review, or a report: `pr-draft`, `review`, or `report`.
+  7. A plan exists and `progress.sh` prints `N M`, or own commits are newer than the spec or the
      plan: `implement`. An own commit is not on `origin/HEAD`, and its author time counts. A work
      with a kind and no spec or plan counts all own commits.
-  7. The newest artifact is a plan or a spec: `plan` or `spec`.
-  8. A work kind and no artifact: the entry phase of the kind (`design` for `change`, `diagnose` for
+  8. The newest artifact is a plan or a spec: `plan` or `spec`.
+  9. A work kind and no artifact: the entry phase of the kind (`design` for `change`, `diagnose` for
      `problem`, `probe` for `question`).
-  9. No kind: no phase.
+  10. No kind: no phase.
 
-  An older work gets the phase of rules 1, 2, and 4 from its own PRs, else it keeps its last phase.
-  A last phase `watching` with no live watch becomes `stopped` while PRs are open, else no phase.
-  `progress.sh` and the commit check run only for the active work. A worktree with no work gets a
-  work if the rules give it a phase. The sidebar shows the phase of the active work.
+  An older work gets no phase from rule 1, else the phase of rules 2, 3, and 5 from its own PRs,
+  else it keeps its last phase. A last phase `watching` with no live watch becomes `stopped` while
+  PRs are open, else no phase. `progress.sh` and the commit check run only for the active work. A
+  worktree with no work gets a work if the rules give it a phase. The sidebar shows the phase of the
+  active work.
 - W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the
   current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
   the work that had it. `watchd kind change|problem|question` sets the kind of the active work, the
@@ -1199,7 +1202,9 @@ from a design spec that the user approved.
   | review | `reviews` | work | one, newest wins | dropped |
   | PR draft | `prs` | branch | one per branch | dropped with its branch |
 
-  "Newest wins" compares file times. A work ends when it has PRs and all of them ended.
+  "Newest wins" compares file times. A work ends when it has PRs and all of them ended. A work
+  with branches, no PR, and no local branch of its branches does not end: it gets no phase
+  (W19.33), and its artifacts stay.
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
   view and the phase, the daemon reads the file time of each artifact. A missing file drops its
   entry. A later change by any writer counts. A file that only Bash created has no entry.

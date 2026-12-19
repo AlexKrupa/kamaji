@@ -784,10 +784,10 @@ impl Daemon {
                 continue;
             };
             let dated = block_in_place(|| dated(&state.artifacts, file_time));
-            let early = phase_before_programs(&phase_facts(&state, work, &dated, &watches, &reviews, false, false));
-            let (progress, commits) = match early {
-                Some(_) => (None, false),
-                None => {
+            let facts = phase_facts(&state, work, &dated, &watches, &reviews, false, false);
+            let (progress, commits) = match facts.branches_deleted || phase_before_programs(&facts).is_some() {
+                true => (None, false),
+                false => {
                     let script = self.workflow.join(adapter).join("progress.sh");
                     let progress = match newest_plan(&state, work, &dated) {
                         Some(plan) => progress(&script, &state.path, plan, PROGRESS_TIMEOUT).await,
@@ -889,8 +889,16 @@ impl Daemon {
                 let ended_branches = known
                     .get(&worktree.path)
                     .map_or_else(Vec::new, |state| state.ended_branches.clone());
+                let deleted_branches = known.get(&worktree.path).map_or_else(Vec::new, |state| {
+                    let work_branches = state.works.iter().flat_map(|work| &work.branches);
+                    work_branches
+                        .filter(|branch| !refs.heads.contains(branch))
+                        .cloned()
+                        .collect()
+                });
                 let mut state = WorktreeState::new(worktree.path, repo.clone(), worktree.branch, key, &branches);
                 state.ended_branches = ended_branches;
+                state.deleted_branches = deleted_branches;
                 if let Some(trunk) = &refs.trunk {
                     for test in conflict_tests(state.branch.as_deref(), trunk, &branches, &state.ended_branches) {
                         match conflict(&state.path, trunk, test.base.as_deref(), &test.tip) {

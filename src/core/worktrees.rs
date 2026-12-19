@@ -38,6 +38,9 @@ pub struct WorktreeState {
     pub ended: Vec<u64>,
     #[serde(default)]
     pub ended_branches: Vec<String>,
+    /// The branches of works that had no local branch at the last read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_branches: Vec<String>,
     #[serde(default)]
     pub lookup_branch: Option<String>,
     /// From `watchd role` or the first agent.
@@ -247,6 +250,7 @@ impl WorktreeState {
             conflict: Vec::new(),
             ended: Vec::new(),
             ended_branches: Vec::new(),
+            deleted_branches: Vec::new(),
             lookup_branch: None,
             role: None,
             first_role: None,
@@ -373,6 +377,7 @@ impl WorktreeState {
         self.prs = read.prs;
         self.branch_prs = read.branch_prs;
         self.conflict = read.conflict;
+        self.deleted_branches = read.deleted_branches;
         let work_branches: Vec<String> = self
             .own_branches()
             .iter()

@@ -295,9 +295,10 @@ flowchart TB
   - Worktree gone: the loop ends the watch with the error `the worktree is gone: PATH`. The next
     `wait` of the session gets the error.
 - Local round: for each managed repo, one `git worktree list` and one read of the shared refs
-  (`refs/spice/data` and `origin/HEAD`). The key of a worktree is its HEAD, its branch, and the
-  shared refs. When the key changes, the local round reads the git-spice stack
-  (`git-spice log short --json`). Then it runs the conflict test: `git merge-tree` of the top branch
+  (`refs/spice/data`, `origin/HEAD`, and the local branch names). The key of a worktree is its
+  HEAD, its branch, and the shared refs. When the key changes, the local round reads the git-spice
+  stack (`git-spice log short --json`) and keeps the work branches with no local branch as
+  `deleted_branches`. Then it runs the conflict test: `git merge-tree` of the top branch
   and `origin/<trunk>`. The test does not use trunk or the branches of merged or closed PRs. If a
   branch below the top has an ended PR, only the commits above that branch count. When a PR ends,
   the next local round runs the test again.
@@ -318,7 +319,8 @@ flowchart TB
   (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, the newest artifact of the
   work, the commits after the spec or plan, and the kind. The first matching rule gives the phase
   (`design`, `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`,
-  `watching`, `stopped`, or `done`). Only the active work gets all rules. An older work gets `done`,
+  `watching`, `stopped`, or `done`). A work with branches, no PR, and no local branch of its
+  branches gets no phase. Only the active work gets all rules. An older work gets `done`,
   `stopped`, or `watching` from its PRs, else it keeps its phase. Only the watch of a live session
   gives `watching`. A hub has no phase. The sidebar gets the kind and the phase of the active work.
   For an active work with a plan, the daemon runs
@@ -551,7 +553,7 @@ watch) also has a hash of the worktree. A review key also has `-review-NUMBER` a
 | `watchd/format` | The format version of the state (see "Migration") |
 | `watchd/events.jsonl` | The event log, which `follow` reads |
 | `watchd/repos.json` | The managed set |
-| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, and phase, stage (`done` or `stopped`), progress, the artifacts with their work, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
+| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, and phase, the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the PR that it reviews |
 | `watchd/watches/KEY.json` | One watch, with the ID of its session |
 | `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. |

@@ -1009,3 +1009,27 @@ fn progress_of_a_plan_comes_from_the_adapter_run_in_the_worktree() {
     assert_eq!(read("cwd").trim_end(), wt.to_str().unwrap());
     assert_eq!(read("plan").trim_end(), plan.to_str().unwrap());
 }
+
+#[test]
+fn a_work_whose_branch_is_deleted_with_no_pr_loses_its_phase() {
+    let w = Watchd::new();
+    let wt = stacked_worktree(&w);
+    let review = w.env.dir.join("review.md");
+    std::fs::write(&review, "# Review\n").unwrap();
+    let run = w.client_in(&wt, &["artifact", "review", review.to_str().unwrap()]);
+    let reviewed = wait_for(5, || w.worktree_state(&wt)["works"][0]["phase"] == "review");
+    w.env.git(&wt, &["checkout", "-q", "--detach"]);
+    w.local_rounds(2);
+
+    w.env.git(&w.env.repo, &["branch", "-D", "b"]);
+    wait_for(5, || w.worktree_state(&wt)["works"][0]["phase"].is_null());
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(reviewed, "the phase before the deletion");
+    let state = w.worktree_state(&wt);
+    assert_eq!(
+        (state["deleted_branches"].clone(), state["works"][0]["phase"].clone()),
+        (json!(["b"]), Value::Null),
+        "{state}"
+    );
+}
