@@ -675,7 +675,7 @@ mod tests {
             ticket_title: ticket_title.map(str::to_string),
             kind: Some(WorkKind::Change),
             phase: None,
-            stopped: false,
+            stop_mark: false,
             watched: false,
         }
     }

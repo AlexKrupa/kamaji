@@ -20,11 +20,12 @@ allowed-tools:
 This session is the repo's hub: it manages the agents in the repo's workspaces. It tells the user
 about GitLab events for other people's PRs and the trunk. The `mine` watch of each own worktree
 reports the user's own PRs. The hub reports the pending items of own worktrees with no agent. The
-session runs in the main worktree, which stays on the trunk. The daemon `watchd` keeps the main worktree on the
-newest commit of the trunk. If it cannot fast-forward it, the watch gives a
+session runs in the main worktree, which stays on the trunk. The daemon `watchd` keeps the main
+worktree on the newest commit of the trunk. If it cannot fast-forward it, the watch gives a
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
-At the start, run `watchd role hub --session "$CLAUDE_CODE_SESSION_ID"`, with `--manual` in
+At the start, run `watchd role hub --session <id>`, with the session ID that the harness file of
+`~/.config/agents/references/watch/common.md` tells, and with `--manual` in
 manual mode (see "Mode"). It sets the role of the main worktree and starts the hub watch of this
 session. Outside a git repo, it does nothing.
 

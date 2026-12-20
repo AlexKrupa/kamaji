@@ -29,7 +29,7 @@ start rule of the role applies:
 | -------- | ----------- | -------------------------------------------------- | -------------------------------------------------------------- |
 | `hub`    | `hub.md`    | The project: to-do items, new PRs, comments, trunk | The session ran `watchd role hub --session <id>` (`hub` skill) |
 | `mine`   | `author.md` | The PRs of the user's worktree                     | The active work has an open PR                                 |
-| `theirs` | `review.md` | One PR of a different person, for its reviewer     | The work has a review artifact                                 |
+| `theirs` | `review.md` | One PR of a different person, for its reviewer     | The work has a review artifact and an open PR                  |
 | `bot`    | `bot.md`    | One PR of a bot, for example a dependency bump     | The active work has an open PR                                 |
 
 ## Task
@@ -40,9 +40,8 @@ start rule of the role applies:
   Read this file, the forge file, and the role file. Then do the "Start" steps of the role file.
 - If the user says "stop watch", run the unwatch command of the forge file. It ends the watch and
   sets the stop mark of the work: the daemon starts no watch for the work.
-- If the user says "watch", run the watch command of the forge file for the role. It removes the
-  stop mark. If the start rule applies, the watch starts. Else it starts when the rule applies,
-  for example when the work gets an open PR.
+- If the user says "watch", run the watch command of the forge file for the role. It starts the
+  watch and removes the stop mark. With no open PR, the checks begin when the work gets one.
 - The watch pauses during system sleep. During a network outage, it waits for the network with no
   report.
 - The `watchd` herdr plugin sends all watch notifications. Do not send any.
@@ -61,8 +60,8 @@ On exit `0`, the output has one JSON line for each event: `kind`, `number`, `tit
 `actor`, `detail`, `branch`, `key`, and `role`. The role file tells the other fields of its events.
 
 If all watched PRs are merged or closed, the result has their `merged` or `closed` events. Write
-the report as usual. The daemon ends the watch at the next wait. Do not run the unwatch command,
-because it sets the stop mark.
+the report as usual. The daemon ends the watch. Do not run the unwatch command, because it sets the
+stop mark.
 
 ## PR events
 

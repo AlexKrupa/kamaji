@@ -3,9 +3,9 @@
 `watchd` keeps the local git state and the GitLab state of each managed repo and worktree, with or
 without an agent session. The daemon starts and ends the watch of an agent session from the state
 of its work, and `watchd watch` saves a watch by hand. `watchd wait` waits, then prints the new
-GitLab events (comments, failed pipelines, approvals) as JSON lines. The build,
-the tests, and the exit codes are in the [main README](../README.md). The behaviors that the user
-asked for are in [REQUIREMENTS.md](REQUIREMENTS.md).
+GitLab events (comments, failed pipelines, approvals) as JSON lines. The build, the tests, and the
+exit codes are in the [main README](../README.md). The behaviors that the user asked for are in
+[REQUIREMENTS.md](REQUIREMENTS.md).
 
 The terms of this README are in the [glossary](../GLOSSARY.md).
 
@@ -62,11 +62,11 @@ Callers:
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
-- `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role of the
-  worktree of the current folder. `hub` runs `watchd role hub --session <id> [--manual]`: the
-  session gets the hub watch (see "Start and end of watches"). `skills/work/work-start.sh` first runs `watchd work`, which starts
-  a new work in the worktree. `watchd kind change|problem|question` sets the kind of the active
-  work.
+- `hub` and `skills/work/work-start.sh` run `watchd role`. It sets the role of the worktree of the
+  current folder. `hub` runs `watchd role hub --session <id> [--manual]`: the session gets the hub
+  watch (see "Start and end of watches"). `skills/work/work-start.sh` first runs `watchd work`,
+  which starts a new work in the worktree. `watchd kind change|problem|question` sets the kind of
+  the active work.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -218,10 +218,11 @@ adapter = "superpowers"
 
   An open PR comes from git-spice, for a branch of the active work, or from the review link of the
   worktree. A `mine` PR with only a review link gives the review key. The watch gets the same
-  key, role, and events as `watchd watch` in that folder.
-- Lookup: a wait in a `mine`, `theirs`, or `bot` worktree whose branch has no known PR and no
-  lookup pokes the managed loop of the repo. The lookup of the forge round gives the PR number of
-  the start rule at once, not after the idle interval.
+  key, role, and events as `watchd watch` in that folder: `key_of` in `src/key.rs` gives the key
+  for both.
+- Lookup: a wait that links a session to a `mine`, `theirs`, or `bot` worktree whose branch has no
+  known PR and no lookup pokes the managed loop of the repo. The lookup of the forge round gives
+  the PR number of the start rule at once, not after the idle interval.
 - No takeover: the daemon starts no watch in a worktree that has a watch of the session or of
   another live session. A hub session with a new mode gets its watch again.
 - `watch-started`: the next delivery after a start has one line for each started watch, before
@@ -230,8 +231,10 @@ adapter = "superpowers"
 - End: when all PRs of a watch end, the daemon removes the watch. The next wait takes the `merged`
   or `closed` events, and the results stay for `watchd report` until the wait after it. The rule
   gives no new watch for ended PRs.
-- Stop mark: `watchd unwatch` sets the stop mark on the active work (`stopped` in the work). The
-  rule starts no watch for a work with the mark. `watchd watch` starts the watch and removes the
+- Stop mark: `watchd unwatch` sets the stop mark on the active work (`stop_mark` in the work).
+  The rule starts no watch for a work with the mark. A plain `unwatch` ends each watch of the
+  session in the worktree, also a watch with a review key. `--review --pr <number>` ends only that
+  review key. `watchd watch` starts the watch and removes the
   mark. For the hub, `unwatch` takes the hub session away, and a hub `watch` makes its session the
   hub session. A watch that ends with an error that needs the user also sets the mark.
 
@@ -592,7 +595,7 @@ watch) also has a hash of the worktree. A review key also has `-review-NUMBER` a
 | `watchd/format` | The format version of the state (see "Migration") |
 | `watchd/events.jsonl` | The event log, which `follow` reads |
 | `watchd/repos.json` | The managed set |
-| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, phase, stop mark (`stopped`), and `watched` (the daemon started a watch of the work), the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, the ended PRs of the stack, and the hub session (`hub`: the session and the mode of `watchd role hub --session`). `HASH` is the first 12 characters of the SHA-1 of the path. |
+| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, phase, stop mark (`stop_mark`), and `watched` (a watch of the work started), the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, the ended PRs of the stack, and the hub session (`hub`: the session and the mode of `watchd role hub --session`). `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the PR that it reviews |
 | `watchd/watches/KEY.json` | One watch, with the ID of its session |
 | `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. `worktree` is the link to the managed worktree of the last `wait --dir`. `started` has the keys that the daemon started since the last delivery. |

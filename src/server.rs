@@ -127,8 +127,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         } => {
             let mut memory = daemon.lock().await;
             let result = memory.store.unwatch(&key, &slug, role, &session);
-            if result.is_ok() {
-                memory.forget(&key);
+            if let Ok(keys) = &result {
+                for key in keys {
+                    memory.forget(key);
+                }
                 if let Some(repo) = repo {
                     memory
                         .store
@@ -138,12 +140,16 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             drop(memory);
             daemon.changed.notify_waiters();
             match result {
-                Ok(()) => Response::Ok,
+                Ok(_) => Response::Ok,
                 Err(text) => Response::Error { text },
             }
         }
         // A client of format version 1 sends no folder: its workspace has no worktree path.
-        Request::Role { role, session, hub_mode } => {
+        Request::Role {
+            role,
+            session,
+            hub_mode,
+        } => {
             if let Some(top) = folder
                 .as_deref()
                 .and_then(|folder| block_in_place(|| canonical_top(folder)))
@@ -292,11 +298,12 @@ fn session_of(request: &Request) -> Option<&str> {
     }
 }
 
-/// The watch command also removes the stop mark of the work.
 async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
+    // `--repo` can name a repo other than the folder of the client.
+    let repo = block_in_place(|| repo_of(&request.repo));
     {
         let mut memory = daemon.lock().await;
-        daemon.start_watch(&mut memory, request);
+        daemon.start_watch(&mut memory, request, repo);
         memory.store.update_worktree(&request.repo, |state| {
             state.remove_stop_mark(request.role, &request.session, request.hub_mode)
         });
@@ -373,8 +380,8 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         );
     }
     let replaced = std::mem::take(&mut state.replaced);
-    let started = std::mem::take(&mut state.started);
-    if !replaced.is_empty() || !started.is_empty() || !state.ended.is_empty() {
+    let taken = std::mem::take(&mut state.started);
+    if !replaced.is_empty() || !taken.is_empty() || !state.ended.is_empty() {
         for ended in std::mem::take(&mut state.ended) {
             if !state.delivered.contains(&ended.key) {
                 state.delivered.push(ended.key);
@@ -382,6 +389,11 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         }
         store.write_session(session, &state);
     }
+    // A watch that ended, or that a different session took, has no start to tell.
+    let started: Vec<SessionKey> = taken
+        .into_iter()
+        .filter(|started| watches.iter().any(|watch| watch.key == started.key))
+        .collect();
     // A session in a managed worktree waits for a watch from the start rule.
     let nothing = events.is_empty() && replaced.is_empty() && started.is_empty();
     match (nothing, watches.is_empty() && state.worktree.is_none()) {
@@ -422,12 +434,15 @@ async fn wait(
             state.harness_pid = Some(harness_pid);
             state.harness_gone_at = None;
             state.delivered.clear();
+            let relinked = link.as_ref().is_some_and(|link| *link != state.worktree);
             if let Some(link) = link {
                 state.worktree = link;
             }
             memory.store.write_session(&session, &state);
             if let Some(worktree) = state.worktree {
-                Daemon::poke_lookup(&mut memory, &worktree);
+                if relinked {
+                    Daemon::poke_lookup(&mut memory, &worktree);
+                }
                 daemon.start_for(&mut memory, &session, &worktree);
             }
         }

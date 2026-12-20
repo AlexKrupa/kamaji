@@ -7,7 +7,7 @@ from a design spec that the user approved.
 
 - W1.1 One `watchd` daemon checks each repo one time in each forge round and sends each event to the
   session that watches it or to the hub.
-- W1.2 The hub, `draft-pr`, `review-pr`, and `bot` watches all use the daemon.
+- W1.2 The `hub`, `mine`, `theirs`, and `bot` watches all use the daemon.
 - W1.3 One binary contains the daemon, the forge checks, and the client.
 - W1.4 The daemon is a program in Rust with Tokio.
 - W1.5 The daemon fetches and processes data in parallel.
@@ -700,7 +700,7 @@ from a design spec that the user approved.
 
 ## W15 Agent of own work
 
-- W15.1 After `draft-pr` submits, the agent watches the opened PRs in the background.
+- W15.1 When the work has an open PR, the agent watches its PRs in the background (W30.2).
 - W15.2 The agent finds the cause of a failed pipeline automatically.
 - W15.3 The agent fixes and pushes a failure with no question if the cause is clear, the fix is
   obvious, and the fix needs no decision of the user, for example no behavior change and no large
@@ -787,7 +787,7 @@ from a design spec that the user approved.
 
 ## W17 Bot agent
 
-- W17.1 The bot agent always watches the bot PR after its report. The role is `bot`.
+- W17.1 The bot agent always watches the bot PR (W30.2). The role is `bot`.
 - W17.2 On a bot push, if the versions in the diff changed, the `bump` skill checks the new versions
   again, and else the agent writes "Rebased" and waits for CI again.
 - W17.3 On a failed pipeline, the bot agent retries jobs that the bot change did not cause. It
@@ -807,10 +807,10 @@ from a design spec that the user approved.
   its own role actions.
 - W18.2 The Claude Code instructions for the watch are in a separate file from the generic watch
   rules.
-- W18.3 The `draft-pr` watch has no host-specific commands and no name of a wrapper skill.
-- W18.4 The forge commands of the watch come from one forge file, for GitLab, and the `draft-pr`
-  wrapper only starts the watch of `draft-pr`.
-- W18.5 The `git-spice` commands of the watch are in `draft-pr`, not in the forge file.
+- W18.3 The `mine` watch rules have no host-specific commands and no name of a wrapper skill.
+- W18.4 The forge commands of the watch come from one forge file, for GitLab.
+- W18.5 The `git-spice` commands of the `mine` watch are in `references/watch/author.md`, not in the
+  forge file.
 - W18.6 When the user says "stop watch", the agent runs the unwatch command, and when the user
   says "watch", the agent runs the watch command (W30.5).
 - W18.7 (spec) After the `merged` or `closed` events of all PRs of a watch, the agent runs no
@@ -822,8 +822,7 @@ from a design spec that the user approved.
   events from the `Stop` hook feedback as JSON lines, to follow the role file of a `watch-started`
   line, and not to start the watch again after a result. The manual watch command runs with
   `--session` in the Bash tool.
-- W18.11 The `draft-pr` skill allows `Bash(watchd *)`, and it runs `watchd` with no permission
-  prompt.
+- W18.11 The `hub` skill allows `Bash(watchd *)`, and it runs `watchd` with no permission prompt.
 - W18.12 (spec) The forge file documents the optional `--events <kinds>` flag.
 
 ## W19 herdr display states
@@ -1019,8 +1018,6 @@ from a design spec that the user approved.
   hook run `wait.sh` with `asyncRewake` and a one-week timeout. After a turn that ends with an API
   error, the `StopFailure` hook starts the next waiter.
 - W23.7 (spec) Only the `SessionStart` source `clear` adds `--inherit-watches`.
-- W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
-  it adds no `--dir`.
 - W23.8 (spec) After `/resume` in a running process, the old conversation is away and keeps its
   watches and inbox until it comes back or the grace period ends.
 - W23.9 The plugin wakes Claude one time for one error text of a session, and the same error text
@@ -1034,6 +1031,8 @@ from a design spec that the user approved.
   error is not in this rule. A session with no watch gets no text.
 - W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13)
   and records artifacts (W27).
+- W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
+  it adds no `--dir`.
 
 ## W24 Sample repo
 
@@ -1166,7 +1165,7 @@ from a design spec that the user approved.
   time.
 - W26.25 The `review-pr` and `bump` evals work with the daemon client, and each eval run uses its
   own state folder, not the real daemon of the user.
-- W26.26 The skill evals expect a Bash `watchd watch --session` call, allow no `Monitor` or
+- W26.26 The skill evals expect no `watchd watch` call after a watch result, allow no `Monitor` or
   `TaskStop`, and stop no watch clients.
 - W26.27 (spec) The `draft-pr` evals use a fake watch command with fixture events and check that the
   agent never replies, resolves, approves, merges, or marks a PR ready.
@@ -1408,5 +1407,8 @@ from a design spec that the user approved.
   started.
 - W30.10 When a wait links a session to a `mine`, `theirs`, or `bot` worktree whose branch has no
   known PR and no lookup, the daemon starts a forge round of the repo at once. The lookup of the
-  round finds the PR, and the watch starts without the idle interval of the repo. After the
-  lookup, a wait starts no forge round.
+  round finds the PR, and the watch starts without the idle interval of the repo. A wait that keeps
+  the link of the session starts no forge round.
+- W30.11 A plain `watchd unwatch --session <id>` in a worktree ends each watch of the session in
+  the worktree, with the author key or a review key. With `--review --pr <number>`, it ends only
+  the watch of that review key.

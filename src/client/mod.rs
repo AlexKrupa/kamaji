@@ -367,7 +367,6 @@ pub async fn wait(args: Vec<String>) -> i32 {
     }
 }
 
-/// The repo of `dir` is in the managed set of the state files.
 fn is_managed(client: &ClientDirs, dir: &Path) -> bool {
     repo_of(dir).is_some_and(|repo| Store::new(client.dirs.clone()).repos().contains(&repo))
 }
@@ -465,7 +464,10 @@ fn role_request(args: Vec<String>) -> Result<Request, String> {
         }
     }
     if role != Role::Hub && (session.is_some() || manual) {
-        return Err(format!("--session and --manual apply only to the hub role, not {}", role.as_str()));
+        return Err(format!(
+            "--session and --manual apply only to the hub role, not {}",
+            role.as_str()
+        ));
     }
     if manual && session.is_none() {
         return Err("--manual needs --session".to_string());

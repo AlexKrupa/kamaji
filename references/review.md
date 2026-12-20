@@ -1,7 +1,8 @@
 # Watch: review
 
 The role file of the `theirs` role: one PR of a different person, for its reviewer. The daemon
-starts the watch when the work has a review artifact, for example the review file of `review-pr`.
+starts the watch when the work has an open PR and a review artifact, for example the review file of
+`review-pr`.
 
 The last reviewed head is `reviewed_head` of `review-pr`, or the `new_head` of the last push that
 you reviewed.

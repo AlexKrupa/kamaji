@@ -94,11 +94,11 @@ pub struct Work {
     /// The last computed phase.
     #[serde(default)]
     pub phase: Option<Phase>,
-    /// The stop mark: the user stopped the watch of the work. The daemon starts no watch for the
-    /// work until a `watchd watch` removes the mark.
+    /// The user stopped the watch of the work. The daemon starts no watch for the work until a
+    /// `watchd watch` removes the mark.
     #[serde(default, skip_serializing_if = "is_false")]
-    pub stopped: bool,
-    /// The daemon started a watch of the work: a later start keeps the forge state of its key.
+    pub stop_mark: bool,
+    /// A watch of the work started: a later start keeps the forge state of its key.
     #[serde(default, skip_serializing_if = "is_false")]
     pub watched: bool,
 }
@@ -312,7 +312,7 @@ impl WorktreeState {
             ticket_title,
             kind: None,
             phase: None,
-            stopped: false,
+            stop_mark: false,
             watched: false,
         });
     }
@@ -374,7 +374,7 @@ impl WorktreeState {
             ticket_title: None,
             kind,
             phase: None,
-            stopped: false,
+            stop_mark: false,
             watched: false,
         });
         for artifact in &mut self.artifacts {
@@ -446,9 +446,17 @@ impl WorktreeState {
             Role::Mine | Role::Theirs | Role::Bot => {
                 self.ensure_work(now);
                 if let Some(work) = self.works.last_mut() {
-                    work.stopped = true;
+                    work.stop_mark = true;
                 }
             }
+        }
+    }
+
+    /// With no work, it starts one with the stack branches.
+    pub fn set_watched(&mut self, now: i64) {
+        self.ensure_work(now);
+        if let Some(work) = self.works.last_mut() {
+            work.watched = true;
         }
     }
 
@@ -464,7 +472,7 @@ impl WorktreeState {
             }
             Role::Mine | Role::Theirs | Role::Bot => {
                 if let Some(work) = self.works.last_mut() {
-                    work.stopped = false;
+                    work.stop_mark = false;
                 }
             }
         }

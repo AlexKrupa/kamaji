@@ -73,7 +73,10 @@ fn started_line(key: &str, role: &str, file: &str) -> String {
 
 fn active_work(w: &Watchd, folder: &Path) -> Value {
     let works = w.worktree_state(folder)["works"].clone();
-    works.as_array().and_then(|works| works.last().cloned()).unwrap_or(Value::Null)
+    works
+        .as_array()
+        .and_then(|works| works.last().cloned())
+        .unwrap_or(Value::Null)
 }
 
 /// The session waits in a `mine` worktree with no PR, and the watch starts when the PR opens.
@@ -84,13 +87,22 @@ fn started_mine(w: &Watchd) -> (PathBuf, String) {
     wait_for(5, || w.waiting(&w.session_id()));
     w.local_rounds(2);
     assert!(waiter.running(), "a wait with no watch in a managed worktree waits");
-    assert_eq!(session_keys(w, &w.session_id()), Vec::<String>::new(), "no PR, no watch");
+    assert_eq!(
+        session_keys(w, &w.session_id()),
+        Vec::<String>::new(),
+        "no PR, no watch"
+    );
 
     open_pr(w, &wt);
     let run = waiter.wait(10).expect("the start ends the wait");
 
     let key = author_key(&wt);
-    assert_eq!((run.code, run.out), (0, started_line(&key, "mine", "author.md")), "{}", run.err);
+    assert_eq!(
+        (run.code, run.out),
+        (0, started_line(&key, "mine", "author.md")),
+        "{}",
+        run.err
+    );
     (wt, key)
 }
 
@@ -117,8 +129,32 @@ fn a_bot_watch_starts_with_the_review_key_of_the_open_pr() {
     let run = w.run(wait_command_in(&w, &w.session_id(), w.session_pid(), &wt));
 
     let key = format!("{}-review-12", author_key(&wt));
-    assert_eq!((run.code, run.out), (0, started_line(&key, "bot", "bot.md")), "{}", run.err);
+    assert_eq!(
+        (run.code, run.out),
+        (0, started_line(&key, "bot", "bot.md")),
+        "{}",
+        run.err
+    );
     assert_eq!(w.watch_of(&key)["prs"], json!([12]));
+}
+
+#[test]
+fn a_plain_unwatch_ends_the_review_key_watch_of_the_session_in_the_worktree() {
+    let w = Watchd::new();
+    let wt = mine_worktree(&w, PR_12);
+    assert_eq!(w.client_in(&wt, &["role", "bot"]).code, 0);
+    let id = w.session_id();
+    let started = w.run(wait_command_in(&w, &id, w.session_pid(), &wt));
+    let key = format!("{}-review-12", author_key(&wt));
+    let had = w.has_watch(&key);
+
+    let run = w.run(command_in(&w, &wt, &["unwatch", "--session", &id]));
+
+    assert_eq!(started.code, 0, "{}", started.err);
+    assert!(had, "{}", w.state()["watches"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(!w.has_watch(&key), "{}", w.state()["watches"]);
+    assert_eq!(active_work(&w, &wt)["stop_mark"], json!(true));
 }
 
 #[test]
@@ -139,7 +175,11 @@ fn a_wait_outside_the_managed_worktrees_gives_no_watch_and_no_session_file() {
 fn the_daemon_takes_no_key_from_a_live_watch_of_another_session() {
     let w = Watchd::new();
     let wt = mine_worktree(&w, PR_12);
-    assert_eq!(w.run(command_in(&w, &wt, &["watch", "--session", &w.session_id()])).code, 0);
+    assert_eq!(
+        w.run(command_in(&w, &wt, &["watch", "--session", &w.session_id()]))
+            .code,
+        0
+    );
     let mut first = w.wait_command();
     first.current_dir(&wt);
     let first = w.start(first);
@@ -157,6 +197,28 @@ fn the_daemon_takes_no_key_from_a_live_watch_of_another_session() {
 }
 
 #[test]
+fn the_daemon_takes_no_key_from_a_session_that_a_resume_made_away() {
+    let w = Watchd::new();
+    let wt = mine_worktree(&w, PR_12);
+    assert_eq!(
+        w.run(command_in(&w, &wt, &["watch", "--session", &w.session_id()]))
+            .code,
+        0
+    );
+    let first = wait_in(&w, &wt);
+    wait_for(5, || w.waiting(&w.session_id()));
+
+    let resumed = w.start(wait_command_in(&w, "resumed", w.session_pid(), &wt));
+    wait_for(5, || w.waiting("resumed"));
+    w.local_rounds(3);
+
+    assert!(first.wait(10).is_some(), "the waiter of the old ID exits");
+    assert!(resumed.running(), "{}", w.state()["sessions"]);
+    assert_eq!(w.watch_of(&author_key(&wt))["session"], json!(w.session_id()));
+    assert_eq!(session_keys(&w, "resumed"), Vec::<String>::new());
+}
+
+#[test]
 fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait() {
     let w = Watchd::new();
     let (wt, key) = started_mine(&w);
@@ -171,7 +233,12 @@ fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait() {
     w.local_rounds(3);
 
     assert!(ended, "{}", w.log());
-    assert_eq!((delivery.code, norow(&delivery.out)), (0, ev("merged", 12)), "{}", delivery.err);
+    assert_eq!(
+        (delivery.code, norow(&delivery.out)),
+        (0, ev("merged", 12)),
+        "{}",
+        delivery.err
+    );
     assert!(kept, "the report rows stay until the next wait");
     assert!(!last.exists(), "the next wait removes the results");
     assert!(!w.has_watch(&key), "no new start for an ended PR");
@@ -194,7 +261,7 @@ fn a_watch_that_ends_with_an_error_does_not_start_again() {
     assert!(ended, "{}", w.log());
     assert_eq!(delivery.code, 1, "{}", delivery.out);
     assert!(!w.has_watch(&key), "{}", w.log());
-    assert_eq!(active_work(&w, &wt)["stopped"], json!(true));
+    assert_eq!(active_work(&w, &wt)["stop_mark"], json!(true));
     assert!(next.running());
 }
 
@@ -204,7 +271,7 @@ fn a_stop_mark_blocks_the_start_also_after_a_restart_and_watch_removes_it() {
     let wt = mine_worktree(&w, NO_PR);
     let id = w.session_id();
     assert_eq!(w.run(command_in(&w, &wt, &["unwatch", "--session", &id])).code, 0);
-    let marked = active_work(&w, &wt)["stopped"].clone();
+    let marked = active_work(&w, &wt)["stop_mark"].clone();
     w.stop_daemon();
 
     open_pr(&w, &wt);
@@ -217,7 +284,7 @@ fn a_stop_mark_blocks_the_start_also_after_a_restart_and_watch_removes_it() {
     assert_eq!(marked, json!(true));
     assert_eq!(blocked, Vec::<String>::new(), "{}", w.log());
     assert_eq!(session_keys(&w, &id), [author_key(&wt)]);
-    assert_eq!(active_work(&w, &wt)["stopped"], Value::Null, "watch removes the mark");
+    assert_eq!(active_work(&w, &wt)["stop_mark"], Value::Null, "watch removes the mark");
     assert!(waiter.running());
 }
 
@@ -265,15 +332,30 @@ fn a_theirs_watch_starts_after_the_review_artifact_with_no_earlier_state() {
 
     let review = w.env.dir.join("review.md");
     std::fs::write(&review, "# Review\n").unwrap();
-    assert_eq!(w.client_in(&wb, &["artifact", "review", review.to_str().unwrap()]).code, 0);
+    assert_eq!(
+        w.client_in(&wb, &["artifact", "review", review.to_str().unwrap()]).code,
+        0
+    );
     let run = waiter.wait(10).expect("the start ends the wait");
 
     assert!(linked, "{}", w.log());
     assert_eq!(before, Vec::<String>::new(), "no watch before the review artifact");
-    assert_eq!((run.code, run.out), (0, started_line(&key, "theirs", "review.md")), "{}", run.err);
+    assert_eq!(
+        (run.code, run.out),
+        (0, started_line(&key, "theirs", "review.md")),
+        "{}",
+        run.err
+    );
     let watch = w.watch_of(&key);
-    assert_eq!((&watch["role"], &watch["prs"]), (&json!("theirs"), &json!([20])), "{watch}");
-    assert!(!w.env.forge_state(&key).exists(), "the first start deletes the earlier state");
+    assert_eq!(
+        (&watch["role"], &watch["prs"]),
+        (&json!("theirs"), &json!([20])),
+        "{watch}"
+    );
+    assert!(
+        !w.env.forge_state(&key).exists(),
+        "the first start deletes the earlier state"
+    );
 }
 
 #[test]
@@ -294,7 +376,12 @@ fn a_wait_in_a_worktree_with_an_unknown_pr_starts_the_lookup_at_once() {
     let run = w.run(wait_command_in(&w, &w.session_id(), w.session_pid(), &wb));
 
     let key = format!("{}-review-20", author_key(&wb));
-    assert_eq!((run.code, run.out), (0, started_line(&key, "bot", "bot.md")), "{}", w.log());
+    assert_eq!(
+        (run.code, run.out),
+        (0, started_line(&key, "bot", "bot.md")),
+        "{}",
+        w.log()
+    );
     end(follow);
 }
 
@@ -313,7 +400,11 @@ fn only_the_session_of_role_hub_gets_the_hub_watch() {
 
     assert_eq!(role.code, 0, "{}", role.err);
     let watch = w.watch_of("app");
-    assert_eq!((&watch["role"], &watch["session"]), (&json!("hub"), &json!(id)), "{watch}");
+    assert_eq!(
+        (&watch["role"], &watch["session"]),
+        (&json!("hub"), &json!(id)),
+        "{watch}"
+    );
     assert_eq!(watch["hub_mode"], Value::Null, "auto mode");
     assert_eq!((first.code, first.out), (0, started_line("app", "hub", "hub.md")));
     assert!(second.running(), "another session in the main worktree gets nothing");
@@ -342,4 +433,71 @@ fn role_flags_apply_only_to_the_hub() {
         (run.code, run.err.as_str()),
         (1, "watchd: --session and --manual apply only to the hub role, not mine")
     );
+}
+
+#[test]
+fn role_hub_again_with_a_new_mode_starts_the_hub_watch_again() {
+    let w = Watchd::new();
+    let id = w.session_id();
+    assert_eq!(w.client(&["role", "hub", "--session", &id]).code, 0);
+    let auto = w.watch_of("app")["hub_mode"].clone();
+
+    let role = w.client(&["role", "hub", "--session", &id, "--manual"]);
+
+    assert_eq!(role.code, 0, "{}", role.err);
+    assert_eq!(auto, Value::Null);
+    assert_eq!(w.watch_of("app")["hub_mode"], json!("manual"));
+}
+
+#[test]
+fn an_inherit_wait_after_clear_moves_the_hub_session_and_its_watch() {
+    let w = Watchd::new();
+    let id = w.session_id();
+    assert_eq!(w.client(&["role", "hub", "--session", &id]).code, 0);
+    let first = w.run(wait_command_in(&w, &id, w.session_pid(), &w.env.repo));
+    let mut inherit = wait_command_in(&w, "cleared", w.session_pid(), &w.env.repo);
+    inherit.arg("--inherit-watches");
+
+    let cleared = w.start(inherit);
+    wait_for(5, || w.waiting("cleared"));
+    w.local_rounds(2);
+
+    assert_eq!((first.code, first.out), (0, started_line("app", "hub", "hub.md")));
+    assert_eq!(w.worktree_state(&w.env.repo)["hub"]["session"], json!("cleared"));
+    assert_eq!(w.watch_of("app")["session"], json!("cleared"));
+    assert!(cleared.running(), "the hub watch moves with no new start");
+}
+
+#[test]
+fn each_wait_with_a_folder_updates_the_link_of_the_session() {
+    let w = Watchd::new();
+    let wt = mine_worktree(&w, NO_PR);
+    let id = w.session_id();
+    let linked = wait_in(&w, &wt);
+    wait_for(5, || w.waiting(&id));
+    let link = w.state()["sessions"][&id]["worktree"].clone();
+
+    let outside = w.run(wait_command_in(&w, &id, w.session_pid(), &w.env.dir));
+
+    assert_eq!(link, json!(wt.canonicalize().unwrap()));
+    assert!(linked.wait(10).is_some(), "the newer waiter replaces the first");
+    assert_eq!((outside.code, outside.out.as_str()), (0, ""), "{}", outside.err);
+    assert_eq!(w.state()["sessions"][&id]["worktree"], Value::Null);
+}
+
+#[test]
+fn a_watch_that_ended_before_the_next_wait_gives_no_watch_started_line() {
+    let w = Watchd::new();
+    let id = w.session_id();
+    assert_eq!(w.client(&["role", "hub", "--session", &id]).code, 0);
+    assert_eq!(
+        w.run(command_in(&w, &w.env.repo, &["unwatch", "--session", &id])).code,
+        0
+    );
+
+    let waiter = wait_in(&w, &w.env.repo);
+    wait_for(5, || w.waiting(&id));
+
+    assert!(waiter.running(), "{}", w.state()["sessions"]);
+    assert!(!w.has_watch("app"));
 }

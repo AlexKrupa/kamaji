@@ -480,7 +480,7 @@ mod tests {
             ticket_title: None,
             kind,
             phase: None,
-            stopped: false,
+            stop_mark: false,
             watched: false,
         }
     }

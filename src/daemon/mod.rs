@@ -29,13 +29,13 @@ use crate::forge::state::OwnPr;
 use crate::forge::summary::{Summary, SummaryArgs, prune_details};
 use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, split_remote};
 use crate::interval::{IntervalEnd, elapse};
-use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug, review_key};
+use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
     file_time, follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::{StateDirs, home, workflow_folder};
-use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
+use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
 use crate::protocol::{Answer, WatchRequest};
 use crate::report::ReportInput;
 use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start, stale_agents};
@@ -287,14 +287,18 @@ impl Daemon {
             .insert(repo.to_path_buf(), ManagedTask { handle, wake, slug });
     }
 
-    /// The start of a watch, from the watch command or the start rule.
-    pub fn start_watch(self: &Arc<Self>, memory: &mut Memory, request: &WatchRequest) {
-        // `--repo` can name a repo other than the folder of the client.
-        let repo = block_in_place(|| repo_of(&request.repo));
+    /// The start of a watch, from the watch command or the start rule. `repo` is the managed repo
+    /// of the worktree.
+    pub fn start_watch(self: &Arc<Self>, memory: &mut Memory, request: &WatchRequest, repo: Option<PathBuf>) {
         if request.reset {
             let _ = std::fs::remove_file(self.dirs.forge_state(&request.key));
         }
         memory.store.start_watch(request, now_seconds());
+        if request.role != Role::Hub {
+            memory
+                .store
+                .update_worktree(&request.repo, |state| state.set_watched(now_seconds()));
+        }
         memory.poke(&request.key, &request.slug);
         if let Some(repo) = repo.filter(|_| !self.stopping()) {
             memory.store.add_repo(&repo);
@@ -370,11 +374,7 @@ impl Daemon {
             },
         };
         let author = author_key(&slug, &state.path);
-        let key = match (start.role, start.review) {
-            (Role::Hub, _) => slug.clone(),
-            (_, Some(number)) => review_key(&author, number),
-            (_, None) => author.clone(),
-        };
+        let key = key_of(&slug, &state.path, start.role, start.review);
         let review_prefix = format!("{author}-review-");
         let taken = memory
             .store
@@ -382,13 +382,14 @@ impl Daemon {
             .into_iter()
             .filter(|watch| match start.role {
                 Role::Hub => watch.key == key,
-                Role::Mine | Role::Theirs | Role::Bot => {
-                    watch.key == author || watch.key.starts_with(&review_prefix)
-                }
+                Role::Mine | Role::Theirs | Role::Bot => watch.key == author || watch.key.starts_with(&review_prefix),
             })
             .any(|watch| match watch.session == session {
                 true => watch.role != Role::Hub || watch.hub_mode == start.hub_mode,
-                false => memory.store.live_session(&watch.session),
+                // A session that a `/resume` made away keeps its watches while its harness runs.
+                false => memory.store.session(&watch.session).is_some_and(|other| {
+                    other.harness_gone_at.is_none() || other.harness_pid.is_some_and(process_alive)
+                }),
             });
         if taken {
             return false;
@@ -405,21 +406,13 @@ impl Daemon {
             events: Vec::new(),
             hub_mode: start.hub_mode,
         };
-        self.start_watch(memory, &request);
+        self.start_watch(memory, &request, Some(state.repo.clone()));
         let mut state = memory.store.session(session).unwrap_or_default();
         let started = SessionKey { key, role: start.role };
         if !state.started.contains(&started) {
             state.started.push(started);
         }
         memory.store.write_session(session, &state);
-        if start.role != Role::Hub {
-            memory.store.update_worktree(&request.repo, |state| {
-                state.ensure_work(now_seconds());
-                if let Some(work) = state.works.last_mut() {
-                    work.watched = true;
-                }
-            });
-        }
         self.log(&request.slug, &request.key, "started by the start rule");
         true
     }

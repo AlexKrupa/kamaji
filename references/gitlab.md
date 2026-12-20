@@ -29,8 +29,8 @@ of the daemon, on PATH.
 | Retry a job and wait for the new job  | `~/.config/agents/skills/hub/hub-retry.sh <job id>`                                                                                  |
 
 - `<id>` is the session ID. The harness file tells how to get it.
-- The watch and unwatch commands are for the user's "watch" and "stop watch" (see `common.md`).
-  The daemon starts and ends the watches.
+- The watch and unwatch commands are for the user's "watch" and "stop watch", and for the
+  "Run `watchd watch` again" error (see `common.md`). The daemon starts and ends the watches.
 - The daemon deletes the state of an earlier `theirs` watch of the MR at the first start, as
   `--reset` does. A watch command of the user has no `--reset`.
 - The `mine` watch gets the events of all MRs of the worktree. With one `--pr <number>` for each

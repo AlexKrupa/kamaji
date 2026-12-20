@@ -57,15 +57,17 @@ pub fn is_worktree_key(key: &str) -> bool {
 }
 
 /// `review` is the PR number of a `--review` watch. The key comes from it and not from the role:
-/// a watch keeps its key when its role changes.
-pub fn watch_key(repo: &Path, role: Role, review: Option<u64>) -> Result<String, String> {
-    let slug = repo_slug(repo)?;
-    let author = || Ok::<_, String>(author_key(&slug, &worktree_top(repo)?));
+/// a watch keeps its key when its role changes. `top` is the worktree.
+pub fn key_of(slug: &str, top: &Path, role: Role, review: Option<u64>) -> String {
     match (role, review) {
-        (Role::Hub, _) => Ok(slug),
-        (_, Some(number)) => Ok(review_key(&author()?, number)),
-        (_, None) => author(),
+        (Role::Hub, _) => slug.to_string(),
+        (_, Some(number)) => review_key(&author_key(slug, top), number),
+        (_, None) => author_key(slug, top),
     }
+}
+
+pub fn watch_key(repo: &Path, role: Role, review: Option<u64>) -> Result<String, String> {
+    Ok(key_of(&repo_slug(repo)?, &worktree_top(repo)?, role, review))
 }
 
 #[cfg(test)]
@@ -124,6 +126,17 @@ mod tests {
             format!("{author}-review-5")
         );
         std::fs::remove_dir_all(repo.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn key_of_is_the_slug_for_the_hub_and_else_the_author_or_review_key() {
+        let top = Path::new("/w");
+        let author = author_key("app", top);
+
+        assert_eq!(key_of("app", top, Role::Hub, Some(5)), "app");
+        assert_eq!(key_of("app", top, Role::Mine, None), author);
+        assert_eq!(key_of("app", top, Role::Bot, Some(5)), format!("{author}-review-5"));
+        assert_eq!(key_of("app", top, Role::Theirs, Some(5)), format!("{author}-review-5"));
     }
 
     #[test]

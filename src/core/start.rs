@@ -38,7 +38,7 @@ pub fn start_rule(state: &WorktreeState, dated: &[Dated], reviews: &[ReviewLink]
     let mut state = state.clone();
     state.ensure_work(0);
     let work = state.active_work()?;
-    if work.stopped {
+    if work.stop_mark {
         return None;
     }
     let open: Vec<u64> = work_prs(&state, work)
@@ -121,10 +121,19 @@ mod tests {
     #[test]
     fn mine_and_bot_start_at_an_open_pr_of_the_active_work() {
         assert_eq!(rule(&state(Role::Mine, None), &[], &[]), None);
-        assert_eq!(rule(&state(Role::Mine, Some(5)), &[], &[]), Some((Role::Mine, None, false)));
+        assert_eq!(
+            rule(&state(Role::Mine, Some(5)), &[], &[]),
+            Some((Role::Mine, None, false))
+        );
         assert_eq!(rule(&state(Role::Bot, None), &[], &[]), None);
-        assert_eq!(rule(&state(Role::Bot, Some(5)), &[], &[]), Some((Role::Bot, Some(5), false)));
-        assert_eq!(rule(&state(Role::Bot, None), &[], &[link(7)]), Some((Role::Bot, Some(7), false)));
+        assert_eq!(
+            rule(&state(Role::Bot, Some(5)), &[], &[]),
+            Some((Role::Bot, Some(5), false))
+        );
+        assert_eq!(
+            rule(&state(Role::Bot, None), &[], &[link(7)]),
+            Some((Role::Bot, Some(7), false))
+        );
         assert_eq!(
             rule(&state(Role::Mine, None), &[], &[link(7)]),
             Some((Role::Mine, Some(7), false)),
@@ -173,7 +182,10 @@ mod tests {
 
         let start = start_rule(&hub, &[], &[], "s");
 
-        assert_eq!(start.map(|start| (start.role, start.hub_mode)), Some((Role::Hub, HubMode::Manual)));
+        assert_eq!(
+            start.map(|start| (start.role, start.hub_mode)),
+            Some((Role::Hub, HubMode::Manual))
+        );
         assert_eq!(start_rule(&hub, &[], &[], "other"), None);
         hub.set_stop_mark(Role::Hub, 1);
         assert_eq!(start_rule(&hub, &[], &[], "s"), None);

@@ -32,7 +32,6 @@ command exits at once. The `Stop` hook of the turn starts the wait.
   of the work. Do not repeat the rows in the chat.
 - A `replaced` event: a different session watches the key now. Do not start the watch again.
 - A text with the prefix `watchd error:`: do the exit `1` action of `common.md`.
-- All watched PRs are merged or closed: the daemon ends the watch at the next wait. Do not run the
-  unwatch command.
+- All watched PRs are merged or closed: the daemon ends the watch. Do not run the unwatch command.
 - "stop watch": run the unwatch command. It also sets the stop mark of the work.
 - "watch": run the watch command of the role. It also removes the stop mark of the work.

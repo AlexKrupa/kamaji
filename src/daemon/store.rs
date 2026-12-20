@@ -1449,14 +1449,33 @@ impl Store {
         self.write_session(session, &state);
     }
 
-    pub fn unwatch(&self, key: &str, slug: &str, role: Role, session: &str) -> Result<(), String> {
-        let watch = self.watch(key);
-        if let Some(watch) = &watch
+    /// An author key also ends each review-key watch of the session in the same worktree: a
+    /// plain unwatch stops all watches of the session there. Returns the ended keys.
+    pub fn unwatch(&self, key: &str, slug: &str, role: Role, session: &str) -> Result<Vec<String>, String> {
+        if let Some(watch) = self.watch(key)
             && watch.session != session
             && self.live_session(&watch.session)
         {
             return Err(format!("the watch {key} is of session {}", watch.session));
         }
+        let mut keys = vec![(key.to_string(), role)];
+        if is_worktree_key(key) && !is_review_key(key) {
+            let prefix = format!("{key}-review-");
+            keys.extend(
+                self.session_watches(session)
+                    .into_iter()
+                    .filter(|watch| watch.key.starts_with(&prefix))
+                    .map(|watch| (watch.key, watch.role)),
+            );
+        }
+        for (key, role) in &keys {
+            self.unwatch_key(key, slug, *role);
+        }
+        Ok(keys.into_iter().map(|(key, _)| key).collect())
+    }
+
+    fn unwatch_key(&self, key: &str, slug: &str, role: Role) {
+        let watch = self.watch(key);
         match role {
             Role::Mine | Role::Theirs | Role::Bot => self.move_items(key, slug, None),
             Role::Hub => {}
@@ -1473,7 +1492,6 @@ impl Store {
             self.update_worktree(&watch.repo, |state| state.stage = Some(Stage::Stopped));
         }
         self.log(slug, key, "unwatched");
-        Ok(())
     }
 
     /// The router fields of the rows of the delivery join the input of the agent.
