@@ -1,8 +1,10 @@
 //! A fake GitLab Action Cable server on `ws://127.0.0.1`. Each connection gets `welcome` and then a
-//! ping each second, until `silence`. Each subscribe gets `confirm_subscription`.
+//! ping each second, until `silence`. Each subscribe gets `confirm_subscription`. After `deny`, a
+//! new connection gets `disconnect` in place of `welcome`, as gitlab.com sends for a bad token.
 
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,11 +15,11 @@ use tungstenite::handshake::server::{Request, Response};
 pub struct FakeCable {
     pub url: String,
     connections: Arc<Mutex<Vec<Connection>>>,
+    denied: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
 struct Connection {
-    /// The `Authorization`, `Origin`, and `Sec-WebSocket-Protocol` headers.
     headers: [Option<String>; 3],
     /// Each command, with its identifier as a JSON value.
     commands: Vec<Value>,
@@ -30,14 +32,24 @@ impl FakeCable {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://{}/-/cable", listener.local_addr().unwrap());
         let connections = Arc::new(Mutex::new(Vec::new()));
-        let shared = connections.clone();
+        let denied = Arc::new(AtomicBool::new(false));
+        let (shared, denied_shared) = (connections.clone(), denied.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let connections = shared.clone();
-                std::thread::spawn(move || serve(stream, &connections));
+                let denied = denied_shared.load(Ordering::SeqCst);
+                std::thread::spawn(move || serve(stream, &connections, denied));
             }
         });
-        FakeCable { url, connections }
+        FakeCable {
+            url,
+            connections,
+            denied,
+        }
+    }
+
+    pub fn deny(&self) {
+        self.denied.store(true, Ordering::SeqCst);
     }
 
     pub fn connection_count(&self) -> usize {
@@ -85,7 +97,7 @@ impl FakeCable {
     }
 }
 
-fn serve(stream: TcpStream, connections: &Mutex<Vec<Connection>>) {
+fn serve(stream: TcpStream, connections: &Mutex<Vec<Connection>>, denied: bool) {
     let mut headers: [Option<String>; 3] = Default::default();
     let callback = |request: &Request, mut response: Response| {
         let header = |name: &str| {
@@ -114,9 +126,13 @@ fn serve(stream: TcpStream, connections: &Mutex<Vec<Connection>>) {
         .unwrap();
     let index = {
         let mut connections = connections.lock().unwrap();
+        let first = match denied {
+            true => r#"{"type":"disconnect","reason":"invalid_request","reconnect":true}"#,
+            false => r#"{"type":"welcome"}"#,
+        };
         connections.push(Connection {
             headers,
-            outbox: vec![r#"{"type":"welcome"}"#.to_string()],
+            outbox: vec![first.to_string()],
             ..Connection::default()
         });
         connections.len() - 1

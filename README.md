@@ -102,9 +102,10 @@ A fine-grained token needs these Read permissions. It needs no `read_api`.
 | Pipeline | Trunk pipelines, PR pipelines, jobs |
 | Label | MR labels |
 
-The realtime socket (`gitlab.realtime`) uses the `glab` token of the host. Its subscriptions need
-the scope `api` or `read_api`. A fine-grained token can fail there: then the daemon logs the
-rejected subscription and checks that MR with the forge rounds only.
+The realtime socket (`gitlab.realtime`) uses the `glab` token of the host. With no token, it
+connects as an anonymous user, and GitLab rejects the subscriptions of a private project. The
+subscriptions need the scope `api` or `read_api`. A fine-grained token can fail there: then the
+daemon logs the rejected subscription and checks that MR with the forge rounds only.
 
 ## Config
 

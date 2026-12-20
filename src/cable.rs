@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -23,6 +23,8 @@ use crate::paths::StateDirs;
 const SILENT: Duration = Duration::from_secs(6);
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(300);
+/// A socket that dropped sooner gets the longer wait of a failed connect.
+const STABLE: Duration = Duration::from_secs(60);
 const AUTH_WAIT: Duration = Duration::from_secs(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -105,8 +107,6 @@ impl Cables {
         hosts.insert(host.to_string(), HostCable { wanted: sender, task });
     }
 
-    /// The repo `slug` has no watched MRs for the socket: its realtime switch is off, or its loop
-    /// ended.
     pub fn remove(&self, slug: &str) {
         let mut hosts = self.hosts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         hosts.retain(|host, cable| {
@@ -199,7 +199,6 @@ impl Channel {
     }
 }
 
-/// How a connection ended.
 enum End {
     /// The socket had a `welcome`.
     Dropped(String),
@@ -221,12 +220,17 @@ impl Cable {
     }
 
     async fn run(self, mut wanted: watch::Receiver<Wanted>) {
-        // One provider for the process: with two providers in the build, rustls cannot pick one.
+        // Names the provider: a second provider from a dependency makes rustls panic.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut wait = FIRST_WAIT;
         loop {
             let token = wanted.borrow_and_update().token.clone();
-            self.log("", "connect");
+            let connect = match token {
+                Some(_) => "connect",
+                None => "connect with no token",
+            };
+            self.log("", connect);
+            let opened = Instant::now();
             let end = match self.connect(token.as_deref()).await {
                 Ok(socket) => {
                     let mut connection = Connection {
@@ -243,9 +247,13 @@ impl Cable {
             };
             let pause = match end {
                 End::Dropped(reason) => {
-                    wait = FIRST_WAIT;
-                    self.log("", &format!("drop: {reason}. Reconnect in {} s", FIRST_WAIT.as_secs()));
-                    FIRST_WAIT
+                    if opened.elapsed() >= STABLE {
+                        wait = FIRST_WAIT;
+                    }
+                    let pause = wait;
+                    wait = wait.saturating_mul(2).min(LONGEST_WAIT);
+                    self.log("", &format!("drop: {reason}. Reconnect in {} s", pause.as_secs()));
+                    pause
                 }
                 End::Failed(reason) => {
                     let pause = wait;
@@ -295,7 +303,7 @@ impl Cable {
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// The subscriptions of one socket. GitLab forgets them at the end of the socket.
+/// The subscriptions of one socket, which GitLab forgets when the socket ends.
 struct Connection<'a> {
     cable: &'a Cable,
     token: Option<String>,

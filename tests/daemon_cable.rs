@@ -126,6 +126,34 @@ fn silent_socket_gives_a_reconnect_new_subscriptions_and_a_forge_round() {
 }
 
 #[test]
+fn short_lived_sockets_double_the_reconnect_wait() {
+    let (w, cable) = with_cable(Watchd::with_real_wait());
+    watch_pr_5(&w, &cable);
+
+    cable.silence(0);
+    assert!(wait_for(15, || subscribed(&cable, 1, 2)), "{}", w.log());
+    cable.silence(1);
+
+    let doubled = wait_for(15, || w.log_count("drop: no message for 6 s. Reconnect in 2 s") == 1);
+    assert!(doubled, "{}", w.log());
+}
+
+#[test]
+fn disconnect_before_welcome_is_an_auth_failure_with_no_reconnect_loop() {
+    let (w, cable) = with_cable(Watchd::new());
+    cable.deny();
+
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+
+    let denied = wait_for(10, || {
+        w.log_count("auth failure: disconnect invalid_request. Retry in 300 s") == 1
+    });
+    assert!(denied, "{}", w.log());
+    sleep(3);
+    assert_eq!(cable.connection_count(), 1, "{}", w.log());
+}
+
+#[test]
 fn realtime_off_opens_no_connection() {
     let (w, cable) = with_cable(Watchd::new());
     std::fs::write(w.env.repo.join(".watchd.toml"), "[gitlab]\nrealtime = false\n").unwrap();

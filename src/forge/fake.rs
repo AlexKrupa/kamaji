@@ -12,8 +12,9 @@
 //!
 //! A summary fetch reads the `Summary` of `summary.json`, also the MR ids and the project id of
 //! the realtime socket. Else, `summary.err` gives an error: its first line is `network` or `other`,
-//! and the other lines are the text. With neither file, the summary is empty. The call adds `summary <prs>` to `args`. A failed summary fails each check of
-//! the round, and the check adds nothing to `args`.
+//! and the other lines are the text. With neither file, the summary is empty. The call adds
+//! `summary <prs>` to `args`. A failed summary fails each check of the round, and the check adds
+//! nothing to `args`.
 //!
 //! The file `notice` gives notice texts: a check takes its first line and records it in the round.
 //!

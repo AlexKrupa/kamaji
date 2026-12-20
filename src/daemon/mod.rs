@@ -1291,7 +1291,7 @@ impl Daemon {
         memory.last_round.insert(slug.to_string(), now_seconds());
         self.log(slug, "", &format!("round done: {} target(s)", targets.len()));
         drop(memory);
-        // After the removal of the pokes of this round: the `welcome` of a new socket pokes.
+        // After the poke cleanup of this round, so that the `welcome` poke of a new socket stays.
         self.follow_cable(repo, slug, &cache).await;
         end
     }
@@ -1314,7 +1314,6 @@ impl Daemon {
     }
 }
 
-/// A socket event pokes the managed loop of the repo, as a lookup does.
 async fn forward_pokes(daemon: Arc<Daemon>, mut slugs: tokio::sync::mpsc::UnboundedReceiver<String>) {
     while let Some(slug) = slugs.recv().await {
         daemon.lock().await.poke(&slug, &slug);
