@@ -1412,3 +1412,22 @@ from a design spec that the user approved.
 - W30.11 A plain `watchd unwatch --session <id>` in a worktree ends each watch of the session in
   the worktree, with the author key or a review key. With `--review --pr <number>`, it ends only
   the watch of that review key.
+
+## W31 Realtime GitLab socket
+
+- W31.1 (spec) An event of a watched MR on the GitLab Action Cable socket starts a forge round of
+  its repo within seconds. The forge round stays the only source of events.
+- W31.2 (spec) The config key `gitlab.realtime`, default `true`, turns the socket on for a repo.
+  Repos of one host share one socket, which subscribes only the MRs of the repos with `true`.
+- W31.3 (spec) The socket uses the `glab` token of the host, and the daemon never logs the token.
+  At each forge round, a new `glab` token gives a new connection.
+- W31.4 (spec) After each `welcome`, each repo of the socket gets a forge round, because GitLab
+  sends no events of the time with no socket.
+- W31.5 (spec) With no message for 6 s, after a drop, or after a failed connect, the socket
+  connects again: 1 s later, doubled after each failed connect and after each drop of a socket that
+  lived less than 60 s, up to 5 minutes. A `disconnect` before `welcome` or an HTTP error on the
+  upgrade waits 5 minutes.
+- W31.6 (spec) A rejected subscription gives one log line, and its MR gets only the forge rounds
+  until the next connection.
+- W31.7 (spec) A failure of the socket never stops the forge rounds. The socket keeps the intervals,
+  except that each forge round of W31.1 and W31.4 resets the backoff, as each poke does.
