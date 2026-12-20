@@ -283,6 +283,7 @@ pub async fn wait(args: Vec<String>) -> i32 {
     let mut session = None;
     let mut harness_pid = None;
     let mut inherit_watches = false;
+    let mut dir = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -299,6 +300,10 @@ pub async fn wait(args: Vec<String>) -> i32 {
                 None => return die("--harness-pid needs a PID"),
             },
             "--inherit-watches" => inherit_watches = true,
+            "--dir" => match args.next() {
+                Some(path) => dir = Some(std::env::current_dir().unwrap_or_default().join(path)),
+                None => return die("--dir needs a path"),
+            },
             _ => return die(&format!("unexpected argument: {arg}")),
         }
     }
@@ -313,12 +318,16 @@ pub async fn wait(args: Vec<String>) -> i32 {
         .and_then(|value| value.parse().ok())
         .map_or(Duration::from_secs(3), Duration::from_secs);
     let client = current_client();
-    // No session record means no watch, and a stopped daemon has no watch of any session.
-    let start = inherit_watches || client.dirs.session(&session).exists();
+    // No session record means no watch, and a stopped daemon has no watch of any session. A
+    // session in a managed repo can get a watch from the start rule.
+    let start = inherit_watches
+        || client.dirs.session(&session).exists()
+        || dir.as_deref().is_some_and(|dir| is_managed(&client, dir));
     let request = envelope(Request::Wait {
         session,
         harness_pid,
         inherit_watches,
+        dir,
     });
     loop {
         // A gone harness process reads no events: they stay in the inbox for the next waiter.
@@ -358,9 +367,23 @@ pub async fn wait(args: Vec<String>) -> i32 {
     }
 }
 
+/// The repo of `dir` is in the managed set of the state files.
+fn is_managed(client: &ClientDirs, dir: &Path) -> bool {
+    repo_of(dir).is_some_and(|repo| Store::new(client.dirs.clone()).repos().contains(&repo))
+}
+
 fn deliver(response: Response) -> i32 {
     match response {
-        Response::Events { events, replaced } => {
+        Response::Events {
+            events,
+            replaced,
+            started,
+        } => {
+            let started = started.iter().map(|key| {
+                let name = serde_json::to_string(&key.key).expect("a key serializes");
+                let (role, file) = (key.role.as_str(), key.role.role_file());
+                format!(r#"{{"kind":"watch-started","key":{name},"role":"{role}","role_file":"{file}"}}"#)
+            });
             let replaced = replaced.iter().map(|key| {
                 let name = serde_json::to_string(&key.key).expect("a key serializes");
                 format!(r#"{{"kind":"replaced","key":{name},"role":"{}"}}"#, key.role.as_str())
@@ -368,7 +391,7 @@ fn deliver(response: Response) -> i32 {
             let events = events
                 .iter()
                 .map(|event| serde_json::to_string(event).expect("an event serializes"));
-            let lines: String = replaced.chain(events).map(|line| line + "\n").collect();
+            let lines: String = started.chain(replaced).chain(events).map(|line| line + "\n").collect();
             match std::io::Write::write_all(&mut std::io::stdout(), lines.as_bytes()) {
                 Ok(()) => 0,
                 Err(error) => die(&format!("stdout: {error}")),
@@ -406,6 +429,7 @@ pub async fn unwatch(args: Vec<String>) -> i32 {
         slug: target.slug,
         role: target.role,
         session,
+        repo: Some(target.top),
     };
     ask_ok(&client, &request).await
 }
@@ -419,11 +443,38 @@ async fn ask_ok(client: &ClientDirs, request: &Request) -> i32 {
     }
 }
 
+/// `role ROLE`, or `role hub --session ID [--manual]`.
 pub async fn role(args: Vec<String>) -> i32 {
-    match one_value::<Role>(args, "role") {
-        Ok(role) => ask_ok(&current_client(), &Request::Role { role }).await,
+    match role_request(args) {
+        Ok(request) => ask_ok(&current_client(), &request).await,
         Err(text) => die(&text),
     }
+}
+
+fn role_request(args: Vec<String>) -> Result<Request, String> {
+    let mut args = args.into_iter();
+    let value: Vec<String> = args.next().into_iter().collect();
+    let role = one_value::<Role>(value, "role")?;
+    let mut session = None;
+    let mut manual = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--session" => session = Some(session_id(args.next())?),
+            "--manual" => manual = true,
+            _ => return Err(format!("unexpected argument: {arg}")),
+        }
+    }
+    if role != Role::Hub && (session.is_some() || manual) {
+        return Err(format!("--session and --manual apply only to the hub role, not {}", role.as_str()));
+    }
+    if manual && session.is_none() {
+        return Err("--manual needs --session".to_string());
+    }
+    Ok(Request::Role {
+        role,
+        session,
+        hub_mode: hub_mode_of(manual, role)?,
+    })
 }
 
 pub async fn kind(args: Vec<String>) -> i32 {

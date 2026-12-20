@@ -6,8 +6,8 @@ the PR and how to fix a failure.
 
 ## Start
 
-In the worktree of the PR, run the watch command with the review key for the PR. The watch gets
-the role `bot` from the worktree.
+No steps. The daemon starts the watch when the work has an open PR. The watch has the review key
+of the PR and the role `bot` of the worktree.
 
 ## Events
 

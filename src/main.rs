@@ -19,19 +19,19 @@ enum Commands {
     },
     /// The daemon, which a client starts.
     Daemon,
-    /// Save the watch of the session and exit: --session ID [--repo PATH] [--max-interval MINUTES] [--reset] [--review] [--pr NUMBER]... [--events KIND,KIND]
+    /// Save the watch of the session, remove the stop mark of the work, and exit: --session ID [--repo PATH] [--max-interval MINUTES] [--reset] [--review] [--pr NUMBER]... [--events KIND,KIND]
     #[command(disable_help_flag = true)]
     Watch {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Wait for the events of the watches of the session, one JSON line each: --session ID --harness-pid PID [--inherit-watches].
+    /// Wait for the events of the watches of the session, one JSON line each: --session ID --harness-pid PID [--inherit-watches] [--dir PATH].
     #[command(disable_help_flag = true)]
     Wait {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// End the watch of the session for the repo and role: --session ID [--repo PATH] [--review] [--pr NUMBER]...
+    /// End the watch of the session for the repo and role, and set the stop mark of the work: --session ID [--repo PATH] [--review] [--pr NUMBER]...
     #[command(disable_help_flag = true)]
     Unwatch {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -45,7 +45,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Set the role of the worktree of the current folder: hub|mine|theirs|bot.
+    /// Set the role of the worktree of the current folder: hub|mine|theirs|bot. With hub, --session ID [--manual] gives the session the hub watch.
     #[command(disable_help_flag = true)]
     Role {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

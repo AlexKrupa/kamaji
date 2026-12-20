@@ -63,12 +63,13 @@ the GitLab-specific files use GitLab words.
 | review target | One PR that a worktree reviews |
 | own target | The open PRs of the user with no worktree |
 | key | The ID of a target and of its watch |
-| watch | A session that gets the events of one key (`Watch`, `watches/`) |
+| watch | A session that gets the events of one key. The daemon starts and ends it from the state of the work (`Watch`, `watches/`). |
 | waiter | The `watchd wait` client of a session. It blocks until the session has events. |
 | follower | A `watchd follow` client: the herdr plugin, the band, the Rex pane |
 | replace | A second session takes the watch of a key from the first session |
 | inherit | After `/clear`, the new session gets the watches of the old session of the same harness process |
 | end | A watch stops for good, for example after the end of its PRs or its session |
+| stop mark | The user stopped the watch of a work. The daemon starts no watch for the work until the user says "watch". |
 | grace period | The time that a session can be away before its watches end |
 | review link | A worktree and the PR that it reviews |
 | PR lookup | The daemon asks the forge for the open PR of a branch |

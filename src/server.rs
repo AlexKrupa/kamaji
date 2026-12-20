@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -19,10 +19,10 @@ use tokio::task::block_in_place;
 use crate::core::eventlog::{LogLine, id_of, route_line};
 use crate::core::role::Role;
 use crate::core::watches::SessionKey;
-use crate::core::worktrees::{ReviewLink, WorktreeState, set_role};
+use crate::core::worktrees::{WorktreeState, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
-use crate::key::{is_review_key, worktree_top};
+use crate::key::worktree_top;
 use crate::local::{repo_of, work_branch};
 use crate::paths::session_id;
 use crate::platform::{now_seconds, process_alive};
@@ -81,7 +81,8 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             session,
             harness_pid,
             inherit_watches,
-        } => return wait(daemon, session, harness_pid, inherit_watches, reader, write).await,
+            dir,
+        } => return wait(daemon, session, harness_pid, inherit_watches, dir, reader, write).await,
         Request::Subscribe(_) => Response::Error {
             text: OLD_CLIENT.to_string(),
         },
@@ -122,11 +123,17 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             slug,
             role,
             session,
+            repo,
         } => {
             let mut memory = daemon.lock().await;
             let result = memory.store.unwatch(&key, &slug, role, &session);
             if result.is_ok() {
                 memory.forget(&key);
+                if let Some(repo) = repo {
+                    memory
+                        .store
+                        .update_worktree(&repo, |state| state.set_stop_mark(role, now_seconds()));
+                }
             }
             drop(memory);
             daemon.changed.notify_waiters();
@@ -136,21 +143,29 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             }
         }
         // A client of format version 1 sends no folder: its workspace has no worktree path.
-        Request::Role { role, .. } => {
+        Request::Role { role, session, hub_mode } => {
             if let Some(top) = folder
                 .as_deref()
                 .and_then(|folder| block_in_place(|| canonical_top(folder)))
             {
-                let memory = daemon.lock().await;
+                let mut memory = daemon.lock().await;
                 let live = memory
                     .store
                     .live_watches(None)
                     .iter()
                     .any(|watch| watch.repo.canonicalize().is_ok_and(|repo| repo == top));
+                let hub_session = session.as_deref().filter(|_| role == Role::Hub);
                 memory.store.update_worktree(&top, |state| {
                     set_role(state, role, live);
                     state.first_role = Some(role);
+                    if let Some(session) = hub_session {
+                        state.remove_stop_mark(Role::Hub, session, hub_mode);
+                    }
                 });
+                if let Some(session) = hub_session {
+                    memory.store.link_session(session, &top, now_seconds());
+                    daemon.start_for(&mut memory, session, &top);
+                }
                 daemon.changed.notify_waiters();
             }
             Response::Ok
@@ -262,9 +277,9 @@ fn session_of(request: &Request) -> Option<&str> {
     match request {
         Request::Watch(watch) => Some(&watch.session),
         Request::Wait { session, .. } | Request::Unwatch { session, .. } => Some(session),
+        Request::Role { session, .. } => session.as_deref(),
         Request::Subscribe(_)
         | Request::Status
-        | Request::Role { .. }
         | Request::Kind { .. }
         | Request::Work { .. }
         | Request::Route { .. }
@@ -277,31 +292,14 @@ fn session_of(request: &Request) -> Option<&str> {
     }
 }
 
+/// The watch command also removes the stop mark of the work.
 async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
-    // `--repo` can name a repo other than the folder of the client.
-    let repo = block_in_place(|| repo_of(&request.repo));
     {
         let mut memory = daemon.lock().await;
-        if request.reset {
-            let _ = std::fs::remove_file(daemon.dirs.forge_state(&request.key));
-        }
-        memory.store.start_watch(request, now_seconds());
-        memory.poke(&request.key, &request.slug);
-        if let Some(repo) = repo.filter(|_| !daemon.stopping()) {
-            memory.store.add_repo(&repo);
-            daemon.ensure_managed(&mut memory, &repo);
-        }
-        // The check of a reviewed PR goes on after the agent ends.
-        if let (true, Some(number), Ok(worktree)) = (
-            is_review_key(&request.key),
-            request.prs.first(),
-            request.repo.canonicalize(),
-        ) {
-            memory.store.add_review(ReviewLink {
-                worktree,
-                number: *number,
-            });
-        }
+        daemon.start_watch(&mut memory, request);
+        memory.store.update_worktree(&request.repo, |state| {
+            state.remove_stop_mark(request.role, &request.session, request.hub_mode)
+        });
     }
     daemon.changed.notify_waiters();
     Response::Ok
@@ -313,6 +311,7 @@ fn pending(store: &Store, session: &str) -> bool {
     state.upgraded
         || !state.ended.is_empty()
         || !state.replaced.is_empty()
+        || !state.started.is_empty()
         || watches.iter().any(|watch| store.inbox_lines(&watch.key) > 0)
 }
 
@@ -374,7 +373,8 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         );
     }
     let replaced = std::mem::take(&mut state.replaced);
-    if !replaced.is_empty() || !state.ended.is_empty() {
+    let started = std::mem::take(&mut state.started);
+    if !replaced.is_empty() || !started.is_empty() || !state.ended.is_empty() {
         for ended in std::mem::take(&mut state.ended) {
             if !state.delivered.contains(&ended.key) {
                 state.delivered.push(ended.key);
@@ -382,8 +382,17 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         }
         store.write_session(session, &state);
     }
-    match (events.is_empty() && replaced.is_empty(), watches.is_empty()) {
-        (false, _) | (true, true) => Some((Response::Events { events, replaced }, None)),
+    // A session in a managed worktree waits for a watch from the start rule.
+    let nothing = events.is_empty() && replaced.is_empty() && started.is_empty();
+    match (nothing, watches.is_empty() && state.worktree.is_none()) {
+        (false, _) | (true, true) => Some((
+            Response::Events {
+                events,
+                replaced,
+                started,
+            },
+            None,
+        )),
         (true, false) => None,
     }
 }
@@ -393,21 +402,34 @@ async fn wait(
     session: String,
     harness_pid: u32,
     inherit_watches: bool,
+    dir: Option<PathBuf>,
     mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut write: tokio::net::unix::OwnedWriteHalf,
 ) {
+    // With a folder, the link of the session changes to the worktree of the folder.
+    let top = dir.map(|dir| block_in_place(|| canonical_top(&dir)));
     let number = {
         let mut memory = daemon.lock().await;
         if inherit_watches && let Some(old) = memory.store.inherit_watches(&session, harness_pid) {
             memory.waiters.remove(&old);
         }
-        // A session with no watch gets no session file: its next wait does not start the daemon.
-        // The agent made the report of the last delivery before this wait.
-        if let Some(mut state) = memory.store.session(&session) {
+        let link = top.map(|top| top.filter(|top| memory.store.worktree(top).is_some()));
+        // A session with no watch and no managed worktree gets no session file: its next wait does
+        // not start the daemon. The agent made the report of the last delivery before this wait.
+        let state = memory.store.session(&session);
+        if state.is_some() || link.clone().flatten().is_some() {
+            let mut state = state.unwrap_or_default();
             state.harness_pid = Some(harness_pid);
             state.harness_gone_at = None;
             state.delivered.clear();
+            if let Some(link) = link {
+                state.worktree = link;
+            }
             memory.store.write_session(&session, &state);
+            if let Some(worktree) = state.worktree {
+                Daemon::poke_lookup(&mut memory, &worktree);
+                daemon.start_for(&mut memory, &session, &worktree);
+            }
         }
         for other in memory.store.leave_other_sessions(&session, harness_pid, now_seconds()) {
             memory.waiters.remove(&other);
@@ -453,7 +475,15 @@ async fn wait(
     };
     let mut memory = daemon.lock().await;
     match (&response, &error_key, sent) {
-        (Some(Response::Events { events, replaced }), _, false) => put_back(&memory.store, &session, events, replaced),
+        (
+            Some(Response::Events {
+                events,
+                replaced,
+                started,
+            }),
+            _,
+            false,
+        ) => put_back(&memory.store, &session, events, replaced, started),
         (Some(Response::Error { text }), Some(ended), false) => memory.store.put_back_error(&session, ended, text),
         (Some(Response::Error { .. }), None, false) => memory.store.put_back_upgrade(&session),
         _ => {}
@@ -464,15 +494,20 @@ async fn wait(
     }
 }
 
-fn put_back(store: &Store, session: &str, events: &[KeyedEvent], replaced: &[SessionKey]) {
+fn put_back(store: &Store, session: &str, events: &[KeyedEvent], replaced: &[SessionKey], started: &[SessionKey]) {
     let mut keys: Vec<(&str, Role)> = events.iter().map(|event| (event.key.as_str(), event.role)).collect();
     keys.dedup();
     let mut state = store.session(session).unwrap_or_default();
     let count = state.ended.len();
-    let moved = state.replaced.len();
+    let moved = state.replaced.len() + state.started.len();
     for taken in replaced {
         if !state.replaced.contains(taken) {
             state.replaced.push(taken.clone());
+        }
+    }
+    for start in started {
+        if !state.started.contains(start) {
+            state.started.push(start.clone());
         }
     }
     for (key, role) in keys {
@@ -490,7 +525,7 @@ fn put_back(store: &Store, session: &str, events: &[KeyedEvent], replaced: &[Ses
             state.ended.push(ended);
         }
     }
-    if state.ended.len() > count || state.replaced.len() > moved {
+    if state.ended.len() > count || state.replaced.len() + state.started.len() > moved {
         store.write_session(session, &state);
     }
 }

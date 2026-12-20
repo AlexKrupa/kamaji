@@ -54,8 +54,8 @@
 # --role, existing mode gets the role from the author of the open PR of the branch. The glab user
 # gives mine. An author that contains a line of `watchd config get bots.authors` gives bot. Another
 # author gives theirs. No PR or a glab error gives mine. Other modes default to mine. Role theirs
-# also sets the kind `change`. After its first text, the first prompt gets one line for each of
-# these: classify the work before the entry phase (mine and bot), watch the PR (bot and theirs).
+# also sets the kind `change`. For mine and bot, the first prompt gets a line after its first
+# text: classify the work before the entry phase.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -115,9 +115,6 @@ register_work() {
 add_role_lines() {
   if [[ $role != theirs ]]; then
     prompt+=$'\nBefore the entry phase, read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with `watchd kind <kind>`.'
-  fi
-  if [[ $role != mine ]]; then
-    prompt+=$'\nAfter the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
   fi
 }
 

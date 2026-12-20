@@ -414,7 +414,23 @@ impl Store {
         }
         self.write_session(id, &state);
         self.remove_session(&old);
+        if let Some(mut worktree) = state.worktree.and_then(|path| self.worktree(&path))
+            && let Some(hub) = worktree.hub.as_mut().filter(|hub| hub.session == old)
+        {
+            hub.session = id.to_string();
+            self.write_worktree(&worktree);
+        }
         Some(old)
+    }
+
+    /// Links the session to the worktree. A new session is away until its first wait.
+    pub fn link_session(&self, id: &str, worktree: &Path, now: i64) {
+        let mut session = self.session(id).unwrap_or(Session {
+            harness_gone_at: Some(now),
+            ..Session::default()
+        });
+        session.worktree = Some(worktree.to_path_buf());
+        self.write_session(id, &session);
     }
 
     /// One harness process shows one conversation at a time: its other live sessions are away.
@@ -710,10 +726,14 @@ impl Store {
         }
         remove(&self.dirs.watch(&watch.key));
         self.log(&watch.slug, &watch.key, &format!("watch removed: {reason}"));
+        // An error needs the user: the start rule does not start the watch again.
         self.update_worktree(&watch.repo, |state| {
             state.stage = match reason == ALL_ENDED {
                 true => stack_ended(state).then_some(Stage::Done),
                 false => Some(Stage::Stopped),
+            };
+            if error.is_some() {
+                state.set_stop_mark(watch.role, now_seconds());
             }
         });
     }
@@ -755,14 +775,12 @@ impl Store {
     /// An ended key keeps its results until the next wait of its session.
     pub fn sweep(&self) {
         let mut keys = Vec::new();
-        for (dir, suffixes) in [("inbox", &[".jsonl", ".error"][..]), ("items", &[".json", ".rows"][..])] {
+        let inbox = &[".last.jsonl", ".jsonl", ".error"][..];
+        for (dir, suffixes) in [("inbox", inbox), ("items", &[".json", ".rows"][..])] {
             let Ok(entries) = std::fs::read_dir(self.dirs.watchd.join(dir)) else {
                 continue;
             };
             for name in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
-                if name.ends_with(".last.jsonl") {
-                    continue;
-                }
                 let Some(key) = suffixes.iter().find_map(|suffix| name.strip_suffix(suffix)) else {
                     continue;
                 };
@@ -2004,6 +2022,27 @@ mod tests {
 
         assert!(!store.dirs.rows(key).exists(), "the rows file of {key} stays");
         assert!(store.dirs.rows("app").exists(), "the hub rows file is gone");
+    }
+
+    #[test]
+    fn sweep_keeps_the_last_delivery_of_a_key_only_until_the_next_wait_of_its_session() {
+        let base = std::env::temp_dir().join(format!("watchd-store-{}-sweep-last", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store::new(StateDirs::from_base(&base));
+        store.ensure_dirs().unwrap();
+        let (delivered, ended) = ("app-0123456789ab", "app-ba9876543210");
+        store.write_last(delivered, &[]);
+        store.write_last(ended, &[]);
+        let session = Session {
+            delivered: vec![delivered.to_string()],
+            ..Session::default()
+        };
+        store.write_session("s", &session);
+
+        store.sweep();
+
+        assert!(store.dirs.last(delivered).exists());
+        assert!(!store.dirs.last(ended).exists());
     }
 
     #[test]

@@ -1,14 +1,27 @@
 # Watch: Claude Code
 
-The harness file for Claude Code: how the session runs the watch command of the forge file. The
-`watchd` plugin runs `watchd wait` in the `SessionStart` and `Stop` hooks. The daemon keeps the
-watch. It continues after a restart or `/clear`. The events come back as a system reminder.
+The harness file for Claude Code: how the session gets the results of the watch. The `watchd`
+plugin runs `watchd wait` in the `SessionStart` and `Stop` hooks, with the folder of the session.
+The daemon links the session to the worktree of that folder, and starts and ends the watch from the
+state of the work (see `~/.config/agents/references/watch/common.md`). The daemon keeps the watch.
+It continues after a restart or `/clear`. The events come back as a system reminder.
 
 ## Start
 
-Run the watch command of the forge file in the Bash tool, with `--session "$CLAUDE_CODE_SESSION_ID"`
-added. Do not change the other parts of the command. The command exits at once. The `Stop` hook of
-the turn starts the wait.
+The first result after a start has a `watch-started` line, for example:
+
+```json
+{"kind": "watch-started", "key": "<key>", "role": "mine", "role_file": "~/.config/agents/references/watch/author.md"}
+```
+
+Read `~/.config/agents/references/watch/common.md`, the forge file, and the role file. Then do the
+"Start" steps of the role file.
+
+## Commands
+
+Run a watch or unwatch command of the forge file in the Bash tool, with
+`--session "$CLAUDE_CODE_SESSION_ID"` added. Do not change the other parts of the command. The
+command exits at once. The `Stop` hook of the turn starts the wait.
 
 ## Results
 
@@ -19,7 +32,7 @@ the turn starts the wait.
   of the work. Do not repeat the rows in the chat.
 - A `replaced` event: a different session watches the key now. Do not start the watch again.
 - A text with the prefix `watchd error:`: do the exit `1` action of `common.md`.
-- A rule tells you not to start the watch again, for example all PRs are merged: run the unwatch
-  command of the forge file, with `--session "$CLAUDE_CODE_SESSION_ID"` added.
-- "stop watch": run the unwatch command of the forge file, with
-  `--session "$CLAUDE_CODE_SESSION_ID"` added.
+- All watched PRs are merged or closed: the daemon ends the watch at the next wait. Do not run the
+  unwatch command.
+- "stop watch": run the unwatch command. It also sets the stop mark of the work.
+- "watch": run the watch command of the role. It also removes the stop mark of the work.

@@ -8,7 +8,7 @@ of the daemon, on PATH.
 | Watch command, hub                    | `watchd watch --session <id>`                                                                                                        |
 | Watch command, hub manual             | `watchd watch --session <id> --manual`                                                                                               |
 | Watch command, `mine`                 | `watchd watch --session <id>` in the worktree of the MRs                                                                             |
-| Watch command, `theirs` or review key | `watchd watch --session <id> --review --reset --pr <number>`                                                                         |
+| Watch command, `theirs` or review key | `watchd watch --session <id> --review --pr <number>`                                                                                 |
 | Watch command, chosen kinds           | `--events <kind>,<kind>` after the flags of the watch command                                                                        |
 | Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 2                                                          |
 | Unwatch                               | `watchd unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command                                           |
@@ -29,8 +29,10 @@ of the daemon, on PATH.
 | Retry a job and wait for the new job  | `~/.config/agents/skills/hub/hub-retry.sh <job id>`                                                                                  |
 
 - `<id>` is the session ID. The harness file tells how to get it.
-- `--reset` deletes the state of an earlier `theirs` watch of the MR. Use it only at the first
-  start.
+- The watch and unwatch commands are for the user's "watch" and "stop watch" (see `common.md`).
+  The daemon starts and ends the watches.
+- The daemon deletes the state of an earlier `theirs` watch of the MR at the first start, as
+  `--reset` does. A watch command of the user has no `--reset`.
 - The `mine` watch gets the events of all MRs of the worktree. With one `--pr <number>` for each
   MR, it gets only the events of these MRs.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The

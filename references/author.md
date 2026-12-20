@@ -1,7 +1,7 @@
 # Watch: author
 
-The role file of `draft-pr`: the `mine` role for the PRs of the user's worktree. You do clear fixes
-of failures. A fix that needs the user's decision waits under Needs you.
+The role file of the `mine` role: the PRs of the user's worktree. You do clear fixes of failures.
+A fix that needs the user's decision waits under Needs you.
 
 ## Idle session
 
@@ -9,7 +9,7 @@ The session is idle if all three are true:
 
 - the working tree is clean
 - no rebase or merge is in progress
-- you are not in the middle of a different task
+- you are not in the middle of a different task, for example a phase of the workflow
 
 If the session is not idle, do not do an auto-fix.
 
@@ -30,14 +30,10 @@ PR.
 
 ## Start
 
-1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
-   take `change.id`. A branch with no `change` has no PR yet.
-2. If there is no PR, tell it in one line and stop.
-3. Run the `mine` watch command. It gets the events of all PRs of the worktree.
-
-After you handle the events, do not do "Start" again. The watch continues, and it also gets the
-events of a PR that the worktree gets later. If all PRs are merged or closed, `common.md` tells you
-to run the unwatch command. This also covers a sync that deletes a merged branch.
+No steps. The daemon starts the watch when the work gets its first open PR, also during
+`implement`. The watch gets the events of all PRs of the worktree, also of a PR that the worktree
+gets later. When all PRs are merged or closed, the daemon ends the watch. This also covers a sync
+that deletes a merged branch.
 
 ## Events
 

@@ -1,22 +1,30 @@
 # Watch: review
 
-The role file of `review-pr`: the `theirs` role for one PR of a different person. The hard
-constraints of `review-pr` apply during the watch: no writes to the forge, and no commits or
-pushes.
+The role file of the `theirs` role: one PR of a different person, for its reviewer. The daemon
+starts the watch when the work has a review artifact, for example the review file of `review-pr`.
 
 The last reviewed head is `reviewed_head` of `review-pr`, or the `new_head` of the last push that
 you reviewed.
 
+## Constraints
+
+The hard constraints of `review-pr` apply during the watch: no writes to the forge, and no commits
+or pushes. Also:
+
+- `git fetch` changes only the remote-tracking refs. The daemon moves the local branch to the PR
+  head after a push.
+- No job retries, replies, or reactions.
+
 ## Start
 
-1. In `clone`, run the `theirs` watch command.
-2. Run `git fetch <remote> <source_branch> <target_branch>`. If
-   `git rev-parse <remote>/<source_branch>` is not the last reviewed head, the author pushed during
-   the review. Handle it as a `pushed` event with these values:
-   - `old_base`: `git merge-base <target_ref> <last reviewed head>`
-   - `old_head`: the last reviewed head
-   - `new_base`: `git merge-base <target_ref> <remote>/<source_branch>`
-   - `new_head`: `<remote>/<source_branch>`
+Run `git fetch <remote> <source_branch> <target_branch>`. If
+`git rev-parse <remote>/<source_branch>` is not the last reviewed head, the author pushed during the
+review. Handle it as a `pushed` event with these values:
+
+- `old_base`: `git merge-base <target_ref> <last reviewed head>`
+- `old_head`: the last reviewed head
+- `new_base`: `git merge-base <target_ref> <remote>/<source_branch>`
+- `new_head`: `<remote>/<source_branch>`
 
 ## Events
 
@@ -55,7 +63,8 @@ Handle a `pushed` event first. Then the other events read the new code.
 The user joined the assignees: the PR is now `mine`.
 
 1. Run `git-spice branch track --no-prompt`.
-2. The hard constraints of `review-pr` end. Follow `author.md` for this PR.
+2. The constraints of this file and the hard constraints of `review-pr` end. Follow `author.md`
+   for this PR.
 
 ## Comments
 

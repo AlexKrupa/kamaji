@@ -21,21 +21,22 @@ use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
 use crate::core::phase::{Phase, design_time, newest_plan, older_phase, phase, phase_before_programs, phase_facts};
 use crate::core::role::Role;
-use crate::core::watches::{HubMode, Watch, assignment_role};
+use crate::core::start::start_rule;
+use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, SessionKey, Watch, assignment_role};
 use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
 use crate::forge::summary::{Summary, SummaryArgs, prune_details};
 use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, split_remote};
 use crate::interval::{IntervalEnd, elapse};
-use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug};
+use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug, review_key};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
     file_time, follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::{StateDirs, home, workflow_folder};
 use crate::platform::{first_line, full_wake, now_seconds, online, redirect_output};
-use crate::protocol::Answer;
+use crate::protocol::{Answer, WatchRequest};
 use crate::report::ReportInput;
 use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start, stale_agents};
 use crate::router::retry::Retry;
@@ -284,6 +285,143 @@ impl Daemon {
         memory
             .managed
             .insert(repo.to_path_buf(), ManagedTask { handle, wake, slug });
+    }
+
+    /// The start of a watch, from the watch command or the start rule.
+    pub fn start_watch(self: &Arc<Self>, memory: &mut Memory, request: &WatchRequest) {
+        // `--repo` can name a repo other than the folder of the client.
+        let repo = block_in_place(|| repo_of(&request.repo));
+        if request.reset {
+            let _ = std::fs::remove_file(self.dirs.forge_state(&request.key));
+        }
+        memory.store.start_watch(request, now_seconds());
+        memory.poke(&request.key, &request.slug);
+        if let Some(repo) = repo.filter(|_| !self.stopping()) {
+            memory.store.add_repo(&repo);
+            self.ensure_managed(memory, &repo);
+        }
+        // The check of a reviewed PR goes on after the agent ends.
+        if let (true, Some(number), Ok(worktree)) = (
+            is_review_key(&request.key),
+            request.prs.first(),
+            request.repo.canonicalize(),
+        ) {
+            memory.store.add_review(ReviewLink {
+                worktree,
+                number: *number,
+            });
+        }
+    }
+
+    /// A forge round at once for the worktree of a session whose branch has no known PR and no
+    /// lookup: the start rule of the worktree waits for the PR number of the lookup.
+    pub fn poke_lookup(memory: &mut Memory, worktree: &Path) {
+        let Some(state) = memory.store.worktree(worktree) else {
+            return;
+        };
+        match state.role {
+            Some(Role::Mine | Role::Theirs | Role::Bot) => {}
+            Some(Role::Hub) | None => return,
+        }
+        let reviews = memory.store.reviews();
+        if lookup_branch(&state, None, &reviews).is_none() {
+            return;
+        }
+        let trunk = block_in_place(|| shared_refs(&state.repo)).trunk;
+        let slug = memory.managed.get(&state.repo).map(|task| task.slug.clone());
+        if let (Some(_), Some(slug)) = (lookup_branch(&state, trunk.as_deref(), &reviews), slug) {
+            memory.poke(&slug, &slug);
+        }
+    }
+
+    /// Starts the watch that the start rule gives each live session with a worktree. Returns true
+    /// if a watch started.
+    pub fn start_linked(self: &Arc<Self>, memory: &mut Memory) -> bool {
+        let linked: Vec<(String, PathBuf)> = memory
+            .store
+            .sessions()
+            .into_iter()
+            .filter(|(_, session)| session.harness_gone_at.is_none())
+            .filter_map(|(id, session)| Some((id, session.worktree?)))
+            .collect();
+        let mut started = false;
+        for (id, worktree) in linked {
+            started |= self.start_for(memory, &id, &worktree);
+        }
+        started
+    }
+
+    /// Starts the watch of `session` in `worktree` if the start rule applies, and no watch of the
+    /// worktree is of the session or of another live session. A hub session with a new mode gets
+    /// its watch again. Returns true if a watch started.
+    pub fn start_for(self: &Arc<Self>, memory: &mut Memory, session: &str, worktree: &Path) -> bool {
+        let Some(state) = memory.store.worktree(worktree) else {
+            return false;
+        };
+        let dated = block_in_place(|| dated(&state.artifacts, file_time));
+        let Some(start) = start_rule(&state, &dated, &memory.store.reviews(), session) else {
+            return false;
+        };
+        let slug = match memory.managed.get(&state.repo) {
+            Some(task) => task.slug.clone(),
+            None => match block_in_place(|| repo_slug(&state.path)) {
+                Ok(slug) => slug,
+                Err(_) => return false,
+            },
+        };
+        let author = author_key(&slug, &state.path);
+        let key = match (start.role, start.review) {
+            (Role::Hub, _) => slug.clone(),
+            (_, Some(number)) => review_key(&author, number),
+            (_, None) => author.clone(),
+        };
+        let review_prefix = format!("{author}-review-");
+        let taken = memory
+            .store
+            .watches()
+            .into_iter()
+            .filter(|watch| match start.role {
+                Role::Hub => watch.key == key,
+                Role::Mine | Role::Theirs | Role::Bot => {
+                    watch.key == author || watch.key.starts_with(&review_prefix)
+                }
+            })
+            .any(|watch| match watch.session == session {
+                true => watch.role != Role::Hub || watch.hub_mode == start.hub_mode,
+                false => memory.store.live_session(&watch.session),
+            });
+        if taken {
+            return false;
+        }
+        let request = WatchRequest {
+            key: key.clone(),
+            slug,
+            repo: state.path.clone(),
+            role: start.role,
+            prs: start.review.into_iter().collect(),
+            max_interval_seconds: DEFAULT_MAX_INTERVAL_SECONDS,
+            session: session.to_string(),
+            reset: start.reset,
+            events: Vec::new(),
+            hub_mode: start.hub_mode,
+        };
+        self.start_watch(memory, &request);
+        let mut state = memory.store.session(session).unwrap_or_default();
+        let started = SessionKey { key, role: start.role };
+        if !state.started.contains(&started) {
+            state.started.push(started);
+        }
+        memory.store.write_session(session, &state);
+        if start.role != Role::Hub {
+            memory.store.update_worktree(&request.repo, |state| {
+                state.ensure_work(now_seconds());
+                if let Some(work) = state.works.last_mut() {
+                    work.watched = true;
+                }
+            });
+        }
+        self.log(&request.slug, &request.key, "started by the start rule");
+        true
     }
 
     fn begin_stop(&self) {
@@ -718,7 +856,7 @@ impl Daemon {
 
     /// Only a worktree with a new key gets a git-spice call and the conflict test: an error of these
     /// calls is in the log one time for each key.
-    pub async fn local_round(&self) {
+    pub async fn local_round(self: &Arc<Self>) {
         let (known, repos) = {
             let memory = self.lock().await;
             let known: HashMap<PathBuf, WorktreeState> = memory
@@ -744,7 +882,9 @@ impl Daemon {
                 memory.store.remove_worktree(path);
             }
         }
-        if self.phase_round().await || moved {
+        let phased = self.phase_round().await;
+        let started = self.start_linked(&mut *self.lock().await);
+        if phased || moved || started {
             self.changed.notify_waiters();
         }
     }
@@ -1451,7 +1591,13 @@ async fn run(daemon: &Arc<Daemon>) -> End {
         for repo in memory.store.drop_gone_repos() {
             daemon.log("", "", &format!("repo gone: {}", repo.display()));
         }
-        if !memory.store.live_watches(None).is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
+        // A live session in a managed worktree can get a watch from the start rule.
+        let linked = memory
+            .store
+            .sessions()
+            .iter()
+            .any(|(_, session)| session.worktree.is_some() && session.harness_gone_at.is_none());
+        if linked || !memory.store.live_watches(None).is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
             idle_since = now;
         } else if now - idle_since >= daemon.idle_seconds as i64 {
             daemon.log("", "", "idle stop");
@@ -1477,7 +1623,6 @@ async fn run(daemon: &Arc<Daemon>) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::WatchRequest;
 
     #[test]
     fn inherited_fd_closes_on_the_next_exec() {

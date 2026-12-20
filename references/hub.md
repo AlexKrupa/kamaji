@@ -7,8 +7,8 @@ does not apply.
 
 ## Start
 
-After the first status report of `hub`, run the hub watch command. In manual mode, run the hub
-manual watch command.
+No steps. `watchd role hub --session <id>` of the `hub` skill starts the watch, with `--manual` in
+manual mode. Only the session of that command gets the hub watch.
 
 ## Events
 

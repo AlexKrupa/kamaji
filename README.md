@@ -1,8 +1,9 @@
 # watchd
 
 `watchd` keeps the local git state and the GitLab state of each managed repo and worktree, with or
-without an agent session. `watchd watch` saves the watch of an agent session. `watchd wait` waits,
-then prints the new GitLab events (comments, failed pipelines, approvals) as JSON lines. The build,
+without an agent session. The daemon starts and ends the watch of an agent session from the state
+of its work, and `watchd watch` saves a watch by hand. `watchd wait` waits, then prints the new
+GitLab events (comments, failed pipelines, approvals) as JSON lines. The build,
 the tests, and the exit codes are in the [main README](../README.md). The behaviors that the user
 asked for are in [REQUIREMENTS.md](REQUIREMENTS.md).
 
@@ -55,13 +56,15 @@ Two types of client stay connected:
 
 Callers:
 
-- The skills run `watchd watch`, `unwatch`, `status`, `route`, `report`, and `rows`, as
-  `references/watch/gitlab.md` tells them.
+- The skills run `watchd status`, `route`, `report`, and `rows`, as `references/watch/gitlab.md`
+  tells them. The agent runs `watchd watch` and `unwatch` only when the user says "watch" or "stop
+  watch".
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
 - `hub`, `review-pr`, and `skills/work/work-start.sh` run `watchd role`. It sets the role of the
-  worktree of the current folder. `skills/work/work-start.sh` first runs `watchd work`, which starts
+  worktree of the current folder. `hub` runs `watchd role hub --session <id> [--manual]`: the
+  session gets the hub watch (see "Start and end of watches"). `skills/work/work-start.sh` first runs `watchd work`, which starts
   a new work in the worktree. `watchd kind change|problem|question` sets the kind of the active
   work.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
@@ -197,6 +200,41 @@ adapter = "superpowers"
   each line. An unset key gives no output. An invalid file or an unknown key gives the error on
   stderr and exit code 1. It needs no daemon.
 
+## Start and end of watches
+
+- Session link: the plugin hook runs `watchd wait --dir <cwd>`. The daemon links the session to the
+  managed worktree of the folder, in `sessions/ID.json`. Each wait with `--dir` updates the link. A
+  folder in no managed worktree gives no link. A session with a link and no watch keeps its
+  waiter, and keeps the daemon running.
+- Start rule: at each local round and at each wait, the daemon starts the watch of each live
+  session with a link when the rule of the worktree role applies (`src/core/start.rs`):
+
+  | Role | Start rule | Key |
+  | --- | --- | --- |
+  | `mine` | The active work has an open PR | The author key, with no PR list |
+  | `bot` | The active work has an open PR | The review key of the PR |
+  | `theirs` | The work has a review artifact and an open PR. The first start for the work deletes the forge state of the key, as `--reset` does. | The review key of the PR |
+  | `hub` | The session ran `watchd role hub --session <id>`, with `--manual` for the manual mode | The repo slug |
+
+  An open PR comes from git-spice, for a branch of the active work, or from the review link of the
+  worktree. A `mine` PR with only a review link gives the review key. The watch gets the same
+  key, role, and events as `watchd watch` in that folder.
+- Lookup: a wait in a `mine`, `theirs`, or `bot` worktree whose branch has no known PR and no
+  lookup pokes the managed loop of the repo. The lookup of the forge round gives the PR number of
+  the start rule at once, not after the idle interval.
+- No takeover: the daemon starts no watch in a worktree that has a watch of the session or of
+  another live session. A hub session with a new mode gets its watch again.
+- `watch-started`: the next delivery after a start has one line for each started watch, before
+  the events: `{"kind":"watch-started","key":"<key>","role":"<role>","role_file":"<path>"}`. The
+  start alone ends the waiter.
+- End: when all PRs of a watch end, the daemon removes the watch. The next wait takes the `merged`
+  or `closed` events, and the results stay for `watchd report` until the wait after it. The rule
+  gives no new watch for ended PRs.
+- Stop mark: `watchd unwatch` sets the stop mark on the active work (`stopped` in the work). The
+  rule starts no watch for a work with the mark. `watchd watch` starts the watch and removes the
+  mark. For the hub, `unwatch` takes the hub session away, and a hub `watch` makes its session the
+  hub session. A watch that ends with an error that needs the user also sets the mark.
+
 ## One watch
 
 A `watch` call saves the watch and exits at once. A `wait` call keeps its socket connection open
@@ -219,7 +257,7 @@ sequenceDiagram
   S-->>C: ok
   C-->>A: exit 0
   H->>W: watchd wait --session ID --harness-pid PID
-  W->>S: connect (start the daemon if sessions/ID.json exists), send wait
+  W->>S: connect (start the daemon if sessions/ID.json exists or --dir is in a managed repo), send wait
   S->>F: update sessions/ID.json
   R->>E: check(target)
   E-->>R: new events
@@ -235,7 +273,8 @@ sequenceDiagram
   delivery starts, no waiter is connected, and the events wait in the inbox. The `Stop` hook at the
   end of that turn starts the next waiter. A new waiter replaces the old one of the session.
 - `watchd wait` checks the harness PID each 3 seconds, only that PID. In three cases it exits 0 with
-  no output: the harness process ends, the session has no watch, or a newer waiter replaces it.
+  no output: the harness process ends, the session has no watch and no link, or a newer waiter
+  replaces it.
 - If the daemon closes the socket, for example at a restart, `watchd wait` connects again. If the
   send of the events fails, the server puts the events back in the inbox.
 - Role: `watchd watch` gives the watch its role one time. With `--review`, the role is the role of
@@ -553,10 +592,10 @@ watch) also has a hash of the worktree. A review key also has `-review-NUMBER` a
 | `watchd/format` | The format version of the state (see "Migration") |
 | `watchd/events.jsonl` | The event log, which `follow` reads |
 | `watchd/repos.json` | The managed set |
-| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, and phase, the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, and the ended PRs of the stack. `HASH` is the first 12 characters of the SHA-1 of the path. |
+| `watchd/worktrees/HASH.json` | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, phase, stop mark (`stopped`), and `watched` (the daemon started a watch of the work), the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, the ended PRs of the stack, and the hub session (`hub`: the session and the mode of `watchd role hub --session`). `HASH` is the first 12 characters of the SHA-1 of the path. |
 | `watchd/reviews.json` | The review links: a worktree and the PR that it reviews |
 | `watchd/watches/KEY.json` | One watch, with the ID of its session |
-| `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. |
+| `watchd/sessions/ID.json` | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. `worktree` is the link to the managed worktree of the last `wait --dir`. `started` has the keys that the daemon started since the last delivery. |
 | `watchd/inbox/KEY.jsonl` | Events that no waiter took yet |
 | `watchd/inbox/KEY.routing` | The report fields of the handled rows in the inbox, for the next hub report |
 | `watchd/items/KEY.json` | The pending items of the key |
@@ -585,14 +624,14 @@ The folder `integrations/claude-code/` is a Claude Code plugin. It has all Claud
 | --- | --- |
 | `.claude-plugin/plugin.json` | The name `watchd`, and the type contract `types/index.d.ts`. The plugin has no `version`, so Claude Code never pins it. |
 | `hooks/hooks.json` | The hooks module `band.tsx` in `modules`. The `SessionStart`, `Stop`, and `StopFailure` hooks run the live `~/.config/agents/watchd/integrations/claude-code/wait.sh` with `asyncRewake` and a timeout of one week. `StopFailure` starts the next waiter after a turn that ends with an API error. The `SessionStart` hook with the matcher `compact` also runs the live `context.sh`, with no `asyncRewake`. |
-| `wait.sh` | Runs `watchd wait` with `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`. For the `SessionStart` source `clear`, it adds `--inherit-watches`. Exit 2 wakes Claude with the events or `watchd error: <text>` on stderr. |
+| `wait.sh` | Runs `watchd wait` with `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`. For the `SessionStart` source `clear`, it adds `--inherit-watches`. With a `cwd` in the hook input, it adds `--dir <cwd>`. Exit 2 wakes Claude with the events or `watchd error: <text>` on stderr. |
 | `wait.test.sh` | The test of `wait.sh`, with a fake `watchd` in `WATCHD` |
 | `context.sh` | Runs `watchd watches` with `CLAUDE_CODE_SESSION_ID`. If the session has watches, it prints the `SessionStart` JSON with `additionalContext`: the watches, the path of `watch-harness.md`, and the rule for `watchd error:`. Else it prints nothing. |
 | `context.test.sh` | The test of `context.sh`, with a fake `watchd` in `WATCHD` |
 | `hooks/band.tsx` | The hooks module. At session start, or at the first draw of the band when no view is in `$.state`, it runs `watchd follow` one time and keeps the view of the session folder, and starts the stream again 2 seconds after an end. In the main worktree, it keeps only the view whose watch has the session ID. After a failure, it draws nothing until a new stream sends lines. It draws the view in the band above the prompt. After a `Write` or an `Edit` under `~/.ai/<repo>/<folder>/`, or a `Read` of a handoff, it runs `watchd artifact`. |
 | `hooks/band.test.tsx` | The tests of `band.tsx`, for `claude plugin test` |
 | `types/index.d.ts`, `tsconfig.json` | The `View` type of the view lines and the `$.state` contract, and the type check configuration. When the harness loads the plugin, it writes `.claude-plugin/types/`. |
-| `watch-harness.md` | The harness file: how the agent starts the watch and reads the results |
+| `watch-harness.md` | The harness file: how the agent reads the results, the `watch-started` line, and the manual watch command |
 
 Claude Code installs this local plugin from the marketplace `agents` in `integrations/`
 (`integrations/.claude-plugin/marketplace.json`). A symlink to the plugin folder does not work:

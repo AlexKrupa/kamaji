@@ -113,6 +113,13 @@ pub struct Session {
     /// A format change deleted a watch of the session: the next wait gets the upgrade error.
     #[serde(default)]
     pub upgraded: bool,
+    /// The managed worktree of the folder of the last wait: the daemon starts the watches of the
+    /// session from the state of its work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<PathBuf>,
+    /// The watches that the daemon started since the last delivery: the next delivery tells them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub started: Vec<SessionKey>,
 }
 
 /// Returns true if this made all PRs of the watch end. With no `--pr` list, the PRs of the

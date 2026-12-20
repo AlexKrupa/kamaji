@@ -22,7 +22,7 @@ from a design spec that the user approved.
 - W1.10 (spec) If no daemon answers on the socket, the client removes the old socket file and starts
   the daemon.
 - W1.11 `watchd wait` of a session with no watch connects to a running daemon but does not start a
-  daemon.
+  daemon. A `--dir` in a managed repo starts the daemon (W30.1).
 - W1.12 (spec) Only one daemon runs on each machine, and a start lock stops a second daemon.
 - W1.13 (spec) The daemon runs apart from the session that started it, and a stop of that session or
   a Claude Code `TaskStop` does not stop the daemon.
@@ -38,8 +38,8 @@ from a design spec that the user approved.
   architecture.
 - W1.19 The macOS code is in a platform layer apart from the core logic.
 - W1.20 (spec) Only macOS on Apple Silicon must work.
-- W1.21 With no watch and no `follow` client for 10 minutes, the daemon stops, and the next client
-  starts it again.
+- W1.21 With no watch, no `follow` client, and no live session with a managed worktree (W30.1) for
+  10 minutes, the daemon stops, and the next client starts it again.
 
 ## W2 Managed repos and worktrees
 
@@ -275,7 +275,8 @@ from a design spec that the user approved.
 - W6.24 (spec) `watchd unwatch --session <id>` removes the watch of the folder.
 - W6.25 The cleanup of sessions never removes a watch that a new session just saved.
 - W6.26 A watch ends only when all its PRs are merged or closed, an error needs the user, a newer
-  session takes it, the user stops it, its worktree is gone, or its session ends.
+  session takes it, the user stops it, its worktree is gone, or its session ends. The daemon ends
+  the watch of ended PRs itself: the agent runs no unwatch command (W30.6).
 - W6.27 When the worktree folder is gone, the daemon ends the watch with the error `the worktree is
   gone: PATH`.
 - W6.28 (spec) `watchd watch` gives the watch its role one time. With `--review`, a worktree with
@@ -554,7 +555,8 @@ from a design spec that the user approved.
 - W11.4 (spec) `watchd debug state` prints all state as JSON, also the parts in memory only, and
   with no daemon it reads the disk.
 - W11.5 (spec) The role skills set the role of their worktree with `watchd role` at start, and
-  `work-start.sh` sets `mine` for new and stack work.
+  `work-start.sh` sets `mine` for new and stack work. `hub` runs
+  `watchd role hub --session <id> [--manual]` (W30.4).
 - W11.6 (spec) `watchd role` goes through the daemon and starts a stopped daemon.
 - W11.7 `watchd follow` sends the full sidebar state and then a stream of event log lines and
   sidebar changes, with no forge checks.
@@ -810,15 +812,16 @@ from a design spec that the user approved.
   wrapper only starts the watch of `draft-pr`.
 - W18.5 The `git-spice` commands of the watch are in `draft-pr`, not in the forge file.
 - W18.6 When the user says "stop watch", the agent runs the unwatch command, and when the user
-  says "watch", the agent starts the watch.
-- W18.7 (spec) When a role rule says to stop, for example when all PRs are merged, the agent runs
-  the unwatch command.
+  says "watch", the agent runs the watch command (W30.5).
+- W18.7 (spec) After the `merged` or `closed` events of all PRs of a watch, the agent runs no
+  unwatch command: the daemon ends the watch (W30.6), and an unwatch sets a stop mark.
 - W18.8 On a `replaced` event, the agent does not start the watch again.
 - W18.9 (spec) On a watch error, the agent reports the error text and does not start the watch
   again.
-- W18.10 (spec) The harness file tells the agent to start the watch with `--session` in the Bash
-  tool, to take the events from the `Stop` hook feedback as JSON lines, and not to start the watch
-  again after a result.
+- W18.10 (spec) The harness file tells the agent that the daemon starts the watch, to take the
+  events from the `Stop` hook feedback as JSON lines, to follow the role file of a `watch-started`
+  line, and not to start the watch again after a result. The manual watch command runs with
+  `--session` in the Bash tool.
 - W18.11 The `draft-pr` skill allows `Bash(watchd *)`, and it runs `watchd` with no permission
   prompt.
 - W18.12 (spec) The forge file documents the optional `--events <kinds>` flag.
@@ -1016,6 +1019,8 @@ from a design spec that the user approved.
   hook run `wait.sh` with `asyncRewake` and a one-week timeout. After a turn that ends with an API
   error, the `StopFailure` hook starts the next waiter.
 - W23.7 (spec) Only the `SessionStart` source `clear` adds `--inherit-watches`.
+- W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
+  it adds no `--dir`.
 - W23.8 (spec) After `/resume` in a running process, the old conversation is away and keeps its
   watches and inbox until it comes back or the grace period ends.
 - W23.9 The plugin wakes Claude one time for one error text of a session, and the same error text
@@ -1354,12 +1359,54 @@ from a design spec that the user approved.
 - W29.9 (spec) `work-start.sh --skill` gets `--role ROLE` from the daemon and runs `watchd role
   ROLE` in the new worktree. For `theirs`, it also runs `watchd kind change`. With the role `mine`
   or `bot`, also with no `--skill`, the first prompt has a line that tells the agent to run
-  `classify` and record the kind. With the role `bot` or `theirs`, also with no `--skill`, the last
-  line tells the agent to watch the PR with `references/watch/common.md` and the role file of the
-  role.
+  `classify` and record the kind. The prompt has no line about the watch: the daemon starts it
+  (W30.2).
 - W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from the author of the open
   PR of the branch. The glab user gives `mine`. An author that matches a line of
   `watchd config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore
   case. No PR or a glab error gives `mine`. The client has no forge data and does not decide this.
 - W29.11 (spec) `watchd config get bots.authors` prints one author substring on each line. An empty
   list prints nothing.
+
+## W30 Start and end of watches
+
+- W30.1 (spec) `watchd wait --dir <path>` links the session to the managed worktree of the folder
+  and to the active work of the worktree. Each wait with `--dir` updates the link. A folder in no
+  managed worktree gives no link, and the session gets no watch from the daemon. A session with a
+  link and no watch waits: it gets no empty delivery.
+- W30.2 (spec) At each local round and at each wait, the daemon starts the watch of each live
+  session with a link when the start rule of the worktree role applies:
+  - `mine`: the active work has an open PR. The watch has the author key and no PR list, as
+    `watchd watch` in the worktree. A PR with only a review link gives the review key.
+  - `bot`: the active work has an open PR. The watch has the review key of the PR.
+  - `theirs`: the active work has a review artifact and an open PR. The watch has the review key
+    of the PR. The first start for the work deletes the earlier forge state of the key, as
+    `--reset` does.
+  - `hub`: the session ran `watchd role hub --session <id>` (W30.4).
+  No PR, no watch: a `mine` work in `design` or `implement` with no PR has no watch.
+- W30.3 (spec) The next delivery after a start has one line for each started watch:
+  `{"kind":"watch-started","key":"<key>","role":"<role>","role_file":"<path>"}`. The role files
+  are `author.md` for `mine`, `review.md`, `bot.md`, and `hub.md`, in
+  `~/.config/agents/references/watch/`. A start alone gives a delivery. A watch of a `watchd watch`
+  call gives no line.
+- W30.4 (spec) `watchd role hub --session <id> [--manual]` sets the role and makes the session the
+  hub session of the worktree. Only that session gets the hub watch, and `--manual` gives the
+  manual mode. Other sessions in the main worktree get no hub watch. `--session` and `--manual`
+  with another role exit 1.
+- W30.5 (spec) `watchd unwatch` ends the watch and sets a stop mark on the active work. The daemon
+  starts no watch for a work with a stop mark, also after a restart. `watchd watch` starts the
+  watch and removes the stop mark. For the hub, the unwatch takes the hub session away, and a hub
+  watch makes its session the hub session.
+- W30.6 (spec) When all PRs of a watch end, the daemon ends the watch, and the next wait of the
+  session gets the `merged` or `closed` events in one delivery. Their report rows stay until the
+  wait after that delivery. The start rule gives no new watch for the ended PRs.
+- W30.7 (spec) The daemon starts no watch in a worktree that has a watch of the session or of
+  another live session. A hub session with a new mode gets its watch again.
+- W30.8 A watch that ends with an error that needs the user sets the stop mark: the start rule does
+  not start it again until the user says "watch".
+- W30.9 (spec) The phase `watching` comes from the live watch, also for a watch that the daemon
+  started.
+- W30.10 When a wait links a session to a `mine`, `theirs`, or `bot` worktree whose branch has no
+  known PR and no lookup, the daemon starts a forge round of the repo at once. The lookup of the
+  round finds the PR, and the watch starts without the idle interval of the repo. After the
+  lookup, a wait starts no forge round.

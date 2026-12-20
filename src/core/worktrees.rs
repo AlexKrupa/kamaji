@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::kind::WorkKind;
 use crate::core::phase::Phase;
 use crate::core::role::Role;
-use crate::core::watches::Watch;
+use crate::core::watches::{HubMode, Watch};
 use crate::forge::state::{OwnPr, WorktreeStatus};
 use crate::key::review_key;
 use crate::view::StoredArtifact;
@@ -73,6 +73,8 @@ pub struct WorktreeState {
     /// The ended PRs of the work, in end order. They stay until the worktree has other work.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ended_watches: Vec<EndedWatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<HubSession>,
 }
 
 /// Stack branches of a worktree. A branch is in one work and stays in it.
@@ -92,6 +94,26 @@ pub struct Work {
     /// The last computed phase.
     #[serde(default)]
     pub phase: Option<Phase>,
+    /// The stop mark: the user stopped the watch of the work. The daemon starts no watch for the
+    /// work until a `watchd watch` removes the mark.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stopped: bool,
+    /// The daemon started a watch of the work: a later start keeps the forge state of its key.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub watched: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+/// The session of the last `watchd role hub --session`, the only session that gets the hub watch
+/// of the worktree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HubSession {
+    pub session: String,
+    #[serde(default)]
+    pub mode: HubMode,
 }
 
 /// A merged or closed PR. The view takes the branch, title, and URL from here: the forge drops
@@ -261,6 +283,7 @@ impl WorktreeState {
             status: BTreeMap::new(),
             artifacts: Vec::new(),
             ended_watches: Vec::new(),
+            hub: None,
         }
     }
 
@@ -289,6 +312,8 @@ impl WorktreeState {
             ticket_title,
             kind: None,
             phase: None,
+            stopped: false,
+            watched: false,
         });
     }
 
@@ -349,6 +374,8 @@ impl WorktreeState {
             ticket_title: None,
             kind,
             phase: None,
+            stopped: false,
+            watched: false,
         });
         for artifact in &mut self.artifacts {
             artifact.work = 1;
@@ -407,6 +434,40 @@ impl WorktreeState {
                 .any(|ended| ended.branch == *branch || ended.stack.contains(branch))
         };
         !branches.is_empty() && !branches.iter().any(is_known)
+    }
+}
+
+impl WorktreeState {
+    /// A `hub` stop takes the hub session away. Another role marks the active work, and with no
+    /// work it starts one with the stack branches.
+    pub fn set_stop_mark(&mut self, role: Role, now: i64) {
+        match role {
+            Role::Hub => self.hub = None,
+            Role::Mine | Role::Theirs | Role::Bot => {
+                self.ensure_work(now);
+                if let Some(work) = self.works.last_mut() {
+                    work.stopped = true;
+                }
+            }
+        }
+    }
+
+    /// A hub watch makes `session` the hub session. Another role removes the stop mark of the
+    /// active work.
+    pub fn remove_stop_mark(&mut self, role: Role, session: &str, mode: HubMode) {
+        match role {
+            Role::Hub => {
+                self.hub = Some(HubSession {
+                    session: session.to_string(),
+                    mode,
+                })
+            }
+            Role::Mine | Role::Theirs | Role::Bot => {
+                if let Some(work) = self.works.last_mut() {
+                    work.stopped = false;
+                }
+            }
+        }
     }
 }
 

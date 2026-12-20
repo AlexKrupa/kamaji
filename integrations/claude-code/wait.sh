@@ -6,7 +6,8 @@
 # ${WATCHD:-$HOME/.local/bin/watchd}: the hook gets the PATH of Claude Code, not of the Bash tool.
 # Input: the hook input JSON on stdin. For the SessionStart source `clear`, wait.sh adds
 #   --inherit-watches: after /clear, the new session of the same harness process takes the
-#   watches. Any other input, no input, or input that is not JSON adds no flag.
+#   watches. With a `cwd`, it adds --dir <cwd>: the daemon starts the watches of the session from
+#   the state of the work of that folder. No input, or input that is not JSON, adds no flag.
 # Writes ${TMPDIR:-/tmp}/watchd-wait/<session>.error: the last error text that woke Claude. Claude
 # wakes one time for one error text. An exit 0 of watchd deletes the file. An error text that says
 # to run `watchd watch` again always wakes Claude: watchd gives it one time for each format
@@ -25,8 +26,11 @@ harness_pid=${CLAUDE_PID:-}
 state_dir=${TMPDIR:-/tmp}/watchd-wait
 state_file=$state_dir/${session//\//_}.error
 
+input=$(cat)
 flags=()
-[[ $(jq -r '.source? // empty' 2>/dev/null) == clear ]] && flags+=(--inherit-watches)
+[[ $(jq -r '.source? // empty' <<<"$input" 2>/dev/null) == clear ]] && flags+=(--inherit-watches)
+cwd=$(jq -r '.cwd? // empty' <<<"$input" 2>/dev/null)
+[[ -n $cwd ]] && flags+=(--dir "$cwd")
 
 error_file=$(mktemp) || exit 0
 trap 'rm -f "$error_file"' EXIT

@@ -1,8 +1,8 @@
 # Watch: common rules
 
-A watch is a background task that checks the forge. Each check with events gives a result. You
-handle the events and report. The harness file tells how you start the watch and how a result
-arrives. Between events, the user can use the session for other work.
+A watch is a background task that checks the forge. The daemon starts and ends it from the state
+of the work. Each check with events gives a result. You handle the events and report. The harness
+file tells how a result arrives. Between events, the user can use the session for other work.
 
 The forge file has the words of its forge.
 
@@ -12,30 +12,37 @@ A report row and a reply show no bare id. Each id is a URL or a name.
 
 ## Files
 
-Read this file, the forge file, and the role file that the skill names. All files are in
+Read this file, the forge file, and the role file of the watch role. All files are in
 `~/.config/agents/references/watch/`.
 
 - Forge file: the commands of the forge. Select it from the host of the `origin` remote:
   `gitlab.md` for GitLab. If the prompt or a wrapper skill names a different forge file, use that
-  file. If no forge file matches the host, do not start the watch. Tell it in one line.
+  file. If no forge file matches the host, tell it in one line.
 - Role file: the events of the role, and the action for each event.
-- Harness file: how the agent runs the watch command and gets its results. For Claude Code, it is
+- Harness file: how the agent gets the results of the watch. For Claude Code, it is
   `~/.config/agents/watchd/integrations/claude-code/watch-harness.md`.
 
-| Role file   | Skill                                 | Watches                                            |
-| ----------- | ------------------------------------- | -------------------------------------------------- |
-| `hub.md`    | `hub`                                 | The project: to-do items, new PRs, comments, trunk |
-| `author.md` | `draft-pr`                            | The PRs of the user's worktree                     |
-| `review.md` | `review-pr`                           | One PR of a different person, for its reviewer     |
-| `bot.md`    | `bump`, or the skill of a `bot` route | One PR of a bot, for example a dependency bump     |
+The role of a watch is the role of its worktree. The daemon starts the watch of a session when the
+start rule of the role applies:
+
+| Role     | Role file   | Watches                                            | Start rule                                                     |
+| -------- | ----------- | -------------------------------------------------- | -------------------------------------------------------------- |
+| `hub`    | `hub.md`    | The project: to-do items, new PRs, comments, trunk | The session ran `watchd role hub --session <id>` (`hub` skill) |
+| `mine`   | `author.md` | The PRs of the user's worktree                     | The active work has an open PR                                 |
+| `theirs` | `review.md` | One PR of a different person, for its reviewer     | The work has a review artifact                                 |
+| `bot`    | `bot.md`    | One PR of a bot, for example a dependency bump     | The active work has an open PR                                 |
 
 ## Task
 
-- Run the watch command of the forge file for the role, as the harness file tells.
-- A session has one watch. Do not start a second one. If the existing watch is on a different PR,
-  say so in one line.
-- If the user says "watch", start the watch. If the user says "stop watch", run the unwatch
-  command of the forge file.
+- The daemon starts and ends the watches. Do not start or end a watch, except as the rules of this
+  file tell.
+- The first result after a start has a `watch-started` line with `key`, `role`, and `role_file`.
+  Read this file, the forge file, and the role file. Then do the "Start" steps of the role file.
+- If the user says "stop watch", run the unwatch command of the forge file. It ends the watch and
+  sets the stop mark of the work: the daemon starts no watch for the work.
+- If the user says "watch", run the watch command of the forge file for the role. It removes the
+  stop mark. If the start rule applies, the watch starts. Else it starts when the rule applies,
+  for example when the work gets an open PR.
 - The watch pauses during system sleep. During a network outage, it waits for the network with no
   report.
 - The `watchd` herdr plugin sends all watch notifications. Do not send any.
@@ -53,9 +60,9 @@ role again, with no question.
 On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`,
 `actor`, `detail`, `branch`, `key`, and `role`. The role file tells the other fields of its events.
 
-If all watched PRs are merged or closed, first write the report of the events. Then run the
-unwatch command of the forge file, because it deletes the events of the report. Tell it in one
-line.
+If all watched PRs are merged or closed, the result has their `merged` or `closed` events. Write
+the report as usual. The daemon ends the watch at the next wait. Do not run the unwatch command,
+because it sets the stop mark.
 
 ## PR events
 

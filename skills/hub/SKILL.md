@@ -18,13 +18,15 @@ allowed-tools:
 # hub
 
 This session is the repo's hub: it manages the agents in the repo's workspaces. It tells the user
-about GitLab events for other people's PRs and the trunk. The draft-pr watch reports the
-user's own PRs. The hub reports the pending items of own worktrees with no agent. The session runs
-in the main worktree, which stays on the trunk. The daemon `watchd` keeps the main worktree on the
+about GitLab events for other people's PRs and the trunk. The `mine` watch of each own worktree
+reports the user's own PRs. The hub reports the pending items of own worktrees with no agent. The
+session runs in the main worktree, which stays on the trunk. The daemon `watchd` keeps the main worktree on the
 newest commit of the trunk. If it cannot fast-forward it, the watch gives a
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
-At the start, run `watchd role hub`. Outside a git repo, it does nothing.
+At the start, run `watchd role hub --session "$CLAUDE_CODE_SESSION_ID"`, with `--manual` in
+manual mode (see "Mode"). It sets the role of the main worktree and starts the hub watch of this
+session. Outside a git repo, it does nothing.
 
 Then check the ticket config. If `watchd config get ticket.url` prints nothing, and a branch name in
 `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
@@ -69,8 +71,7 @@ Give the status when `/hub` starts, and each time the user asks for it.
 
 ## Watch
 
-After the first status report, start the watch. Read `~/.config/agents/references/watch/common.md`
-and follow it, with the role file `hub.md`. The watch finds new PRs, review requests, comments, and
-failed trunk pipelines, and starts the review, bump, and debug agents. The watch gives only the
-events that need the agent. The view of the watch shows the others. In manual mode, use the hub
-manual watch command.
+The hub watch finds new PRs, review requests, comments, and failed trunk pipelines, and starts the
+review, bump, and debug agents. The watch gives only the events that need the agent. The view of
+the watch shows the others. Its first result has a `watch-started` line. Then read
+`~/.config/agents/references/watch/common.md` and follow it, with the role file `hub.md`.

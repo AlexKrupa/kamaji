@@ -24,6 +24,16 @@ impl Role {
             Role::Bot => "bot",
         }
     }
+
+    /// The file of the rules of the agent of a watch with this role.
+    pub fn role_file(self) -> &'static str {
+        match self {
+            Role::Hub => "~/.config/agents/references/watch/hub.md",
+            Role::Mine => "~/.config/agents/references/watch/author.md",
+            Role::Theirs => "~/.config/agents/references/watch/review.md",
+            Role::Bot => "~/.config/agents/references/watch/bot.md",
+        }
+    }
 }
 
 #[cfg(test)]

@@ -113,6 +113,16 @@ run FAKE_CODE=0
 check "Stop input: no inherit flag" "$args" "$(cat "$FAKE_LOG")"
 
 fresh
+printf '{"session_id":"session-1","hook_event_name":"Stop","cwd":"/work/my app"}' >"$tmp/stdin"
+run FAKE_CODE=0
+check "input with cwd: --dir with the cwd" "$args --dir /work/my app" "$(cat "$FAKE_LOG")"
+
+fresh
+printf '{"session_id":"session-1","hook_event_name":"SessionStart","source":"clear","cwd":"/w"}' >"$tmp/stdin"
+run FAKE_CODE=0
+check "SessionStart source clear with cwd: both flags" "$args --inherit-watches --dir /w" "$(cat "$FAKE_LOG")"
+
+fresh
 printf 'not json' >"$tmp/stdin"
 run FAKE_CODE=0
 check "input that is not JSON: exit 0" 0 "$code"

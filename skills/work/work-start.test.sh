@@ -1062,7 +1062,6 @@ check "new mode uses the default harness with no pane: agent of that harness sta
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
 # --role: sets the worktree role, also with --skill.
-watch_line='After the skill, watch the PR: read ~/.config/agents/references/watch/common.md and follow it with the role file of the worktree role.'
 fresh_repo
 push_branch ABC-5/bump-it
 run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5
@@ -1070,8 +1069,8 @@ check "role bot: exit 0" 0 "$code"
 check "role bot: sets the role, no kind" "watchd work
 watchd role bot" \
   "$(grep '^watchd' "$MOCK_LOG")"
-check "role bot: the prompt has the classify line, then the watch line" \
-  $'SKILL <bump> <https://g/mr/5>\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "role bot: the prompt has the classify line, no watch line" \
+  $'SKILL <bump> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review-me
 run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
@@ -1079,8 +1078,8 @@ check "role theirs: exit 0" 0 "$code"
 check "role theirs: sets the role, then the kind" $'watchd work\nwatchd role theirs\nwatchd kind change' \
   "$(grep '^watchd' "$MOCK_LOG")"
 check "role theirs: no PR lookup" "" "$(grep '^glab' "$MOCK_LOG")"
-check "role theirs: the prompt has the watch line" \
-  $'SKILL <review-pr> <https://g/mr/5>\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "role theirs: the prompt has no classify line and no watch line" \
+  'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/debug-it
 run '' 'Debug it' --branch ABC-5/debug-it --no-track --role mine --skill debug https://g/mr/5
@@ -1093,8 +1092,8 @@ fresh_repo
 push_branch ABC-5/bump-stdin
 run '/bump https://g/mr/5' 'Bump stdin' --branch ABC-5/bump-stdin --no-track --role bot
 check "role bot, stdin: exit 0" 0 "$code"
-check "role bot, stdin: the prompt has the classify line, then the watch line" \
-  $'/bump https://g/mr/5\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "role bot, stdin: the prompt has the classify line, no watch line" \
+  $'/bump https://g/mr/5\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 
 mrs_of() { printf '[{"iid":5,"author":{"username":"%s"}}]' "$1"; }
 fresh_repo
@@ -1114,8 +1113,8 @@ MOCK_GLAB_MRS=$(mrs_of Renovate-Bot) MOCK_GLAB_USER=tester run 'task' 'Bump' --b
 check "PR of a bot: exit 0" 0 "$code"
 check "PR of a bot: sets the role bot, no kind" "watchd role bot" \
   "$(grep '^watchd [rk]' "$MOCK_LOG")"
-check "PR of a bot: the prompt has the classify line, then the watch line" \
-  $'task\n'"$classify_line"$'\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "PR of a bot: the prompt has the classify line, no watch line" \
+  $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review
 MOCK_GLAB_MRS=$(mrs_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/review \
@@ -1123,8 +1122,8 @@ MOCK_GLAB_MRS=$(mrs_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-
 check "PR of another person: exit 0" 0 "$code"
 check "PR of another person: sets the role theirs, then the kind" \
   $'watchd role theirs\nwatchd kind change' "$(grep '^watchd [rk]' "$MOCK_LOG")"
-check "PR of another person: the prompt has the watch line" \
-  $'SKILL <review-pr> <https://g/mr/5>\n'"$watch_line" "$(cat "$MOCK_PROMPT")"
+check "PR of another person: the prompt has no watch line" \
+  'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/no-user
 MOCK_GLAB_MRS=$(mrs_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track

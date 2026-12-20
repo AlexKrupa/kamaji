@@ -120,12 +120,12 @@ pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     }
 }
 
-fn is_ended(state: &WorktreeState, number: u64) -> bool {
+pub(crate) fn is_ended(state: &WorktreeState, number: u64) -> bool {
     state.ended.contains(&number) || state.ended_watches.iter().any(|ended| ended.number == number)
 }
 
 /// The open and ended PRs of the branches of `work`.
-fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
+pub(crate) fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
     let mut prs: Vec<u64> = Vec::new();
     for branch in &work.branches {
         let ended = state.ended_watches.iter().filter(|ended| ended.branch == *branch);
@@ -146,7 +146,7 @@ fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
 
 /// The work-scope artifacts of `work`, and the PR drafts of its branches that did not end. A PR
 /// draft of a branch in no work is of the work of its record.
-fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Vec<&'a Dated> {
+pub(crate) fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Vec<&'a Dated> {
     dated
         .iter()
         .filter(|artifact| match &artifact.branch {
@@ -480,6 +480,8 @@ mod tests {
             ticket_title: None,
             kind,
             phase: None,
+            stopped: false,
+            watched: false,
         }
     }
 

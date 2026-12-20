@@ -37,18 +37,29 @@ pub enum Request {
         /// The live session of the same harness process gives its watches to this session.
         #[serde(default)]
         inherit_watches: bool,
+        /// The folder of the session: the daemon links the session to its managed worktree.
+        #[serde(default)]
+        dir: Option<PathBuf>,
     },
     /// The request of an older client. The daemon answers it with an error.
     Subscribe(serde_json::Value),
+    /// `repo` is the worktree of the stop mark. An older client sends none.
     Unwatch {
         key: String,
         slug: String,
         role: Role,
         session: String,
+        #[serde(default)]
+        repo: Option<PathBuf>,
     },
     Status,
+    /// With a session, the hub role makes the session the hub session of the worktree.
     Role {
         role: Role,
+        #[serde(default)]
+        session: Option<String>,
+        #[serde(default)]
+        hub_mode: HubMode,
     },
     Kind {
         kind: WorkKind,
@@ -144,6 +155,9 @@ pub enum Response {
         /// The keys that a different session took.
         #[serde(default)]
         replaced: Vec<SessionKey>,
+        /// The watches that the daemon started for the session.
+        #[serde(default)]
+        started: Vec<SessionKey>,
     },
     /// The text for stderr, with its newline.
     Error {
