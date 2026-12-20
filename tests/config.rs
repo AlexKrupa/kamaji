@@ -134,3 +134,15 @@ fn config_get_resolves_the_skill_of_a_phase() {
     assert_eq!(unknown.code, 1);
     assert!(unknown.err.contains("phases.toml"), "{}", unknown.err);
 }
+
+#[test]
+fn config_get_prints_gitlab_realtime_on_by_default_and_off_from_the_project_file() {
+    let env = TestEnv::new();
+    let default = config_get(&env, &env.repo, &["gitlab.realtime"]);
+    std::fs::write(env.repo.join(".watchd.toml"), "[gitlab]\nrealtime = false\n").unwrap();
+
+    let project = config_get(&env, &env.repo, &["gitlab.realtime"]);
+
+    assert_eq!((default.code, default.out.as_str()), (0, "true"), "{}", default.err);
+    assert_eq!((project.code, project.out.as_str()), (0, "false"), "{}", project.err);
+}

@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, MutexGuard, Notify, RwLock};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::Store;
+use crate::cable::Cables;
 use crate::config::Matcher;
 use crate::core::artifacts::dated;
 use crate::core::eventlog::{LogLine, start_failed_line};
@@ -106,6 +107,7 @@ pub struct Daemon {
     pub retry_timeout: Duration,
     /// The last views and the start of their build. The `follow` clients share it.
     views: Mutex<Option<(Instant, Views)>>,
+    cables: Cables,
 }
 
 #[derive(Default)]
@@ -213,7 +215,8 @@ impl Memory {
 }
 
 impl Daemon {
-    pub fn new(store: Store, forge: Box<dyn Forge>, workspaces: Box<dyn Workspaces>) -> Daemon {
+    /// The caller gives the pokes of `cables` to `forward_pokes`.
+    pub fn new(store: Store, forge: Box<dyn Forge>, workspaces: Box<dyn Workspaces>, cables: Cables) -> Daemon {
         Daemon {
             dirs: store.dirs.clone(),
             memory: Mutex::new(Memory::new(store)),
@@ -233,6 +236,7 @@ impl Daemon {
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
+            cables,
         }
     }
 
@@ -1286,7 +1290,34 @@ impl Daemon {
             .retain(|key, poked| poked != slug || targets.iter().any(|target| target.key == *key));
         memory.last_round.insert(slug.to_string(), now_seconds());
         self.log(slug, "", &format!("round done: {} target(s)", targets.len()));
+        drop(memory);
+        // After the removal of the pokes of this round: the `welcome` of a new socket pokes.
+        self.follow_cable(repo, slug, &cache).await;
         end
+    }
+}
+
+impl Daemon {
+    /// A failed summary keeps the subscriptions of the last round.
+    async fn follow_cable(&self, repo: &Path, slug: &str, cache: &PrCache) {
+        let (Ok(summary), Some(host)) = (cache.summary(), host(repo)) else {
+            return;
+        };
+        let realtime = {
+            let memory = self.lock().await;
+            block_in_place(|| memory.store.config.get(repo)).gitlab.realtime
+        };
+        match realtime {
+            true => self.cables.update(repo, &host, slug, summary).await,
+            false => self.cables.remove(slug),
+        }
+    }
+}
+
+/// A socket event pokes the managed loop of the repo, as a lookup does.
+async fn forward_pokes(daemon: Arc<Daemon>, mut slugs: tokio::sync::mpsc::UnboundedReceiver<String>) {
+    while let Some(slug) = slugs.recv().await {
+        daemon.lock().await.poke(&slug, &slug);
     }
 }
 
@@ -1385,6 +1416,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             break;
         }
     }
+    daemon.cables.remove(&slug);
     let mut memory = daemon.lock().await;
     memory.last_round.remove(&slug);
     memory.next_round.remove(&slug);
@@ -1491,7 +1523,9 @@ pub async fn main() -> i32 {
     let pid = std::process::id();
     let _ = std::fs::write(dirs.pid(), format!("{pid}\n"));
     store.log("", "", &format!("daemon start {pid}"));
-    let daemon = Arc::new(Daemon::new(store, forge_of(&dirs), workspaces_of()));
+    let (cables, pokes) = Cables::new(dirs.clone());
+    let daemon = Arc::new(Daemon::new(store, forge_of(&dirs), workspaces_of(), cables));
+    tokio::spawn(forward_pokes(daemon.clone(), pokes));
     let socket_fd = listener.as_raw_fd();
     let _ = listener.set_nonblocking(true);
     let listener = tokio::net::UnixListener::from_std(listener).expect("a listener in the runtime");
@@ -1643,7 +1677,13 @@ mod tests {
             forge_dir: dirs.forge.clone(),
         };
         let workspaces = crate::workspaces::FakeWorkspaces { dir: fake };
-        let daemon = Arc::new(Daemon::new(Store::new(dirs), Box::new(forge), Box::new(workspaces)));
+        let (cables, _) = Cables::new(dirs.clone());
+        let daemon = Arc::new(Daemon::new(
+            Store::new(dirs),
+            Box::new(forge),
+            Box::new(workspaces),
+            cables,
+        ));
         let wake = Arc::new(Notify::new());
         let task = ManagedTask {
             handle: tokio::spawn(async {}),

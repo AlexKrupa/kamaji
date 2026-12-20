@@ -24,6 +24,7 @@ pub struct Config {
     pub ticket: Ticket,
     pub workflow: Workflow,
     pub skills: Skills,
+    pub gitlab: Gitlab,
 }
 
 impl Default for Config {
@@ -202,6 +203,13 @@ impl Skills {
     pub fn resolve<'a>(&'a self, name: &'a str) -> &'a str {
         self.0.get(name).map_or(name, String::as_str)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gitlab {
+    /// The Action Cable socket of the host pokes the managed loop at each event of a watched MR.
+    pub realtime: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

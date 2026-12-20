@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod cable;
 pub mod daemon;
 
 use std::os::unix::fs::PermissionsExt;
@@ -17,6 +18,7 @@ const FAKE_GLAB: &str = r##"#!/bin/sh
 # parts.
 perl -e 'syswrite STDOUT, "@ARGV\n"' -- "$@" >>"$MOCK_LOG"
 if [ "$1" = auth ]; then [ -z "${MOCK_NOAUTH:-}" ] && exit; echo "$MOCK_NOAUTH" >&2; exit 1; fi
+if [ "$1" = config ]; then cat "$MOCK_DIR/token" 2>/dev/null; exit 0; fi
 [ "$1" = api ] || { echo "unexpected glab call: $*" >&2; exit 2; }
 if [ -n "${MOCK_FAIL:-}" ]; then
   case "$2" in $MOCK_FAIL)

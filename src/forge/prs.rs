@@ -1709,6 +1709,7 @@ esac
             base: serde_json::from_value(base).unwrap(),
             updated_at: updated_at.to_string(),
             user_notes_count: notes,
+            id: None,
         }
     }
 

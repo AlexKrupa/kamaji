@@ -218,7 +218,8 @@ mod tests {
         fn new(name: &str, timeout: Duration) -> Setup {
             let base = std::env::temp_dir().join(format!("watchd-retry-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&base);
-            let store = Store::new(StateDirs::from_base(&base));
+            let dirs = StateDirs::from_base(&base);
+            let store = Store::new(dirs.clone());
             store.ensure_dirs().unwrap();
             let fake = base.join("fake");
             std::fs::create_dir_all(&fake).unwrap();
@@ -229,6 +230,7 @@ mod tests {
                     forge_dir: base.join("watchd/forge"),
                 }),
                 Box::new(FakeWorkspaces { dir: fake }),
+                crate::cable::Cables::new(dirs).0,
             );
             daemon.retry_interval = Duration::ZERO;
             daemon.retry_timeout = timeout;

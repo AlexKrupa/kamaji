@@ -14,7 +14,7 @@ use crate::glab::{self, Task};
 use crate::interval::is_network_error;
 
 /// With an empty `iids` list, `mergeRequests` gives all MRs, thus `$watch` skips the field.
-/// Complexity score 195 of the limit 250, with `$hub` and 50 iids. GitLab counts each field of
+/// Complexity score 199 of the limit 250, with `$hub` and 50 iids. GitLab counts each field of
 /// `watched` once for each MR of `first`, and with no `first` for 100 MRs. To measure the score
 /// again, add `queryComplexity { score limit }` and run the query with a token that is not
 /// fine-grained: a fine-grained token gets `null`.
@@ -22,11 +22,12 @@ const SUMMARY_QUERY: &str = concat!(
     "query Summary($path: ID!, $iids: [String!], $count: Int!, $watch: Boolean!, $hub: Boolean!) {
   currentUser { username }
   project(fullPath: $path) {
+    id
     watched: mergeRequests(iids: $iids, first: $count) @include(if: $watch) { nodes {
     ",
     mr_base_fields!(),
     "
-    updatedAt userNotesCount
+    id updatedAt userNotesCount
     } }
     opened: mergeRequests(state: opened, sort: CREATED_DESC, first: 100) @include(if: $hub) { nodes {
     iid title state updatedAt sourceBranch webUrl author { username } labels { nodes { title } }
@@ -43,6 +44,9 @@ pub struct PrSummary {
     pub base: GqlMrBase,
     pub updated_at: String,
     pub user_notes_count: u64,
+    /// The database id, not the `iid`.
+    #[serde(default)]
+    pub id: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -52,6 +56,9 @@ pub struct Summary {
     pub prs: BTreeMap<u64, PrSummary>,
     /// The open-PR list, only with `hub`.
     pub opened: Option<Vec<RestMr>>,
+    /// The database id of the project.
+    #[serde(default)]
+    pub project_id: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +84,7 @@ struct Data {
 /// A denied MR is `null` or missing from its list.
 #[derive(Deserialize)]
 struct Project {
+    id: Option<String>,
     watched: Option<Nodes<Option<WatchedMr>>>,
     opened: Option<Nodes<Option<OpenedMr>>>,
 }
@@ -86,6 +94,7 @@ struct Project {
 struct WatchedMr {
     #[serde(flatten)]
     base: GqlMrBase,
+    id: Option<String>,
     updated_at: String,
     user_notes_count: Option<u64>,
 }
@@ -177,6 +186,7 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
         let project = data.project.ok_or_else(|| permanent("no project data"))?;
         summary.prs.extend(watched_prs(project.watched, pages[index]));
         if index == 0 {
+            summary.project_id = project.id.as_deref().and_then(database_id);
             summary.me = data.current_user.map(|user| user.username).unwrap_or_default();
             summary.opened = match args.hub {
                 true => Some(opened_mrs(project.opened)?),
@@ -259,10 +269,16 @@ fn watched_prs(watched: Option<Nodes<Option<WatchedMr>>>, iids: &[u64]) -> BTree
                 user_notes_count: mr.user_notes_count?,
                 base: mr.base,
                 updated_at: mr.updated_at,
+                id: mr.id.as_deref().and_then(database_id),
             };
             Some((iid, summary))
         })
         .collect()
+}
+
+/// The number at the end of a global id, as `gid://gitlab/MergeRequest/592537954`.
+fn database_id(global_id: &str) -> Option<u64> {
+    global_id.rsplit_once('/')?.1.parse().ok()
 }
 
 /// An open MR with no author is not in the list.
@@ -289,6 +305,7 @@ mod tests {
                "headPipeline": null, "approvedBy": {"nodes": []}, "assignees": {"nodes": []},
                "detailedMergeStatus": "MERGEABLE",
                "conflicts": false, "mergeable": true, "mergeabilityChecks": [],
+               "id": format!("gid://gitlab/MergeRequest/{}", 1000 + iid),
                "updatedAt": "2026-12-01T10:00:00Z", "userNotesCount": notes})
     }
 
@@ -301,7 +318,7 @@ mod tests {
     }
 
     fn response(watched: Vec<Value>, opened: Vec<Value>) -> Value {
-        json!({"data": {"currentUser": {"username": "me"}, "project": {
+        json!({"data": {"currentUser": {"username": "me"}, "project": {"id": "gid://gitlab/Project/7",
             "watched": {"nodes": watched}, "opened": {"nodes": opened}}}})
     }
 
@@ -340,6 +357,7 @@ mod tests {
         assert_eq!(summary.project_ref, "summary-good");
         assert_eq!(summary.prs.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(summary.prs[&1].user_notes_count, 4);
+        assert_eq!((summary.prs[&1].id, summary.project_id), (Some(1001), Some(7)));
         assert_eq!(summary.prs[&1].updated_at, "2026-12-01T10:00:00Z");
         assert_eq!(summary.prs[&2].base.detailed_merge_status.as_deref(), Some("MERGEABLE"));
         let opened = summary.opened.unwrap();

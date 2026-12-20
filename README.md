@@ -102,6 +102,10 @@ A fine-grained token needs these Read permissions. It needs no `read_api`.
 | Pipeline | Trunk pipelines, PR pipelines, jobs |
 | Label | MR labels |
 
+The realtime socket (`gitlab.realtime`) uses the `glab` token of the host. Its subscriptions need
+the scope `api` or `read_api`. A fine-grained token can fail there: then the daemon logs the
+rejected subscription and checks that MR with the forge rounds only.
+
 ## Config
 
 Two TOML files give the config of a repo (`src/config.rs`):
@@ -156,6 +160,10 @@ placeholder = "ABC-0"                           # The ticket id of work with no 
 # The folder name under ~/.config/agents/workflow/ of the workflow plugin
 [workflow]
 adapter = "superpowers"
+
+# An event of a watched MR on the GitLab socket starts a forge round at once
+[gitlab]
+realtime = true
 ```
 
 - Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
@@ -192,6 +200,8 @@ adapter = "superpowers"
   with no entry prints the same name. `watchd config get phases.<phase>` prints the skill of a phase
   in `phases.toml` of the adapter, resolved this way. A phase that the file does not have is an
   error, exit code 1.
+- `gitlab.realtime` (default `true`): the repo takes part in the realtime socket of its host. Repos
+  of one host share one socket, which subscribes only the MRs of the repos with `true`.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.
@@ -388,6 +398,18 @@ flowchart TB
   250. A round with no target makes no summary fetch. A failed summary
   fetch fails each check of the round with its error. A network error takes the network path. The
   next round tries again.
+- Realtime socket (`src/cable.rs`): while a repo with `gitlab.realtime` has a watched MR (a PR of
+  the round targets), the daemon keeps one GitLab Action Cable socket for its host,
+  `wss://<host>/-/cable`. The summary fetch gives the database ids of the MRs and the project.
+  After each forge round, the socket subscribes `mergeRequestMergeStatusUpdated` and
+  `Noteable::NotesChannel` for the new watched MRs, and unsubscribes the others. Each event pokes
+  the managed loop of the repo. Each `welcome` pokes too, because GitLab sends no events of the
+  time with no socket. With no message for 6 s, after a drop, or after a failed connect, the socket
+  connects again: 1 s later, doubled after each failed connect, up to 5 minutes. An auth failure
+  waits 5 minutes. Each forge round reads the `glab` token again, and a new token gives a new
+  connection: GitLab drops the subscriptions of an expired token with no message. The socket only
+  pokes: the intervals do not change, and a failed socket leaves the forge rounds as they are. The
+  log has the socket state, with the prefix `cable <host>:`.
 - PR detail and detail cache: the PR summary is fresh in each round. The PR detail is the REST PR,
   the discussions, and the emoji. It is in one file for each PR, `details/PROJECT-NUMBER.json`
   (`src/forge/prs.rs`, `summary_pr`), with the `updatedAt` and `userNotesCount` of the PR
@@ -574,12 +596,13 @@ the `changed` signal, and the waiting connections read the files again.
 | `src/forge/` | The GitLab checks. `hub.rs` watches the project. `prs.rs` watches the PRs of a worktree or a review. `summary.rs` makes the summary fetch. `lookup.rs` finds the open PR of a branch. The module doc of `mod.rs` has the table of events. |
 | `src/router/` | Selects the action of each hub event |
 | `src/workspaces.rs` | The skill scripts of the agent starts and the agent list |
+| `src/cable.rs` | The GitLab Action Cable socket of each host, which pokes the managed loops |
 | `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls |
 | `integrations/claude-code/` | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file |
 | `integrations/herdr/` | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it. |
 | `integrations/rex/` | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, and `start-failed` line. `~/.config/rex/init.lua` opens it. |
 | `lib/notify/` | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it. |
-| `tests/` | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, and a fake `git-spice` |
+| `tests/` | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, a fake `git-spice`, and a fake Action Cable server (`WATCHD_FAKE_CABLE`). A test daemon with no `WATCHD_FAKE_CABLE` opens no socket. |
 
 ## State files
 

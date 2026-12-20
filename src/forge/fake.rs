@@ -10,9 +10,9 @@
 //! A job retry reads the new job from `retry-<id>.json` and adds `retry <id>` to `args`. A job
 //! status call takes the first line of `job-<id>.json`, and the last line stays.
 //!
-//! A summary fetch reads the `Summary` of `summary.json`. Else, `summary.err` gives an error: its
-//! first line is `network` or `other`, and the other lines are the text. With neither file, the
-//! summary is empty. The call adds `summary <prs>` to `args`. A failed summary fails each check of
+//! A summary fetch reads the `Summary` of `summary.json`, also the MR ids and the project id of
+//! the realtime socket. Else, `summary.err` gives an error: its first line is `network` or `other`,
+//! and the other lines are the text. With neither file, the summary is empty. The call adds `summary <prs>` to `args`. A failed summary fails each check of
 //! the round, and the check adds nothing to `args`.
 //!
 //! The file `notice` gives notice texts: a check takes its first line and records it in the round.
