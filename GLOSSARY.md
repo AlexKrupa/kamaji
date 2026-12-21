@@ -143,6 +143,8 @@ and sets the kind. Each term answers one question.
 | entry phase | The first phase of a kind: `design`, `diagnose`, or `probe`. It ends with a decision of the size. |
 | phase | Where the work is now. The agent never reports it. A hub has no phase. |
 | `design`, `diagnose`, `probe` | The entry phases of `change`, `problem`, and `question`: design the change, find the cause, answer the question |
+| interview round | One agent message of `refine`, `diagnose`, or `probe` with decision statements |
+| decision statement | One numbered item of an interview round: what the agent will do, a short reason, and alternatives with letters |
 | `spec`, `plan` | The phases after a spec file or a plan file is the newest artifact |
 | `implement` | The phase while the code is written |
 | `review`, `pr-draft`, `report` | The phases of the newest artifact: a review, a PR draft, or a report |
