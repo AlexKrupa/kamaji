@@ -134,4 +134,3 @@ fn config_get_resolves_the_skill_of_a_phase() {
     assert_eq!(unknown.code, 1);
     assert!(unknown.err.contains("phases.toml"), "{}", unknown.err);
 }
-
