@@ -532,8 +532,9 @@ pub fn parse_spice_log(text: &str) -> Vec<SpiceBranch> {
         .collect()
 }
 
-/// `branches` has all tracked branches of the repo, also the other authors. The stack of `branch` is
-/// the branches below it down to the trunk, and all branches above it. On the trunk, it is empty.
+/// `branches` has all tracked branches of the repo, also those of other authors. The stack of
+/// `branch` is the branches below it down to the trunk, and all branches above it. On the trunk, it
+/// is empty.
 pub fn current_stack(branches: &[SpiceBranch], branch: &str) -> Vec<SpiceBranch> {
     let named = |name: &str| branches.iter().find(|branch| branch.name == name);
     let Some(current) = named(branch).filter(|found| found.down.is_some()) else {

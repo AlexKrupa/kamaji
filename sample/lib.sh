@@ -80,7 +80,8 @@ retry() { # retry <id> <json>: the new job of a retry
 # The daemon runs git-spice only when the ref refs/spice/data changes.
 spice() { # spice <worktree> <jsonl>: the output of the fake git-spice in all worktrees of the repo
   local common object
-  common=$(cd "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)" && pwd -P) || return 1
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) || return 1
+  common=$(cd "$common" && pwd -P) || return 1
   printf '%s\n' "$2" >"$SAMPLE_STATE/spice/spice-$(hash12 "$common").jsonl"
   object=$(printf '%s\n%s\n' "$1" "$2" | git -C "$repo" hash-object -w --stdin) || return 1
   git -C "$repo" update-ref refs/spice/data "$object"

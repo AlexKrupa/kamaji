@@ -322,7 +322,7 @@ pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &st
     }
 }
 
-/// All tracked branches of the repo. One call serves all worktrees: the git-spice data is shared.
+/// All tracked branches of the repo, the same in each worktree.
 pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
     let output = Command::new("git-spice")
         .args(["log", "short", "--all", "--json", "--no-cr-status", "--no-cr-comments"])

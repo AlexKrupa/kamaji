@@ -352,10 +352,11 @@ flowchart TB
   HEAD, its branch, and the shared refs. When the key changes, the local round reads the git-spice
   stack and keeps the work branches with no local branch as `deleted_branches`. One
   `git-spice log short --all --json` call for each repo and round gives the stacks of all changed
-  worktrees. A worktree on the trunk or on a detached HEAD has no stack and gets no call. Then it runs the conflict test: `git merge-tree` of the top branch
-  and `origin/<trunk>`. The test does not use trunk or the branches of merged or closed PRs. If a
-  branch below the top has an ended PR, only the commits above that branch count. When a PR ends,
-  the next local round runs the test again.
+  worktrees. A worktree on the trunk or on a detached HEAD has no stack and gets no call. Then it
+  runs the conflict test: `git merge-tree` of the top branch and `origin/<trunk>`. The test does
+  not use trunk or the branches of merged or closed PRs. If a branch below the top has an ended PR,
+  only the commits above that branch count. When a PR ends, the next local round runs the test
+  again.
 - Works: a worktree keeps a list of works (`src/core/worktrees.rs`). `watchd work [--title TITLE]`
   starts one, with the checked-out branch as its first branch, or none on trunk. `watchd kind` sets
   the kind of the active work, the newest one, and starts a work if there is none. Each local round
