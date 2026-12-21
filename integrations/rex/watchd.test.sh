@@ -49,7 +49,7 @@ exec sleep 30
 EOF
 chmod +x "$tmp/watchd"
 
-WATCHD=$tmp/watchd MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
+HOME=$tmp WATCHD=$tmp/watchd MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
   MOCK_CALLS=$tmp/calls "$here/watchd.sh" >"$tmp/out" 2>&1 &
 pid=$!
 for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 6 ] && break; sleep 0.1; done

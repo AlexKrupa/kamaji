@@ -33,10 +33,9 @@ worktree_of() { # worktree_of <role>: the hub and the own PRs use the main workt
   esac
 }
 
-# The keys of src/key.rs.
+# The keys of src/key.rs. The slug of the folder `repo` is `repo`.
 key_of() { # key_of <role>
-  local slug
-  slug=$(cd "$repo" && "$HOME/.config/agents/bin/repo-slug.sh") || return 1
+  local slug=repo
   case $1 in
     hub) echo "$slug" ;;
     own) echo "$slug-own" ;;

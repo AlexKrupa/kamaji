@@ -37,7 +37,7 @@ use crate::local::{
     FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
     file_time, follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
 };
-use crate::paths::{StateDirs, home, workflow_folder};
+use crate::paths::{StateDirs, workflow_folder};
 use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
 use crate::protocol::{Answer, WatchRequest};
 use crate::report::ReportInput;
@@ -619,8 +619,11 @@ impl Daemon {
         let watch_routes = (watch_target && hub_repo.is_some() && hub_mode == HubMode::Auto) || queue_routes;
         let hub = match &recipient {
             Some((key, events)) if *key == target.slug => {
-                let reviews = home().join(".ai").join(&target.slug).join("reviews");
                 let config = block_in_place(|| memory.store.config.get(&target.repo));
+                let read = match config.artifacts.reviews_folder(&target.slug) {
+                    Some(reviews) => router::read_facts(&reviews, events),
+                    None => Facts::default(),
+                };
                 let facts = Facts {
                     worktree: match target.role {
                         Role::Hub => false,
@@ -630,7 +633,7 @@ impl Daemon {
                     routes: config.routes.clone(),
                     bot_authors: config.bots.authors.clone(),
                     started: memory.store.started_routes(&target.slug),
-                    ..router::read_facts(&reviews, events)
+                    ..read
                 };
                 let decisions = router::decide(events, &facts);
                 Some((decisions, config))

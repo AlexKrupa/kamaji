@@ -184,8 +184,8 @@ and sets the kind. Each term answers one question.
 
 | Term | Definition |
 | --- | --- |
-| role file | `references/watch/author.md` (`mine`), `review.md` (`theirs`), or `bot.md` (`bot`): the events of a role and the action for each |
-| forge file | `references/watch/gitlab.md`: the commands of one forge |
+| role file | `watchd/references/author.md` (`mine`), `review.md` (`theirs`), or `bot.md` (`bot`): the events of a role and the action for each |
+| forge file | `watchd/references/gitlab.md`: the commands of one forge |
 | harness file | `watchd/integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent |
 
 ## Harness and forge words

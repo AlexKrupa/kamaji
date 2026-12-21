@@ -7,7 +7,7 @@
 # the log lines after the last one that it read.
 set -u
 
-notify_dir=$HOME/.config/agents/watchd/lib/notify
+notify_dir=$(dirname "$0")/../../lib/notify
 watchd=${WATCHD:-$HOME/.local/bin/watchd}
 
 show() {

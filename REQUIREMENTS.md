@@ -288,6 +288,10 @@ from a design spec that the user approved.
   `--review`, the key is the author key, and the hub has its repo slug. A `bot` or `theirs` watch
   with no PR number is an error. A watch with a review key acts as a review watch (review link,
   review target, `--review` forge check, review view), also with the role `mine`.
+- W6.30 (spec) The repo slug is the folder name of the main checkout, of a bare repo with no `.git`
+  suffix, or the last part of the name of a submodule, in lowercase ASCII words with `-` between
+  them. All linked worktrees of a repo have one slug. watchd computes it and runs no script of the
+  agent setup.
 
 ## W7 Sessions and delivery
 
@@ -358,13 +362,13 @@ from a design spec that the user approved.
 - W8.19 (spec) Two bump branches are of the same dependency when they are equal with no `renovate/`
   or `dependabot/` prefix and no version suffix.
 - W8.20 For a review request from a different person, the daemon starts a review agent that runs
-  the skill and args of `routes.review` of the config (default: the `review-pr` skill on the PR
-  URL), in a new worktree of the PR source branch.
+  the skill and args of `routes.review` of the config, in a new worktree of the PR source branch.
 - W8.21 (spec) Auto-review starts on a `todo` event with the detail `review_requested`. It starts
   at the first hub check after the check that saw the request, and only while the PR is not a
   draft. If users add themselves as reviewers, GitLab creates no to-do item. An open MR that waits
   for the review of the user and has no `review_requested` to-do item gives the same event.
-- W8.22 If a review report for the PR exists, the router starts no agent, the row shows `Already
+- W8.22 If a review report for the PR exists in the folder of `artifacts.reviews` (W8.69), the
+  router starts no agent, the row shows `Already
   reviewed: <path>`, and the to-do item stays pending, also after new commits.
 - W8.23 A new PR that is not a bump and requests no review of the user gets no row, no output, and
   no notification.
@@ -445,8 +449,8 @@ from a design spec that the user approved.
 - W8.61 (spec) In manual mode, a bump PR with no review request and a failed trunk pipeline give no
   row.
 - W8.62 The mode comes only from the argument of `/hub`. No per-repo setting keeps it.
-- W8.63 (spec) Only the built-in config defaults of watchd have skill names: the config gives the
-  skill of each route.
+- W8.63 (spec) The built-in config defaults of watchd have no skill names and no prompts: the user
+  file gives the skill or the prompt of each route.
 - W8.64 (spec) Two TOML files give the config: the user file `~/.config/watchd/config.toml` and
   the project file `.watchd.toml` in the main checkout of the repo. Both have the same keys, and a
   project value replaces the user value for each key. Built-in defaults fill the other keys.
@@ -456,6 +460,13 @@ from a design spec that the user approved.
 - W8.67 (spec) The daemon reads a config file again after a change of its modification time. With
   an invalid file, the daemon writes the error with the file path to its log and keeps the last
   valid config of the repo.
+- W8.68 (spec) A built-in route with no `skill` and no `prompt` is off. The router starts no agent
+  and asks nothing for it, and its event is a plain notification, as for an event with no route.
+  A review request gives the row `Review requested`. A failed trunk job with no custom route is a
+  row with no agent. A runner failure still gets its retry.
+- W8.69 (spec) The router reads the review reports from the folder of the config key
+  `artifacts.reviews`. `{repo}` in the value is the repo slug (W6.30), and a leading `~/` is the
+  home folder. With no value, each PR counts as not reviewed.
 
 ## W9 Pending items
 
@@ -809,8 +820,8 @@ from a design spec that the user approved.
   rules.
 - W18.3 The `mine` watch rules have no host-specific commands and no name of a wrapper skill.
 - W18.4 The forge commands of the watch come from one forge file, for GitLab.
-- W18.5 The `git-spice` commands of the `mine` watch are in `references/watch/author.md`, not in the
-  forge file.
+- W18.5 The `git-spice` commands of the `mine` watch are in `references/author.md` of watchd, not in
+  the forge file.
 - W18.6 When the user says "stop watch", the agent runs the unwatch command, and when the user
   says "watch", the agent runs the watch command (W30.5).
 - W18.7 (spec) After the `merged` or `closed` events of all PRs of a watch, the agent runs no
@@ -1243,17 +1254,18 @@ from a design spec that the user approved.
   `review` is always `theirs`, and a `role` on `review` is a config error, like any other value.
   The daemon gives the role to `work-start.sh` with `--role` (W29.9). A custom route with `bot`
   starts on the branch of the PR, as `bump` does. The other custom routes start a new branch.
-- W28.2 (spec) A route has exactly one of `skill` and `prompt`. `args` is allowed only with
-  `skill`. `ask` and `notify` are optional. Else the file is a config error (W8.66, W8.67).
+- W28.2 (spec) A custom route has exactly one of `skill` and `prompt`. A built-in route has one or
+  neither (W8.68). `args` is allowed only with `skill`. `ask` and `notify` are optional. Else the
+  file is a config error (W8.66, W8.67).
 - W28.3 (spec) A value in a config file replaces only its own field of a built-in route.
 - W28.4 (spec) The variables of `args` and `prompt` are `{url}`, `{number}`, `{title}`, `{branch}`,
   and `{note}`. `{note}` is the note of the answer to the ask, else empty. An unknown variable is a
   config error.
-- W28.5 (spec) The built-in route `debug` has a `prompt`, `ask`, and `notify = false`. Its prompt is
-  the debug prompt of the hub. It starts with `watchd kind problem`, and the worktree gets the role
-  `mine` from `work-start.sh`. A failed trunk job that is not a runner failure starts this route,
-  with the title `debug <branch> pipeline <id>` and a new branch from `ticket.placeholder`, if no
-  custom route takes the pipeline (W28.15).
+- W28.5 (spec) The built-in route `debug` has an `ask` and `notify = false`. The user file gives its
+  `prompt`, the debug prompt of the hub. The prompt starts with `watchd kind problem`, and the
+  worktree gets the role `mine` from `work-start.sh`. A failed trunk job that is not a runner
+  failure starts this route, with the title `debug <branch> pipeline <id>` and a new branch from
+  `ticket.placeholder`, if no custom route takes the pipeline (W28.15).
 - W28.6 (spec) With `ticket.placeholder` in the config, the route `debug` always asks. The event
   goes to the hub inbox as a `trunk-failed` event with `ask`: `route`, `text`, and `workspaces`, the
   branches of the open `*/debug-*` workspaces. If the list of workspaces failed, `ask` has `error`
@@ -1386,7 +1398,7 @@ from a design spec that the user approved.
 - W30.3 (spec) The next delivery after a start has one line for each started watch:
   `{"kind":"watch-started","key":"<key>","role":"<role>","role_file":"<path>"}`. The role files
   are `author.md` for `mine`, `review.md`, `bot.md`, and `hub.md`, in
-  `~/.config/agents/references/watch/`. A start alone gives a delivery. A watch of a `watchd watch`
+  `~/.config/agents/watchd/references/`. A start alone gives a delivery. A watch of a `watchd watch`
   call gives no line.
 - W30.4 (spec) `watchd role hub --session <id> [--manual]` sets the role and makes the session the
   hub session of the worktree. Only that session gets the hub watch, and `--manual` gives the

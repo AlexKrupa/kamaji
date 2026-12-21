@@ -703,11 +703,9 @@ fn hub_rows_get_the_items_of_a_worktree_without_agent() {
 #[test]
 fn route_match_of_a_worktree_without_agent_starts_from_the_main_checkout() {
     let mut w = Watchd::new();
-    std::fs::write(
-        w.env.dir.join("config.toml"),
+    w.env.write_config(
         "[ticket]\nplaceholder = \"ABC-0\"\n\n[routes.fix]\nmatch = { comment = \"^/agent fix\" }\nskill = \"fix\"\n",
-    )
-    .unwrap();
+    );
     let (wt, follow) = checked_worktree(&mut w);
     let key = format!("app-{}", support::hash12(&wt));
     wait_for(10, || pr_lines(&w, 12) > 0);

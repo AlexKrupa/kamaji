@@ -13,6 +13,24 @@ use serde_json::{Value, json};
 pub const URL: &str = "https://gitlab.example.com/group/sub/app/-/merge_requests";
 pub const PIPELINES: &str = "https://gitlab.example.com/group/sub/app/-/pipelines";
 
+/// The agent of each built-in route, as in the user file of the README.
+pub const ROUTES: &str = r#"[routes.review]
+skill = "review-pr"
+args = "{url}"
+
+[routes.bump]
+skill = "bump"
+args = "{url}"
+
+[routes.debug]
+prompt = """Run `watchd kind problem` first.
+
+Find why the trunk pipeline {url} fails, and fix it.
+
+Findings of a first triage:
+{note}"""
+"#;
+
 const FAKE_GLAB: &str = r##"#!/bin/sh
 # One write for each line: calls in parallel append to one log, and printf writes a long line in
 # parts.
@@ -155,9 +173,15 @@ impl TestEnv {
             env: vec![("WATCHD_FORGE_SAVE".to_string(), "1".to_string())],
         };
         env.git_repo(&env.repo, "https://gitlab.example.com/group/sub/app.git");
+        env.write_config("");
         env.fixture("user", r#"{"id": 1, "username": "me"}"#);
         env.fixture("project", r#"{"id": 7, "default_branch": "dev/x"}"#);
         env
+    }
+
+    /// Writes the user file: the routes of `ROUTES`, then `text`.
+    pub fn write_config(&self, text: &str) {
+        std::fs::write(self.dir.join("config.toml"), format!("{ROUTES}\n{text}")).unwrap();
     }
 
     pub fn git_repo(&self, folder: &Path, origin: &str) {

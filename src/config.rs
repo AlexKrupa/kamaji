@@ -19,6 +19,7 @@ const BUILT_IN_ROUTES: [&str; 3] = ["review", "bump", "debug"];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    pub artifacts: Artifacts,
     pub bots: Bots,
     pub routes: Routes,
     pub ticket: Ticket,
@@ -29,6 +30,25 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Config {
         parse(defaults_table(), Path::new("")).expect("the built-in defaults are a valid config")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Artifacts {
+    /// The folder of the review files, a template with the variable `repo`. A leading `~/` is the
+    /// home folder.
+    pub reviews: Option<String>,
+}
+
+impl Artifacts {
+    /// None with no `reviews` value. Valid after `parse`.
+    pub fn reviews_folder(&self, slug: &str) -> Option<PathBuf> {
+        let folder = fill(self.reviews.as_deref()?, &[("repo", slug)]).ok()?;
+        Some(match folder.strip_prefix("~/") {
+            Some(rest) => home().join(rest),
+            None => PathBuf::from(folder),
+        })
     }
 }
 
@@ -48,6 +68,12 @@ impl Routes {
         self.0.get(name)
     }
 
+    /// The route starts an agent. A built-in route with no `skill` and no `prompt` is off.
+    pub fn is_on(&self, name: &str) -> bool {
+        self.get(name)
+            .is_some_and(|route| route.skill.is_some() || route.prompt.is_some())
+    }
+
     /// The routes that are not built in, in name order.
     pub fn custom(&self) -> impl Iterator<Item = (&str, &Route)> {
         self.0
@@ -64,7 +90,7 @@ pub struct Route {
     /// Required for a custom route, not allowed on a built-in route.
     #[serde(rename = "match")]
     pub matcher: Option<Match>,
-    /// Exactly one of `skill` and `prompt`.
+    /// One of `skill` and `prompt`. A built-in route with neither is off.
     pub skill: Option<String>,
     /// A template, only with `skill`, and an empty text if missing.
     pub args: Option<String>,
@@ -342,7 +368,13 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
             }
             (None, true) => {}
         }
-        route.launch(&Vars::default()).map_err(|text| error(&key, text))?;
+        let off = built_in && route.skill.is_none() && route.prompt.is_none() && route.args.is_none();
+        if !off {
+            route.launch(&Vars::default()).map_err(|text| error(&key, text))?;
+        }
+    }
+    if let Some(reviews) = &config.artifacts.reviews {
+        fill(reviews, &[("repo", "")]).map_err(|text| error("artifacts.reviews", text))?;
     }
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
@@ -482,6 +514,15 @@ fn defaults_table() -> toml::Table {
 }
 
 #[cfg(test)]
+impl Config {
+    /// The defaults with an agent for each built-in route, as in the user file of the README.
+    pub fn with_agents() -> Config {
+        let file: toml::Table = tests::AGENTS.parse().unwrap();
+        parse(merge(defaults_table(), file), Path::new("")).unwrap()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::process::Command;
     use std::sync::{Arc, Mutex};
@@ -489,6 +530,11 @@ mod tests {
 
     use super::*;
     use crate::scratch::Scratch;
+
+    /// An agent for each built-in route.
+    pub const AGENTS: &str = "[routes.review]\nskill = \"review-pr\"\nargs = \"{url}\"\n\n\
+        [routes.bump]\nskill = \"bump\"\nargs = \"{url}\"\n\n\
+        [routes.debug]\nprompt = \"Fix {url}. Triage: {note}\"\n";
 
     fn scratch(name: &str) -> Scratch {
         Scratch::new("config", name)
@@ -533,11 +579,9 @@ mod tests {
         let config = load_from(&dir.join("user.toml"), &repo).unwrap();
 
         let (review, bump) = (config.routes.get("review").unwrap(), config.routes.get("bump").unwrap());
-        assert_eq!(review.skill.as_deref(), Some("review-pr"));
-        assert_eq!(bump.skill.as_deref(), Some("bump"));
-        assert_eq!(bump.args.as_deref(), Some("{url}"));
         assert!(review.notify);
         assert!(bump.notify);
+        assert_eq!(config.artifacts.reviews, None);
         assert_eq!(config.ticket.url, None);
         assert_eq!(config.workflow.adapter, "superpowers");
     }
@@ -549,7 +593,7 @@ mod tests {
         let user = dir.join("user.toml");
         write(
             &user,
-            "[routes.review]\nargs = \"{url} a\"\n\n[ticket]\nplaceholder = \"ABC-0\"\n",
+            "[routes.review]\nskill = \"review-pr\"\nargs = \"{url} a\"\n\n[ticket]\nplaceholder = \"ABC-0\"\n",
         );
         write(&repo.join(".watchd.toml"), "[routes.review]\nargs = \"{url} b\"\n");
 
@@ -593,7 +637,7 @@ mod tests {
         let dir = scratch("unknown-variable");
         let repo = repo(&dir);
         let user = dir.join("user.toml");
-        write(&user, "[routes.bump]\nargs = \"{url} {nope}\"\n");
+        write(&user, "[routes.bump]\nskill = \"bump\"\nargs = \"{url} {nope}\"\n");
 
         let error = load_from(&user, &repo).unwrap_err();
 
@@ -630,17 +674,72 @@ mod tests {
 
         let debug = config.routes.get("debug").unwrap();
 
-        let prompt = debug.prompt.as_deref().unwrap();
-        assert!(prompt.contains("{url}") && prompt.contains("{note}"), "{prompt}");
-        assert!(prompt.starts_with("Run `watchd kind problem` first."), "{prompt}");
         assert!(debug.ask.is_some());
         assert!(!debug.notify);
-        assert_eq!(debug.skill, None);
+    }
+
+    #[test]
+    fn built_in_routes_of_the_defaults_are_off() {
+        let routes = Config::default().routes;
+
+        assert!(!routes.is_on("review"));
+        assert!(!routes.is_on("bump"));
+        assert!(!routes.is_on("debug"));
+    }
+
+    #[test]
+    fn built_in_route_with_a_skill_in_the_user_file_is_on() {
+        let dir = scratch("on");
+        let repo = repo(&dir);
+        let user = dir.join("user.toml");
+        write(&user, "[routes.bump]\nskill = \"bump\"\n");
+
+        let config = load_from(&user, &repo).unwrap();
+
+        assert!(config.routes.is_on("bump"));
+        assert!(config.routes.get("bump").unwrap().notify);
+        assert!(!config.routes.is_on("review"));
+    }
+
+    #[test]
+    fn reviews_folder_fills_the_repo_and_the_home_folder() {
+        let dir = scratch("reviews");
+        let repo = repo(&dir);
+        let user = dir.join("user.toml");
+        write(&user, "[artifacts]\nreviews = \"~/.ai/{repo}/reviews\"\n");
+
+        let config = load_from(&user, &repo).unwrap();
+
+        assert_eq!(
+            config.artifacts.reviews_folder("app"),
+            Some(home().join(".ai/app/reviews"))
+        );
+    }
+
+    #[test]
+    fn reviews_folder_keeps_a_path_with_no_home_prefix() {
+        let artifacts = Artifacts {
+            reviews: Some("/r/{repo}".to_string()),
+        };
+
+        assert_eq!(artifacts.reviews_folder("app"), Some(PathBuf::from("/r/app")));
+    }
+
+    #[test]
+    fn reviews_folder_is_none_with_no_value() {
+        assert_eq!(Config::default().artifacts.reviews_folder("app"), None);
+    }
+
+    #[test]
+    fn unknown_variable_in_the_reviews_folder_is_an_error() {
+        let text = project_error("reviews-variable", "[artifacts]\nreviews = \"~/{slug}\"\n");
+
+        assert!(text.contains("artifacts.reviews") && text.contains("slug"), "{text}");
     }
 
     #[test]
     fn route_with_skill_and_prompt_is_an_error() {
-        let text = project_error("both", "[routes.review]\nprompt = \"x\"\n");
+        let text = project_error("both", "[routes.review]\nskill = \"x\"\nprompt = \"x\"\n");
 
         assert!(text.contains("routes.review"), "{text}");
     }
@@ -898,7 +997,7 @@ mod tests {
 
     #[test]
     fn launch_fills_note() {
-        let route = Config::default().routes.get("debug").unwrap().clone();
+        let route = Config::with_agents().routes.get("debug").unwrap().clone();
 
         let launch = route.launch(&Vars {
             url: "https://g/p/1",
@@ -917,7 +1016,7 @@ mod tests {
 
     #[test]
     fn launch_fills_skill_args() {
-        let route = Config::default().routes.get("bump").unwrap().clone();
+        let route = Config::with_agents().routes.get("bump").unwrap().clone();
 
         let launch = route
             .launch(&Vars {
@@ -952,7 +1051,7 @@ mod tests {
         let dir = scratch("cache");
         let repo = repo(&dir);
         let project = repo.join(".watchd.toml");
-        write(&project, "[routes.review]\nargs = \"{url} b\"\n");
+        write(&project, "[routes.review]\nskill = \"r\"\nargs = \"{url} b\"\n");
         let errors = Arc::new(Mutex::new(Vec::new()));
         let logged = errors.clone();
         let cache = ConfigCache::new(dir.join("user.toml"), move |error: &ConfigError| {

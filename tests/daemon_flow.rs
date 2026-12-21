@@ -437,7 +437,7 @@ const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":
 #[test]
 fn trunk_failure_asks_the_hub_with_the_debug_route() {
     let w = Watchd::new();
-    std::fs::write(w.env.dir.join("config.toml"), "[ticket]\nplaceholder = \"ABC-0\"\n").unwrap();
+    w.env.write_config("[ticket]\nplaceholder = \"ABC-0\"\n");
     std::fs::write(w.workspaces().join("branches"), "ABC-0/debug-main-pipeline-80\n").unwrap();
     live_hub(&w);
     let hub = w.start(w.wait_command());
@@ -462,11 +462,8 @@ fn trunk_failure_asks_the_hub_with_the_debug_route() {
 /// A live hub with no waiting client, a placeholder id, and the config text.
 fn hub_with_config(config: &str) -> Watchd {
     let w = Watchd::new();
-    std::fs::write(
-        w.env.dir.join("config.toml"),
-        format!("[ticket]\nplaceholder = \"ABC-0\"\n{config}"),
-    )
-    .unwrap();
+    w.env
+        .write_config(&format!("[ticket]\nplaceholder = \"ABC-0\"\n{config}"));
     live_hub(&w);
     w
 }
@@ -482,7 +479,8 @@ fn trunk_failed_routes(w: &Watchd) -> Vec<String> {
 
 #[test]
 fn asked_row_has_no_route_in_the_event_log() {
-    let w = hub_with_config("\n[routes.debug]\nnotify = true\n");
+    let w = hub_with_config("");
+    std::fs::write(w.env.repo.join(".watchd.toml"), "[routes.debug]\nnotify = true\n").unwrap();
 
     w.events("app", &[TRUNK_TEST_FAILED.to_string()]);
     let asked = wait_for(10, || w.watchd.join("asks/app.json").exists());
@@ -595,7 +593,7 @@ fn answer_with_no_placeholder_gives_the_cell_and_no_start_failed_line() {
     let w = hub_with_config("");
     w.events("app", &[TRUNK_TEST_FAILED.to_string()]);
     let row = asked_row(&w);
-    std::fs::write(w.env.dir.join("config.toml"), "").unwrap();
+    w.env.write_config("");
 
     let run = w.client(&["route", "--row", &row, "--action", "start"]);
 
@@ -763,6 +761,24 @@ fn review_request_event_line_has_route() {
 }
 
 #[test]
+fn review_request_of_a_pr_with_a_file_in_the_reviews_folder_starts_no_agent() {
+    let w = Watchd::new();
+    let reviews = w.env.dir.join("ai/app/reviews");
+    std::fs::create_dir_all(&reviews).unwrap();
+    std::fs::write(reviews.join("2026-10-01-pr-6-x.md"), "").unwrap();
+    let folder = w.env.dir.join("ai/{repo}/reviews");
+    w.env
+        .write_config(&format!("[artifacts]\nreviews = \"{}\"\n", folder.display()));
+    live_hub(&w);
+
+    w.events("app", &[REVIEW_REQUEST.to_string()]);
+    let written = wait_for(10, || rows(&w).contains("Already reviewed"));
+
+    assert!(written, "{}", rows(&w));
+    assert_eq!(pr_6_lines(&w), [r#""event" null"#]);
+}
+
+#[test]
 fn review_request_event_line_has_the_notify_value_of_the_project_file() {
     let w = Watchd::new();
     std::fs::write(w.env.repo.join(".watchd.toml"), "[routes.review]\nnotify = false\n").unwrap();
@@ -777,10 +793,13 @@ fn an_invalid_project_file_gives_one_log_line_with_its_path() {
     let w = Watchd::new();
     let file = w.env.repo.join(".watchd.toml");
     std::fs::write(&file, "[routes.review]\nskil = \"x\"\n").unwrap();
+    live_hub(&w);
 
-    let lines = review_request_lines(&w);
+    w.events("app", &[REVIEW_REQUEST.to_string()]);
+    let written = wait_for(10, || !pr_6_lines(&w).is_empty());
 
-    assert_eq!(lines[0], r#""event" {"action":"review","notify":true}"#);
+    assert!(written, "{}", w.log());
+    assert_eq!(pr_6_lines(&w), [r#""event" null"#], "the defaults have no review agent");
     assert_eq!(w.log_count(&format!("config: {}", file.display())), 1, "{}", w.log());
 }
 
@@ -1009,11 +1028,8 @@ fn label_on_a_watched_mr_and_on_the_hub_starts_one_agent() {
 #[test]
 fn label_on_a_watched_mr_with_no_hub_waits_for_the_next_hub_session() {
     let w = Watchd::new();
-    std::fs::write(
-        w.env.dir.join("config.toml"),
-        format!("[ticket]\nplaceholder = \"ABC-0\"\n{FLAKY_ROUTE}"),
-    )
-    .unwrap();
+    w.env
+        .write_config(&format!("[ticket]\nplaceholder = \"ABC-0\"\n{FLAKY_ROUTE}"));
     let author = w.author_key();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let items = || std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();

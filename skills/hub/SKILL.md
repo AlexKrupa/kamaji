@@ -25,7 +25,7 @@ worktree on the newest commit of the trunk. If it cannot fast-forward it, the wa
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
 At the start, run `watchd role hub --session <id>`, with the session ID that the harness file of
-`~/.config/agents/references/watch/common.md` tells, and with `--manual` in
+`~/.config/agents/watchd/references/common.md` tells, and with `--manual` in
 manual mode (see "Mode"). It sets the role of the main worktree and starts the hub watch of this
 session. Outside a git repo, it does nothing.
 
@@ -75,4 +75,4 @@ Give the status when `/hub` starts, and each time the user asks for it.
 The hub watch finds new PRs, review requests, comments, and failed trunk pipelines, and starts the
 review, bump, and debug agents. The watch gives only the events that need the agent. The view of
 the watch shows the others. Its first result has a `watch-started` line. Then read
-`~/.config/agents/references/watch/common.md` and follow it, with the role file `hub.md`.
+`~/.config/agents/watchd/references/common.md` and follow it, with the role file `hub.md`.

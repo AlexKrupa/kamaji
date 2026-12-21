@@ -16,7 +16,7 @@ fn config_get(env: &TestEnv, folder: &Path, args: &[&str]) -> Run {
 }
 
 fn write_user_file(env: &TestEnv, text: &str) {
-    std::fs::write(env.dir.join("config.toml"), text).unwrap();
+    env.write_config(text);
 }
 
 #[test]

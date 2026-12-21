@@ -3,9 +3,8 @@
 `watchd` keeps the local git state and the GitLab state of each managed repo and worktree, with or
 without an agent session. The daemon starts and ends the watch of an agent session from the state
 of its work, and `watchd watch` saves a watch by hand. `watchd wait` waits, then prints the new
-GitLab events (comments, failed pipelines, approvals) as JSON lines. The build, the tests, and the
-exit codes are in the [main README](../README.md). The behaviors that the user asked for are in
-[REQUIREMENTS.md](REQUIREMENTS.md).
+GitLab events (comments, failed pipelines, approvals) as JSON lines. The build and the tests are in
+"Development". The behaviors that the user asked for are in [REQUIREMENTS.md](REQUIREMENTS.md).
 
 The terms of this README are in the [glossary](../GLOSSARY.md).
 
@@ -56,8 +55,8 @@ Two types of client stay connected:
 
 Callers:
 
-- The skills run `watchd status`, `route`, `report`, and `rows`, as `references/watch/gitlab.md`
-  tells them. The agent runs `watchd watch` and `unwatch` only when the user says "watch" or "stop
+- The skills run `watchd status`, `route`, `report`, and `rows`, as `references/gitlab.md` tells
+  them. The agent runs `watchd watch` and `unwatch` only when the user says "watch" or "stop
   watch".
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
@@ -119,9 +118,14 @@ Two TOML files give the config of a repo (`src/config.rs`):
 Both files have the same keys. A project value replaces the user value for each key. The built-in
 defaults in `defaults.toml` give the keys that neither file sets. The build puts that file into the
 binary, so a change needs `build.sh`. A missing file is the same as an empty file. An
-unknown key or an unknown template variable is an error.
+unknown key or an unknown template variable is an error. The defaults give no skill and no prompt to
+the built-in routes, so the user file gives them.
 
 ```toml
+# The folder of the review reports. Variable: {repo}, the repo slug. No default.
+[artifacts]
+reviews = "~/.ai/{repo}/reviews"
+
 # The agent that the hub starts for each route, and its notification.
 [routes.review]
 skill = "review-pr"
@@ -138,9 +142,10 @@ notify = true
 [bots]
 authors = ["renovate", "dependabot"]
 
-# The debug agent of a failed trunk job. The built-in default also has a `prompt`, which `{note}`
-# fills with the note of the answer to the ask. A `prompt` takes the place of `skill`.
+# The debug agent of a failed trunk job. `{note}` is the note of the answer to the ask. A `prompt`
+# takes the place of `skill`.
 [routes.debug]
+prompt = "Run `watchd kind problem` first. Find why the trunk pipeline {url} fails. Triage: {note}"
 ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
 notify = false
 
@@ -168,10 +173,13 @@ adapter = "superpowers"
   `debug` and a custom route have `mine` by default. `review` is always `theirs`, and a `role` on
   `review` is a config error. The daemon gives the role to `work-start.sh` with `--role`. A custom
   route with `bot` starts on the PR branch, as `bump` does. The other custom routes start a new
-  branch. A route has exactly one of `skill` (with optional `args`) or `prompt`: `args` is not
-  allowed with `prompt`. `ask` is an optional text for the hub agent (see "Router"), and `notify` is
-  as above. Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, `{note}`.
-  A value in a file replaces only that field of a built-in route.
+  branch. A custom route has exactly one of `skill` (with optional `args`) or `prompt`: `args` is
+  not allowed with `prompt`. A built-in route with neither is off: the router starts no agent and
+  asks nothing for it, and its event is a plain notification. A review request is then the row
+  `Review requested`, and a failed trunk job with no custom route is a row with no agent. `ask` is
+  an optional text for the hub agent (see "Router"), and `notify` is as above. Variables of `args`
+  and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, `{note}`. A value in a file replaces
+  only that field of a built-in route.
   - For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are those of the
     MR. For `trunk-job` and `debug`, `{url}` is the pipeline URL and `{branch}` is the trunk.
     `{number}` and `{title}` are empty.
@@ -188,6 +196,14 @@ adapter = "superpowers"
   `match`, `author` with `label` or `trunk-job`, and a bad regex (the error names
   `routes.<name>.match`). `author` alone is the PR author, and `author` with `comment` is the author
   of the note.
+- `artifacts.reviews`: the router looks for the review report of a PR, the first
+  `*-pr-<number>-*.md` file in this folder. A PR with a report gets no review agent, and its row
+  shows `Already reviewed: <path>`. `{repo}` is the repo slug, and a leading `~/` is the home
+  folder. With no value, each PR counts as not reviewed.
+- Repo slug (`src/key.rs`): the folder name of the main checkout, of a bare repo with no `.git`
+  suffix, or the last part of the name of a submodule, in lowercase ASCII words with `-` between
+  them. All linked worktrees of a repo have one slug, and a folder outside git has `_no-repo`. The
+  watch keys and `{repo}` use it.
 - The ticket id of a branch name links to `ticket.url`. The skills read `ticket.url` and
   `ticket.placeholder` with `watchd config get`.
 - `workflow.adapter` is a folder name under `~/.config/agents/workflow/`. The default is
@@ -567,6 +583,9 @@ flowchart TB
   | Event that matches a custom route | The route starts its agent, or asks the hub agent first if its `ask` applies | Pending row with the cell `Route <name> matched`. No agent |
   | To-dos, mentions, comments on PRs of other people, `pull-blocked`, `notice`, items of own worktrees | Rows | Rows |
 
+  A built-in route with no `skill` and no `prompt` starts no agent in `auto` mode either (see
+  "Config").
+
 - Wake sets: for the events that go to a live agent of a worktree, `src/core/filter.rs` gives the
   wake set of the role (`mine`, `theirs`, or `bot`). The set of `bot` is the set of `mine` and a
   passed pipeline. The rows with no waking event are handled rows, with the same rules as the hub:
@@ -599,6 +618,7 @@ the `changed` signal, and the waiting connections read the files again.
 | `integrations/herdr/` | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it. |
 | `integrations/rex/` | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, and `start-failed` line. `~/.config/rex/init.lua` opens it. |
 | `lib/notify/` | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it. |
+| `references/` | The watch rules of the agent: `common.md` has the shared rules, the forge file `gitlab.md` has the commands of a forge, and each role has one role file with its events and actions. `watch-started` gives the path of the role file. |
 | `tests/` | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, a fake `git-spice`, and a fake Action Cable server (`WATCHD_FAKE_CABLE`). A test daemon with no `WATCHD_FAKE_CABLE` opens no socket. |
 
 ## State files
@@ -669,12 +689,23 @@ folder again. The change takes effect at the next session start or after `/reloa
 
 ## Development
 
-Run `make check` before `build.sh`. It runs three targets, and each target also runs alone:
+`build.sh` builds the binary and installs it to `~/.local/bin/watchd`. Run `make check` before
+`build.sh`. It runs three targets, and each target also runs alone:
 
 - `make fmt`: `cargo fmt --check`
 - `make lint`: `cargo clippy` with `-D warnings`. The lint `unwrap_used` stops `unwrap` outside of
   tests.
-- `make test`: `test.sh`, which starts all test binaries at the same time
+- `make test`: `test.sh`, which starts all test binaries at the same time and takes about 45
+  seconds. The unit tests are in `src/`, the forge and daemon tests in `tests/`. A test binary
+  starts one test daemon at a time.
+
+The plugin tests run from their folders: `bash tests/test.sh` in `integrations/herdr/`, and
+`bash watchd.test.sh` in `integrations/rex/`.
+
+Exit codes: 0 ok, 1 error. Exceptions:
+
+- `watchd check`: 4 network, 5 permanent error.
+- `integrations/claude-code/wait.sh`: 2 wake Claude (the `asyncRewake` code).
 
 ## Migration
 

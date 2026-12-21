@@ -22,7 +22,7 @@ set -u
 root=${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")" && pwd)}
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
 state_dir=$state_home/herdr-watchd
-notify_dir=$HOME/.config/agents/watchd/lib/notify
+notify_dir=$root/../../lib/notify
 watchd=${WATCHD:-$HOME/.local/bin/watchd}
 
 mkdir -p "$state_dir"

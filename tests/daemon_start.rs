@@ -67,7 +67,7 @@ fn session_keys(w: &Watchd, id: &str) -> Vec<String> {
 
 fn started_line(key: &str, role: &str, file: &str) -> String {
     format!(
-        r#"{{"kind":"watch-started","key":"{key}","role":"{role}","role_file":"~/.config/agents/references/watch/{file}"}}"#
+        r#"{{"kind":"watch-started","key":"{key}","role":"{role}","role_file":"~/.config/agents/watchd/references/{file}"}}"#
     )
 }
 

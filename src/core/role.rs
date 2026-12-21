@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+/// The folder of the role files: `references/` of the watchd folder.
+const ROLE_FOLDER: &str = "~/.config/agents/watchd/references";
+
 /// What an agent does. A worktree keeps its role also with no agent. The old names `author`,
 /// `review`, and `debug` still read from old state files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -26,13 +29,14 @@ impl Role {
     }
 
     /// The file of the rules of the agent of a watch with this role.
-    pub fn role_file(self) -> &'static str {
-        match self {
-            Role::Hub => "~/.config/agents/references/watch/hub.md",
-            Role::Mine => "~/.config/agents/references/watch/author.md",
-            Role::Theirs => "~/.config/agents/references/watch/review.md",
-            Role::Bot => "~/.config/agents/references/watch/bot.md",
-        }
+    pub fn role_file(self) -> String {
+        let name = match self {
+            Role::Hub => "hub.md",
+            Role::Mine => "author.md",
+            Role::Theirs => "review.md",
+            Role::Bot => "bot.md",
+        };
+        format!("{ROLE_FOLDER}/{name}")
     }
 }
 

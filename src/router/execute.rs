@@ -514,7 +514,7 @@ mod tests {
                 retried,
                 spawn_retry: Box::new(move |retry: Retry| spawned.lock().unwrap().push(retry.job.id)),
                 workspaces: FakeWorkspaces { dir: fake },
-                config: Config::default(),
+                config: Config::with_agents(),
                 store,
                 base,
             }

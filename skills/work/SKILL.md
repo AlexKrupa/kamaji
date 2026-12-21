@@ -262,7 +262,7 @@ session. Several works cannot run here: ask the user which one to start.
    asks for its config line, add it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
      branch can be from an older bump with the same branch name. Follow "Stale branch" of
-     `~/.config/agents/references/watch/hub.md`. In place of the answer with `--reset-local`, run
+     `~/.config/agents/watchd/references/hub.md`. In place of the answer with `--reset-local`, run
      the script again with `--reset-local` after `--branch <name>`, and report its result. If the
      rule asks the user, report the error and what you found.
    - Exit `0`, new, split, or existing mode: one line from the JSON:

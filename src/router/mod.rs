@@ -332,11 +332,15 @@ fn pr_round(events: &[&RowEvent], facts: &Facts) -> PrRound {
     let author = events.iter().find_map(|routed| routed.event.author.clone());
     let start = match author.as_deref() {
         None => None,
-        Some(author) if is_bot(author, &facts.bot_authors) => events
-            .iter()
-            .find(|routed| routed.event.kind == EventKind::Opened)
-            .or(events.iter().find(|routed| !is_released(&routed.event)))
-            .map(|routed| start_of(routed, StartKind::Bump)),
+        Some(author) if is_bot(author, &facts.bot_authors) => match facts.routes.is_on("bump") {
+            true => events
+                .iter()
+                .find(|routed| routed.event.kind == EventKind::Opened)
+                .or(events.iter().find(|routed| !is_released(&routed.event)))
+                .map(|routed| start_of(routed, StartKind::Bump)),
+            false => None,
+        },
+        Some(_) if !facts.routes.is_on("review") => None,
         Some(_) => events
             .iter()
             .find(|routed| is_review_request(&routed.event) && is_released(&routed.event))
@@ -453,9 +457,15 @@ fn todo_action(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Action {
         (Some(path), _) => Action::ReportOnly {
             cell: Some(format!("Already reviewed: {}", path.display())),
         },
-        (None, false) => Action::ReportOnly {
-            cell: Some(WAIT_CELL.to_string()),
-        },
+        (None, false) => {
+            let cell = match facts.routes.is_on("review") {
+                true => WAIT_CELL,
+                false => REQUESTED_CELL,
+            };
+            Action::ReportOnly {
+                cell: Some(cell.to_string()),
+            }
+        }
         (None, true) => Action::ReportOnly { cell: None },
     }
 }
@@ -543,7 +553,13 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
     if has_jobs || actions.is_empty() {
         let (route, title) = match pipeline_route(failed, routes) {
             Some(route) => (route, format!("route {route} pipeline {pipeline}")),
-            None => ("debug", format!("debug {} pipeline {pipeline}", event.branch)),
+            None if routes.is_on("debug") => ("debug", format!("debug {} pipeline {pipeline}", event.branch)),
+            None => {
+                if actions.is_empty() {
+                    actions.push(Action::ReportOnly { cell: None });
+                }
+                return actions;
+            }
         };
         actions.push(Action::StartRoute(RouteStart {
             route: route.to_string(),
@@ -702,8 +718,10 @@ mod tests {
     }
 
     fn facts() -> Facts {
+        let config = Config::with_agents();
         Facts {
-            bot_authors: Config::default().bots.authors,
+            bot_authors: config.bots.authors,
+            routes: config.routes,
             ..Facts::default()
         }
     }
@@ -848,7 +866,7 @@ mod tests {
     fn custom_bot_author_starts_a_bump() {
         let facts = Facts {
             bot_authors: vec!["copy-bot".to_string()],
-            ..Facts::default()
+            ..facts()
         };
         let events = [pr_event(EventKind::Opened, "opened", Some("Copy-Bot"), 1)];
 
@@ -973,6 +991,50 @@ mod tests {
             pipeline: 7,
             url: "https://g/-/pipelines/7".to_string(),
         }
+    }
+
+    /// The built-in routes with no agent, as in the defaults with no user file.
+    fn off() -> Facts {
+        Facts {
+            routes: Config::default().routes,
+            ..facts()
+        }
+    }
+
+    #[test]
+    fn off_review_route_starts_no_review_agent() {
+        let request = pr_event(EventKind::Todo, "review_requested", Some("bob"), 1);
+        let requested = Action::ReportOnly {
+            cell: Some(REQUESTED_CELL.to_string()),
+        };
+
+        assert_eq!(actions(std::slice::from_ref(&request), &off()), [(1, requested)]);
+        assert_eq!(
+            actions(&[released(request)], &off()),
+            [(1, Action::ReportOnly { cell: None })]
+        );
+    }
+
+    #[test]
+    fn off_bump_route_starts_no_bump_agent() {
+        let events = [pr_event(EventKind::Opened, "opened", Some("renovate-bot"), 1)];
+
+        assert_eq!(actions(&events, &off()), [(1, Action::Dismiss)]);
+    }
+
+    #[test]
+    fn off_debug_route_starts_no_debug_agent() {
+        let build = failed_job(11, "build", "runner_system_failure");
+        let lint = failed_job(12, "lint", "script_failure");
+
+        assert_eq!(
+            actions(&[trunk_failed(vec![lint.clone()])], &off()),
+            [(3, Action::ReportOnly { cell: None })]
+        );
+        assert_eq!(
+            actions(&[trunk_failed(vec![build.clone(), lint])], &off()),
+            [(3, retry(build))]
+        );
     }
 
     #[test]
@@ -1169,14 +1231,13 @@ mod tests {
     }
 
     fn with_routes(routes: Vec<(&str, Match)>) -> Facts {
-        let routes = routes
-            .into_iter()
-            .map(|(name, matcher)| (name.to_string(), route(matcher)))
-            .collect();
-        Facts {
-            routes: Routes(routes),
-            ..facts()
-        }
+        let mut facts = facts();
+        facts.routes.0.extend(
+            routes
+                .into_iter()
+                .map(|(name, matcher)| (name.to_string(), route(matcher))),
+        );
+        facts
     }
 
     fn flaky() -> Facts {

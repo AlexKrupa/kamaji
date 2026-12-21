@@ -1,23 +1,156 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use crate::core::role::Role;
 use crate::local::git;
-use crate::paths::home;
 use crate::platform::shasum12;
 
+/// The name of the repo as lowercase ASCII words with `-` between them. All linked worktrees of
+/// a repo have one slug. A folder outside git has the slug `_no-repo`.
 pub fn repo_slug(repo: &Path) -> Result<String, String> {
-    let script = home().join(".config/agents/bin/repo-slug.sh");
-    let output = Command::new(&script)
-        .current_dir(repo)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| format!("{}: {error}", script.display()))?;
-    match output.status.success() {
-        true => Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string()),
-        false => Err(format!("{} failed in {}", script.display(), repo.display())),
+    if !repo.is_dir() {
+        return Err(format!("no folder: {}", repo.display()));
     }
+    let Ok(common) = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]) else {
+        return Ok("_no-repo".to_string());
+    };
+    let common = common.trim_end();
+    let base = |path: &str| path.rsplit('/').next().unwrap_or_default().to_string();
+    // Regular repo: `/x/app/.git`. Bare repo: `/x/app.git`. Submodule: `/x/.git/modules/<name>`.
+    let name = match common.strip_suffix("/.git") {
+        Some(top) => base(top),
+        None => match common.strip_suffix(".git") {
+            Some(stem) => base(stem),
+            None => base(common),
+        },
+    };
+    Ok(slugify(&name))
 }
+
+/// Lowercase ASCII words with `-` between them. Each other character is a separator.
+fn slugify(text: &str) -> String {
+    let mut ascii = String::new();
+    for character in text.chars() {
+        match TRANSLIT.iter().find(|(from, _)| *from == character) {
+            Some((_, to)) => ascii.push_str(to),
+            None => ascii.push(character.to_ascii_lowercase()),
+        }
+    }
+    ascii
+        .split(|character: char| !matches!(character, 'a'..='z' | '0'..='9'))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+const TRANSLIT: [(char, &str); 107] = [
+    ('à', "a"),
+    ('á', "a"),
+    ('â', "a"),
+    ('ã', "a"),
+    ('ä', "a"),
+    ('å', "a"),
+    ('ā', "a"),
+    ('ă', "a"),
+    ('ą', "a"),
+    ('ç', "c"),
+    ('ć', "c"),
+    ('č', "c"),
+    ('ð', "d"),
+    ('đ', "d"),
+    ('ď', "d"),
+    ('è', "e"),
+    ('é', "e"),
+    ('ê', "e"),
+    ('ë', "e"),
+    ('ē', "e"),
+    ('ė', "e"),
+    ('ę', "e"),
+    ('ě', "e"),
+    ('ì', "i"),
+    ('í', "i"),
+    ('î', "i"),
+    ('ï', "i"),
+    ('ī', "i"),
+    ('į', "i"),
+    ('ı', "i"),
+    ('ł', "l"),
+    ('ľ', "l"),
+    ('ñ', "n"),
+    ('ń', "n"),
+    ('ň', "n"),
+    ('ò', "o"),
+    ('ó', "o"),
+    ('ô', "o"),
+    ('õ', "o"),
+    ('ö', "o"),
+    ('ø', "o"),
+    ('ō', "o"),
+    ('ő', "o"),
+    ('ř', "r"),
+    ('ś', "s"),
+    ('š', "s"),
+    ('ş', "s"),
+    ('ť', "t"),
+    ('ţ', "t"),
+    ('ù', "u"),
+    ('ú', "u"),
+    ('û', "u"),
+    ('ü', "u"),
+    ('ū', "u"),
+    ('ů', "u"),
+    ('ű', "u"),
+    ('ý', "y"),
+    ('ÿ', "y"),
+    ('ź', "z"),
+    ('ż', "z"),
+    ('ž', "z"),
+    ('æ', "ae"),
+    ('œ', "oe"),
+    ('ß', "ss"),
+    ('þ', "th"),
+    ('À', "a"),
+    ('Á', "a"),
+    ('Â', "a"),
+    ('Ã', "a"),
+    ('Ä', "a"),
+    ('Å', "a"),
+    ('Ą', "a"),
+    ('Ç', "c"),
+    ('Ć', "c"),
+    ('Ð', "d"),
+    ('Đ', "d"),
+    ('È', "e"),
+    ('É', "e"),
+    ('Ê', "e"),
+    ('Ë', "e"),
+    ('Ę', "e"),
+    ('Ì', "i"),
+    ('Í', "i"),
+    ('Î', "i"),
+    ('Ï', "i"),
+    ('Ł', "l"),
+    ('Ñ', "n"),
+    ('Ń', "n"),
+    ('Ò', "o"),
+    ('Ó', "o"),
+    ('Ô', "o"),
+    ('Õ', "o"),
+    ('Ö', "o"),
+    ('Ø', "o"),
+    ('Ś', "s"),
+    ('Š', "s"),
+    ('Ù', "u"),
+    ('Ú', "u"),
+    ('Û', "u"),
+    ('Ü', "u"),
+    ('Ý', "y"),
+    ('Ź', "z"),
+    ('Ż', "z"),
+    ('Ž', "z"),
+    ('Æ', "ae"),
+    ('Œ', "oe"),
+    ('Þ', "th"),
+];
 
 pub fn worktree_top(repo: &Path) -> Result<PathBuf, String> {
     let top =
@@ -106,6 +239,91 @@ mod tests {
             .unwrap();
         std::io::Write::write_all(child.stdin.as_mut().unwrap(), path.to_str().unwrap().as_bytes()).unwrap();
         String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()[..12].to_string()
+    }
+
+    fn run_git(folder: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn slug(folder: &Path) -> String {
+        repo_slug(folder).unwrap()
+    }
+
+    #[test]
+    fn repo_slug_is_the_name_of_the_main_checkout_for_each_worktree() {
+        let dir = Scratch::new("key", "slug-linked");
+        run_git(&dir, &["init", "-q", "app"]);
+        run_git(&dir.join("app"), &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run_git(&dir.join("app"), &["worktree", "add", "-q", "../wt", "-b", "a"]);
+
+        assert_eq!(slug(&dir.join("app")), "app");
+        assert_eq!(slug(&dir.join("wt")), "app");
+    }
+
+    #[test]
+    fn repo_slug_of_a_bare_repo_drops_the_git_suffix() {
+        let dir = Scratch::new("key", "slug-bare");
+        run_git(&dir, &["init", "-q", "app"]);
+        run_git(&dir.join("app"), &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run_git(&dir, &["clone", "-q", "--bare", "app", "Bare.git"]);
+        run_git(&dir.join("Bare.git"), &["worktree", "add", "-q", "../wt"]);
+
+        assert_eq!(slug(&dir.join("Bare.git")), "bare");
+        assert_eq!(slug(&dir.join("wt")), "bare");
+    }
+
+    #[test]
+    fn repo_slug_of_a_submodule_is_the_last_part_of_its_name() {
+        let dir = Scratch::new("key", "slug-submodule");
+        for name in ["app", "sub"] {
+            run_git(&dir, &["init", "-q", name]);
+            run_git(&dir.join(name), &["commit", "-q", "--allow-empty", "-m", "one"]);
+        }
+        run_git(
+            &dir.join("app"),
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                "../sub",
+                "libs/Core Lib",
+            ],
+        );
+
+        assert_eq!(slug(&dir.join("app/libs/Core Lib")), "core-lib");
+    }
+
+    #[test]
+    fn repo_slug_is_lowercase_ascii_words() {
+        let dir = Scratch::new("key", "slug-ascii");
+        run_git(&dir, &["init", "-q", "Zażółć Gęślą JAŹŃ_v2"]);
+
+        assert_eq!(slug(&dir.join("Zażółć Gęślą JAŹŃ_v2")), "zazolc-gesla-jazn-v2");
+    }
+
+    #[test]
+    fn repo_slug_outside_git_is_no_repo() {
+        let dir = Scratch::new("key", "slug-outside");
+
+        assert_eq!(slug(&dir), "_no-repo");
     }
 
     #[test]
