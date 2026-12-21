@@ -576,3 +576,17 @@ fn a_watch_after_an_upgrade_removes_the_upgrade_error() {
 
     assert_eq!((run.code, norow(&run.out)), (0, ev("todo", 6)), "{}", run.err);
 }
+
+#[test]
+fn the_daemon_start_removes_the_folders_of_unfinished_forge_rounds() {
+    let w = Watchd::new();
+    w.watch(&[]);
+    w.stop_daemon();
+    let round = w.watchd.join("rounds/app-1");
+    std::fs::create_dir_all(&round).unwrap();
+
+    w.watch(&[]);
+
+    assert!(is_daemon(w.daemon_pid()));
+    assert!(!round.exists());
+}

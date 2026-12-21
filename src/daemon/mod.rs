@@ -1264,7 +1264,7 @@ impl Daemon {
 
     async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str) -> CheckEnd {
         let (targets, skip) = self.round_targets(repo, slug).await;
-        let round = std::env::temp_dir().join(format!("watchd-round-{}-{slug}-{}", std::process::id(), now_seconds()));
+        let round = self.dirs.rounds().join(format!("{slug}-{}", now_seconds()));
         let _ = std::fs::create_dir_all(&round);
         let cache = Arc::new(self.round_cache(repo, slug, &targets, round.clone()).await);
         let mut checks = tokio::task::JoinSet::new();
@@ -1521,6 +1521,7 @@ pub async fn main() -> i32 {
         return 1;
     }
     store.trim_log();
+    let _ = std::fs::remove_dir_all(dirs.rounds());
     let listener = match listen(&dirs) {
         Ok(listener) => listener,
         Err(error) => {

@@ -628,6 +628,7 @@ watch) also has a hash of the worktree. A review key also has `-review-NUMBER` a
 | `watchd/inbox/KEY.jsonl` | Events that no waiter took yet |
 | `watchd/inbox/KEY.routing` | The report fields of the handled rows in the inbox, for the next hub report |
 | `watchd/items/KEY.json` | The pending items of the key |
+| `watchd/rounds/SLUG-TIME/` | The scratch folder of one forge round. The round deletes it at its end, and the daemon deletes `rounds/` at its start. |
 | `watchd/asks/KEY.json` | The pending asks of the key, by row |
 | `watchd/routes/KEY.json` | The started pairs of custom route and MR of the key |
 | `watchd/items/KEY.rows` | The rows of the newest report of the key as JSON, for each role. After each check, the daemon removes the Needs you rows with no pending item, and the rows of an ended PR with no pending item. The view of the key reads them, with the PR state of `watchd/forge/KEY.json`, or of `watchd/forge/SLUG-own.json` for the hub. |

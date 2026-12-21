@@ -116,6 +116,12 @@ impl StateDirs {
         self.watchd.join(format!("worktrees/{hash}.json"))
     }
 
+    /// The scratch folders of the forge rounds. A stop or a restart does not wait for a round, so
+    /// the next daemon start deletes the folder.
+    pub fn rounds(&self) -> PathBuf {
+        self.watchd.join("rounds")
+    }
+
     pub fn socket(&self) -> PathBuf {
         self.watchd.join("daemon.sock")
     }
