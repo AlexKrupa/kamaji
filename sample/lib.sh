@@ -149,7 +149,7 @@ agent_open() { # agent_open <role>: opens the workspace in the multiplexer
     return 0
   fi
   branch=$(git -C "$(worktree_of "$1")" symbolic-ref --short HEAD) || return 1
-  opened=$("$HOME/.config/agents/skills/work/worktree.sh" "$branch" --repo "$repo") || return 1
+  opened=$("$HOME/.config/agents/watchd/skills/work/worktree.sh" "$branch" --repo "$repo") || return 1
   workspace=$(jq -r .workspace_id <<<"$opened")
   pane=$(jq -r .root_pane_id <<<"$opened")
   # A workspace that was open gives no root pane.

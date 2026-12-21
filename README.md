@@ -490,11 +490,11 @@ flowchart TB
   PR is a draft. The router decides before the daemon writes the event lines: the first event line
   of a row with an agent start has a `route` field with the action and the `notify` value of its
   route. The lock is free during the agent starts. An agent start runs `work/work-start.sh` in the
-  skill folder `$WATCHD_SCRIPTS`, else `~/.config/agents/skills/`. A `review` or `bump` start runs
-  `work-start.sh <title> --branch <branch> --no-track --role <role>` on the PR branch. Each other
-  route start makes a new branch in the new mode of `work-start.sh` with `--placeholder
-  <ticket.placeholder>`. A route with `skill` adds `--skill <skill> <args>`, and a route with
-  `prompt` gives the prompt on stdin. The values come from `routes.<name>` of the config (see
+  skill folder `$WATCHD_SCRIPTS`, else `~/.config/agents/watchd/skills/`. A `review` or `bump`
+  start runs `work-start.sh <title> --branch <branch> --no-track --role <role>` on the PR branch.
+  Each other route start makes a new branch in the new mode of `work-start.sh` with
+  `--placeholder <ticket.placeholder>`. A route with `skill` adds `--skill <skill> <args>`, and a
+  route with `prompt` gives the prompt on stdin. The values come from `routes.<name>` of the config (see
   "Config"). The integration gives the harness and the prompt that runs a skill. Exit code 5 is a
   branch that is open in a workspace already. A failed or busy start writes a `start-failed` line to
   the event log, after the route line. Its `action` is the route name, and its `number` is null for
@@ -618,6 +618,7 @@ the `changed` signal, and the waiting connections read the files again.
 | `integrations/claude-code/` | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file |
 | `integrations/herdr/` | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it. |
 | `integrations/rex/` | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, and `start-failed` line. `~/.config/rex/init.lua` opens it. |
+| `skills/` | The `watchd` skill, and the `hub` and `work` skills, whose scripts the daemon runs (see "Inside the daemon"). `integrations/claude-code/install.sh` of the core links them into `~/.claude/skills/`. |
 | `lib/notify/` | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it. |
 | `references/` | The watch rules of the agent: `common.md` has the shared rules, the forge file `gitlab.md` has the commands of a forge, and each role has one role file with its events and actions. `watch-started` gives the path of the role file. |
 | `tests/` | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, a fake `git-spice`, and a fake Action Cable server (`WATCHD_FAKE_CABLE`). A test daemon with no `WATCHD_FAKE_CABLE` opens no socket. |

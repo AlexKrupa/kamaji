@@ -252,7 +252,7 @@ pub fn workspaces_of() -> Box<dyn Workspaces> {
     }
     let scripts = std::env::var_os("WATCHD_SCRIPTS")
         .filter(|value| !value.is_empty())
-        .map_or_else(|| home().join(".config/agents/skills"), PathBuf::from);
+        .map_or_else(|| home().join(".config/agents/watchd/skills"), PathBuf::from);
     Box::new(ScriptWorkspaces { scripts })
 }
 

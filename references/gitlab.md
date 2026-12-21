@@ -26,7 +26,7 @@ of the daemon, on PATH.
 | Logs of the failed jobs of a pipeline | `~/.config/agents/bin/gitlab-pipeline.sh failed-logs <pipeline id>`                                                                  |
 | Retry a job                           | `glab ci retry <job id>`                                                                                                             |
 | Start a PR pipeline                   | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                                                           |
-| Retry a job and wait for the new job  | `~/.config/agents/skills/hub/hub-retry.sh <job id>`                                                                                  |
+| Retry a job and wait for the new job  | `~/.config/agents/watchd/skills/hub/hub-retry.sh <job id>`                                                                           |
 
 - `<id>` is the session ID. The harness file tells how to get it.
 - The watch and unwatch commands are for the user's "watch" and "stop watch", and for the
