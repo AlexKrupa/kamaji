@@ -1,9 +1,11 @@
 ---
 name: watchd
 description: >-
-  Use for a direct question about watchd: the daemon state, a watch of a session, the event log, a
-  missed or late wake-up, a config value, or a restart of the daemon. The hub and work flows do not
-  need it: they get the watchd context from their own skills and the watch-started event.
+  Gives the first commands and the doc map for watchd, the daemon that watches git and GitLab and
+  wakes agent sessions. Use it whenever the user asks about watchd itself: a missed or late
+  wake-up, a watch that stopped or did not start, the daemon state or a restart, the event log, the
+  band or the sidebar, or a config value. Also use it for a "watchd error:" text. The hub and
+  work flows do not need it: they get the watchd context from their own skills.
 ---
 
 # watchd
@@ -20,7 +22,8 @@ The watchd folder is `~/.config/agents/watchd/`. The paths below are relative to
 
 ## Where to read
 
-Read only the section of `README.md` for the question:
+Read only the section of `README.md` for the question. The README has more than 700 lines, and
+one section answers most questions.
 
 | Section | Answers |
 | --- | --- |
