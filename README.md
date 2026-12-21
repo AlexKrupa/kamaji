@@ -215,7 +215,8 @@ adapter = "superpowers"
   error, exit code 1.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
-  log one time and keeps the last valid config of the repo.
+  log one time and keeps the last valid config of the repo. With no valid config of the repo yet,
+  it uses the user file alone. If the user file is invalid too, it uses the defaults.
 - `watchd config get <key> [--repo PATH]` prints one merged value, for example
   `watchd config get routes.review.skill`. A list, for example `bots.authors`, prints one item on
   each line. An unset key gives no output. An invalid file or an unknown key gives the error on

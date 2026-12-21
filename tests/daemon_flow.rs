@@ -793,13 +793,13 @@ fn an_invalid_project_file_gives_one_log_line_with_its_path() {
     let w = Watchd::new();
     let file = w.env.repo.join(".watchd.toml");
     std::fs::write(&file, "[routes.review]\nskil = \"x\"\n").unwrap();
-    live_hub(&w);
 
-    w.events("app", &[REVIEW_REQUEST.to_string()]);
-    let written = wait_for(10, || !pr_6_lines(&w).is_empty());
+    let lines = review_request_lines(&w);
 
-    assert!(written, "{}", w.log());
-    assert_eq!(pr_6_lines(&w), [r#""event" null"#], "the defaults have no review agent");
+    assert_eq!(
+        lines[0], r#""event" {"action":"review","notify":true}"#,
+        "the user file gives the route"
+    );
     assert_eq!(w.log_count(&format!("config: {}", file.display())), 1, "{}", w.log());
 }
 

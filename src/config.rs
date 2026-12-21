@@ -472,7 +472,7 @@ pub struct ConfigCache {
 struct Cached {
     project: Option<PathBuf>,
     times: [Option<SystemTime>; 2],
-    config: Config,
+    config: Option<Config>,
 }
 
 fn modified(path: Option<&Path>) -> Option<SystemTime> {
@@ -488,24 +488,29 @@ impl ConfigCache {
         }
     }
 
-    /// With an invalid file, the last valid config of the repo, or the defaults. The error goes to
-    /// the log one time for each change of the files.
+    /// With an invalid file, the last valid config of the repo, else the user file alone, else the
+    /// defaults. The error goes to the log one time for each change of the files.
     pub fn get(&self, repo: &Path) -> Config {
         let mut repos = self.repos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = repos.entry(repo.to_path_buf()).or_insert_with(|| Cached {
             project: project_file(repo),
             times: [None, None],
-            config: Config::default(),
+            config: None,
         });
         let times = [modified(Some(&self.user)), modified(cached.project.as_deref())];
         if times != cached.times {
             cached.times = times;
             match load_files(&self.user, cached.project.as_deref()) {
-                Ok(config) => cached.config = config,
-                Err(error) => (self.log)(&error),
+                Ok(config) => cached.config = Some(config),
+                Err(error) => {
+                    (self.log)(&error);
+                    if cached.config.is_none() {
+                        cached.config = load_files(&self.user, None).ok();
+                    }
+                }
             }
         }
-        cached.config.clone()
+        cached.config.clone().unwrap_or_default()
     }
 }
 
@@ -1074,6 +1079,20 @@ mod tests {
         let errors = errors.lock().unwrap();
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains(&project.display().to_string()), "{errors:?}");
+    }
+
+    #[test]
+    fn cache_uses_the_user_file_alone_with_an_invalid_project_file_and_no_valid_load() {
+        let dir = scratch("cache-first");
+        let repo = repo(&dir);
+        write(&repo.join(".watchd.toml"), "[routes.review\n");
+        let user = dir.join("user.toml");
+        write(&user, "[routes.review]\nskill = \"review-pr\"\n");
+        let cache = ConfigCache::new(user, |_: &ConfigError| {});
+
+        let config = cache.get(&repo);
+
+        assert!(config.routes.is_on("review"));
     }
 
     #[test]

@@ -459,7 +459,8 @@ from a design spec that the user approved.
 - W8.66 (spec) An unknown key or an unknown template variable in a config file is an error.
 - W8.67 (spec) The daemon reads a config file again after a change of its modification time. With
   an invalid file, the daemon writes the error with the file path to its log and keeps the last
-  valid config of the repo.
+  valid config of the repo. With no valid config of the repo yet, it uses the user file alone. If
+  the user file is invalid too, it uses the defaults.
 - W8.68 (spec) A built-in route with no `skill` and no `prompt` is off. The router starts no agent
   and asks nothing for it, and its event is a plain notification, as for an event with no route.
   A review request gives the row `Review requested`. A failed trunk job with no custom route is a
