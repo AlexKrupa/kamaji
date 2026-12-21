@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::core::worktrees::{SpiceBranch, current_stack, parse_spice_log};
+use crate::core::worktrees::{SpiceBranch, parse_spice_log};
 use crate::interval::is_network_error;
 use crate::platform::shasum12;
 
@@ -322,9 +322,10 @@ pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &st
     }
 }
 
+/// All tracked branches of the repo. One call serves all worktrees: the git-spice data is shared.
 pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
     let output = Command::new("git-spice")
-        .args(["log", "short", "--json", "--no-cr-status", "--no-cr-comments"])
+        .args(["log", "short", "--all", "--json", "--no-cr-status", "--no-cr-comments"])
         .current_dir(worktree)
         .stdin(Stdio::null())
         .output();
@@ -336,9 +337,7 @@ pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
         Err(error) => return Err(format!("git-spice: {error}")),
     };
     match output.status.success() {
-        true => Ok(current_stack(&parse_spice_log(&String::from_utf8_lossy(
-            &output.stdout,
-        )))),
+        true => Ok(parse_spice_log(&String::from_utf8_lossy(&output.stdout))),
         false => Err(format!(
             "git-spice log: {}",
             String::from_utf8_lossy(&output.stderr).trim_end()

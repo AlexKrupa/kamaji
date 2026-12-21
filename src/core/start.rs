@@ -77,7 +77,6 @@ mod tests {
     fn branch(name: &str, down: &str, pr: Option<u64>) -> SpiceBranch {
         SpiceBranch {
             name: name.to_string(),
-            current: false,
             down: Some(down.to_string()),
             ups: Vec::new(),
             pr,

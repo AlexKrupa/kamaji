@@ -117,6 +117,7 @@ fn log_and_worktrees() -> &'static Checks {
         let w = Watchd::with_real_wait();
         let author = w.author_key();
         w.env.commit(&w.env.repo, "one");
+        w.env.git(&w.env.repo, &["switch", "-q", "-c", "c"]);
         w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
         w.env.fake_spice(&w.env.repo, STACK);
         w.events(&author, &[ev("pipeline", 5)]);

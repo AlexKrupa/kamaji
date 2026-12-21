@@ -350,8 +350,9 @@ flowchart TB
 - Local round: for each managed repo, one `git worktree list` and one read of the shared refs
   (`refs/spice/data`, `origin/HEAD`, and the local branch names). The key of a worktree is its
   HEAD, its branch, and the shared refs. When the key changes, the local round reads the git-spice
-  stack (`git-spice log short --json`) and keeps the work branches with no local branch as
-  `deleted_branches`. Then it runs the conflict test: `git merge-tree` of the top branch
+  stack and keeps the work branches with no local branch as `deleted_branches`. One
+  `git-spice log short --all --json` call for each repo and round gives the stacks of all changed
+  worktrees. A worktree on the trunk or on a detached HEAD has no stack and gets no call. Then it runs the conflict test: `git merge-tree` of the top branch
   and `origin/<trunk>`. The test does not use trunk or the branches of merged or closed PRs. If a
   branch below the top has an ended PR, only the commits above that branch count. When a PR ends,
   the next local round runs the test again.

@@ -196,8 +196,10 @@ impl TestEnv {
         self.git(folder, &["commit", "-q", "--allow-empty", "-m", message]);
     }
 
+    /// The output of the fake git-spice in all worktrees of the repo of `worktree`.
     pub fn fake_spice(&self, worktree: &Path, lines: &str) {
-        let name = format!("spice-{}.jsonl", hash12(&worktree.canonicalize().unwrap()));
+        let common = self.git(worktree, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+        let name = format!("spice-{}.jsonl", hash12(&Path::new(&common).canonicalize().unwrap()));
         std::fs::write(self.mock.join(name), lines).unwrap();
     }
 

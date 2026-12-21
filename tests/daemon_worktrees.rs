@@ -132,6 +132,32 @@ fn path_without_spice(w: &Watchd) -> String {
 }
 
 #[test]
+fn worktrees_of_a_repo_share_one_git_spice_call_and_the_trunk_gets_none() {
+    let w = Watchd::new();
+    let (_, work) = origin(&w);
+    let (a, b) = (w.env.dir.join("wt-a"), w.env.dir.join("wt-b"));
+    w.env
+        .git(&work, &["worktree", "add", "-q", "-b", "a", a.to_str().unwrap()]);
+    w.env
+        .git(&work, &["worktree", "add", "-q", "-b", "b", b.to_str().unwrap()]);
+    w.env.git(&work, &["update-ref", "refs/spice/data", "HEAD"]);
+    w.env.fake_spice(&work, STACK);
+    let follow = w.follower(&w.env.dir);
+    w.client_in(&a, &["status"]);
+
+    wait_for(5, || !w.worktree_state(&a).is_null() && !w.worktree_state(&b).is_null());
+    w.local_rounds(2);
+
+    let calls = w.env.calls_with("git-spice");
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(!calls.ends_with(&format!("@ {}", work.display())), "{calls}");
+    assert_eq!(w.worktree_state(&a)["stack"], json!(["a", "b"]));
+    assert_eq!(w.worktree_state(&b)["stack"], json!(["a", "b"]));
+    assert_eq!(w.worktree_state(&work)["stack"], json!([]));
+    end(follow);
+}
+
+#[test]
 fn local_state_without_git_spice_data() {
     let mut w = Watchd::new();
     let wt = w.env.dir.join("wt");
@@ -151,7 +177,7 @@ fn local_state_without_git_spice_data() {
 
     assert_eq!(no_data, ("[]".to_string(), 0), "no spice data: no git-spice call");
     assert_eq!(w.worktree_state(&wt)["stack"].to_string(), "[]");
-    let line = format!("{}: git-spice is not installed", wt.display());
+    let line = format!("{}: git-spice is not installed", w.env.repo.display());
     assert_eq!(w.log_count(&line), 1, "{}", w.log());
     end(follow);
 }
@@ -359,6 +385,7 @@ fn managed_loop_without_origin_head() {
     w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
     let (_, work) = origin(&w);
     w.env.git(&work, &["remote", "set-head", "origin", "-d"]);
+    w.env.git(&work, &["switch", "-q", "-c", "b"]);
     w.env.git(&work, &["update-ref", "refs/spice/data", "HEAD"]);
     w.env.fake_spice(&work, STACK);
     let follow = w.follower(&w.env.dir);

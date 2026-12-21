@@ -24,7 +24,9 @@ use crate::core::phase::{Phase, design_time, newest_plan, older_phase, phase, ph
 use crate::core::role::Role;
 use crate::core::start::start_rule;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, SessionKey, Watch, assignment_role};
-use crate::core::worktrees::{ReviewLink, Target, WorktreeState, conflict_tests, lookup_branch, targets};
+use crate::core::worktrees::{
+    ReviewLink, SpiceBranch, Target, WorktreeState, conflict_tests, current_stack, lookup_branch, targets,
+};
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
 use crate::forge::summary::{Summary, SummaryArgs, prune_details};
@@ -1010,18 +1012,25 @@ impl Daemon {
                 continue;
             };
             let refs = shared_refs(&repo);
+            let mut spice: Option<Vec<SpiceBranch>> = None;
             for worktree in worktrees {
                 seen.insert(worktree.path.clone());
                 let key = worktree_key(&worktree, &refs);
                 if known.get(&worktree.path).is_some_and(|state| state.is_read_with(&key)) {
                     continue;
                 }
-                let branches = match refs.spice {
-                    None => Vec::new(),
-                    Some(_) => spice_log(&worktree.path).unwrap_or_else(|text| {
-                        self.log("", "", &format!("{}: {}", worktree.path.display(), first_line(&text)));
-                        Vec::new()
-                    }),
+                // The trunk and a detached HEAD have no stack.
+                let branches = match (&refs.spice, worktree.branch.as_deref()) {
+                    (Some(_), Some(branch)) if refs.trunk.as_deref() != Some(branch) => {
+                        let all = spice.get_or_insert_with(|| {
+                            spice_log(&worktree.path).unwrap_or_else(|text| {
+                                self.log("", "", &format!("{}: {}", repo.display(), first_line(&text)));
+                                Vec::new()
+                            })
+                        });
+                        current_stack(all, branch)
+                    }
+                    _ => Vec::new(),
                 };
                 let ended_branches = known
                     .get(&worktree.path)

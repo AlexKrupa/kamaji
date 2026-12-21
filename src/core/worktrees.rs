@@ -496,7 +496,6 @@ pub fn stack_ended(state: &WorktreeState) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpiceBranch {
     pub name: String,
-    pub current: bool,
     pub down: Option<String>,
     pub ups: Vec<String>,
     pub pr: Option<u64>,
@@ -515,8 +514,6 @@ struct Change {
 #[derive(Deserialize)]
 struct SpiceLine {
     name: String,
-    #[serde(default)]
-    current: bool,
     down: Option<Named>,
     #[serde(default)]
     ups: Vec<Named>,
@@ -528,7 +525,6 @@ pub fn parse_spice_log(text: &str) -> Vec<SpiceBranch> {
         .filter_map(|line| serde_json::from_str::<SpiceLine>(line).ok())
         .map(|line| SpiceBranch {
             name: line.name,
-            current: line.current,
             down: line.down.map(|down| down.name),
             ups: line.ups.into_iter().map(|up| up.name).collect(),
             pr: line.change.and_then(|change| change.id.strip_prefix('!')?.parse().ok()),
@@ -536,12 +532,11 @@ pub fn parse_spice_log(text: &str) -> Vec<SpiceBranch> {
         .collect()
 }
 
-/// git-spice lists all branches on the trunk, also the other authors. The stack of the current
-/// branch is the branches below it down to the trunk, and all branches above it. On the trunk, it is
-/// empty.
-pub fn current_stack(branches: &[SpiceBranch]) -> Vec<SpiceBranch> {
+/// `branches` has all tracked branches of the repo, also the other authors. The stack of `branch` is
+/// the branches below it down to the trunk, and all branches above it. On the trunk, it is empty.
+pub fn current_stack(branches: &[SpiceBranch], branch: &str) -> Vec<SpiceBranch> {
     let named = |name: &str| branches.iter().find(|branch| branch.name == name);
-    let Some(current) = branches.iter().find(|branch| branch.current && branch.down.is_some()) else {
+    let Some(current) = named(branch).filter(|found| found.down.is_some()) else {
         return Vec::new();
     };
     let mut names = vec![current.name.clone()];
@@ -1019,7 +1014,7 @@ mod tests {
 {"name":"main","ups":[{"name":"a"},{"name":"b"}]}
 "#;
 
-        let stack = current_stack(&parse_spice_log(log));
+        let stack = current_stack(&parse_spice_log(log), "a");
 
         assert_eq!(names(&stack), ["a"]);
         assert_eq!(top_branches(&stack), ["a"]);
@@ -1034,21 +1029,17 @@ mod tests {
 {"name":"x","down":{"name":"main"}}
 "#;
 
-        assert_eq!(names(&current_stack(&parse_spice_log(log))), ["a", "b", "c"]);
+        assert_eq!(names(&current_stack(&parse_spice_log(log), "b")), ["a", "b", "c"]);
     }
 
     #[test]
     fn worktree_on_the_trunk_has_no_stack() {
-        let trunk = STACK
-            .replace(r#""name":"b","current":true,"#, r#""name":"b","#)
-            .replacen(r#"{"name":"main","#, r#"{"name":"main","current":true,"#, 1);
-
         let state = WorktreeState::new(
             "/r".into(),
             "/r".into(),
             Some("main".into()),
             "k".into(),
-            &current_stack(&parse_spice_log(&trunk)),
+            &current_stack(&parse_spice_log(STACK), "main"),
         );
 
         assert_eq!((state.stack, state.prs), (Vec::<String>::new(), Vec::<u64>::new()));
@@ -1061,7 +1052,7 @@ mod tests {
             "/r".into(),
             Some("b".into()),
             "k".into(),
-            &current_stack(&parse_spice_log(STACK)),
+            &current_stack(&parse_spice_log(STACK), "b"),
         );
 
         assert_eq!(
@@ -1078,7 +1069,7 @@ mod tests {
             "/r".into(),
             Some("b".into()),
             "k".into(),
-            &current_stack(&parse_spice_log(STACK)),
+            &current_stack(&parse_spice_log(STACK), "b"),
         );
         let old = WorktreeState {
             branch_prs: BTreeMap::new(),
