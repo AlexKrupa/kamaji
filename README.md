@@ -6,7 +6,7 @@ of its work, and `watchd watch` saves a watch by hand. `watchd wait` waits, then
 GitLab events (comments, failed pipelines, approvals) as JSON lines. The build and the tests are in
 "Development". The behaviors that the user asked for are in [REQUIREMENTS.md](REQUIREMENTS.md).
 
-The terms of this README are in the [glossary](../GLOSSARY.md).
+The terms of this README are in the [glossary](GLOSSARY.md).
 
 ## Overview
 
