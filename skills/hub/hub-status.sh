@@ -6,7 +6,7 @@
 # Exit codes: 0 ok (no lines if no agent matches), 1 error
 set -euo pipefail
 
-bin=$(cd "$(dirname "$0")/../../bin" && pwd)
+bin=$HOME/.config/agents/bin
 
 die() { echo "hub-status: $1" >&2; exit 1; }
 

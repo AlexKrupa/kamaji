@@ -65,10 +65,10 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
-bin=$(cd "$here/../../bin" && pwd)
-# shellcheck source=../../bin/git-lib.sh
+bin=$HOME/.config/agents/bin
+# shellcheck source=../../../bin/git-lib.sh
 source "$bin/git-lib.sh"
-# shellcheck source=../../bin/agent-lib.sh
+# shellcheck source=../../../bin/agent-lib.sh
 source "$bin/agent-lib.sh"
 WORK_AFTER_TURN=${WORK_AFTER_TURN:-$bin/after-turn.sh}
 watch_client=${WATCHD:-$HOME/.local/bin/watchd}
