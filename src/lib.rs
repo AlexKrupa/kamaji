@@ -14,6 +14,8 @@ mod platform;
 mod protocol;
 mod report;
 pub mod router;
+#[cfg(test)]
+mod scratch;
 mod server;
 pub mod view;
 mod workspaces;

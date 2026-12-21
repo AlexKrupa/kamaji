@@ -198,7 +198,6 @@ async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &st
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use super::*;
@@ -207,17 +206,17 @@ mod tests {
     use crate::daemon::store::Store;
     use crate::forge::fake::FakeForge;
     use crate::paths::StateDirs;
+    use crate::scratch::Scratch;
     use crate::workspaces::FakeWorkspaces;
 
     struct Setup {
-        base: PathBuf,
+        base: Scratch,
         daemon: Arc<Daemon>,
     }
 
     impl Setup {
         fn new(name: &str, timeout: Duration) -> Setup {
-            let base = std::env::temp_dir().join(format!("watchd-retry-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&base);
+            let base = Scratch::new("retry", name);
             let dirs = StateDirs::from_base(&base);
             let store = Store::new(dirs.clone());
             store.ensure_dirs().unwrap();
@@ -260,7 +259,7 @@ mod tests {
                 key: "app".to_string(),
                 slug: "app".to_string(),
                 role: Role::Hub,
-                repo: self.base.clone(),
+                repo: self.base.to_path_buf(),
                 prs: Vec::new(),
             }
         }
@@ -356,7 +355,7 @@ mod tests {
         setup.daemon.lock().await.store.write_watch(&Watch {
             key: "app".to_string(),
             slug: "app".to_string(),
-            repo: setup.base.clone(),
+            repo: setup.base.to_path_buf(),
             role: Role::Hub,
             first_role: Role::Hub,
             prs: Vec::new(),

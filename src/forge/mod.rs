@@ -743,9 +743,7 @@ mod tests {
 
     #[test]
     fn remote_url_falls_back_to_the_first_remote() {
-        let repo = std::env::temp_dir().join(format!("watchd-remote-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&repo);
-        std::fs::create_dir_all(&repo).unwrap();
+        let repo = crate::scratch::Scratch::new("remote", "upstream");
         git(&repo, &["init", "-q"]).unwrap();
         git(&repo, &["remote", "add", "upstream", "git@gitlab.example.com:g/a.git"]).unwrap();
 

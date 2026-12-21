@@ -386,6 +386,7 @@ pub fn has_commits_since(worktree: &Path, time: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     /// The global git configuration of the user can sign commits, which fails with no agent.
     fn git(folder: &Path, args: &[&str]) -> String {
@@ -409,11 +410,8 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim_end().to_string()
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchd-local-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> Scratch {
+        Scratch::new("local", name)
     }
 
     fn repo_with_commit(dir: &Path) -> PathBuf {
@@ -426,7 +424,7 @@ mod tests {
         repo
     }
 
-    fn origin_and_clones(name: &str) -> (PathBuf, PathBuf) {
+    fn origin_and_clones(name: &str) -> (Scratch, PathBuf, PathBuf) {
         let dir = scratch(name);
         git(&dir, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
         git(&dir, &["clone", "-q", "origin.git", "pusher"]);
@@ -436,7 +434,8 @@ mod tests {
         git(&pusher, &["commit", "-q", "-m", "one"]);
         git(&pusher, &["push", "-q", "origin", "main"]);
         git(&dir, &["clone", "-q", "origin.git", "clone"]);
-        (pusher, dir.join("clone"))
+        let clone = dir.join("clone");
+        (dir, pusher, clone)
     }
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -460,7 +459,7 @@ mod tests {
 
     #[test]
     fn fetch_pr_head_gets_the_commits() {
-        let (pusher, clone) = origin_and_clones("pr-head");
+        let (_scratch, pusher, clone) = origin_and_clones("pr-head");
         git(&pusher, &["switch", "-q", "-c", "feature"]);
         std::fs::write(pusher.join("g"), "feature\n").unwrap();
         git(&pusher, &["add", "g"]);
@@ -513,7 +512,7 @@ mod tests {
 
     #[test]
     fn fast_forward_moves_main_to_origin() {
-        let (pusher, clone) = origin_and_clones("ff");
+        let (_scratch, pusher, clone) = origin_and_clones("ff");
         push(&pusher, "g");
 
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
@@ -528,7 +527,7 @@ mod tests {
 
     #[test]
     fn fast_forward_is_blocked_on_another_branch() {
-        let (pusher, clone) = origin_and_clones("ff-branch");
+        let (_scratch, pusher, clone) = origin_and_clones("ff-branch");
         git(&clone, &["switch", "-q", "-c", "other"]);
         push(&pusher, "g");
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
@@ -540,7 +539,7 @@ mod tests {
 
     #[test]
     fn fast_forward_is_blocked_with_changes_in_tracked_files() {
-        let (pusher, clone) = origin_and_clones("ff-changes");
+        let (_scratch, pusher, clone) = origin_and_clones("ff-changes");
         std::fs::write(clone.join("f"), "local\n").unwrap();
         push(&pusher, "g");
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
@@ -552,7 +551,7 @@ mod tests {
 
     #[test]
     fn fast_forward_is_blocked_when_main_diverged() {
-        let (pusher, clone) = origin_and_clones("ff-diverged");
+        let (_scratch, pusher, clone) = origin_and_clones("ff-diverged");
         std::fs::write(clone.join("h"), "local\n").unwrap();
         git(&clone, &["add", "h"]);
         git(&clone, &["commit", "-q", "-m", "local"]);
@@ -564,18 +563,18 @@ mod tests {
         assert_eq!(blocked.text("main"), "cannot fast-forward main to origin/main");
     }
 
-    fn review_clone(name: &str) -> (PathBuf, PathBuf, String, String) {
-        let (pusher, clone) = origin_and_clones(name);
+    fn review_clone(name: &str) -> (Scratch, PathBuf, PathBuf, String, String) {
+        let (scratch, pusher, clone) = origin_and_clones(name);
         let old_head = git(&clone, &["rev-parse", "HEAD"]);
         push(&pusher, "g");
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
         let new_head = git(&pusher, &["rev-parse", "HEAD"]);
-        (pusher, clone, old_head, new_head)
+        (scratch, pusher, clone, old_head, new_head)
     }
 
     #[test]
     fn follow_head_fast_forwards_the_branch() {
-        let (_, clone, old_head, new_head) = review_clone("follow-ff");
+        let (_scratch, _, clone, old_head, new_head) = review_clone("follow-ff");
         git(&clone, &["update-ref", "refs/remotes/origin/main", &old_head]);
 
         assert_eq!(follow_head(&clone, "main", Some(&old_head), &new_head), Ok(true));
@@ -587,7 +586,7 @@ mod tests {
 
     #[test]
     fn follow_head_resets_the_branch_after_a_force_push() {
-        let (pusher, clone, _, _) = review_clone("follow-force");
+        let (_scratch, pusher, clone, _, _) = review_clone("follow-force");
         git(&clone, &["merge", "-q", "--ff-only", "origin/main"]);
         let reviewed = git(&clone, &["rev-parse", "HEAD"]);
         git(&pusher, &["commit", "-q", "--amend", "-m", "amended"]);
@@ -602,7 +601,7 @@ mod tests {
 
     #[test]
     fn follow_head_resets_a_branch_with_a_replaced_remote_commit_after_old_head() {
-        let (pusher, clone, old_head, _) = review_clone("follow-pulled");
+        let (_scratch, pusher, clone, old_head, _) = review_clone("follow-pulled");
         git(&clone, &["merge", "-q", "--ff-only", "origin/main"]);
         git(&pusher, &["commit", "-q", "--amend", "-m", "amended"]);
         git(&pusher, &["push", "-q", "-f", "origin", "main"]);
@@ -616,7 +615,7 @@ mod tests {
 
     #[test]
     fn follow_head_keeps_local_commits() {
-        let (pusher, clone, old_head, _) = review_clone("follow-local");
+        let (_scratch, pusher, clone, old_head, _) = review_clone("follow-local");
         commit_f(&clone, "local\n");
         let local = git(&clone, &["rev-parse", "HEAD"]);
         git(&pusher, &["commit", "-q", "--amend", "-m", "amended"]);
@@ -632,7 +631,7 @@ mod tests {
 
     #[test]
     fn follow_head_keeps_changes_in_tracked_files() {
-        let (_, clone, old_head, new_head) = review_clone("follow-changes");
+        let (_scratch, _, clone, old_head, new_head) = review_clone("follow-changes");
         std::fs::write(clone.join("f"), "local\n").unwrap();
 
         let blocked = follow_head(&clone, "main", Some(&old_head), &new_head).unwrap_err();
@@ -643,7 +642,7 @@ mod tests {
 
     #[test]
     fn follow_head_keeps_untracked_files_after_a_force_push() {
-        let (pusher, clone, _, _) = review_clone("follow-untracked");
+        let (_scratch, pusher, clone, _, _) = review_clone("follow-untracked");
         git(&clone, &["merge", "-q", "--ff-only", "origin/main"]);
         let reviewed = git(&clone, &["rev-parse", "HEAD"]);
         std::fs::write(pusher.join("u"), "pushed\n").unwrap();
@@ -663,7 +662,7 @@ mod tests {
 
     #[test]
     fn follow_head_keeps_another_branch() {
-        let (_, clone, old_head, new_head) = review_clone("follow-branch");
+        let (_scratch, _, clone, old_head, new_head) = review_clone("follow-branch");
         git(&clone, &["switch", "-q", "-c", "other"]);
 
         let blocked = follow_head(&clone, "main", Some(&old_head), &new_head).unwrap_err();
@@ -674,7 +673,7 @@ mod tests {
 
     #[test]
     fn conflict_lists_the_conflicting_files() {
-        let (pusher, clone) = origin_and_clones("conflict");
+        let (_scratch, pusher, clone) = origin_and_clones("conflict");
         git(&clone, &["switch", "-q", "-c", "b"]);
         std::fs::write(clone.join("f"), "branch\n").unwrap();
         git(&clone, &["commit", "-q", "-am", "branch"]);
@@ -698,7 +697,7 @@ mod tests {
 
     #[test]
     fn conflict_leaves_out_the_commits_of_the_merge_base() {
-        let (pusher, clone) = origin_and_clones("conflict-merge-base");
+        let (_scratch, pusher, clone) = origin_and_clones("conflict-merge-base");
         commit_f(&pusher, "1\n2\n3\n4\n5\n");
         git(&pusher, &["push", "-q", "origin", "main"]);
         git(&clone, &["pull", "-q"]);
@@ -717,7 +716,7 @@ mod tests {
 
     #[test]
     fn fetch_reports_a_network_error() {
-        let (_, clone) = origin_and_clones("fetch-network");
+        let (_scratch, _, clone) = origin_and_clones("fetch-network");
         git(
             &clone,
             &["remote", "set-url", "origin", "https://unreachable.invalid/x.git"],
@@ -730,7 +729,7 @@ mod tests {
 
     #[test]
     fn fetch_stops_at_the_timeout() {
-        let (_, clone) = origin_and_clones("fetch-timeout");
+        let (_scratch, _, clone) = origin_and_clones("fetch-timeout");
         let hang = clone.parent().unwrap().join("hang");
         std::fs::write(&hang, "#!/bin/sh\nsleep 20\n").unwrap();
         std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -836,7 +835,7 @@ mod tests {
 
     #[test]
     fn has_commits_since_finds_an_own_commit_at_or_after_the_time() {
-        let (_, clone) = origin_and_clones("commits-since");
+        let (_scratch, _, clone) = origin_and_clones("commits-since");
         let trunk_time: i64 = git(&clone, &["log", "-1", "--format=%at"]).parse().unwrap();
         let no_own_commit = has_commits_since(&clone, 0);
         std::fs::write(clone.join("g"), "two\n").unwrap();

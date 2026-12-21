@@ -186,9 +186,7 @@ mod tests {
 
     #[test]
     fn state_of_an_unknown_format_is_removed_for_a_first_check() {
-        let dir = std::env::temp_dir().join(format!("watchd-state-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("state", "unknown-format");
         let path = dir.join("app.json");
         std::fs::write(&path, r#"{"version": 9, "todos": "other"}"#).unwrap();
 

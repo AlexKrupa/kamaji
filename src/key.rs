@@ -73,12 +73,12 @@ pub fn watch_key(repo: &Path, role: Role, review: Option<u64>) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
     use std::path::PathBuf;
     use std::process::Command;
 
-    fn temp_repo(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchd-key-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn temp_repo(name: &str) -> (Scratch, PathBuf) {
+        let dir = Scratch::new("key", name);
         let repo = dir.join("app");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
@@ -94,7 +94,8 @@ mod tests {
         };
         git(&["init", "-q"]);
         git(&["remote", "add", "origin", "https://gitlab.example.com/group/app.git"]);
-        repo.canonicalize().unwrap()
+        let repo = repo.canonicalize().unwrap();
+        (dir, repo)
     }
 
     fn hash(path: &Path) -> String {
@@ -109,7 +110,7 @@ mod tests {
 
     #[test]
     fn watch_key_is_the_slug_then_the_worktree_hash_then_the_reviewed_pr() {
-        let repo = temp_repo("match");
+        let (_scratch, repo) = temp_repo("match");
         let author = format!("app-{}", hash(&repo));
         assert_eq!(watch_key(&repo, Role::Hub, None).unwrap(), "app");
         assert_eq!(watch_key(&repo, Role::Mine, None).unwrap(), author);
@@ -125,7 +126,6 @@ mod tests {
             watch_key(&repo, Role::Bot, Some(5)).unwrap(),
             format!("{author}-review-5")
         );
-        std::fs::remove_dir_all(repo.parent().unwrap()).unwrap();
     }
 
     #[test]

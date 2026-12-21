@@ -1671,6 +1671,14 @@ esac
             let path = format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap());
             // SAFETY: this runs once, before the first fake call, and the other tests only read PATH.
             unsafe { std::env::set_var("PATH", path) };
+            // A static has no Drop: the folder goes when the test process exits.
+            extern "C" fn remove_fake_glab() {
+                if let Some(dir) = DIR.get() {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+            // SAFETY: the handler only reads the static and deletes a folder.
+            unsafe { libc::atexit(remove_fake_glab) };
             dir
         })
     }

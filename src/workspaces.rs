@@ -261,13 +261,13 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::scratch::Scratch;
 
     /// The `work/work-start.sh` of the folder writes its arguments to `<folder>/args`, one on each
     /// line, and its stdin to `<folder>/stdin`. It prints a branch, writes the stderr text, and
     /// exits with the code.
-    fn scripts(name: &str, code: i32, stderr: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+    fn scripts(name: &str, code: i32, stderr: &str) -> Scratch {
+        let folder = Scratch::new("workspaces", name);
         std::fs::create_dir_all(folder.join("work")).unwrap();
         let script = folder.join("work/work-start.sh");
         let text = format!(
@@ -294,15 +294,15 @@ mod tests {
         let busy = scripts("busy", 5, "work-start: ABC-1/foo is open in workspace w1 already");
         let failed = scripts("failed", 1, "work-start: not a git repo: /x");
 
-        let busy_result = ScriptWorkspaces { scripts: busy.clone() }.start_agent(&busy, &start);
+        let busy_result = ScriptWorkspaces {
+            scripts: busy.to_path_buf(),
+        }
+        .start_agent(&busy, &start);
         let failed_result = ScriptWorkspaces {
-            scripts: failed.clone(),
+            scripts: failed.to_path_buf(),
         }
         .start_agent(&failed, &start);
         let args = std::fs::read_to_string(busy.join("args"));
-        for folder in [&busy, &failed] {
-            let _ = std::fs::remove_dir_all(folder);
-        }
 
         assert_eq!(busy_result, Err(StartError::Busy));
         assert_eq!(
@@ -330,11 +330,10 @@ mod tests {
         let folder = scripts("reset-local", 0, "");
 
         let result = ScriptWorkspaces {
-            scripts: folder.clone(),
+            scripts: folder.to_path_buf(),
         }
         .start_agent(&folder, &start);
         let args = std::fs::read_to_string(folder.join("args"));
-        let _ = std::fs::remove_dir_all(&folder);
 
         assert_eq!(result, Ok(()));
         assert_eq!(
@@ -345,19 +344,17 @@ mod tests {
 
     #[test]
     fn a_script_gets_the_repo_and_no_multiplexer_variables_of_the_daemon() {
-        let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-env", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+        let folder = Scratch::new("workspaces", "env");
         std::fs::create_dir_all(folder.join("hub")).unwrap();
         let script = folder.join("hub/hub-status.sh");
         std::fs::write(&script, "#!/bin/sh\nenv >\"$(dirname \"$0\")/../env\"\n").unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let result = ScriptWorkspaces {
-            scripts: folder.clone(),
+            scripts: folder.to_path_buf(),
         }
         .agent_branches(&folder);
         let env = std::fs::read_to_string(folder.join("env")).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&folder);
 
         assert_eq!(result, Ok(Vec::new()));
         assert!(env.lines().any(|line| line == format!("MUX_REPO={}", folder.display())));
@@ -370,19 +367,17 @@ mod tests {
 
     #[test]
     fn run_skill_script_passes_stdin() {
-        let folder = std::env::temp_dir().join(format!("watchd-workspaces-{}-stdin", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+        let folder = Scratch::new("workspaces", "stdin");
         std::fs::create_dir_all(folder.join("work")).unwrap();
         let script = folder.join("work/cat.sh");
         std::fs::write(&script, "#!/bin/sh\ncat\n").unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let workspaces = ScriptWorkspaces {
-            scripts: folder.clone(),
+            scripts: folder.to_path_buf(),
         };
 
         let with_text = workspaces.run_skill_script("work/cat.sh", &[], &folder, Some("first prompt"));
         let without = workspaces.run_skill_script("work/cat.sh", &[], &folder, None);
-        let _ = std::fs::remove_dir_all(&folder);
 
         assert_eq!(with_text, Ok("first prompt".to_string()));
         assert_eq!(without, Ok(String::new()));
@@ -392,7 +387,7 @@ mod tests {
     fn start_new_passes_the_placeholder_and_the_launch() {
         let folder = scripts("new", 0, "");
         let workspaces = ScriptWorkspaces {
-            scripts: folder.clone(),
+            scripts: folder.to_path_buf(),
         };
         let new_start = |launch| NewStart {
             placeholder: "route-x-1".to_string(),
@@ -412,7 +407,6 @@ mod tests {
         let prompt = workspaces.start_new(&folder, &new_start(Launch::Prompt("do it".to_string())));
         let prompt_args = std::fs::read_to_string(folder.join("args")).unwrap();
         let prompt_stdin = std::fs::read_to_string(folder.join("stdin")).unwrap();
-        let _ = std::fs::remove_dir_all(&folder);
 
         assert_eq!(skill, Ok("route-x-1/route-x-mr-1".to_string()));
         assert_eq!(prompt, Ok("route-x-1/route-x-mr-1".to_string()));

@@ -477,10 +477,11 @@ fn start_agent(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     use serde_json::json;
+
+    use crate::scratch::Scratch;
 
     use super::*;
     use crate::config::{Config, Route, RouteRole};
@@ -490,7 +491,7 @@ mod tests {
     use crate::workspaces::FakeWorkspaces;
 
     struct Setup {
-        base: PathBuf,
+        base: Scratch,
         store: Store,
         workspaces: FakeWorkspaces,
         config: Config,
@@ -501,8 +502,7 @@ mod tests {
     impl Setup {
         /// `start` is the result of each agent start: `ok`, `busy`, or an error text.
         fn new(name: &str, start: &str) -> Setup {
-            let base = std::env::temp_dir().join(format!("watchd-execute-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&base);
+            let base = Scratch::new("execute", name);
             let store = Store::new(StateDirs::from_base(&base));
             store.ensure_dirs().unwrap();
             let fake = base.join("fake");

@@ -701,9 +701,7 @@ mod tests {
 
     #[test]
     fn new_lines_skips_a_partial_line_and_reads_a_new_file_from_the_top() {
-        let dir = std::env::temp_dir().join(format!("watchd-server-{}-cursor", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::Scratch::new("server", "cursor");
         let path = dir.join("events.jsonl");
         let mut cursor = LogCursor::default();
         std::fs::write(&path, "a\nb").unwrap();

@@ -1674,9 +1674,8 @@ mod tests {
     }
 
     /// A daemon with a managed loop task of the slug `app`, and the wake-up of that task.
-    fn interval_daemon(name: &str) -> (PathBuf, Arc<Daemon>, Arc<Notify>) {
-        let base = std::env::temp_dir().join(format!("watchd-interval-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+    fn interval_daemon(name: &str) -> (crate::scratch::Scratch, Arc<Daemon>, Arc<Notify>) {
+        let base = crate::scratch::Scratch::new("interval", name);
         let fake = base.join("fake");
         std::fs::create_dir_all(&fake).unwrap();
         let dirs = StateDirs::from_base(&base);
@@ -1704,7 +1703,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_poke_that_a_round_answers_leaves_no_wake_up_for_the_next_interval_step() {
-        let (base, daemon, wake) = interval_daemon("answered");
+        let (_scratch, daemon, wake) = interval_daemon("answered");
         daemon.lock().await.poke("app-review-5", "app");
         daemon.lock().await.pokes.clear();
 
@@ -1714,12 +1713,11 @@ mod tests {
             !woken,
             "the interval step ends early: a wake-up of an answered poke is left"
         );
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test]
     async fn a_poke_during_an_interval_step_ends_it() {
-        let (base, daemon, wake) = interval_daemon("during");
+        let (_scratch, daemon, wake) = interval_daemon("during");
         let stepping = {
             let daemon = daemon.clone();
             tokio::spawn(async move { daemon.interval_step(&wake, "app", Duration::from_secs(10)).await })
@@ -1730,7 +1728,6 @@ mod tests {
 
         let woken = tokio::time::timeout(Duration::from_secs(2), stepping).await;
         assert!(woken.is_ok_and(|woken| woken.unwrap()));
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1781,7 +1778,6 @@ mod tests {
         let interval = daemon.interval_after_round("app").await;
 
         assert_eq!(interval, Duration::from_secs(300));
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1805,7 +1801,6 @@ mod tests {
         assert!(woken.is_ok_and(|woken| woken.unwrap()));
         assert!(!daemon.lock().await.quiet_rounds.contains_key("app"));
         assert!(!daemon.interrupted("app").await, "the reset starts a round");
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1822,12 +1817,11 @@ mod tests {
         let woken = daemon.interval_step(&wake, "app", Duration::from_secs(10)).await;
 
         assert!(woken);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test]
     async fn a_quiet_round_adds_one_a_network_error_keeps_the_count_and_activity_resets_it() {
-        let (base, daemon, _) = interval_daemon("count");
+        let (_scratch, daemon, _) = interval_daemon("count");
         let mut memory = daemon.lock().await;
 
         let quiet = CheckEnd::default();
@@ -1847,18 +1841,16 @@ mod tests {
         memory.count_round("app", &active);
 
         assert_eq!((counted, memory.quiet_rounds["app"]), (2, 0));
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test]
     async fn a_poke_resets_the_backoff() {
-        let (base, daemon, _) = interval_daemon("poke-reset");
+        let (_scratch, daemon, _) = interval_daemon("poke-reset");
         let mut memory = daemon.lock().await;
         memory.quiet_rounds.insert("app".to_string(), 3);
 
         memory.poke("app-review-5", "app");
 
         assert!(!memory.quiet_rounds.contains_key("app"));
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

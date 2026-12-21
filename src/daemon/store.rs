@@ -1743,11 +1743,11 @@ mod tests {
     use crate::core::kind::WorkKind;
     use crate::core::watches::HubMode;
     use crate::report::{Add, AddSection};
+    use crate::scratch::Scratch;
 
     #[test]
     fn record_of_an_unknown_format_is_removed_with_a_log_line() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-format", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "format");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         std::fs::write(store.dirs.watch("app"), r#"{"version": 9, "key": "app"}"#).unwrap();
@@ -1766,8 +1766,7 @@ mod tests {
     #[test]
     fn a_failed_delete_at_a_format_change_logs_the_path_and_writes_no_format_file() {
         use std::os::unix::fs::PermissionsExt;
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-reset", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "reset");
         let store = Store::new(StateDirs::from_base(&base));
         let items = store.dirs.watchd.join("items");
         std::fs::create_dir_all(items.join("app")).unwrap();
@@ -1778,7 +1777,6 @@ mod tests {
         let format = store.dirs.watchd.join(FORMAT_FILE).exists();
         let log = std::fs::read_to_string(store.dirs.log()).unwrap_or_default();
         std::fs::set_permissions(items.join("app"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        let _ = std::fs::remove_dir_all(&base);
 
         assert!(!format);
         assert!(log.contains(&format!("{}: not deleted: ", items.display())), "{log}");
@@ -1787,8 +1785,7 @@ mod tests {
 
     #[test]
     fn a_repeat_reset_keeps_the_upgrade_error_of_a_session_that_did_not_wait() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-repeat", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "repeat");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let upgraded = r#"{"version": 5, "harness_pid": 7, "upgraded": true}"#;
@@ -1798,7 +1795,6 @@ mod tests {
         store.reset_on_format_change();
         let s1 = store.session("s1");
         let s2 = store.session("s2");
-        let _ = std::fs::remove_dir_all(&base);
 
         let expected = Session {
             harness_pid: Some(7),
@@ -1811,8 +1807,7 @@ mod tests {
 
     #[test]
     fn sidebar_has_the_status_of_the_role() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-sidebar", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "sidebar");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         for (key, role) in [("app-1-review-5", Role::Theirs), ("app-2", Role::Mine)] {
@@ -1846,8 +1841,7 @@ mod tests {
 
     #[test]
     fn views_have_the_main_worktree_and_the_session_of_the_watch() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-views", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "views");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let hub = Watch {
@@ -1879,8 +1873,7 @@ mod tests {
 
     #[test]
     fn ticket_url_comes_from_config() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-ticket", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "ticket");
         std::fs::create_dir_all(base.join("repo")).unwrap();
         let repo = base.join("repo").canonicalize().unwrap();
         crate::local::git(&repo, &["init", "-q"]).unwrap();
@@ -1918,8 +1911,7 @@ mod tests {
 
     #[test]
     fn put_back_inbox_puts_the_events_before_the_newer_lines() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-put-back", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "put-back");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let line = |row| {
@@ -1939,8 +1931,7 @@ mod tests {
 
     #[test]
     fn put_back_error_gives_the_error_to_the_next_wait_of_the_session() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-put-back-error", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "put-back-error");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let ended = SessionKey {
@@ -1960,8 +1951,7 @@ mod tests {
 
     #[test]
     fn report_has_the_handled_rows_of_its_delivery_and_keeps_the_others() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-routing", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "routing");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let todo = |row: u64| RowEvent {
@@ -1995,8 +1985,7 @@ mod tests {
 
     #[test]
     fn take_ask_gives_the_saved_start_one_time() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-asks", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "asks");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let start = |pipeline: u64| RouteStart {
@@ -2028,8 +2017,7 @@ mod tests {
 
     #[test]
     fn sweep_removes_the_rows_file_of_an_ended_worktree_key() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-sweep-rows", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "sweep-rows");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let key = "app-0123456789ab";
@@ -2044,8 +2032,7 @@ mod tests {
 
     #[test]
     fn sweep_keeps_the_last_delivery_of_a_key_only_until_the_next_wait_of_its_session() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-sweep-last", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "sweep-last");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let (delivered, ended) = ("app-0123456789ab", "app-ba9876543210");
@@ -2065,8 +2052,7 @@ mod tests {
 
     #[test]
     fn report_writes_the_rows_file() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-rows", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "rows");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let input = ReportInput {
@@ -2096,8 +2082,7 @@ mod tests {
 
     #[test]
     fn prune_removes_the_needs_you_rows_of_the_removed_items() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-prune-rows", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "prune-rows");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let key = "app-r-review-7";
@@ -2145,7 +2130,7 @@ mod tests {
             key: key.to_string(),
             slug: "app".to_string(),
             role: Role::Theirs,
-            repo: base.clone(),
+            repo: base.to_path_buf(),
             prs: vec![7],
         };
 
@@ -2157,8 +2142,7 @@ mod tests {
 
     #[test]
     fn hub_prune_removes_the_items_and_rows_of_a_pr_a_day_after_its_end() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-prune-ended", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "prune-ended");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let now = now_seconds();
@@ -2217,7 +2201,7 @@ mod tests {
             key: "app".to_string(),
             slug: "app".to_string(),
             role: Role::Hub,
-            repo: base.clone(),
+            repo: base.to_path_buf(),
             prs: Vec::new(),
         };
 
@@ -2233,8 +2217,7 @@ mod tests {
 
     #[test]
     fn worktree_prune_removes_the_hub_rows_of_the_prs_of_the_watch() {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-prune-watched", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = Scratch::new("store", "prune-watched");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         save(&store.dirs.items("app"), &Items::default()).unwrap();
@@ -2263,7 +2246,7 @@ mod tests {
             key: key.to_string(),
             slug: "app".to_string(),
             role: Role::Theirs,
-            repo: base.clone(),
+            repo: base.to_path_buf(),
             prs: vec![7],
         };
 
@@ -2273,9 +2256,8 @@ mod tests {
         assert_eq!(left, [3, 4]);
     }
 
-    fn artifact_store(name: &str) -> (Store, PathBuf) {
-        let base = std::env::temp_dir().join(format!("watchd-store-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+    fn artifact_store(name: &str) -> (Scratch, Store, PathBuf) {
+        let base = Scratch::new("store", name);
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let path = base.join("wt");
@@ -2286,7 +2268,7 @@ mod tests {
             String::new(),
             &[],
         ));
-        (store, path)
+        (base, store, path)
     }
 
     fn stored(kind: &str, target: &str, work: u64, branch: Option<&str>) -> (String, String, u64, Option<String>) {
@@ -2307,7 +2289,7 @@ mod tests {
 
     #[test]
     fn artifact_gets_the_active_work_and_a_pr_draft_gets_the_branch_of_the_record() {
-        let (store, path) = artifact_store("artifact-branch");
+        let (_scratch, store, path) = artifact_store("artifact-branch");
 
         add(&store, &path, "spec", "/s.md", Some("a/x"));
         store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1));
@@ -2329,7 +2311,7 @@ mod tests {
 
     #[test]
     fn same_artifact_again_adds_nothing() {
-        let (store, path) = artifact_store("artifact-again");
+        let (_scratch, store, path) = artifact_store("artifact-again");
 
         add(&store, &path, "spec", "/s.md", Some("a/x"));
         add(&store, &path, "review", "/r.md", Some("a/x"));
@@ -2343,7 +2325,7 @@ mod tests {
 
     #[test]
     fn old_state_file_loads_into_work_1() {
-        let (store, path) = artifact_store("artifact-old");
+        let (_scratch, store, path) = artifact_store("artifact-old");
         let text = format!(
             r#"{{"version":{FORMAT_VERSION},"path":"{}","repo":"/r","branch":"a/y","key":"k","stack":["a/x","a/y"],"prs":[],"work_kind":"problem","phase":"spec","artifacts":[{{"kind":"spec","target":"/s.md","branch":"a/x","written_at":5}}]}}"#,
             path.display()
@@ -2367,7 +2349,7 @@ mod tests {
 
     #[test]
     fn ended_pr_gets_an_ended_watch() {
-        let (store, path) = artifact_store("ended-watch");
+        let (_scratch, store, path) = artifact_store("ended-watch");
         let target = Target {
             key: "app".to_string(),
             slug: "app".to_string(),
@@ -2406,7 +2388,7 @@ mod tests {
     #[test]
     fn an_ended_watch_stays_only_for_the_work_of_the_worktree() {
         let kept_after = |name: &str, checked_out: &str, ended: &str| {
-            let (store, path) = artifact_store(name);
+            let (_scratch, store, path) = artifact_store(name);
             let on_branch =
                 || WorktreeState::new(path.clone(), path.clone(), Some(checked_out.into()), "k".into(), &[]);
             store.update_worktree(&path, |state| state.set_local(on_branch(), None));

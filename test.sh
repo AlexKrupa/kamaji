@@ -3,6 +3,9 @@ set -euo pipefail
 
 # `cargo test` starts one test binary at a time. Each binary has its own test daemons, so this
 # script starts all binaries at the same time. The arguments go to each binary, as a name filter.
+# Same as `.cargo/config.toml`: `cargo test` sets it, this script does not.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 crate=$(cd "$(dirname "$0")" && pwd)
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT

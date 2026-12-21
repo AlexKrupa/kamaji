@@ -93,12 +93,10 @@ mod tests {
 
     use crate::core::watches::Watch;
     use crate::forge::state::HubState;
+    use crate::scratch::Scratch;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchd-persist-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> Scratch {
+        Scratch::new("persist", name)
     }
 
     const BASH_WATCH: &str =
@@ -106,7 +104,8 @@ mod tests {
 
     #[test]
     fn file_without_version_is_dropped() {
-        let path = scratch("none").join("app.json");
+        let dir = scratch("none");
+        let path = dir.join("app.json");
         std::fs::write(&path, BASH_WATCH).unwrap();
 
         let loaded = load::<Watch>(&path).unwrap();
@@ -116,7 +115,8 @@ mod tests {
 
     #[test]
     fn saved_watch_loads_as_current() {
-        let path = scratch("current").join("app.json");
+        let dir = scratch("current");
+        let path = dir.join("app.json");
         let watch: Watch = serde_json::from_str(BASH_WATCH).unwrap();
 
         save(&path, &watch).unwrap();
@@ -128,7 +128,8 @@ mod tests {
 
     #[test]
     fn saved_watch_with_integer_map_keys_loads_as_current() {
-        let path = scratch("integer-keys").join("app.json");
+        let dir = scratch("integer-keys");
+        let path = dir.join("app.json");
         let state = HubState {
             ended: BTreeMap::from([(6198, 1_700_000_000)]),
             ..HubState::default()
@@ -142,7 +143,8 @@ mod tests {
 
     #[test]
     fn unknown_version_is_dropped_with_a_reason() {
-        let path = scratch("unknown").join("app.json");
+        let dir = scratch("unknown");
+        let path = dir.join("app.json");
         std::fs::write(&path, r#"{"version": 7, "key": "app"}"#).unwrap();
 
         let loaded = load::<Watch>(&path).unwrap();
@@ -163,7 +165,8 @@ mod tests {
 
     #[test]
     fn write_json_never_leaves_a_partial_file() {
-        let path = scratch("atomic").join("app.json");
+        let dir = scratch("atomic");
+        let path = dir.join("app.json");
         std::fs::write(&path, "old content\n").unwrap();
         let mut reader = std::fs::File::open(&path).unwrap();
 

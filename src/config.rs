@@ -496,12 +496,10 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::*;
+    use crate::scratch::Scratch;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("watchd-config-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+    fn scratch(name: &str) -> Scratch {
+        Scratch::new("config", name)
     }
 
     fn git(folder: &Path, args: &[&str]) {
@@ -1008,7 +1006,7 @@ mod tests {
         git(&source, &["commit", "-q", "--allow-empty", "-m", "one"]);
         git(&dir, &["clone", "-q", "--bare", "repo", "bare.git"]);
         git(&dir.join("bare.git"), &["worktree", "add", "-q", "../wt"]);
-        for folder in [dir.clone(), dir.join("bare.git"), dir.join("wt")] {
+        for folder in [dir.to_path_buf(), dir.join("bare.git"), dir.join("wt")] {
             write(&folder.join(".watchd.toml"), "[ticket]\nplaceholder = \"P-0\"\n");
         }
 

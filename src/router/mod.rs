@@ -913,9 +913,7 @@ mod tests {
 
     #[test]
     fn read_facts_finds_the_first_review_report_of_each_pr() {
-        let reviews = std::env::temp_dir().join(format!("watchd-router-{}-reviews", std::process::id()));
-        let _ = std::fs::remove_dir_all(&reviews);
-        std::fs::create_dir_all(&reviews).unwrap();
+        let reviews = crate::scratch::Scratch::new("router", "reviews");
         for name in [
             "2026-10-02-pr-5-b.md",
             "2026-10-01-pr-5-a.md",

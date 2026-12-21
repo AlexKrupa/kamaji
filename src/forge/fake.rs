@@ -200,11 +200,11 @@ impl Forge for FakeForge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
     use std::process::Command;
 
-    fn scratch(name: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("watchd-fake-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn scratch(name: &str) -> (Scratch, PathBuf) {
+        let dir = Scratch::new("fake", name);
         let repo = dir.join("app");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
@@ -221,7 +221,8 @@ mod tests {
         git(&["init", "-q"]);
         git(&["remote", "add", "origin", "https://gitlab.example.com/group/app.git"]);
         std::fs::create_dir_all(dir.join("events")).unwrap();
-        (dir.canonicalize().unwrap(), repo.canonicalize().unwrap())
+        let repo = repo.canonicalize().unwrap();
+        (dir, repo)
     }
 
     fn hub(repo: &Path) -> CheckArgs {
