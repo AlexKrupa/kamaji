@@ -102,10 +102,10 @@ A fine-grained token needs these Read permissions. It needs no `read_api`.
 | Pipeline | Trunk pipelines, PR pipelines, jobs |
 | Label | MR labels |
 
-The realtime socket (`gitlab.realtime`) uses the `glab` token of the host. With no token, it
-connects as an anonymous user, and GitLab rejects the subscriptions of a private project. The
-subscriptions need the scope `api` or `read_api`. A fine-grained token can fail there: then the
-daemon logs the rejected subscription and checks that MR with the forge rounds only.
+The realtime socket uses the `glab` token of the host. With no token, it connects as an anonymous
+user, and GitLab rejects the subscriptions of a private project. The subscriptions need the scope
+`api` or `read_api`. A fine-grained token can fail there: then the daemon logs the rejected
+subscription and checks that MR with the forge rounds only.
 
 ## Config
 
@@ -161,10 +161,6 @@ placeholder = "ABC-0"                           # The ticket id of work with no 
 # The folder name under ~/.config/agents/workflow/ of the workflow plugin
 [workflow]
 adapter = "superpowers"
-
-# An event of a watched MR on the GitLab socket starts a forge round at once
-[gitlab]
-realtime = true
 ```
 
 - Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
@@ -201,8 +197,6 @@ realtime = true
   with no entry prints the same name. `watchd config get phases.<phase>` prints the skill of a phase
   in `phases.toml` of the adapter, resolved this way. A phase that the file does not have is an
   error, exit code 1.
-- `gitlab.realtime` (default `true`): the repo takes part in the realtime socket of its host. Repos
-  of one host share one socket, which subscribes only the MRs of the repos with `true`.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo.
@@ -401,9 +395,9 @@ flowchart TB
   250. A round with no target makes no summary fetch. A failed summary
   fetch fails each check of the round with its error. A network error takes the network path. The
   next round tries again.
-- Realtime socket (`src/cable.rs`): while a repo with `gitlab.realtime` has a watched MR (a PR of
-  the round targets), the daemon keeps one GitLab Action Cable socket for its host,
-  `wss://<host>/-/cable`. The summary fetch gives the database ids of the MRs and the project.
+- Realtime socket (`src/cable.rs`): while a repo has a watched MR (a PR of the round targets), the
+  daemon keeps one GitLab Action Cable socket for its host, `wss://<host>/-/cable`. The summary
+  fetch gives the database ids of the MRs and the project.
   After each forge round, the socket subscribes `mergeRequestMergeStatusUpdated` and
   `Noteable::NotesChannel` for the new watched MRs, and unsubscribes the others. Each event pokes
   the managed loop of the repo. Each `welcome` pokes too, because GitLab sends no events of the

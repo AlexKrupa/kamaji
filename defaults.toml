@@ -27,6 +27,3 @@ notify = false
 adapter = "superpowers"
 
 [skills]
-
-[gitlab]
-realtime = true

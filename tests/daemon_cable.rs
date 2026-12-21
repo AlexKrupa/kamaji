@@ -154,18 +154,6 @@ fn disconnect_before_welcome_is_an_auth_failure_with_no_reconnect_loop() {
 }
 
 #[test]
-fn realtime_off_opens_no_connection() {
-    let (w, cable) = with_cable(Watchd::new());
-    std::fs::write(w.env.repo.join(".watchd.toml"), "[gitlab]\nrealtime = false\n").unwrap();
-
-    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
-
-    let key = w.author_key();
-    assert!(wait_for(10, || w.rounds_of(&key) >= 3), "{}", w.log());
-    assert_eq!(cable.connection_count(), 0, "{}", w.log());
-}
-
-#[test]
 fn rejected_subscription_is_logged_and_not_sent_again() {
     let (w, cable) = with_cable(Watchd::new());
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);

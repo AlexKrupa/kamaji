@@ -1417,8 +1417,8 @@ from a design spec that the user approved.
 
 - W31.1 (spec) An event of a watched MR on the GitLab Action Cable socket starts a forge round of
   its repo within seconds. The forge round stays the only source of events.
-- W31.2 (spec) The config key `gitlab.realtime`, default `true`, turns the socket on for a repo.
-  Repos of one host share one socket, which subscribes only the MRs of the repos with `true`.
+- W31.2 (spec) Repos of one host share one socket, which subscribes only the watched MRs. There is
+  no config key for the socket.
 - W31.3 (spec) The socket uses the `glab` token of the host, and the daemon never logs the token.
   At each forge round, a new `glab` token gives a new connection.
 - W31.4 (spec) After each `welcome`, each repo of the socket gets a forge round, because GitLab

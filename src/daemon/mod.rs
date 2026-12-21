@@ -1312,14 +1312,7 @@ impl Daemon {
         let (Ok(summary), Some(host)) = (cache.summary(), host(repo)) else {
             return;
         };
-        let realtime = {
-            let memory = self.lock().await;
-            block_in_place(|| memory.store.config.get(repo)).gitlab.realtime
-        };
-        match realtime {
-            true => self.cables.update(repo, &host, slug, summary).await,
-            false => self.cables.remove(slug),
-        }
+        self.cables.update(repo, &host, slug, summary).await;
     }
 }
 
