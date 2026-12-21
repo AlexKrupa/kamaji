@@ -13,7 +13,7 @@ A report row and a reply show no bare id. Each id is a URL or a name.
 ## Files
 
 Read this file, the forge file, and the role file of the watch role. All files are in
-`~/.config/agents/references/watch/`.
+`~/.config/agents/watchd/references/`.
 
 - Forge file: the commands of the forge. Select it from the host of the `origin` remote:
   `gitlab.md` for GitLab. If the prompt or a wrapper skill names a different forge file, use that

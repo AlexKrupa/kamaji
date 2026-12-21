@@ -136,7 +136,7 @@ These events wake you only if the watch started as `bot` or `theirs`. A watch th
 - `assigned`: the PR is now `mine`. Do the `assigned` row of the role file of the start role, then
   follow this file.
 - `unassigned`: the PR goes back to its start role. Read its role file in
-  `~/.config/agents/references/watch/` and follow it for this PR.
+  `~/.config/agents/watchd/references/` and follow it for this PR.
 
 ## Comments
 
