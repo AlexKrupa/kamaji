@@ -1658,6 +1658,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     #[test]
     fn inherited_fd_closes_on_the_next_exec() {
@@ -1674,8 +1675,8 @@ mod tests {
     }
 
     /// A daemon with a managed loop task of the slug `app`, and the wake-up of that task.
-    fn interval_daemon(name: &str) -> (crate::scratch::Scratch, Arc<Daemon>, Arc<Notify>) {
-        let base = crate::scratch::Scratch::new("interval", name);
+    fn interval_daemon(name: &str) -> (Scratch, Arc<Daemon>, Arc<Notify>) {
+        let base = Scratch::new("interval", name);
         let fake = base.join("fake");
         std::fs::create_dir_all(&fake).unwrap();
         let dirs = StateDirs::from_base(&base);
