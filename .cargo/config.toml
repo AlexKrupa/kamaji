@@ -1,0 +1,5 @@
+# Test git runs never read the user's git configuration. Its `core.fsmonitor` would start one
+# fsmonitor daemon for each scratch repo.
+[env]
+GIT_CONFIG_GLOBAL = "/dev/null"
+GIT_CONFIG_NOSYSTEM = "1"
