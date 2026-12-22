@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Matcher, Routes, glob_matches};
+use crate::config::{Matcher, Route, Routes, glob_matches};
 use crate::core::items::RowEvent;
 use crate::core::watches::HubMode;
 use crate::forge::event::{Ask, Event, EventKind, FailedJob};
@@ -184,22 +184,20 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
         .iter()
         .map(|routed| Some((match_route(&routed.event, &facts.routes)?, routed.event.number?)))
         .collect();
-    // An `author` route takes the whole PR, also after the round of its start: the other events of
-    // the PR start no built-in agent.
-    let author_taken: BTreeSet<u64> = matched
+    // A route with a PR match takes the whole PR, also after the round of its start: the other
+    // events of the PR start no built-in agent.
+    let pr_taken: BTreeSet<u64> = matched
         .iter()
         .flatten()
         .copied()
         .chain(facts.started.iter().map(|(name, number)| (name.as_str(), *number)))
-        .filter(|(name, _)| {
-            facts
-                .routes
-                .get(name)
-                .is_some_and(|route| matches!(route.matcher(), Some(Matcher::Author(_))))
+        .filter(|(name, _)| match facts.routes.get(name).and_then(Route::matcher) {
+            Some(Matcher::Pr { .. }) => true,
+            Some(Matcher::Label(_) | Matcher::Comment { .. } | Matcher::TrunkJob(_)) | None => false,
         })
         .map(|(_, number)| number)
         .collect();
-    let taken = |routed: &RowEvent| routed.event.number.is_some_and(|number| author_taken.contains(&number));
+    let taken = |routed: &RowEvent| routed.event.number.is_some_and(|number| pr_taken.contains(&number));
     let built_in: Vec<&RowEvent> = events
         .iter()
         .zip(&matched)
@@ -243,7 +241,8 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
 
 /// The first custom route by name with a match of the event. A label event has the detail
 /// `+<label>`, or a list such as `+a, -b` for a watched MR. `author` with a comment is the author
-/// of the comment. `author` alone is the author of the PR, at the `opened` event.
+/// of the comment. `branch` and `author` with no comment are those of the PR, at the `opened`
+/// event.
 pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| {
         let matches = match route.matcher()? {
@@ -258,12 +257,15 @@ pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
                 event.body.as_deref().is_some_and(|body| regex.is_match(body))
                     && author.is_none_or(|author| author == event.actor)
             }
-            Matcher::Author(glob) => {
+            Matcher::Pr { author, branch } => {
                 event.kind == EventKind::Opened
-                    && event
-                        .author
-                        .as_deref()
-                        .is_some_and(|author| glob_matches(&glob, author))
+                    && branch.is_none_or(|glob| glob_matches(&glob, &event.branch))
+                    && author.is_none_or(|glob| {
+                        event
+                            .author
+                            .as_deref()
+                            .is_some_and(|author| glob_matches(&glob, author))
+                    })
             }
             Matcher::TrunkJob(_) => false,
         };
@@ -519,7 +521,7 @@ fn pipeline_id(event: &Event) -> Option<u64> {
 fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| match route.matcher()? {
         Matcher::TrunkJob(glob) => glob_matches(&glob, job).then_some(name),
-        Matcher::Label(_) | Matcher::Comment { .. } | Matcher::Author(_) => None,
+        Matcher::Label(_) | Matcher::Comment { .. } | Matcher::Pr { .. } => None,
     })
 }
 
@@ -860,6 +862,81 @@ mod tests {
         let events = [pr_event(EventKind::Todo, "mentioned", Some("renovate-bot"), 1)];
 
         assert_eq!(actions(&events, &facts), [(1, Action::Dismiss)]);
+    }
+
+    #[test]
+    fn branch_route_takes_an_opened_bot_pr_before_bump() {
+        let facts = with_routes(vec![("major", branch_match("ABC-1/*", None))]);
+        let events = [pr_event(EventKind::Opened, "opened", Some("renovate-bot"), 1)];
+
+        let decisions = actions(&events, &facts);
+
+        assert!(
+            matches!(decisions.as_slice(), [(1, Action::StartRoute(start))] if start.route == "major"),
+            "{decisions:?}"
+        );
+    }
+
+    #[test]
+    fn branch_route_with_no_event_author_starts_the_route() {
+        let facts = with_routes(vec![("major", branch_match("ABC-1/*", None))]);
+        let events = [pr_event(EventKind::Opened, "opened", None, 1)];
+
+        let decisions = actions(&events, &facts);
+
+        assert!(
+            matches!(decisions.as_slice(), [(1, Action::StartRoute(_))]),
+            "{decisions:?}"
+        );
+    }
+
+    #[test]
+    fn branch_and_author_route_starts_only_if_both_match() {
+        let opened = |author| [pr_event(EventKind::Opened, "opened", author, 1)];
+        let both = with_routes(vec![("major", branch_match("ABC-1/*", Some("renovate*")))]);
+        let other_branch = with_routes(vec![("major", branch_match("renovate/*", Some("renovate*")))]);
+
+        let decisions = actions(&opened(Some("renovate-bot")), &both);
+
+        assert!(
+            matches!(decisions.as_slice(), [(1, Action::StartRoute(_))]),
+            "{decisions:?}"
+        );
+        assert_eq!(actions(&opened(Some("bob")), &both), [(1, Action::Dismiss)]);
+        assert_eq!(actions(&opened(None), &both), [(1, Action::AskAgent)]);
+        assert_eq!(
+            actions(&opened(Some("renovate-bot")), &other_branch),
+            [(1, start_bump())]
+        );
+    }
+
+    #[test]
+    fn branch_route_takes_the_other_events_of_the_pr() {
+        let facts = with_routes(vec![("major", branch_match("ABC-1/*", None))]);
+        let events = [
+            pr_event(EventKind::Opened, "opened", Some("bob"), 1),
+            released(pr_event(EventKind::Todo, "review_requested", Some("bob"), 2)),
+        ];
+
+        let decisions = actions(&events, &facts);
+
+        assert!(
+            matches!(decisions.as_slice(), [(1, Action::StartRoute(_)), (2, Action::Dismiss)]),
+            "{decisions:?}"
+        );
+    }
+
+    #[test]
+    fn branch_route_takes_the_events_of_a_later_round() {
+        let facts = Facts {
+            started: BTreeSet::from([("major".to_string(), 5)]),
+            ..with_routes(vec![("major", branch_match("ABC-1/*", None))])
+        };
+        let review = [released(pr_event(EventKind::Todo, "review_requested", Some("bob"), 1))];
+        let mention = [pr_event(EventKind::Todo, "mentioned", Some("renovate-bot"), 1)];
+
+        assert_eq!(actions(&review, &facts), [(1, Action::Dismiss)]);
+        assert_eq!(actions(&mention, &facts), [(1, Action::Dismiss)]);
     }
 
     #[test]
@@ -1208,6 +1285,17 @@ mod tests {
             label: None,
             comment: None,
             author: Some(glob.to_string()),
+            branch: None,
+            trunk_job: None,
+        }
+    }
+
+    fn branch_match(branch: &str, author: Option<&str>) -> Match {
+        Match {
+            label: None,
+            comment: None,
+            author: author.map(str::to_string),
+            branch: Some(branch.to_string()),
             trunk_job: None,
         }
     }
@@ -1217,6 +1305,7 @@ mod tests {
             label: Some(label.to_string()),
             comment: None,
             author: None,
+            branch: None,
             trunk_job: None,
         }
     }
@@ -1226,6 +1315,7 @@ mod tests {
             label: None,
             comment: Some(regex.to_string()),
             author: Some(author.to_string()),
+            branch: None,
             trunk_job: None,
         }
     }
@@ -1396,6 +1486,7 @@ mod tests {
             label: None,
             comment: None,
             author: None,
+            branch: None,
             trunk_job: Some("detekt*".to_string()),
         };
         with_routes(vec![("lint", detekt)])

@@ -349,7 +349,7 @@ from a design spec that the user approved.
   and the router dismisses the other event.
 - W8.13 A bot PR is a PR whose author name or id contains one of the substrings of `bots.authors`
   of the config (default: `renovate`, `dependabot`). The match ignores case. The branch name does
-  not count. A bot PR that no custom `author` route takes is a bump PR.
+  not count. A bot PR that no custom `author` or `branch` route takes is a bump PR.
 - W8.14 For a bump PR, the daemon starts a bump agent that runs the skill and args of
   `routes.bump` of the config (default: the `bump` skill on the PR URL), in a new worktree and
   workspace.
@@ -1288,12 +1288,16 @@ from a design spec that the user approved.
   restart of the daemon. A new hub session gets the ask again with its pending event (W8.5).
 - W28.14 (spec) A custom route has `match` with exactly one kind: `label`, `comment` (a regex that
   is searched in the full body of a note, where `^` and `$` anchor it, with an optional `author`
-  that is the exact author of the note), `trunk-job` (a glob with `*` only), or `author` alone (a
-  glob with `*` only on the PR author, matched at the `opened` event of a PR). `match` is not
-  allowed on `review`, `bump`, and `debug`. A custom route name has only `[a-z0-9-]`. These are
-  config errors: no `match`, a `match` on a built-in route, a bad name, two kinds, `author` with
-  `label` or `trunk-job`, and a bad regex (the error names `routes.<name>.match`). `author` alone is
-  the PR author, and `author` with `comment` is the author of the note.
+  that is the exact author of the note), `trunk-job` (a glob with `*` only), or a PR match. A PR
+  match is `branch`, `author`, or both: globs with `*` only on the source branch and the author of
+  the PR, matched at the `opened` event of a PR. With both globs, both must match, and an event with
+  no author does not match an `author` glob. A route with a PR match takes the whole PR: the router
+  dismisses each other hub event of the PR that matches no custom route, also in a later round.
+  `match` is not allowed on `review`, `bump`, and `debug`. A custom route name has only `[a-z0-9-]`.
+  These are config errors: no `match`, a `match` on a built-in route, a bad name, two kinds,
+  `author` with `label` or `trunk-job`, `branch` with `label`, `comment`, or `trunk-job`, and a bad
+  regex (the error names `routes.<name>.match`). `author` with `comment` is the author of the note,
+  else it is the PR author.
 - W28.15 (spec) Custom routes match before the built-in actions. With two matching custom routes,
   the first name in alphabetical order wins. A failed trunk pipeline starts one agent. After the
   runner retries, it goes to a custom route only if the glob of that route matches each failed job.

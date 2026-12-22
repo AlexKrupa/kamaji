@@ -124,8 +124,8 @@ pub fn route_role(name: &str, route: &Route) -> Role {
     }
 }
 
-/// Exactly one of `label`, `comment`, and `trunk-job`, or `author` alone. `author` with
-/// `comment` is the author of the comment.
+/// Exactly one of `label`, `comment`, `trunk-job`, and a PR match. A PR match is `branch`, `author`,
+/// or both. `author` with `comment` is the author of the comment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Match {
@@ -133,8 +133,10 @@ pub struct Match {
     pub label: Option<String>,
     /// A regex for the body of a comment.
     pub comment: Option<String>,
-    /// The exact author of the comment with `comment`. Alone, a glob for the author of a PR.
+    /// The exact author of the comment with `comment`. Else a glob for the author of a PR.
     pub author: Option<String>,
+    /// A glob for the source branch of a PR.
+    pub branch: Option<String>,
     /// A glob for the name of a failed trunk job.
     pub trunk_job: Option<String>,
 }
@@ -147,16 +149,24 @@ pub enum Matcher {
         author: Option<String>,
     },
     TrunkJob(String),
-    Author(String),
+    /// Globs for a PR that opens. At least one is set, and each set glob must match.
+    Pr {
+        author: Option<String>,
+        branch: Option<String>,
+    },
 }
 
-const NEEDS_ONE: &str = "needs exactly one of label, comment, trunk-job, and author";
+const NEEDS_ONE: &str = "needs exactly one of label, comment, trunk-job, and a PR match (branch, author, or both)";
 
 impl Match {
     fn kind(&self) -> Result<Matcher, String> {
         let author = self.author.clone();
+        let branch = self.branch.clone();
         match (&self.label, &self.comment, &self.trunk_job) {
-            (None, None, None) => author.map(Matcher::Author).ok_or_else(|| NEEDS_ONE.to_string()),
+            (None, None, None) if author.is_some() || branch.is_some() => Ok(Matcher::Pr { author, branch }),
+            (Some(_), None, None) | (None, Some(_), None) | (None, None, Some(_)) if branch.is_some() => {
+                Err("branch goes only with author".to_string())
+            }
             (Some(_), None, None) | (None, None, Some(_)) if author.is_some() => {
                 Err("author needs a comment".to_string())
             }
@@ -859,10 +869,51 @@ mod tests {
             label: None,
             comment: None,
             author: Some("copy-bot*".to_string()),
+            branch: None,
             trunk_job: None,
         };
 
-        assert!(matches!(matcher.kind(), Ok(Matcher::Author(glob)) if glob == "copy-bot*"));
+        assert!(matches!(
+            matcher.kind(),
+            Ok(Matcher::Pr { author: Some(author), branch: None }) if author == "copy-bot*"
+        ));
+    }
+
+    #[test]
+    fn branch_match_parses_alone_and_with_author() {
+        let dir = scratch("branch");
+        let repo = repo(&dir);
+        write(
+            &repo.join(".watchd.toml"),
+            "[routes.a]\nskill = \"s\"\nmatch = { branch = \"renovate/major-*\" }\n\
+             [routes.b]\nskill = \"s\"\nmatch = { branch = \"renovate/*\", author = \"renovate*\" }\n",
+        );
+
+        let config = load_from(&dir.join("user.toml"), &repo).unwrap();
+
+        let matchers: Vec<Option<Matcher>> = config.routes.custom().map(|(_, route)| route.matcher()).collect();
+        assert!(matches!(
+            &matchers[0],
+            Some(Matcher::Pr { author: None, branch: Some(branch) }) if branch == "renovate/major-*"
+        ));
+        assert!(matches!(
+            &matchers[1],
+            Some(Matcher::Pr { author: Some(author), branch: Some(branch) })
+                if author == "renovate*" && branch == "renovate/*"
+        ));
+    }
+
+    #[test]
+    fn branch_with_another_kind_is_an_error() {
+        for kind in ["label", "comment", "trunk-job"] {
+            let text = project_error(
+                &format!("branch-{kind}"),
+                &format!("[routes.major]\nskill = \"fix\"\nmatch = {{ branch = \"a\", {kind} = \"x\" }}\n"),
+            );
+
+            assert!(text.contains("routes.major.match"), "{kind}: {text}");
+            assert!(text.contains("branch goes only with author"), "{kind}: {text}");
+        }
     }
 
     #[test]

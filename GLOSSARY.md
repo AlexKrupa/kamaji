@@ -51,7 +51,7 @@ the GitLab-specific files use GitLab words.
 | to-do | A forge notification that asks the user to act, for example a mention or a review request |
 | review request | A to-do that asks the user to review a PR |
 | bot PR | A PR from a bot author (`bots.authors`) |
-| bump PR | A bot PR that no custom `author` route takes. The `bump` route starts an agent for it. |
+| bump PR | A bot PR that no custom `author` or `branch` route takes. The `bump` route starts an agent for it. |
 
 ## Watch
 

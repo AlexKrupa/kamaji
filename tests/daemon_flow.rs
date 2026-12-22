@@ -943,6 +943,27 @@ fn trunk_pipeline_with_only_jobs_of_a_route_starts_the_route() {
     );
 }
 
+#[test]
+fn opened_pr_on_a_matching_branch_starts_the_route_and_no_bump() {
+    let w = hub_with_config(
+        "\n[routes.major]\nmatch = { branch = \"renovate/*\" }\nskill = \"major-bump\"\nargs = \"{url}\"\nrole = \"bot\"\n",
+    );
+    let starts = || -> Vec<String> {
+        let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
+        calls
+            .lines()
+            .filter(|line| line.starts_with("start_"))
+            .map(str::to_string)
+            .collect()
+    };
+
+    w.events("app", &[BUMP_OPENED.to_string()]);
+    assert!(wait_for(10, || !starts().is_empty()), "{}", w.log());
+    w.managed_rounds(2);
+
+    assert_eq!(starts(), ["start_agent renovate/bar-3.x major-bump u/21"]);
+}
+
 fn hub_inbox(w: &Watchd) -> Vec<serde_json::Value> {
     w.state()["inbox"]["app"].as_array().cloned().unwrap_or_default()
 }

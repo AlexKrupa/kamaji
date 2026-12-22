@@ -455,7 +455,7 @@ impl Daemon {
                         .custom()
                         .filter_map(|(_, route)| match route.matcher() {
                             Some(Matcher::Label(label)) => Some(label),
-                            Some(Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Author(_)) | None => None,
+                            Some(Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Pr { .. }) | None => None,
                         })
                         .collect();
                     (memory.store.item_prs(&target.key), labels)

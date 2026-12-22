@@ -155,6 +155,8 @@ ask = "Is a flaky-test agent open for this MR?"  # Optional
 match = { label = "flaky" }                      # Or { comment = "^/fix", author = "anna" }
                                                  # Or { trunk-job = "detekt*" }
                                                  # Or { author = "copy-bot*" }, the PR author
+                                                 # Or { branch = "renovate/major-*" }, the PR source
+                                                 # branch, alone or with the PR author
 
 # No defaults
 [ticket]
@@ -187,13 +189,19 @@ adapter = "superpowers"
   - `comment`: a regex that is searched in the full body of a note (`^` and `$` anchor it). The
     optional `author` must be the exact author of the note.
   - `trunk-job`: a glob with `*` only, for the name of a failed trunk job.
-  - `author`, with no `comment`: a glob with `*` only on the author of the PR. It matches at the
-    `opened` event of the PR, and it takes the PR before the built-in `bump` route. It lets a custom
-    route take bot PRs that are not dependency bumps.
+  - `branch`, `author`, or both, with no `comment`: globs with `*` only on the source branch and the
+    author of the PR. `*` also matches `/`, and case counts. With both globs, both must match. An
+    event with no author does not match an `author` glob.
+    - They match at the `opened` event of the PR. Own PRs have no `opened` event, and a new route
+      starts no agent for the PRs that the hub already knows.
+    - The route takes the whole PR before the built-in routes: the other events of the PR start no
+      `bump` and no `review` agent, also in a later round. For example, a route can take bot PRs
+      that are not dependency bumps, or only major bumps.
+    - A branch name does not prove who opened the PR. Add `author` if the author is important.
 - Config errors of routes: no `match`, a `match` on a built-in route, a bad name, two kinds in one
-  `match`, `author` with `label` or `trunk-job`, and a bad regex (the error names
-  `routes.<name>.match`). `author` alone is the PR author, and `author` with `comment` is the author
-  of the note.
+  `match`, `author` with `label` or `trunk-job`, `branch` with `label`, `comment`, or `trunk-job`,
+  and a bad regex (the error names `routes.<name>.match`). `author` with `comment` is the author of
+  the note, else it is the PR author.
 - `artifacts.reviews`: the router looks for the review report of a PR, the first
   `*-pr-<number>-*.md` file in this folder. A PR with a report gets no review agent, and its row
   shows `Already reviewed: <path>`. `{repo}` is the repo slug, and a leading `~/` is the home
