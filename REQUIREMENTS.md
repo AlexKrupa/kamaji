@@ -281,8 +281,7 @@ from a design spec that the user approved.
   gone: PATH`.
 - W6.28 (spec) `watchd watch` gives the watch its role one time. With `--review`, a worktree with
   the role `bot` or `mine` gives that role, else the role is `theirs`. The roles are `hub`, `mine`,
-  `theirs`, and `bot`. A state file with the old role `author` or `debug` reads as `mine`, `review`
-  reads as `theirs`, and `bump` reads as `bot`.
+  `theirs`, and `bot`.
 - W6.29 (spec) The watch key comes from `--review` and the PR number, not from the role. With
   `--review`, the key is the review key `<author key>-review-<number>`, for each role. With no
   `--review`, the key is the author key, and the hub has its repo slug. A `bot` or `theirs` watch
@@ -889,7 +888,7 @@ from a design spec that the user approved.
   of the user.
 - W19.29 The hub status values are `todo` while a review request or mention is pending, and
   `pipeline-failed` while the newest trunk pipeline failed. The status value `trunk-failed` does not
-  exist: a state file with it reads as `pipeline-failed`.
+  exist.
 - W19.30 After an agent session ends, the sidebar still shows the status of the PRs of its worktree.
 - W19.31 A worktree with a stack of 2 or more own branches shows a `stack` glyph.
 - W19.32 The `stack` glyph shows for the full life of the workspace, not only while a watch is live.
@@ -927,8 +926,7 @@ from a design spec that the user approved.
   the value. Each local round puts each stack branch that is in no work into the work of the
   nearest branch below it that has a work, else of the nearest branch above it, else into the
   active work. A branch that is not in the git-spice stack goes to the active work. A branch stays
-  in its work after it leaves the stack. A state file from before works loads with its kind, its
-  stack, and its artifacts in work 1.
+  in its work after it leaves the stack.
 - W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter in `workflow.adapter`,
   with the worktree as its current folder. Output `N M` gives `N/M` for `implement`. Other output,
   a missing script, or a failure gives no progress.
@@ -1235,8 +1233,6 @@ from a design spec that the user approved.
   no ticket id. A tracker URL in the message still gives the ticket and its site. A repo with no
   `ticket.url` gets a hint to add the ticket config in two cases: `/work` gets a ticket id from the
   message or the branch name, or a branch name has a ticket id when `/hub` starts.
-  `migrate-ticket-config.sh` moves `watchd.ticketUrl` of each managed repo to the project file, one
-  time on each computer.
 - W27.10 (spec) If the file time of the PR draft of a branch with an open PR is newer than the last
   change of the PR title or description, the draft shows. Else the draft hides. The forge state of
   a PR has the time of that change, and the time of the first check for a new PR. A PR draft of a
@@ -1351,9 +1347,8 @@ from a design spec that the user approved.
 - W29.2 (spec) The PR state stores the assignees. If the user joins the assignees of a watched PR,
   the event `assigned` comes. If the user leaves them, the event `unassigned` comes. The first check
   of a PR only saves the assignees, and the assignees of other users give no event.
-- W29.3 (spec) The watch state stores `first_role`, the role at the start of the watch. A state file
-  with no `first_role` reads it as the role. A new watch for the same key keeps the `first_role` of
-  the old watch.
+- W29.3 (spec) The watch state stores `first_role`, the role at the start of the watch. A new
+  watch for the same key keeps the `first_role` of the old watch.
 - W29.4 (spec) On `assigned` for a `bot` or `theirs` watch, the role of the watch and the role of
   the worktree become `mine`. The watch key stays the review key. In a `theirs` worktree, the branch
   starts to track with git-spice, and the constraints of `review-pr` end. The event wakes the agent.

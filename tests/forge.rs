@@ -410,7 +410,7 @@ fn trunk_pipeline() -> &'static Checks {
         env.run(&[]);
         env.fixture("pipelines", &failed_pipeline(75, "failed"));
         c.check("failure after a pass: previous success", "success", each(&env.run(&[]).out, "previous"));
-        env.write_forge_state("app", r#"{"version": 5, "todos": [], "prs": {}, "trunk_pipeline": null}"#);
+        env.write_forge_state("app", r#"{"version": 5, "todos": [], "prs": {}, "trunk_pipeline": null, "trunk_seen": []}"#);
         c.check("saved null pipeline: event with previous null", "null", each(&env.run(&[]).out, "previous"));
         env.fixture("pipelines", &failed_pipeline(88123, "failed"));
         env.fixture("jobs_88123", r#"[{"id": 501, "name": "unit-tests", "failure_reason": "script_failure"}]"#);
@@ -2141,7 +2141,7 @@ fn forge_debug_run_does_not_change_the_state() {
     let key = author_key(&env);
     env.write_forge_state(
         &key,
-        r#"{"version": 5, "prs": {"5": {"state": "opened", "pipeline": {"id": 50, "status": "success"}}}}"#,
+        r#"{"version": 5, "prs": {"5": {"state": "opened", "text_changed_at": 0, "pipeline": {"id": 50, "status": "success"}}}}"#,
     );
     let saved = std::fs::read(env.forge_state(&key)).unwrap();
     gql(&env, 5, pipeline(51, "SUCCESS"));
@@ -2160,7 +2160,7 @@ fn pr_check_reads_the_summary() {
     let env = TestEnv::new();
     env.write_forge_state(
         &author_key(&env),
-        r#"{"version": 5, "prs": {"5": {"state": "opened", "pipeline": {"id": 50, "status": "success"}}}}"#,
+        r#"{"version": 5, "prs": {"5": {"state": "opened", "text_changed_at": 0, "pipeline": {"id": 50, "status": "success"}}}}"#,
     );
     gql(&env, 5, pipeline(51, "SUCCESS"));
     env.clear_calls();

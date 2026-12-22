@@ -857,15 +857,8 @@ const TRUNK_WINDOW: usize = 20;
 
 /// The known trunk pipeline ids and the lowest id that can give an event. `None` for a first check.
 fn old_trunk_seen(old: &HubState) -> Option<(Vec<u64>, u64)> {
-    match (&old.trunk_seen, &old.trunk_pipeline) {
-        (Some(seen), _) => Some((seen.clone(), seen.iter().min().copied().unwrap_or(0))),
-        // A state from before `trunk_seen`: the saved pipeline id is the lower limit.
-        (None, Some(saved)) => {
-            let id = saved.as_ref().map_or(0, |saved| saved.id);
-            Some((vec![id], id))
-        }
-        (None, None) => None,
-    }
+    let seen = old.trunk_seen.as_ref()?;
+    Some((seen.clone(), seen.iter().min().copied().unwrap_or(0)))
 }
 
 /// A retried pipeline leaves the fetch while it runs. It stays known until the window passes it,
@@ -1725,40 +1718,10 @@ mod tests {
     }
 
     #[test]
-    fn hub_trunk_state_of_the_older_format_reports_the_ids_above_the_saved_id() {
-        let old: HubState =
-            serde_json::from_value(json!({"todos": [], "trunk_pipeline": {"id": 72, "status": "success"}})).unwrap();
-
-        let input = pipelines_input(&[(74, "failed"), (73, "failed"), (72, "success"), (71, "failed")]);
-        let (_, events) = hub_compare(&input, Some(&old), &[]);
-
-        assert_eq!(
-            trunk_details(&events),
-            vec![
-                ("pipeline 73 failed".to_string(), previous("success")),
-                ("pipeline 74 failed".to_string(), previous("failed")),
-            ]
-        );
-    }
-
-    #[test]
     fn hub_first_trunk_check_gives_no_event() {
         let (state, events) = hub_compare(&pipelines_input(&[(71, "failed")]), Some(&HubState::default()), &[]);
 
         assert!(trunk_details(&events).is_empty());
         assert_eq!(state.trunk_seen, Some(vec![71]));
-    }
-
-    #[test]
-    fn hub_trunk_pipeline_below_saved_id_gives_no_event() {
-        let old: HubState =
-            serde_json::from_value(json!({"todos": [], "trunk_pipeline": {"id": 72, "status": "success"}})).unwrap();
-        let input = pipelines_input(&[(69, "failed")]);
-        let (state, events) = hub_compare(&input, Some(&old), &[]);
-        assert!(events.is_empty());
-        assert_eq!(
-            serde_json::to_string(&state.trunk_pipeline).unwrap(),
-            r#"{"id":72,"status":"success"}"#
-        );
     }
 }

@@ -262,10 +262,10 @@ fn network_down() -> &'static Checks {
 }
 
 /// The state folder of a daemon of an older format: a hub watch of the session, a watch of session
-/// `s8` in the old folder `subs/`, an event in the inbox that the session did not get, a
+/// `s8` that the current format cannot read, an event in the inbox that the session did not get, a
 /// session whose watch the user stopped, and the files that a format change keeps.
 fn old_state(w: &Watchd, format: Option<&str>) {
-    for folder in ["watches", "subs", "sessions", "inbox"] {
+    for folder in ["watches", "sessions", "inbox"] {
         std::fs::create_dir_all(w.watchd.join(folder)).unwrap();
     }
     if let Some(format) = format {
@@ -274,23 +274,23 @@ fn old_state(w: &Watchd, format: Option<&str>) {
     std::fs::write(w.watchd.join("daemon.lock"), "").unwrap();
     std::fs::write(w.watchd.join("watchd.log"), "old line\n").unwrap();
     let id = w.session_id();
-    // `role` makes this version-4 watch readable: it tests the reset path that keeps readable
-    // watches.
+    // `role` and `first_role` make this version-4 watch readable: it tests the reset path that
+    // keeps readable watches.
     let watch = json!({
-        "version": 4, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub", "prs": [],
-        "interval": 1, "session": id, "ended_prs": [],
+        "version": 4, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
+        "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": id, "ended_prs": [],
     });
     // A readable file in `watches/` tests the later reset path, which keeps readable watches.
     std::fs::write(w.watchd.join("watches/app.json"), watch.to_string()).unwrap();
     let old = json!({
         "version": 4, "key": "old", "slug": "app", "repo": w.env.repo, "mode": "hub", "prs": [],
-        "interval": 1, "session": "s8", "ended_prs": [],
+        "session": "s8", "ended_prs": [],
     });
-    std::fs::write(w.watchd.join("subs/old.json"), old.to_string()).unwrap();
-    let session = json!({"version": 4, "owner_pid": w.session_pid(), "owner_gone_at": null});
+    std::fs::write(w.watchd.join("watches/old.json"), old.to_string()).unwrap();
+    let session = json!({"version": 4, "harness_pid": w.session_pid(), "harness_gone_at": null});
     std::fs::write(w.watchd.join(format!("sessions/{id}.json")), session.to_string()).unwrap();
     std::fs::write(w.watchd.join("sessions/stopped.json"), session.to_string()).unwrap();
-    let other = json!({"version": 4, "owner_pid": std::process::id(), "owner_gone_at": null});
+    let other = json!({"version": 4, "harness_pid": std::process::id(), "harness_gone_at": null});
     std::fs::write(w.watchd.join("sessions/s8.json"), other.to_string()).unwrap();
     let routed = ev("pipeline", 5).replacen('}', r#","row":1}"#, 1);
     std::fs::write(w.watchd.join("inbox/app.jsonl"), format!("{routed}\n")).unwrap();
@@ -551,18 +551,6 @@ fn a_new_session_id_of_the_same_harness_process_after_an_upgrade_gets_the_upgrad
 
     assert_eq!(cleared.code, 1, "{}", cleared.err);
     assert!(cleared.err.contains(UPGRADE_TEXT), "{}", cleared.err);
-}
-
-#[test]
-fn a_watch_file_in_the_old_folder_gives_its_session_an_error_that_names_the_watch_command() {
-    let w = Watchd::new();
-    old_state(&w, Some("4"));
-
-    let run = w.run(w.as_session(w.wait_command(), "s8", std::process::id()));
-
-    assert_eq!(run.code, 1, "{}", run.err);
-    assert!(run.err.contains("`watchd watch`"), "{}", run.err);
-    assert!(!w.watchd.join("subs").exists());
 }
 
 #[test]

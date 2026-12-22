@@ -99,8 +99,7 @@ mod tests {
         Scratch::new("persist", name)
     }
 
-    const BASH_WATCH: &str =
-        r#"{"key":"app","slug":"app","repo":"/r","role":"hub","prs":[],"interval":120,"session":"s","ended_prs":[]}"#;
+    const BASH_WATCH: &str = r#"{"key":"app","slug":"app","repo":"/r","role":"hub","first_role":"hub","prs":[],"max_interval_seconds":120,"session":"s","ended_prs":[]}"#;
 
     #[test]
     fn file_without_version_is_dropped() {

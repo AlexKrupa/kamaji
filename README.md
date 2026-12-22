@@ -305,8 +305,7 @@ sequenceDiagram
 - Role: `watchd watch` gives the watch its role one time. With `--review`, the role is the role of
   the worktree if it is `bot` or `mine`, else `theirs`. With no `--review`, the role is `hub` in
   the main worktree on trunk with no `--pr`, else `mine`. The roles are `hub`, `mine`, `theirs`,
-  and `bot`. A state file with the old role `author` or `debug` reads as `mine`, `review` reads as
-  `theirs`, and `bump` reads as `bot`.
+  and `bot`.
 - Key: `--review` and the PR number give the key `<author key>-review-<number>`, for each role.
   A watch with a review key acts as a review watch. A `bot` or `theirs` watch needs a PR number.
 - Assignment: the forge round reads the assignees of each PR. If the user joins them, the event
@@ -373,8 +372,7 @@ flowchart TB
   the kind of the active work, the newest one, and starts a work if there is none. Each local round
   puts each stack branch that is in no work into the work of the nearest branch below it that has a
   work, else of the nearest branch above it, else into the active work. A branch stays in its work
-  after it leaves the stack. A state file from before works loads with its kind, stack, and
-  artifacts in work 1.
+  after it leaves the stack.
 - Artifacts: the mod sends each `Write` and `Edit` of a file under `~/.ai/<repo>/<folder>/`, and a
   `Read` of a handoff, with `watchd artifact <kind> <path>`. The entry gets the active work. A PR
   draft also gets the branch that git reads at the time of the call. The daemon reads the file time
@@ -401,9 +399,7 @@ flowchart TB
   for the interval: 120 seconds with a live agent of the repo, 900 seconds with none. After each
   quiet round (no event, no move of trunk, no failed check), the interval doubles, up to the
   smallest `--max-interval` of the live agents (default: 2 minutes). With a cap of 120 seconds or
-  less, the interval is the cap and does not double. A watch from before `--max-interval` gets the
-  default cap, and the client ignores the old `--interval` flag. A running watch keeps its stored
-  cap. A `wait` of a session sets the interval back to 120 seconds, or to the shorter cap. A poke
+  less, the interval is the cap and does not double. A running watch keeps its stored cap. A `wait` of a session sets the interval back to 120 seconds, or to the shorter cap. A poke
   sets the interval back too, and ends it early. After a network error or a system sleep, the loop
   waits for the network.
 - Summary fetch: a forge round with a target starts with one `glab api graphql` call for each 50
@@ -468,8 +464,7 @@ flowchart TB
     `unaddressed-to-you`, `changes-requested`, `conflict`, `pipeline-failed`, `new-commits`,
     `mergeable`, and `draft`. The sidebar line has it as `status_order`, and `sidebar.jq` sorts the
     values of all watches of a worktree by it. A failed trunk pipeline of the hub
-    is also `pipeline-failed`. A state file with the old value `trunk-failed` reads as
-    `pipeline-failed`. All roles write `unaddressed` for a thread that waits for the user.
+    is also `pipeline-failed`. All roles write `unaddressed` for a thread that waits for the user.
   - Errors: after a permanent error, or after 5 other errors in a row, the check ends the watch of
     its key. A network error does not count. Two cases make a network error: the text matches a
     pattern in `src/interval.rs`, or `nc` cannot reach port 443 of the GitLab host. For example,
@@ -724,8 +719,5 @@ path for the old format.
   start. It keeps only `daemon.lock`, `daemon.pid`, `daemon.sock`, `watchd.log`, `forge/`, and the
   watches that the new format can read. These watches continue with no client action. The next
   `wait` of each session with a deleted watch gets an error that tells the agent to run
-  `watchd watch` again. The old watch folder `subs/` of format 4 counts as unreadable. A forge state
-  file of a different version goes away at its next read, and the next check is a first check.
-- Ticket config: `migrate-ticket-config.sh` moves the git config key `watchd.ticketUrl` of each
-  managed repo to `ticket.url` of its project file, and lists the agent instruction files with a
-  placeholder id for a move by hand. Run it one time on each computer.
+  `watchd watch` again. A forge state file of a different version goes away at its next read, and
+  the next check is a first check.

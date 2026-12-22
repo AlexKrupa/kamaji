@@ -90,8 +90,7 @@ pub struct Artifact {
 pub struct StoredArtifact {
     pub kind: String,
     pub target: String,
-    /// The id of the work. 0 in a state from before works, until the upgrade puts it into work 1.
-    #[serde(default)]
+    /// The id of the work.
     pub work: u64,
     pub branch: Option<String>,
 }
@@ -522,7 +521,7 @@ fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
 /// the user edits the draft again.
 fn is_draft_shown(pr_draft: &Dated, pr: Option<&PrState>) -> bool {
     match pr {
-        Some(pr) => Some(pr_draft.modified) > pr.text_changed_at,
+        Some(pr) => pr_draft.modified > pr.text_changed_at,
         None => true,
     }
 }
@@ -1038,7 +1037,7 @@ mod tests {
         let forge = forge(
             410,
             PrState {
-                text_changed_at: Some(100),
+                text_changed_at: 100,
                 ..open_pr(None)
             },
         );

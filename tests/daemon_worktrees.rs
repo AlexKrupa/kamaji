@@ -247,8 +247,8 @@ fn client_folder_drops_a_gone_repo() {
 fn daemon_start_adds_the_repo_of_each_watch() {
     let w = Watchd::new();
     let watch = json!({
-        "version": 5, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub", "prs": [],
-        "interval": 120, "session": w.session_id(),
+        "version": 5, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
+        "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": w.session_id(),
     });
     w.write_state("watches/app.json", &watch.to_string());
 

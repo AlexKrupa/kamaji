@@ -777,12 +777,7 @@ fn new_state(pr: &NormPr, old: &PrState, me: &str, now: i64) -> PrState {
         head: pr.head.clone(),
         resolved: Some(pr.resolved_mine.iter().map(|thread| thread.id.clone()).collect()),
         url: Some(pr.url.clone()),
-        // A state from before this field gets the time of its next check.
-        text_changed_at: if same_text {
-            old.text_changed_at.or(Some(now))
-        } else {
-            Some(now)
-        },
+        text_changed_at: if same_text { old.text_changed_at } else { now },
         // A push gets one check interval, because GitLab creates its pipeline after the push.
         no_pipeline_head: if missing_pipeline(pr).is_some() && old.head == pr.head {
             pr.head.clone()
@@ -1437,10 +1432,7 @@ pub(super) mod tests {
         let (_, title_at) = at(&pr(|pr| pr["title"] = json!("New")), Some(&same), 30);
         let (_, description_at) = at(&pr(|pr| pr["description"] = json!("New")), Some(&same), 40);
 
-        assert_eq!(
-            (first_at, same_at, title_at, description_at),
-            (Some(10), Some(10), Some(30), Some(40))
-        );
+        assert_eq!((first_at, same_at, title_at, description_at), (10, 10, 30, 40));
     }
 
     #[test]

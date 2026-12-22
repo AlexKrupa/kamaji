@@ -3,17 +3,13 @@ use serde::{Deserialize, Serialize};
 /// The folder of the role files: `references/` of the watchd folder.
 const ROLE_FOLDER: &str = "~/.config/agents/watchd/references";
 
-/// What an agent does. A worktree keeps its role also with no agent. The old names `author`,
-/// `review`, and `debug` still read from old state files.
+/// What an agent does. A worktree keeps its role also with no agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Hub,
-    #[serde(alias = "author", alias = "debug")]
     Mine,
-    #[serde(alias = "review")]
     Theirs,
-    #[serde(alias = "bump")]
     Bot,
 }
 
@@ -49,15 +45,5 @@ mod tests {
         for role in [Role::Hub, Role::Mine, Role::Theirs, Role::Bot] {
             assert_eq!(serde_json::to_value(role).unwrap(), role.as_str());
         }
-    }
-
-    #[test]
-    fn reads_old_role_names() {
-        let read = |name: &str| serde_json::from_str::<Role>(&format!("\"{name}\"")).unwrap();
-
-        assert_eq!(read("author"), Role::Mine);
-        assert_eq!(read("review"), Role::Theirs);
-        assert_eq!(read("debug"), Role::Mine);
-        assert_eq!(read("bump"), Role::Bot);
     }
 }

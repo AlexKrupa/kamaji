@@ -29,7 +29,6 @@ pub fn default_max_interval_seconds() -> u64 {
 
 /// A key has one watch, of the session that watched the key last.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(from = "StoredWatch")]
 pub struct Watch {
     pub key: String,
     pub slug: String,
@@ -39,9 +38,7 @@ pub struct Watch {
     /// The role at the start of the watch.
     pub first_role: Role,
     pub prs: Vec<u64>,
-    /// The longest interval between two forge rounds of the repo. An older watch has a fixed
-    /// `interval` instead, and gets the default cap.
-    #[serde(default = "default_max_interval_seconds")]
+    /// The longest interval between two forge rounds of the repo.
     pub max_interval_seconds: u64,
     pub session: String,
     #[serde(default)]
@@ -51,44 +48,6 @@ pub struct Watch {
     pub events: Vec<EventKind>,
     #[serde(default, skip_serializing_if = "HubMode::is_auto")]
     pub hub_mode: HubMode,
-}
-
-/// A watch file. In an old file with no `first_role`, `role` takes its place.
-#[derive(Deserialize)]
-struct StoredWatch {
-    key: String,
-    slug: String,
-    repo: PathBuf,
-    role: Role,
-    first_role: Option<Role>,
-    prs: Vec<u64>,
-    #[serde(default = "default_max_interval_seconds")]
-    max_interval_seconds: u64,
-    session: String,
-    #[serde(default)]
-    ended_prs: Vec<u64>,
-    #[serde(default)]
-    events: Vec<EventKind>,
-    #[serde(default)]
-    hub_mode: HubMode,
-}
-
-impl From<StoredWatch> for Watch {
-    fn from(stored: StoredWatch) -> Watch {
-        Watch {
-            key: stored.key,
-            slug: stored.slug,
-            repo: stored.repo,
-            role: stored.role,
-            first_role: stored.first_role.unwrap_or(stored.role),
-            prs: stored.prs,
-            max_interval_seconds: stored.max_interval_seconds,
-            session: stored.session,
-            ended_prs: stored.ended_prs,
-            events: stored.events,
-            hub_mode: stored.hub_mode,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -187,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_watch_with_no_hub_mode_loads_as_auto() {
-        let json = r#"{"key":"k","slug":"app","repo":"/r","role":"hub","prs":[],"interval":120,"session":"s"}"#;
+        let json = r#"{"key":"k","slug":"app","repo":"/r","role":"hub","first_role":"hub","prs":[],"max_interval_seconds":120,"session":"s"}"#;
 
         let watch: Watch = serde_json::from_str(json).unwrap();
 
@@ -233,27 +192,9 @@ mod tests {
     }
 
     #[test]
-    fn a_watch_with_no_first_role_starts_with_its_role() {
-        let line = r#"{"key":"k","slug":"app","repo":"/r","role":"theirs","prs":[5],"session":"s"}"#;
-
-        let watch: Watch = serde_json::from_str(line).unwrap();
-
-        assert_eq!(watch.first_role, Role::Theirs);
-    }
-
-    #[test]
     fn watch_has_the_fields_of_the_bash_client() {
         let line = r#"{"key":"app-1-review-5","slug":"app","repo":"/r","role":"mine","first_role":"bot","prs":[5],"max_interval_seconds":600,"session":"s","ended_prs":[]}"#;
         let watch: Watch = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&watch).unwrap(), line);
-    }
-
-    #[test]
-    fn an_old_watch_with_an_interval_gets_the_default_cap() {
-        let line = r#"{"key":"k","slug":"app","repo":"/r","role":"hub","prs":[],"interval":120,"session":"s"}"#;
-
-        let watch: Watch = serde_json::from_str(line).unwrap();
-
-        assert_eq!(watch.max_interval_seconds, DEFAULT_MAX_INTERVAL_SECONDS);
     }
 }

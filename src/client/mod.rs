@@ -59,10 +59,6 @@ impl WatchArgs {
                         .and_then(|minutes| minutes.checked_mul(60))
                         .ok_or("--max-interval needs minutes")?;
                 }
-                // The fixed interval of older watch commands, which sessions still run.
-                "--interval" => {
-                    args.next();
-                }
                 "--session" => parsed.session = Some(session_id(args.next())?),
                 "--reset" => parsed.reset = true,
                 "--review" => parsed.review = true,
@@ -886,7 +882,6 @@ mod tests {
         assert_eq!(parse(&["--max-interval", "30"]), Ok(1800));
         assert_eq!(parse(&["--max-interval", "0"]), needs);
         assert_eq!(parse(&["--max-interval", "1m"]), needs);
-        assert_eq!(parse(&["--interval", "120"]), Ok(120));
     }
 
     fn parse_events(flags: &[&str]) -> Result<Vec<EventKind>, String> {

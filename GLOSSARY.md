@@ -135,7 +135,7 @@ and sets the kind. Each term answers one question.
 | Term | Definition |
 | --- | --- |
 | ownership | Whose code the work is: `mine` (I push) or `theirs` (I give feedback). It is also the role of a work agent. `mine` work ends with a PR or a report. `theirs` work ends with feedback. |
-| kind | What sort of work it is (`WorkKind`, `work_kind`). `watchd kind` sets it. |
+| kind | What sort of work it is (`WorkKind`). `watchd kind` sets it. |
 | `change` | A kind: a feature or a refactor. Entry phase: `design`. |
 | `problem` | A kind: a bug, a flaky test, or a failed trunk pipeline. Entry phase: `diagnose`. The diagnosis is the spec. |
 | `question` | A kind: a spike. Entry phase: `probe`. It ends with a report. |

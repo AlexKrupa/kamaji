@@ -53,9 +53,6 @@ pub struct WorktreeState {
     /// Oldest first. The last one is the active work.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub works: Vec<Work>,
-    /// Only in a state file from before `works`.
-    #[serde(default, rename = "work_kind", skip_serializing)]
-    pub old_work_kind: Option<WorkKind>,
     /// The end of the last agent.
     #[serde(default)]
     pub stage: Option<Stage>,
@@ -277,7 +274,6 @@ impl WorktreeState {
             role: None,
             first_role: None,
             works: Vec::new(),
-            old_work_kind: None,
             stage: None,
             progress: None,
             status: BTreeMap::new(),
@@ -358,35 +354,6 @@ impl WorktreeState {
                 work.branches.push(branch.clone());
             }
         }
-    }
-
-    /// A state file from before `works` puts its kind, its stack, and its artifacts into work 1.
-    pub fn upgraded(mut self) -> WorktreeState {
-        let kind = self.old_work_kind.take();
-        let old = self.works.is_empty() && (kind.is_some() || self.artifacts.iter().any(|artifact| artifact.work == 0));
-        if !old {
-            return self;
-        }
-        self.works.push(Work {
-            id: 1,
-            started_at: 0,
-            branches: self.stack.clone(),
-            ticket_title: None,
-            kind,
-            phase: None,
-            stop_mark: false,
-            watched: false,
-        });
-        for artifact in &mut self.artifacts {
-            artifact.work = 1;
-        }
-        self
-    }
-
-    /// The local state of `key` is read. A state from before `branch_prs` has PRs and no
-    /// `branch_prs`, and it is read again.
-    pub fn is_read_with(&self, key: &str) -> bool {
-        self.key == key && (self.prs.is_empty() || !self.branch_prs.is_empty())
     }
 
     /// The other fields have other writers. `read.ended_branches` has the ended branches of the
@@ -1064,25 +1031,6 @@ mod tests {
     }
 
     #[test]
-    fn state_with_prs_and_no_branch_prs_is_read_again() {
-        let read = WorktreeState::new(
-            "/r".into(),
-            "/r".into(),
-            Some("b".into()),
-            "k".into(),
-            &current_stack(&parse_spice_log(STACK), "b"),
-        );
-        let old = WorktreeState {
-            branch_prs: BTreeMap::new(),
-            ..read.clone()
-        };
-
-        assert!(read.is_read_with("k"));
-        assert!(!read.is_read_with("other"));
-        assert!(!old.is_read_with("k"));
-    }
-
-    #[test]
     fn parse_spice_log_skips_bad_lines() {
         let text = format!("not json\n{STACK}");
 
@@ -1102,31 +1050,6 @@ mod tests {
         assert_eq!((state.role, state.stage), (Some(Role::Theirs), Some(Stage::Done)));
         set_role(&mut state, Role::Bot, false);
         assert_eq!((state.role, state.stage), (Some(Role::Bot), None));
-    }
-
-    #[test]
-    fn state_file_with_an_old_role_reads_with_the_new_role() {
-        let read = |role: &str| {
-            let text = format!(
-                r#"{{"path":"/r/a","repo":"/r","branch":"b","key":"k","stack":[],"prs":[],"role":"{role}","stage":"stopped"}}"#
-            );
-            let state: WorktreeState = serde_json::from_str(&text).unwrap();
-            let written = serde_json::to_value(&state).unwrap();
-            (state.role, state.stage, written["role"].clone(), state.works.len())
-        };
-
-        assert_eq!(
-            read("author"),
-            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), 0)
-        );
-        assert_eq!(
-            read("review"),
-            (Some(Role::Theirs), Some(Stage::Stopped), "theirs".into(), 0)
-        );
-        assert_eq!(
-            read("debug"),
-            (Some(Role::Mine), Some(Stage::Stopped), "mine".into(), 0)
-        );
     }
 
     fn strings(list: &[&str]) -> Vec<String> {
@@ -1215,16 +1138,5 @@ mod tests {
         state.set_local(read("x"), Some("main"));
 
         assert_eq!(work_branches(&state), [(1, strings(&["x"]))]);
-    }
-
-    #[test]
-    fn a_state_with_no_work_and_no_old_fields_stays_with_no_work() {
-        let state = WorktreeState {
-            stack: strings(&["a", "b"]),
-            ..worktree("/w", &[], &[])
-        }
-        .upgraded();
-
-        assert!(state.works.is_empty());
     }
 }

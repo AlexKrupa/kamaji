@@ -36,10 +36,6 @@ pub const ALL_ENDED: &str = "all PRs merged or closed";
 
 pub const UPGRADE_TEXT: &str = "the state format changed. The watch of this session ended. Run `watchd watch` again.";
 
-/// The watch folder of format 4. The current format cannot read its files, so a session with a
-/// file there gets the upgrade error.
-const LEGACY_WATCH_FOLDER: &str = "subs";
-
 /// The entries of the state folder that a format change keeps: a running daemon holds them, and
 /// the forge state has its own version.
 const KEPT_ENTRIES: [&str; 5] = ["daemon.lock", "daemon.pid", "daemon.sock", "watchd.log", "forge"];
@@ -197,8 +193,7 @@ impl Store {
         // watch means that the watch ended or that the user stopped it. A session that still waits
         // for the upgrade error of an earlier reset keeps it, because that reset deleted the
         // watches.
-        // The harness PID lets an inherit after `/clear` take the upgrade error. In format 4, its
-        // field is `owner_pid`.
+        // The harness PID lets an inherit after `/clear` take the upgrade error.
         let raw = |path: PathBuf| {
             let text = std::fs::read_to_string(path).ok()?;
             serde_json::from_str::<serde_json::Value>(&text).ok()
@@ -210,18 +205,13 @@ impl Store {
             .map(|raw_watch| (serde_json::from_value::<Watch>(raw_watch.clone()).ok(), raw_watch))
             .partition(|(watch, _)| watch.is_some());
         let kept: Vec<Watch> = kept.into_iter().filter_map(|(watch, _)| watch).collect();
-        let legacy = std::fs::read_dir(self.dirs.watchd.join(LEGACY_WATCH_FOLDER))
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| raw(entry.ok()?.path()));
         let watched = unreadable
             .into_iter()
             .map(|(_, raw_watch)| raw_watch)
-            .chain(legacy)
             .filter_map(|raw_watch| raw_watch["session"].as_str().map(str::to_string));
         let harness_pid = |id: &str| {
             raw(self.dirs.session(id))
-                .and_then(|session| session["harness_pid"].as_u64().or(session["owner_pid"].as_u64()))
+                .and_then(|session| session["harness_pid"].as_u64())
                 .and_then(|pid| u32::try_from(pid).ok())
         };
         let kept_sessions: BTreeMap<String, Option<u32>> = kept
@@ -520,11 +510,11 @@ impl Store {
 
     pub fn worktrees(&self) -> Vec<WorktreeState> {
         let states: BTreeMap<String, WorktreeState> = self.json_files(&self.dirs.watchd.join("worktrees"), ".json");
-        states.into_values().map(WorktreeState::upgraded).collect()
+        states.into_values().collect()
     }
 
     pub fn worktree(&self, path: &Path) -> Option<WorktreeState> {
-        self.read(&self.dirs.worktree(path)).map(WorktreeState::upgraded)
+        self.read(&self.dirs.worktree(path))
     }
 
     pub fn write_worktree(&self, state: &WorktreeState) {
@@ -1740,7 +1730,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::kind::WorkKind;
     use crate::core::watches::HubMode;
     use crate::report::{Add, AddSection};
     use crate::scratch::Scratch;
@@ -2321,30 +2310,6 @@ mod tests {
             artifacts(&store, &path),
             [stored("spec", "/s.md", 1, None), stored("review", "/r.md", 1, None)]
         );
-    }
-
-    #[test]
-    fn old_state_file_loads_into_work_1() {
-        let (_scratch, store, path) = artifact_store("artifact-old");
-        let text = format!(
-            r#"{{"version":{FORMAT_VERSION},"path":"{}","repo":"/r","branch":"a/y","key":"k","stack":["a/x","a/y"],"prs":[],"work_kind":"problem","phase":"spec","artifacts":[{{"kind":"spec","target":"/s.md","branch":"a/x","written_at":5}}]}}"#,
-            path.display()
-        );
-        std::fs::write(store.dirs.worktree(&path), text).unwrap();
-
-        let state = store.worktree(&path).unwrap();
-
-        assert_eq!(state.works.len(), 1);
-        let work = &state.works[0];
-        assert_eq!(
-            (work.id, work.branches.as_slice(), work.kind),
-            (
-                1,
-                ["a/x".to_string(), "a/y".to_string()].as_slice(),
-                Some(WorkKind::Problem)
-            )
-        );
-        assert_eq!(artifacts(&store, &path), [stored("spec", "/s.md", 1, Some("a/x"))]);
     }
 
     #[test]

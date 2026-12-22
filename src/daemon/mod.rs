@@ -1019,7 +1019,7 @@ impl Daemon {
             for worktree in worktrees {
                 seen.insert(worktree.path.clone());
                 let key = worktree_key(&worktree, &refs);
-                if known.get(&worktree.path).is_some_and(|state| state.is_read_with(&key)) {
+                if known.get(&worktree.path).is_some_and(|state| state.key == key) {
                     continue;
                 }
                 // The trunk and a detached HEAD have no stack.

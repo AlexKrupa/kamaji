@@ -12,8 +12,6 @@ use crate::persist::{self, Load};
 #[serde(rename_all = "kebab-case")]
 pub enum WorktreeStatus {
     Todo,
-    /// Old state files have `trunk-failed`.
-    #[serde(alias = "trunk-failed")]
     PipelineFailed,
     Conflict,
     Unaddressed,
@@ -42,7 +40,7 @@ pub struct HubState {
     pub prs: BTreeMap<String, HubPrState>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub trunk_pipeline: Option<Option<PipelineState>>,
-    /// The ids of the known finished trunk pipelines. Absent in a state from before the field.
+    /// The ids of the known finished trunk pipelines. `None` before the first check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trunk_seen: Option<Vec<u64>>,
     #[serde(default)]
@@ -131,9 +129,8 @@ pub struct PrState {
     #[serde(default)]
     pub url: Option<String>,
     /// The time of the first check, or of the last check with a new title or description, as Unix
-    /// time. `None` only in a state from before this field.
-    #[serde(default)]
-    pub text_changed_at: Option<i64>,
+    /// time.
+    pub text_changed_at: i64,
     /// The head of the last `no-pipeline` event.
     #[serde(default)]
     pub no_pipeline_head: Option<String>,
@@ -158,13 +155,6 @@ pub fn save<T: Serialize>(path: &Path, state: &T) -> Result<(), ForgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn trunk_failed_status_of_an_older_state_file_reads_as_pipeline_failed() {
-        let status: WorktreeStatus = serde_json::from_str("\"trunk-failed\"").unwrap();
-
-        assert_eq!(status, WorktreeStatus::PipelineFailed);
-    }
 
     #[test]
     fn worktree_status_values_serialize_in_kebab_case() {

@@ -103,21 +103,6 @@ fn assigned_mine_watch_keeps_mine() {
 }
 
 #[test]
-fn old_watch_file_reads_first_role_from_role() {
-    let w = Watchd::new();
-    let review = format!("{}-review-20", w.author_key());
-    let watch = json!({
-        "version": 5, "key": review, "slug": "app", "repo": w.env.repo, "role": "theirs", "prs": [20],
-        "max_interval_seconds": 120, "session": w.session_id(),
-    });
-    w.write_state(&format!("watches/{review}.json"), &watch.to_string());
-
-    let first_role = w.watch_of(&review)["first_role"].clone();
-
-    assert_eq!(first_role, "theirs", "{}", w.state()["watches"]);
-}
-
-#[test]
 fn watch_again_keeps_first_role() {
     let w = Watchd::new();
     let review = review_watch(&w, Some("bot"));
