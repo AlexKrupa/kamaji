@@ -27,7 +27,7 @@ check() { # check <name> <expected> <actual>
 # line <round> <kind> <actor> <detail> [jq filter on the line]: one event line of the log.
 line() {
   jq -nc --arg r "$1" --arg k "$2" --arg a "$3" --arg dt "$4" --argjson t "$now" '{time: $t, round: $r,
-    type: "event", slug: "app", key: "app-x", role: "mine",
+    type: "event", slug: "app", key: "app-x", role: "mine", first_role: "mine",
     event: {kind: $k, number: 5, title: "Add retry banner to login", url: "u", actor: $a,
       detail: $dt, branch: "ABC-1/retry"},
     sound: (if $k | IN("comment", "todo", "note") then "request" else "none" end)}
@@ -262,8 +262,8 @@ notification show Add retry banner to login --body Review agent did not start: A
   "$(notes)"
 
 client "$tmp/t" role mine
-jq -n --arg repo "$tmp/t" '{version: 5, key: "app-x", slug: "app", repo: $repo, role: "mine",
-  prs: [5], interval: 600, session: "s1", ended_prs: []}' >"$watchd/watches/app-x.json"
+jq -n --arg repo "$tmp/t" '{version: 5, key: "app-x", slug: "app", repo: $repo, role: "mine", first_role: "mine",
+  prs: [5], max_interval_seconds: 600, session: "s1", ended_prs: []}' >"$watchd/watches/app-x.json"
 mkdir -p "$watchd/sessions"
 jq -n --argjson pid $$ '{version: 5, harness_pid: $pid, harness_gone_at: null}' >"$watchd/sessions/s1.json"
 mkdir -p "$watchd/forge"

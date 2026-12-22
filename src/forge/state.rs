@@ -5,7 +5,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::ForgeError;
-use super::event::present;
 use crate::persist::{self, Load};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,8 +27,8 @@ pub struct PipelineState {
     pub status: String,
 }
 
-/// `opened` and `trunk_pipeline` keep absent and empty apart, because a field that the saved
-/// state does not have gives no event at its first check.
+/// `opened` keeps absent and empty apart, because a field that the saved state does not have gives
+/// no event at its first check.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HubState {
     #[serde(default)]
@@ -38,8 +37,8 @@ pub struct HubState {
     pub opened: Option<Vec<u64>>,
     #[serde(default)]
     pub prs: BTreeMap<String, HubPrState>,
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
-    pub trunk_pipeline: Option<Option<PipelineState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk_pipeline: Option<PipelineState>,
     /// The ids of the known finished trunk pipelines. `None` before the first check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trunk_seen: Option<Vec<u64>>,

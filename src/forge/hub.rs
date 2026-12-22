@@ -700,7 +700,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         id: pipeline.id,
         status: pipeline.status.clone(),
     });
-    let saved_pipeline = old.and_then(|old| old.trunk_pipeline.clone()).flatten();
+    let saved_pipeline = old.and_then(|old| old.trunk_pipeline.clone());
     let trunk_pipeline = match saved_pipeline {
         Some(saved) if saved.id > new_pipeline.as_ref().map_or(0, |new| new.id) => Some(saved),
         _ => new_pipeline,
@@ -827,7 +827,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         todos: input.todos.iter().chain(&input.reviews).map(|todo| todo.id).collect(),
         opened: Some(opened.iter().map(|pr| pr.iid).collect()),
         prs,
-        trunk_pipeline: Some(trunk_pipeline),
+        trunk_pipeline,
         trunk_seen: Some(trunk_seen(input, old)),
         status,
         present,
@@ -912,7 +912,7 @@ fn hub_events(
         }
     }
     if let Some((seen, lowest)) = old_trunk_seen(old) {
-        let saved = old.trunk_pipeline.clone().flatten();
+        let saved = old.trunk_pipeline.clone();
         let failed = input.trunk_pipelines.iter().enumerate().rev().filter(|(_, pipeline)| {
             pipeline.status == "failed" && pipeline.id >= lowest && !seen.contains(&pipeline.id)
         });
@@ -1699,10 +1699,10 @@ mod tests {
         );
         assert_eq!(
             state.trunk_pipeline,
-            Some(Some(PipelineState {
+            Some(PipelineState {
                 id: 71,
                 status: "success".to_string()
-            }))
+            })
         );
     }
 
