@@ -36,6 +36,11 @@ pub fn is_kept_after_end(kind: &str) -> bool {
     matches!(kind, SPEC | PLAN | REPORT)
 }
 
+/// The kinds that a client can record before the file exists.
+pub fn is_kept_with_no_file(kind: &str) -> bool {
+    kind == REVIEW
+}
+
 /// The entries whose file exists, in record order. `modified` gives the file time, none for a
 /// missing file. Of two files of a one-file kind with the same time, the later record wins.
 pub fn dated(entries: &[StoredArtifact], modified: impl Fn(&str) -> Option<i64>) -> Vec<Dated> {

@@ -1036,6 +1036,23 @@ fn progress_of_a_plan_comes_from_the_adapter_run_in_the_worktree() {
 }
 
 #[test]
+fn a_review_recorded_before_its_file_exists_counts_after_the_write() {
+    let w = Watchd::new();
+    let wt = stacked_worktree(&w);
+    let review = w.env.dir.join("review.md");
+
+    let run = w.client_in(&wt, &["artifact", "review", review.to_str().unwrap()]);
+    w.local_rounds(2);
+    let before = w.worktree_state(&wt)["works"][0]["phase"].clone();
+    std::fs::write(&review, "# Review\n").unwrap();
+    let reviewed = wait_for(5, || w.worktree_state(&wt)["works"][0]["phase"] == "review");
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(before, Value::Null, "no phase from a missing file");
+    assert!(reviewed, "{}", w.worktree_state(&wt));
+}
+
+#[test]
 fn a_work_whose_branch_is_deleted_with_no_pr_loses_its_phase() {
     let w = Watchd::new();
     let wt = stacked_worktree(&w);

@@ -16,7 +16,7 @@ use tokio::task::{JoinHandle, JoinSet, block_in_place};
 use self::store::Store;
 use crate::cable::Cables;
 use crate::config::Matcher;
-use crate::core::artifacts::dated;
+use crate::core::artifacts::{dated, is_kept_with_no_file};
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
@@ -891,7 +891,7 @@ impl Daemon {
     }
 
     /// Runs `progress.sh` and `git log` with no lock, only for the active work, and only if its phase
-    /// needs them. Drops the artifacts of missing files. Returns true if a state changed.
+    /// needs them. Drops the artifacts of missing files, except reviews. Returns true if a state changed.
     async fn phase_round(&self) -> bool {
         let (states, watches, reviews) = {
             let memory = self.lock().await;
@@ -982,9 +982,9 @@ impl Daemon {
             if stored.works.is_empty() && state.works.iter().all(|work| work.phase.is_none()) {
                 state.works.clear();
             }
-            state
-                .artifacts
-                .retain(|entry| block_in_place(|| file_time(&entry.target)).is_some());
+            state.artifacts.retain(|entry| {
+                is_kept_with_no_file(&entry.kind) || block_in_place(|| file_time(&entry.target)).is_some()
+            });
             state.progress = progress;
             if state != stored {
                 memory.store.write_worktree(&state);

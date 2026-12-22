@@ -381,11 +381,11 @@ flowchart TB
   after it leaves the stack.
 - Artifacts: the mod sends each `Write` and `Edit` of a file under `~/.ai/<repo>/<folder>/`, and a
   `Read` of a handoff, with `watchd artifact <kind> <path>`. `bin/review-report-path.sh` sends the
-  path of a review before the file exists. The entry gets the active work. A PR
-  draft also gets the branch that git reads at the time of the call. The daemon reads the file time
-  at each build of the view and the phase, and drops the entry of a missing file. A work keeps only
-  the newest plan, handoff, and review, and a branch only its newest PR draft
-  (`src/core/artifacts.rs`).
+  path of a review before the file exists. The entry gets the active work. A PR draft also gets the
+  branch that git reads at the time of the call. The daemon reads the file time at each build of the
+  view and the phase, and drops the entry of a missing file. A review entry stays, and shows when its
+  file exists. A work keeps only the newest plan, handoff, and review, and a branch only its newest PR
+  draft (`src/core/artifacts.rs`).
 - Phase round: after each local round, the daemon computes the phase of each work from facts
   (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, the newest artifact of the
   work, the commits after the spec or plan, and the kind. The first matching rule gives the phase

@@ -30,6 +30,9 @@ review. Handle it as a `pushed` event with these values:
 - `new_base`: `git merge-base <target_ref> <remote>/<source_branch>`
 - `new_head`: `<remote>/<source_branch>`
 
+This check includes all pushes that came during the review. Put the rows of their `pushed` events in
+`agent`, and do not handle these events again.
+
 ## Events
 
 Handle a `pushed` event first. Then the other events read the new code.
@@ -48,18 +51,20 @@ Handle a `pushed` event first. Then the other events read the new code.
 1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch> <target_branch>`.
    Do not use `"$FMR" fetch`. After a force push, it stops. Do not move the local branch: the daemon
    moves it.
-2. Run `~/.config/agents/bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
+2. If `new_head` is the last reviewed head, you reviewed this push already. Put its row in `agent`.
+   Stop here.
+3. Run `~/.config/agents/bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
    - If it exits `1` with `unknown commit`, the old version is not in the local repo. Put it under
      Needs you, and propose a full review of the PR. Stop here.
    - If the output is empty, put "Rebased, no content change." under Info. Stop here.
-3. Review only the lines of the output. Read the files at `new_head` with
+4. Review only the lines of the output. Read the files at `new_head` with
    `git show <new_head>:<path>`, because the working tree can have the old version. Use the severity
    rules and the finding format of `review-diff`. Do not use `review-diff` for the full PR again.
-4. Add a section to the end of the review file: `## Update <date> <first 8 characters of new_head>`.
+5. Add a section to the end of the review file: `## Update <date> <first 8 characters of new_head>`.
    It has the findings that the push fixed, the new findings, and the findings that stay open.
-5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, review file
+6. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, review file
    updated." Under Info: the findings that the push fixed.
-6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the PR.
+7. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the PR.
    The review read the files at the PR head."
 
 ## Assigned
@@ -84,7 +89,7 @@ Read the code at `path:line` at the PR head, and the thread.
 
 Run `git diff <reviewed_head> <remote>/<source_branch> -- <path>`. Then compare the change with the
 thread's point. Use `reviewed_head`, not the last reviewed head: the fix can be in a push that you
-reviewed.
+reviewed. With no review, read the code of the thread at the PR head instead.
 
 - The change fixes the point: one line under Info.
 - There is no change, or the change does not fix the point: put "resolved with no fix" under Needs

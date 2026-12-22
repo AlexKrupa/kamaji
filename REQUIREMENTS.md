@@ -1220,7 +1220,8 @@ design spec that the user approved.
 
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
   view and the phase, the daemon reads the file time of each artifact. A missing file drops its
-  entry. A later change by any writer counts. A file that only Bash created has no entry, except a review (W27.8).
+  entry, but the entry of a review stays in the state and shows when the file exists. A later change
+  by any writer counts. A file that only Bash created has no entry, except a review (W27.8).
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of the file of its `PR draft`
   artifact.
 - W27.8 (spec) The mod records each successful `Write` and `Edit` of a file under
