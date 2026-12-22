@@ -274,8 +274,7 @@ fn old_state(w: &Watchd, format: Option<&str>) {
     std::fs::write(w.watchd.join("daemon.lock"), "").unwrap();
     std::fs::write(w.watchd.join("watchd.log"), "old line\n").unwrap();
     let id = w.session_id();
-    // `role` and `first_role` make this version-4 watch readable: it tests the reset path that
-    // keeps readable watches.
+    // `role` and `first_role` make this version-4 watch readable.
     let watch = json!({
         "version": 4, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
         "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": id, "ended_prs": [],

@@ -90,7 +90,6 @@ pub struct Artifact {
 pub struct StoredArtifact {
     pub kind: String,
     pub target: String,
-    /// The id of the work.
     pub work: u64,
     pub branch: Option<String>,
 }
