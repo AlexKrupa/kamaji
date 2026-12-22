@@ -52,11 +52,15 @@ design spec that the user approved.
   the state that they need.
 - W2.6 All daemon behavior applies to all worktrees and sessions, also to those with no live watch.
 - W2.7 (spec) The daemon finds all worktrees of each managed repo.
-- W2.8 The stack of a worktree is its current branch and the git-spice branches below and above it,
-  not the sibling branches on the trunk.
+- W2.8 The stack of a worktree is the full git-spice tree of its current branch, then the trees of
+  the open branches of its works that are not checked out in another worktree. A tree is the lowest
+  branch above the trunk and all branches above it, also the other branches of a fork. A branch is
+  open while it exists and has no ended PR. A tree with no branch in a work of the worktree is not
+  in the stack.
 - W2.9 A stack is 2 or more own branches above the trunk, all in one worktree.
 - W2.10 The daemon reads the stack from the worktree itself, and it also finds stacks made by hand
-  and stacks with no watch or PR.
+  and stacks with no watch or PR. On trunk or a detached HEAD, the stack is only the trees of the
+  open work branches. A `hub` worktree has only the tree of its current branch.
 - W2.11 The daemon finds the PRs of a worktree from the stack branches with a submitted PR, and it
   adds the PR of a branch after its submit.
 - W2.12 Each branch of the user's own work is tracked with git-spice, also a single branch with no
@@ -73,8 +77,9 @@ design spec that the user approved.
 - W2.18 While a managed repo has a watch, the daemon fetches trunk of the repo on a timer. It tests
   each worktree that is not on trunk for a conflict with it, also a branch with no PR.
 - W2.19 (spec) The daemon fetches trunk one time for each repo, for all worktrees of the repo.
-- W2.20 (spec) The conflict test merges the top branch of the stack with `origin/<trunk>`, one merge
-  test covers the full stack, and a conflict shows the names of the conflicting files.
+- W2.20 (spec) The conflict test merges each top branch of the stack with `origin/<trunk>`. One
+  merge test covers all branches below the top branch, and a fork has one test for each side. A
+  conflict shows the names of the conflicting files.
 - W2.21 The conflict test ignores the branches of merged PRs, in git-spice stacks and in branches
   whose PR comes from the PR lookup.
 - W2.22 In a partly merged stack, the conflict test checks only the commits above the highest merged
@@ -637,14 +642,16 @@ design spec that the user approved.
   session of the watch of the key or null, the ticket (W27.3) or null, the count of open stack
   branches, and the works, oldest first. A work has its id, its ticket or null, its phase (W19.33)
   or null, its artifacts of work scope (W27.5), and its branches: the ended branches that left the
-  stack in end order (W27.11), then the stack order. A branch is in its work, else in the active
+  stack in end order (W27.11), then the stack order, each branch after the branch below it, then
+  a checked-out branch that git-spice does not track. A branch is in its work, else in the active
   work. A worktree with no work has one work with id 0. A work with no branch and no artifact does
   not show, but the active work does.
 - W13.4 (spec) A branch has its name, its title (the PR title, else the title of its ended PR, else
   the PR draft title, else the branch name), the PR number or null, its place in the stack or null,
   its end state or null, its ticket or null, the PR status, the rows with Needs you first, and the
-  artifacts: the links and its PR draft. An open branch of a stack of 2 or more has a place, from 1
-  at the trunk end. A stack branch with no PR shows no PR and no pipeline link. An ended branch has
+  artifacts: the links and its PR draft. An open branch of a stack of 2 or more has a place: its
+  height among the open branches from the trunk to the branch, from 1. The two sides of a fork can
+  have the same place, and each tree starts at 1. A stack branch with no PR shows no PR and no pipeline link. An ended branch has
   no rows, and its PR link is its only artifact.
 - W13.5 (spec) The hub view is one work with no ticket and no artifacts. It has one entry for each
   PR or trunk pipeline. Only a PR of the user has a PR status.
@@ -653,6 +660,7 @@ design spec that the user approved.
   or `status`, and `agent` for a row with no event.
 - W13.7 (spec) The PR status of a PR is `merged` or `closed`. Else it is the draft state,
   `ready to merge`, the approvers (3 names, then `+N`), a local conflict, and `pipeline running`.
+  The local conflict shows on the branch whose conflict test found it (W2.20).
 - W13.8 (spec) At session start, the mod runs `watchd follow` and keeps the view of the session
   folder: the view with the longest path that contains it, and the hub view at the same path. If the
   stream ends, the mod starts it again after 2 seconds and keeps the last view until the first new
@@ -720,15 +728,20 @@ design spec that the user approved.
   proposed fix.
 - W15.7 The agent folds each fix into the commits that added the lines.
 - W15.8 The agent pushes fixes with the assumption that a push does not remove approvals.
-- W15.9 Before each push, the agent syncs and restacks the branch.
-- W15.10 (spec) The agent pushes with `git-spice stack submit --update-only`, which never opens an
-  PR for a new branch.
+- W15.9 Before each push, the agent syncs the repo and restacks the tree of the checked-out branch
+  with `bin/git-stack-sync.sh restack`. If the watch has open PRs in more than one tree, the agent
+  does this and the submit for each tree, then checks out its first branch again. If a branch of the stack is checked out in another worktree, the
+  agent does not push and does not change that worktree. It puts the branch and the path under
+  "Needs you".
+- W15.10 (spec) The agent pushes with `bin/git-stack-sync.sh submit`. It runs
+  `git-spice stack submit --update-only` from the lowest branch of the tree, which covers all sides
+  of a fork and never opens a PR for a new branch.
 - W15.11 If the restack before a push has a conflict, the agent resolves it when it can, and else it
   pushes with no restack and puts the conflict under "Needs you".
 - W15.12 On a merge conflict, the agent syncs, restacks, resolves trivial conflicts, and pushes, and
   for other conflicts it stops the rebase and reports under "Needs you".
 - W15.13 After a `merged` event, the agent runs sync, restack, and submit only when it is idle and a
-  branch of the stack is above, with or without a PR.
+  branch of the stack is above, also on a side of a fork, with or without a PR.
 - W15.14 The agent does auto-fixes only when the session is idle: a clean working tree, no rebase in
   progress, and no other task.
 - W15.15 When the session is not idle, an auto-fix shows under "Needs you" as "fix waits, session
@@ -855,7 +868,7 @@ design spec that the user approved.
 - W19.11 The `done` phase shows when all PRs are merged or closed, and it stays while the workspace
   is open.
 - W19.12 A stack in which only some branches are merged is not `done`, also when the open branches
-  have no PR.
+  have no PR, are on another side of a fork, or are not in the stack of the checked-out branch.
 - W19.13 A merged worktree shows `done` and no conflict glyph.
 - W19.14 A watch that stopped with PRs still open, after an error or a session end, shows the
   `stopped` phase.
@@ -892,13 +905,14 @@ design spec that the user approved.
 - W19.32 The `stack` glyph shows for the full life of the workspace, not only while a watch is live.
 - W19.33 (spec) The daemon computes the phase of each work from facts on disk and from the forge.
   The agent never reports it. The facts of a work are its artifacts, the PRs of its branches, and a
-  watch of the worktree whose PRs are of the work. A watch or a review link with no PR of another
-  work is of the active work. The active work gets the phase of the first matching rule:
+  watch of the worktree whose PRs are of the work. A watch with no PR list is of each work with an
+  open PR in the stack. If no work has one of its PRs, a watch is of the active work, and so is a
+  review link. The active work gets the phase of the first matching rule:
   1. The work has one or more branches, none of its branches has an open or ended PR, and none of
      them exists as a local branch: no phase. After the deletion, the daemon cannot tell a merged
      branch from an abandoned one.
-  2. All PRs of the work ended: `done`. A branch of the work in the stack with no ended PR keeps the
-     work open.
+  2. All PRs of the work ended: `done`. A local branch of the work with no ended PR keeps the work
+     open, also outside the stack.
   3. The watch ended and PRs are open: `stopped`.
   4. The role is `theirs` and there is no review artifact: `review`.
   5. A watch runs: `watching`.
@@ -912,10 +926,11 @@ design spec that the user approved.
   10. No kind: no phase.
 
   An older work gets no phase from rule 1, else the phase of rules 2, 3, and 5 from its own PRs,
-  else it keeps its last phase. A last phase `watching` with no live watch becomes `stopped` while
-  PRs are open, else no phase. `progress.sh` and the commit check run only for the active work. A
-  worktree with no work gets a work if the rules give it a phase. The sidebar shows the phase of the
-  active work.
+  else it keeps its last phase. A last phase `watching` with no live watch, or `done` with an open
+  branch, becomes `stopped` while PRs are open, else no phase. `progress.sh` and the commit check run only for the active work. A
+  worktree with no work gets a work if the rules give it a phase. The sidebar shows the kind and the
+  phase of the newest open work, and `done` only when all works ended. An older work is open while
+  it has a local branch with no ended PR and is not `done`.
 
 - W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the
   current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
@@ -923,7 +938,8 @@ design spec that the user approved.
   newest work of the worktree. With no work, it starts one, as `watchd work` with no title does.
   Outside a git worktree, both do nothing and exit 0. An unknown kind exits 1 with an error that has
   the value. Each local round puts each stack branch that is in no work into the work of the nearest
-  branch below it that has a work, else of the nearest branch above it, else into the active work. A
+  branch below it in the git-spice tree that has a work, else of the nearest branch above it, else
+  into the active work. A
   branch that is not in the git-spice stack goes to the active work. A branch stays in its work
   after it leaves the stack.
 - W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter in `workflow.adapter`, with the
@@ -1389,7 +1405,7 @@ design spec that the user approved.
   link and no watch waits: it gets no empty delivery.
 - W30.2 (spec) At each local round and at each wait, the daemon starts the watch of each live
   session with a link when the start rule of the worktree role applies:
-  - `mine`: the active work has an open PR. The watch has the author key and no PR list, as
+  - `mine`: a work with no stop mark has an open PR, and the active work has no stop mark. The watch has the author key and no PR list, as
     `watchd watch` in the worktree. A PR with only a review link gives the review key.
   - `bot`: the active work has an open PR. The watch has the review key of the PR.
   - `theirs`: the active work has an open PR. The watch has the review key of the PR. The first start for the work deletes the earlier forge state of the key, as `--reset`

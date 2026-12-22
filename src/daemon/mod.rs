@@ -25,7 +25,7 @@ use crate::core::role::Role;
 use crate::core::start::start_rule;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, SessionKey, Watch, assignment_role};
 use crate::core::worktrees::{
-    ReviewLink, SpiceBranch, Target, WorktreeState, conflict_tests, current_stack, lookup_branch, targets,
+    ReviewLink, SpiceBranch, Target, WorktreeState, conflict_tests, lookup_branch, stack_branches, stack_trees, targets,
 };
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
@@ -1015,24 +1015,33 @@ impl Daemon {
             };
             let refs = shared_refs(&repo);
             let mut spice: Option<Vec<SpiceBranch>> = None;
+            let checkouts: Vec<String> = worktrees
+                .iter()
+                .filter_map(|worktree| worktree.branch.clone())
+                .collect();
             for worktree in worktrees {
                 seen.insert(worktree.path.clone());
-                let key = worktree_key(&worktree, &refs);
+                let stack_branches = stack_branches(
+                    known.get(&worktree.path),
+                    worktree.branch.as_deref(),
+                    refs.trunk.as_deref(),
+                    &checkouts,
+                );
+                let key = worktree_key(&worktree, &refs, &stack_branches);
                 if known.get(&worktree.path).is_some_and(|state| state.key == key) {
                     continue;
                 }
-                // The trunk and a detached HEAD have no stack.
-                let branches = match (&refs.spice, worktree.branch.as_deref()) {
-                    (Some(_), Some(branch)) if refs.trunk.as_deref() != Some(branch) => {
+                let branches = match (&refs.spice, stack_branches.is_empty()) {
+                    (Some(_), false) => {
                         let all = spice.get_or_insert_with(|| {
                             spice_log(&worktree.path).unwrap_or_else(|text| {
                                 self.log("", "", &format!("{}: {}", repo.display(), first_line(&text)));
                                 Vec::new()
                             })
                         });
-                        current_stack(all, branch)
+                        stack_trees(all, &stack_branches)
                     }
-                    _ => Vec::new(),
+                    (Some(_), true) | (None, _) => Vec::new(),
                 };
                 let ended_branches = known
                     .get(&worktree.path)
@@ -1050,7 +1059,11 @@ impl Daemon {
                 if let Some(trunk) = &refs.trunk {
                     for test in conflict_tests(state.branch.as_deref(), trunk, &branches, &state.ended_branches) {
                         match conflict(&state.path, trunk, test.base.as_deref(), &test.tip) {
-                            Ok(files) => state.conflict.extend(files),
+                            Ok(files) if files.is_empty() => {}
+                            Ok(files) => {
+                                state.conflict.extend(files);
+                                state.conflict_tips.push(test.tip);
+                            }
                             Err(text) => self.log("", "", &format!("{}: {}", state.path.display(), first_line(&text))),
                         }
                     }

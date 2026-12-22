@@ -18,8 +18,9 @@ If the session is not idle, do not do an auto-fix.
 Do this check before any auto-fix, push, or restack push. "Push" restacks and pushes each branch of
 the stack that has a PR. The check covers each of these PRs:
 
-1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
-   take `change.url`.
+1. Run `git-spice log short --all --json --no-prompt`. Take `change.url` of each branch object with
+   `change` that "Push" covers: in each tree of the watch, the lowest branch above trunk and all
+   branches above it, also the other branches of a fork.
 2. Run the command "User of the session" of the forge file.
 3. For each URL, run the commands "Author of a PR" and "Assignees of a PR" of the forge file with
    the URL. Compare the names with the user.
@@ -86,12 +87,32 @@ that pipeline tests the newest base.
 
 First do the check of "PRs of other people".
 
-1. Run `git-spice repo sync --no-prompt` and `git-spice stack restack --no-prompt`.
-2. On a conflict, do "Restack conflicts" of `draft-pr` step 2. It resolves a trivial conflict. If it
-   aborts the restack or the validation fails, put the conflict or the failure under Needs you, with
-   the files.
-3. Run `git-spice stack submit --update-only --no-prompt`. After an aborted restack, this pushes the
-   fix with no restack.
+A tree is the lowest branch above trunk and all branches above it. After the merge of its lower
+branches, a fork is two trees. The script works on the tree of the checked-out branch. If the watch
+has open PRs in more than one tree, remember the branch that is checked out. For each tree, check
+out one of its branches and do the steps below. Then check out the first branch again. If HEAD is
+detached and the script exits `1` with a list of stacks, do the same for the trees of the watch.
+
+1. Run `~/.config/agents/bin/git-stack-sync.sh restack`. It syncs the repo and restacks the full
+   tree, also the other branches of a fork.
+2. Handle its exit code:
+   - `0`: continue.
+   - `1`: with a list of stacks, see above. Else put the error under Needs you and stop.
+   - `2`: do "Stack in several worktrees" and stop.
+   - `3`: do "Restack conflicts" of `draft-pr` step 2. It resolves a trivial conflict. If it aborts
+     the restack or the validation fails, put the conflict or the failure under Needs you, with the
+     files.
+3. Run `~/.config/agents/bin/git-stack-sync.sh submit`. After an aborted restack, this pushes the
+   fix with no restack. The exit codes are the same.
+
+## Stack in several worktrees
+
+The script exits `2` if a branch of the stack is checked out in another worktree. It restacks and
+pushes nothing, and prints `<branch> <path>` for each of these branches. Do not push in a different
+way, and do not change the other worktree.
+
+Put each branch and its path under Needs you, with this suggestion: finish the work there, detach
+its HEAD or remove the worktree, then continue the branch in this worktree.
 
 ## Conflicts
 
@@ -101,7 +122,7 @@ do "Push".
 ## Merged PRs
 
 If no branch of the stack is above the branch of the merged PR, do nothing more. A branch with no PR
-counts. If the session is not idle, put the restack under Needs you as "fix waits, session not
+counts, and so does each branch of a fork. If the session is not idle, put the restack under Needs you as "fix waits, session not
 idle". Else do "Push".
 
 ## Missing pipelines

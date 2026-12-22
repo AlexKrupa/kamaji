@@ -587,6 +587,124 @@ fn checks_of_a_worktree_stop_after_merge() {
     end(follow);
 }
 
+/// Branches 1-2-3-4-5, and 3a on top of 3. 3a has PR 6.
+const FORK: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
+{"name":"3a","down":{"name":"3"},"change":{"id":"!6"}}
+{"name":"4","down":{"name":"3"},"ups":[{"name":"5"}],"change":{"id":"!4"}}
+{"name":"main","ups":[{"name":"1"}]}
+{"name":"3","down":{"name":"2"},"ups":[{"name":"4"},{"name":"3a"}],"change":{"id":"!3"}}
+{"name":"2","down":{"name":"1"},"ups":[{"name":"3"}],"change":{"id":"!2"}}
+{"name":"1","down":{"name":"main"},"ups":[{"name":"2"}],"change":{"id":"!1"}}
+"#;
+
+const FORK_AFTER_SYNC: &str = r#"{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+{"name":"main","ups":[{"name":"3a"}]}
+"#;
+
+fn merged(number: u64, branch: &str) -> String {
+    json!({
+        "kind": "merged", "number": number, "title": "T", "url": "u", "actor": "anna", "detail": "d", "branch": branch,
+    })
+    .to_string()
+}
+
+const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
+{"name":"4","down":{"name":"main"},"ups":[{"name":"5"}],"change":{"id":"!4"}}
+{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+{"name":"main","ups":[{"name":"4"},{"name":"3a"}]}
+"#;
+
+fn fork_worktree(w: &Watchd) -> PathBuf {
+    let wt = w.env.dir.join("wt");
+    w.env.commit(&w.env.repo, "one");
+    for branch in ["1", "2", "3", "3a", "4"] {
+        w.env.git(&w.env.repo, &["branch", branch]);
+    }
+    w.env
+        .git(&w.env.repo, &["worktree", "add", "-q", "-b", "5", wt.to_str().unwrap()]);
+    w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
+    w.env.fake_spice(&wt, FORK);
+    wt
+}
+
+fn sidebar_phase(w: &Watchd, wt: &Path) -> Value {
+    let last = sidebar_lines(w).last().cloned().unwrap_or(Value::Null);
+    last["worktrees"][wt.to_str().unwrap()]["phase"].clone()
+}
+
+#[test]
+fn a_watch_continues_for_the_branch_of_a_fork_that_the_merge_split() {
+    let mut w = Watchd::new();
+    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let wt = fork_worktree(&w);
+    let follow = w.follower(&w.env.dir);
+    w.client_in(&wt, &["kind", "change"]);
+    watch_in(&w, &wt);
+    let key = format!("app-{}", support::hash12(&wt));
+    let checked = wait_for(10, || pr_lines(&w, 6) > 0);
+
+    w.events(&key, &[merged(1, "1"), merged(2, "2"), merged(3, "3")]);
+    wait_for(10, || w.worktree_state(&wt)["ended"] == json!([1, 2, 3]));
+    w.env.fake_spice(&wt, FORK_AFTER_LOWER_MERGE);
+    w.env.git(&w.env.repo, &["branch", "-q", "-D", "1", "2", "3"]);
+    let split = wait_for(10, || w.worktree_state(&wt)["prs"] == json!([4, 5, 6]));
+    w.events(&key, &[merged(4, "4"), merged(5, "5")]);
+    wait_for(10, || w.worktree_state(&wt)["ended"] == json!([1, 2, 3, 4, 5]));
+    w.managed_rounds(1);
+    w.clear_args();
+    let checked_after_merge = wait_for(10, || pr_lines(&w, 6) > 0);
+    w.local_rounds(2);
+    let (watched, phase) = (w.has_watch(&key), sidebar_phase(&w, &wt));
+    w.events(&key, &[merged(6, "3a")]);
+    let ended = wait_for(10, || !w.has_watch(&key));
+    let done = wait_for(10, || sidebar_phase(&w, &wt) == "done");
+
+    assert!(checked, "{}", w.args());
+    assert!(split, "{}", w.worktree_state(&wt));
+    assert!(checked_after_merge, "{}", w.args());
+    assert!(watched, "{}", w.log());
+    assert_ne!(phase, "done");
+    assert!(ended, "{}", w.log());
+    assert!(done, "{}", w.worktree_state(&wt));
+    end(follow);
+}
+
+#[test]
+fn an_open_fork_branch_keeps_its_checks_after_a_sync_detaches_head() {
+    let mut w = Watchd::new();
+    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let wt = fork_worktree(&w);
+    let follow = w.follower(&w.env.dir);
+    w.client_in(&wt, &["kind", "change"]);
+    let key = format!("app-{}", support::hash12(&wt));
+    let checked_on_5 = wait_for(10, || pr_lines(&w, 5) > 0 && pr_lines(&w, 6) > 0);
+
+    let events: Vec<String> = (1..=5).map(|number| merged(number, &number.to_string())).collect();
+    w.events(&key, &events);
+    wait_for(10, || w.worktree_state(&wt)["ended"] == json!([1, 2, 3, 4, 5]));
+    w.local_rounds(2);
+    let phase_on_5 = sidebar_phase(&w, &wt);
+    w.env.git(&wt, &["checkout", "-q", "--detach"]);
+    w.env.fake_spice(&wt, FORK_AFTER_SYNC);
+    w.env.git(&w.env.repo, &["branch", "-q", "-D", "1", "2", "3", "4", "5"]);
+    let detached = wait_for(10, || w.worktree_state(&wt)["stack"] == json!(["3a"]));
+    w.managed_rounds(1);
+    w.clear_args();
+    let checked_detached = wait_for(10, || pr_lines(&w, 6) > 0);
+    w.local_rounds(2);
+    let phase_detached = sidebar_phase(&w, &wt);
+    w.events(&key, &[merged(6, "3a")]);
+    let done = wait_for(10, || sidebar_phase(&w, &wt) == "done");
+
+    assert!(checked_on_5, "{}", w.args());
+    assert_ne!(phase_on_5, "done");
+    assert!(detached, "{}", w.worktree_state(&wt));
+    assert!(checked_detached, "{}", w.args());
+    assert_ne!(phase_detached, "done");
+    assert!(done, "{}", w.worktree_state(&wt));
+    end(follow);
+}
+
 #[test]
 fn poke_of_a_key_with_no_target_ends_with_the_round() {
     let w = Watchd::with_real_wait();

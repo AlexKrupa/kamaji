@@ -58,7 +58,8 @@ pub struct Branch {
     pub name: Option<String>,
     pub title: String,
     pub number: Option<u64>,
-    /// The place in the stack, from 1 at the trunk end, for an open branch of a stack of 2 or more.
+    /// The height among the open branches from the trunk to this branch, from 1, for an open branch
+    /// of a stack of 2 or more. The branches of a fork can have the same height.
     pub position: Option<usize>,
     /// `merged` or `closed`.
     pub ended: Option<String>,
@@ -160,10 +161,11 @@ pub fn view_text(view: &View) -> String {
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
-/// The branches come in stack order, after the ended branches that left the stack. With no stack,
+/// The branches come in stack order, after the ended branches that left the stack. A checked-out
+/// branch that git-spice does not track comes last. With no stack,
 /// the checked-out branch has the first PR. A PR or a row of a PR that no branch has gets a
-/// branch with no name. A row with no PR goes to the checked-out branch. An ended branch has no
-/// rows. A branch is in its work, else in the active work. A PR draft of a branch that is not in
+/// branch with no name. A row with no PR goes to the checked-out branch, else to the first open
+/// branch of the stack. An ended branch has no rows. A branch is in its work, else in the active work. A PR draft of a branch that is not in
 /// the view does not show.
 pub fn compose(
     key: &str,
@@ -181,12 +183,18 @@ pub fn compose(
         .filter(|ended| !worktree.stack.contains(&ended.branch))
         .map(|ended| empty_branch(Some(ended.branch.clone()), Some(ended.number)))
         .collect();
-    let stack_start = branches.len();
     let in_stack = worktree.stack.iter().map(|name| {
         let number = worktree.branch_prs.get(name).copied();
         empty_branch(Some(name.clone()), number.or(ended_of(name).map(|ended| ended.number)))
     });
     branches.extend(in_stack);
+    // With other branches in the stack, git-spice does not track this one.
+    let untracked = worktree.branch.as_ref().filter(|name| {
+        !worktree.stack.is_empty() && !worktree.stack.contains(name) && worktree.work_of(name).is_some()
+    });
+    if let Some(name) = untracked.filter(|name| branches.iter().all(|branch| branch.name.as_ref() != Some(*name))) {
+        branches.push(empty_branch(Some(name.clone()), None));
+    }
     if branches.is_empty() {
         let number = worktree
             .prs
@@ -206,9 +214,14 @@ pub fn compose(
             branches.push(empty_branch(None, Some(number)));
         }
     }
+    let is_open_in_stack = |branch: &Branch| {
+        let name = branch.name.as_ref();
+        name.is_some_and(|name| worktree.stack.contains(name) && !worktree.ended_branches.contains(name))
+    };
     let checked_out = branches
         .iter()
         .position(|branch| branch.name.is_some() && branch.name == worktree.branch)
+        .or_else(|| branches.iter().position(is_open_in_stack))
         .unwrap_or(0);
     for row in rows {
         let index = match row.number {
@@ -220,14 +233,7 @@ pub fn compose(
         };
         branches[index].rows.push(view_row(row));
     }
-    // The local conflict test is of the top branch of the stack.
-    let top = worktree
-        .stack
-        .len()
-        .checked_sub(1)
-        .map(|top| stack_start + top)
-        .filter(|_| !worktree.conflict.is_empty());
-    for (index, branch) in branches.iter_mut().enumerate() {
+    for branch in &mut branches {
         let pr = branch.number.and_then(|number| forge.prs.get(&number.to_string()));
         // A new PR of the branch of an ended PR is live.
         let ended_watch = worktree
@@ -248,7 +254,10 @@ pub fn compose(
         match branch.ended.is_some() {
             true => end_branch(branch, ended_watch, pr),
             false => {
-                branch.pr_status = pr_status_parts(pr.unwrap_or(&PrState::default()), top == Some(index));
+                let is_conflict =
+                    |name: &String| worktree.stack.contains(name) && worktree.conflict_tips.contains(name);
+                let conflict = branch.name.as_ref().is_some_and(is_conflict);
+                branch.pr_status = pr_status_parts(pr.unwrap_or(&PrState::default()), conflict);
                 branch.rows.sort_by_key(|row| urgency(row.section));
                 branch.artifacts.extend(pr.map(pr_artifacts).unwrap_or_default());
                 let pr_draft = dated.iter().rev().find(|artifact| {
@@ -270,10 +279,14 @@ pub fn compose(
         .collect();
     if open_stack.len() > 1 {
         for branch in &mut branches {
-            branch.position = open_stack
-                .iter()
-                .position(|name| branch.name.as_ref() == Some(*name))
-                .map(|index| index + 1);
+            branch.position = branch
+                .name
+                .as_ref()
+                .filter(|name| open_stack.contains(name))
+                .map(|name| {
+                    let open_below = worktree.below(name).filter(|lower| open_stack.contains(lower));
+                    open_below.count() + 1
+                });
         }
     }
     let mut works = view_works(worktree, dated, branches);
@@ -645,10 +658,14 @@ mod tests {
 
     const PR_URL: &str = "https://g/a/b/-/merge_requests/410";
 
-    /// One work with all branches of the stack.
+    /// One work with all branches of the stack. Each branch is on top of the branch before it.
     fn worktree(stack: &[&str], branch_prs: &[(&str, u64)]) -> WorktreeState {
         WorktreeState {
             stack: stack.iter().map(|name| name.to_string()).collect(),
+            parents: stack
+                .windows(2)
+                .map(|pair| (pair[1].to_string(), pair[0].to_string()))
+                .collect(),
             prs: branch_prs.iter().map(|(_, number)| *number).collect(),
             branch_prs: branch_prs
                 .iter()
@@ -818,6 +835,111 @@ mod tests {
             ]
         );
         assert_eq!(work.branches[1].ticket, None);
+    }
+
+    /// Branches 1-2-3-4-5, and 3a on top of 3, with the checked-out branch 5.
+    fn fork(ended: &[&str]) -> WorktreeState {
+        let parents = [("2", "1"), ("3", "2"), ("3a", "3"), ("4", "3"), ("5", "4")];
+        let mut worktree = worktree(&["1", "2", "3", "3a", "4", "5"], &[]);
+        worktree.parents = parents
+            .map(|(name, lower)| (name.to_string(), lower.to_string()))
+            .into();
+        worktree.ended_branches = ended.iter().map(|name| name.to_string()).collect();
+        worktree.ended_watches = ended
+            .iter()
+            .zip(1..)
+            .map(|(name, number)| self::ended(name, number))
+            .collect();
+        worktree
+    }
+
+    #[test]
+    fn the_branches_on_both_sides_of_a_fork_have_the_same_place() {
+        let positions = |ended: &[&str]| {
+            let view = plain(&fork(ended), &PrsState::default(), &[]);
+            let positions: Vec<Option<usize>> = branches(&view).iter().map(|branch| branch.position).collect();
+            (positions, view.stack_count)
+        };
+
+        assert_eq!(
+            positions(&[]),
+            (vec![Some(1), Some(2), Some(3), Some(4), Some(4), Some(5)], 6)
+        );
+        assert_eq!(
+            positions(&["1", "2"]),
+            (vec![None, None, Some(1), Some(2), Some(2), Some(3)], 4)
+        );
+    }
+
+    #[test]
+    fn each_tree_of_the_stack_has_its_own_places() {
+        let mut worktree = worktree(&["4", "5", "3a"], &[]);
+        worktree.parents = [("5".to_string(), "4".to_string())].into();
+
+        let view = plain(&worktree, &PrsState::default(), &[]);
+
+        let positions: Vec<Option<usize>> = branches(&view).iter().map(|branch| branch.position).collect();
+        assert_eq!((positions, view.stack_count), (vec![Some(1), Some(2), Some(1)], 3));
+    }
+
+    #[test]
+    fn an_untracked_checked_out_branch_shows_next_to_the_stack_of_an_older_work() {
+        let worktree = WorktreeState {
+            branch: Some("loose".to_string()),
+            works: vec![work(1, &["3a"], None), work(2, &["loose"], None)],
+            ..worktree(&["3a"], &[("3a", 6)])
+        };
+
+        let view = plain(
+            &worktree,
+            &PrsState::default(),
+            &[row(1, RowSection::NeedsYou, None, None)],
+        );
+
+        let shown: Vec<(Option<&str>, usize)> = branches(&view)
+            .into_iter()
+            .map(|branch| (branch.name.as_deref(), branch.rows.len()))
+            .collect();
+        assert_eq!(shown, [(Some("3a"), 0), (Some("loose"), 1)]);
+    }
+
+    #[test]
+    fn a_local_conflict_shows_on_the_branch_whose_test_found_it() {
+        let worktree = WorktreeState {
+            conflict: vec!["f".to_string()],
+            conflict_tips: vec!["3a".to_string()],
+            ..fork(&[])
+        };
+
+        let view = plain(&worktree, &PrsState::default(), &[]);
+
+        let with_conflict: Vec<Option<&str>> = branches(&view)
+            .into_iter()
+            .filter(|branch| branch.pr_status == ["local conflict"])
+            .map(|branch| branch.name.as_deref())
+            .collect();
+        assert_eq!(with_conflict, [Some("3a")]);
+    }
+
+    #[test]
+    fn a_row_with_no_pr_goes_to_the_first_open_branch_on_a_detached_head() {
+        let worktree = WorktreeState {
+            branch: None,
+            ..fork(&["1", "2"])
+        };
+
+        let view = plain(
+            &worktree,
+            &PrsState::default(),
+            &[row(1, RowSection::NeedsYou, None, None)],
+        );
+
+        let with_rows: Vec<Option<&str>> = branches(&view)
+            .into_iter()
+            .filter(|branch| !branch.rows.is_empty())
+            .map(|branch| branch.name.as_deref())
+            .collect();
+        assert_eq!(with_rows, [Some("3")]);
     }
 
     #[test]

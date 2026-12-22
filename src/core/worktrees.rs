@@ -19,7 +19,8 @@ pub struct Repos {
     pub repos: Vec<PathBuf>,
 }
 
-/// `key` is the git state at the last read of git-spice. `stack` has the branches above the trunk.
+/// `key` is the git state at the last read of git-spice. `stack` has the branches above the trunk,
+/// each branch after the branch below it.
 /// `ended` has the merged or closed PRs, and `ended_branches` has their source branches.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorktreeState {
@@ -28,12 +29,18 @@ pub struct WorktreeState {
     pub branch: Option<String>,
     pub key: String,
     pub stack: Vec<String>,
+    /// The branch below each branch of `stack`, none for a branch on the trunk.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parents: BTreeMap<String, String>,
     pub prs: Vec<u64>,
     /// The PR of each branch of `stack` that has one.
     #[serde(default)]
     pub branch_prs: BTreeMap<String, u64>,
     #[serde(default)]
     pub conflict: Vec<String>,
+    /// The tested branches with a conflict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflict_tips: Vec<String>,
     #[serde(default)]
     pub ended: Vec<u64>,
     #[serde(default)]
@@ -161,7 +168,7 @@ pub fn lookup_branch<'a>(state: &'a WorktreeState, trunk: Option<&str>, reviews:
     let branch = state.branch.as_deref()?;
     let linked = reviews.iter().any(|link| link.worktree == state.path);
     let done = state.lookup_branch.as_deref() == Some(branch);
-    match state.prs.is_empty() && !linked && !done && trunk != Some(branch) {
+    match !state.has_pr_in_tree_of(branch) && !linked && !done && trunk != Some(branch) {
         true => Some(branch),
         false => None,
     }
@@ -256,17 +263,23 @@ impl WorktreeState {
         branches: &[SpiceBranch],
     ) -> WorktreeState {
         let stack = branches.iter().filter(|branch| branch.down.is_some());
+        let in_stack = |name: &String| stack.clone().any(|branch| branch.name == *name);
         WorktreeState {
             path,
             repo,
             branch,
             key,
             stack: stack.clone().map(|branch| branch.name.clone()).collect(),
+            parents: stack
+                .clone()
+                .filter_map(|branch| Some((branch.name.clone(), branch.down.clone().filter(in_stack)?)))
+                .collect(),
             prs: stack.clone().filter_map(|branch| branch.pr).collect(),
             branch_prs: stack
                 .filter_map(|branch| Some((branch.name.clone(), branch.pr?)))
                 .collect(),
             conflict: Vec::new(),
+            conflict_tips: Vec::new(),
             ended: Vec::new(),
             ended_branches: Vec::new(),
             deleted_branches: Vec::new(),
@@ -291,6 +304,45 @@ impl WorktreeState {
         self.works
             .iter()
             .find(|work| work.branches.iter().any(|known| known == branch))
+    }
+
+    /// The branches below `branch` in the stack, the nearest first.
+    pub fn below(&self, branch: &str) -> impl Iterator<Item = &String> {
+        std::iter::successors(self.parents.get(branch), |lower| self.parents.get(*lower))
+    }
+
+    /// A branch with no local branch cannot get a commit or a new PR: it does not keep the work
+    /// open.
+    fn is_open(&self, branch: &String) -> bool {
+        !self.ended_branches.contains(branch) && !self.deleted_branches.contains(branch)
+    }
+
+    pub fn has_open_branch(&self, work: &Work) -> bool {
+        work.branches.iter().any(|branch| self.is_open(branch))
+    }
+
+    /// The open branches of all works that no worktree of `checkouts` has. A hub has none.
+    fn open_work_branches(&self, checkouts: &[String]) -> Vec<String> {
+        if self.role == Some(Role::Hub) {
+            return Vec::new();
+        }
+        self.works
+            .iter()
+            .flat_map(|work| &work.branches)
+            .filter(|branch| self.is_open(branch) && !checkouts.contains(branch))
+            .cloned()
+            .collect()
+    }
+
+    /// The work of the sidebar: the newest open work, else the active work. An older work with no
+    /// branch is not open, because nothing can end it.
+    pub fn shown_work(&self) -> Option<&Work> {
+        let active = self.active_work()?;
+        let is_new = |work: &Work| work.id == active.id && work.branches.is_empty();
+        self.works
+            .iter()
+            .rfind(|work| work.phase != Some(Phase::Done) && (is_new(work) || self.has_open_branch(work)))
+            .or(Some(active))
     }
 
     /// `first` leaves the work that has it: a branch is in one work.
@@ -337,18 +389,25 @@ impl WorktreeState {
     }
 
     /// Puts each branch of `branches`, bottom first, that is in no work into the work of the
-    /// nearest branch below it that has a work, else of the nearest branch above it, else into the
-    /// active work. With no work, the branches stay in no work.
+    /// nearest branch below it in the stack that has a work, else of the nearest branch above it,
+    /// else into the active work. With no work, the branches stay in no work.
     pub fn assign_branches(&mut self, branches: &[String]) {
         if self.works.is_empty() {
             return;
         }
-        for (index, branch) in branches.iter().enumerate() {
+        for branch in branches {
             if self.work_of(branch).is_some() {
                 continue;
             }
-            let below = branches[..index].iter().rev().find_map(|other| self.work_of(other));
-            let above = || branches[index + 1..].iter().find_map(|other| self.work_of(other));
+            let below = self.below(branch).find_map(|other| self.work_of(other));
+            let work_above = |other: &String| {
+                let distance = self.below(other).position(|lower| lower == branch)?;
+                Some((distance, self.work_of(other)?))
+            };
+            let above = || {
+                let works = branches.iter().filter_map(work_above);
+                works.min_by_key(|(distance, _)| *distance).map(|(_, work)| work)
+            };
             let id = below.or_else(above).or(self.works.last()).map(|work| work.id);
             if let Some(work) = self.works.iter_mut().find(|work| Some(work.id) == id) {
                 work.branches.push(branch.clone());
@@ -357,7 +416,7 @@ impl WorktreeState {
     }
 
     /// The other fields have other writers. `read.ended_branches` has the ended branches of the
-    /// conflict test. The stack branches, else the checked-out branch if it is not `trunk`, go to
+    /// conflict test. The stack branches and the checked-out branch, if it is not `trunk`, go to
     /// works.
     pub fn set_local(&mut self, read: WorktreeState, trunk: Option<&str>) {
         self.repo = read.repo;
@@ -368,15 +427,16 @@ impl WorktreeState {
             false => String::new(),
         };
         self.stack = read.stack;
+        self.parents = read.parents;
         self.prs = read.prs;
         self.branch_prs = read.branch_prs;
         self.conflict = read.conflict;
+        self.conflict_tips = read.conflict_tips;
         self.deleted_branches = read.deleted_branches;
         let work_branches: Vec<String> = self
             .own_branches()
-            .iter()
+            .into_iter()
             .filter(|branch| Some(branch.as_str()) != trunk)
-            .cloned()
             .collect();
         self.assign_branches(&work_branches);
         if self.has_other_work() {
@@ -384,15 +444,19 @@ impl WorktreeState {
         }
     }
 
-    /// The stack, else the checked-out branch.
-    fn own_branches(&self) -> &[String] {
-        match self.stack.is_empty() {
-            true => self.branch.as_slice(),
-            false => &self.stack,
-        }
+    /// The stack, and the checked-out branch if git-spice does not track it.
+    fn own_branches(&self) -> Vec<String> {
+        let untracked = self.branch.iter().filter(|branch| !self.stack.contains(branch));
+        self.stack.iter().chain(untracked).cloned().collect()
     }
 
-    /// A detached HEAD has no branch, and is not other work: a rebase or a sync can detach it.
+    /// A PR of a different tree of the stack does not count.
+    fn has_pr_in_tree_of(&self, branch: &str) -> bool {
+        let lowest = |name: &str| self.below(name).last().cloned().unwrap_or_else(|| name.to_string());
+        self.branch_prs.keys().any(|name| lowest(name) == lowest(branch))
+    }
+
+    /// A detached HEAD is not other work: a rebase or a sync can detach it.
     fn has_other_work(&self) -> bool {
         let branches = self.own_branches();
         let is_known = |branch: &String| {
@@ -400,7 +464,7 @@ impl WorktreeState {
                 .iter()
                 .any(|ended| ended.branch == *branch || ended.stack.contains(branch))
         };
-        !branches.is_empty() && !branches.iter().any(is_known)
+        self.branch.is_some() && !branches.iter().any(is_known)
     }
 }
 
@@ -499,32 +563,51 @@ pub fn parse_spice_log(text: &str) -> Vec<SpiceBranch> {
         .collect()
 }
 
-/// `branches` has all tracked branches of the repo, also those of other authors. The stack of
-/// `branch` is the branches below it down to the trunk, and all branches above it. On the trunk, it
-/// is empty.
-pub fn current_stack(branches: &[SpiceBranch], branch: &str) -> Vec<SpiceBranch> {
-    let named = |name: &str| branches.iter().find(|branch| branch.name == name);
-    let Some(current) = named(branch).filter(|found| found.down.is_some()) else {
-        return Vec::new();
+/// `branches` has all tracked branches of the repo, also those of other authors. The result has the
+/// full tree of each branch of `names`, from the lowest branch above the trunk, with each branch
+/// after the branch below it. The trunk and an unknown branch have no tree.
+pub fn stack_trees(branches: &[SpiceBranch], names: &[String]) -> Vec<SpiceBranch> {
+    let above_trunk = |name: &str| {
+        branches
+            .iter()
+            .find(|branch| branch.name == name && branch.down.is_some())
     };
-    let mut names = vec![current.name.clone()];
-    let mut below = current.down.as_deref().and_then(named);
-    while let Some(branch) = below.filter(|branch| branch.down.is_some()) {
-        names.push(branch.name.clone());
-        below = branch.down.as_deref().and_then(named);
-    }
-    let mut above = current.ups.clone();
-    while let Some(name) = above.pop() {
-        if let Some(branch) = named(&name) {
-            above.extend(branch.ups.iter().cloned());
+    let mut trees: Vec<SpiceBranch> = Vec::new();
+    for name in names {
+        let below = std::iter::successors(above_trunk(name), |branch| branch.down.as_deref().and_then(above_trunk));
+        let Some(lowest) = below.last() else {
+            continue;
+        };
+        if trees.iter().any(|known| known.name == lowest.name) {
+            continue;
         }
-        names.push(name);
+        let mut left = vec![lowest];
+        while let Some(branch) = left.pop() {
+            let mut above: Vec<&SpiceBranch> = branches
+                .iter()
+                .filter(|other| other.down.as_ref() == Some(&branch.name))
+                .collect();
+            // git-spice gives no fixed order.
+            above.sort_by(|first, second| second.name.cmp(&first.name));
+            left.extend(above);
+            trees.push(branch.clone());
+        }
     }
-    branches
-        .iter()
-        .filter(|branch| names.contains(&branch.name))
-        .cloned()
-        .collect()
+    trees
+}
+
+/// The branches whose trees are the stack of a worktree with `branch` checked out: `branch`, then
+/// the open branches of its works. `known` is the last state of the worktree, and `checkouts` has
+/// the checked-out branch of each worktree of the repo.
+pub fn stack_branches(
+    known: Option<&WorktreeState>,
+    branch: Option<&str>,
+    trunk: Option<&str>,
+    checkouts: &[String],
+) -> Vec<String> {
+    let own = branch.filter(|name| Some(*name) != trunk).map(str::to_string);
+    let of_works = known.map_or_else(Vec::new, |state| state.open_work_branches(checkouts));
+    own.into_iter().chain(of_works).collect()
 }
 
 pub fn top_branches(branches: &[SpiceBranch]) -> Vec<String> {
@@ -543,7 +626,8 @@ pub struct ConflictTest {
 }
 
 /// The top branch has the commits of all branches below it. The commits of an ended branch are
-/// in the trunk, or are not for it: they leave the test.
+/// in the trunk, or are not for it: they leave the test. `branch` gets a test of its own if git-spice
+/// does not track it.
 pub fn conflict_tests(
     branch: Option<&str>,
     trunk: &str,
@@ -552,16 +636,6 @@ pub fn conflict_tests(
 ) -> Vec<ConflictTest> {
     let is_ended = |name: &str| ended.iter().any(|known| known == name);
     let stack: Vec<&SpiceBranch> = branches.iter().filter(|branch| branch.down.is_some()).collect();
-    if stack.is_empty() {
-        return branch
-            .filter(|name| *name != trunk && !is_ended(name))
-            .map(|tip| ConflictTest {
-                base: None,
-                tip: tip.to_string(),
-            })
-            .into_iter()
-            .collect();
-    }
     let named = |name: &str| stack.iter().find(|branch| branch.name == name);
     let mut tests = Vec::new();
     for top in top_branches(branches) {
@@ -580,6 +654,11 @@ pub fn conflict_tests(
             tests.push(test);
         }
     }
+    let untracked = branch.filter(|name| *name != trunk && !is_ended(name) && named(name).is_none());
+    tests.extend(untracked.map(|tip| ConflictTest {
+        base: None,
+        tip: tip.to_string(),
+    }));
     tests
 }
 
@@ -812,11 +891,11 @@ mod tests {
 
         assert_eq!(lookup_branch(&plain, Some("main"), &[]), Some("b"));
         assert_eq!(lookup_branch(&plain, Some("b"), &[]), None, "the trunk");
-        assert_eq!(
-            lookup_branch(&worktree("/r/a", &[12], &[]), None, &[]),
-            None,
-            "a git-spice PR"
-        );
+        let with_pr = WorktreeState {
+            branch_prs: [("b".to_string(), 12)].into(),
+            ..worktree("/r/a", &[12], &[])
+        };
+        assert_eq!(lookup_branch(&with_pr, None, &[]), None, "a git-spice PR");
         assert_eq!(lookup_branch(&plain, None, &link), None, "a review link");
         assert_eq!(lookup_branch(&looked_up, None, &[]), None, "the same branch again");
         assert_eq!(lookup_branch(&detached, None, &[]), None, "no branch");
@@ -975,21 +1054,21 @@ mod tests {
     }
 
     #[test]
-    fn current_stack_leaves_out_the_other_stacks_of_the_trunk() {
+    fn stack_trees_leaves_out_the_other_stacks_of_the_trunk() {
         let log = r#"{"name":"a","current":true,"down":{"name":"main"}}
 {"name":"b","down":{"name":"main"},"ups":[{"name":"c"}]}
 {"name":"c","down":{"name":"b"}}
 {"name":"main","ups":[{"name":"a"},{"name":"b"}]}
 "#;
 
-        let stack = current_stack(&parse_spice_log(log), "a");
+        let stack = stack_trees(&parse_spice_log(log), &strings(&["a"]));
 
         assert_eq!(names(&stack), ["a"]);
         assert_eq!(top_branches(&stack), ["a"]);
     }
 
     #[test]
-    fn current_stack_has_the_branches_below_and_above_the_current_branch() {
+    fn stack_trees_has_the_branches_below_and_above_the_current_branch() {
         let log = r#"{"name":"main","ups":[{"name":"a"},{"name":"x"}]}
 {"name":"a","down":{"name":"main"},"ups":[{"name":"b"}]}
 {"name":"b","current":true,"down":{"name":"a"},"ups":[{"name":"c"}]}
@@ -997,7 +1076,139 @@ mod tests {
 {"name":"x","down":{"name":"main"}}
 "#;
 
-        assert_eq!(names(&current_stack(&parse_spice_log(log), "b")), ["a", "b", "c"]);
+        assert_eq!(
+            names(&stack_trees(&parse_spice_log(log), &strings(&["b"]))),
+            ["a", "b", "c"]
+        );
+    }
+
+    /// Branches 1-2-3-4-5, and 3a on top of 3. `x` is a different stack.
+    const FORK: &str = r#"{"name":"5","down":{"name":"4"}}
+{"name":"x","down":{"name":"main"}}
+{"name":"4","down":{"name":"3"},"ups":[{"name":"5"}]}
+{"name":"3a","down":{"name":"3"}}
+{"name":"main","ups":[{"name":"1"},{"name":"x"}]}
+{"name":"3","down":{"name":"2"},"ups":[{"name":"4"},{"name":"3a"}]}
+{"name":"2","down":{"name":"1"},"ups":[{"name":"3"}]}
+{"name":"1","down":{"name":"main"},"ups":[{"name":"2"}]}
+"#;
+
+    /// The fork after the merge of 1-3 and a sync.
+    const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
+{"name":"4","down":{"name":"main"},"ups":[{"name":"5"}],"change":{"id":"!4"}}
+{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+{"name":"main","ups":[{"name":"4"},{"name":"3a"}]}
+"#;
+
+    #[test]
+    fn stack_trees_have_both_sides_of_a_fork_from_each_branch() {
+        let branches = parse_spice_log(FORK);
+
+        for name in ["1", "3", "3a", "5"] {
+            let stack = stack_trees(&branches, &strings(&[name]));
+            assert_eq!(names(&stack), ["1", "2", "3", "3a", "4", "5"], "from {name}");
+        }
+        assert_eq!(
+            names(&stack_trees(&branches, &strings(&["x", "5", "3a", "gone"]))),
+            ["x", "1", "2", "3", "3a", "4", "5"],
+            "each tree one time"
+        );
+    }
+
+    #[test]
+    fn a_new_branch_goes_to_the_work_of_its_parent_in_a_fork() {
+        let log = format!("{FORK}{}\n", r#"{"name":"3b","down":{"name":"3a"}}"#);
+        let stack = stack_trees(&parse_spice_log(&log), &strings(&["5"]));
+        let read = WorktreeState::new("/w".into(), "/r".into(), Some("5".into()), "k".into(), &stack);
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("1".into()), None, 1);
+        state.start_work(Some("3a".into()), None, 2);
+
+        state.set_local(read, Some("main"));
+
+        assert_eq!(
+            work_branches(&state),
+            [(1, strings(&["1", "2", "3", "4", "5"])), (2, strings(&["3a", "3b"]))]
+        );
+    }
+
+    #[test]
+    fn open_work_branches_give_the_stack_with_no_checked_out_branch() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("5".into()), None, 1);
+        state.start_work(Some("3a".into()), None, 2);
+        state.start_work(Some("x".into()), None, 3);
+        state.start_work(Some("gone".into()), None, 4);
+        state.ended_branches = strings(&["5"]);
+        state.deleted_branches = strings(&["gone"]);
+
+        assert_eq!(state.open_work_branches(&[]), ["3a", "x"]);
+        assert_eq!(state.open_work_branches(&strings(&["x"])), ["3a"]);
+        state.role = Some(Role::Hub);
+        assert_eq!(state.open_work_branches(&[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn stack_branches_start_with_the_checked_out_branch() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("3a".into()), None, 1);
+        state.start_work(Some("5".into()), None, 2);
+        let names = |state: &WorktreeState, branch: Option<&str>, checkouts: &[&str]| {
+            stack_branches(Some(state), branch, Some("main"), &strings(checkouts))
+        };
+
+        assert_eq!(names(&state, Some("5"), &["main", "5"]), ["5", "3a"]);
+        assert_eq!(
+            names(&state, Some("5"), &["main", "5", "3a"]),
+            ["5"],
+            "another worktree has 3a"
+        );
+        assert_eq!(names(&state, Some("main"), &["main"]), ["3a", "5"]);
+        assert_eq!(names(&state, None, &["main"]), ["3a", "5"]);
+        assert_eq!(stack_branches(None, Some("5"), Some("main"), &strings(&["5"])), ["5"]);
+        state.role = Some(Role::Hub);
+        assert_eq!(names(&state, Some("main"), &["main"]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_untracked_branch_next_to_the_tree_of_an_older_work_keeps_its_work_and_its_tests() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("3a".into()), None, 1);
+        state.start_work(None, None, 2);
+        let stack = stack_trees(&parse_spice_log(FORK_AFTER_LOWER_MERGE), &strings(&["loose", "3a"]));
+        let read = WorktreeState::new("/w".into(), "/r".into(), Some("loose".into()), "k".into(), &stack);
+
+        state.set_local(read, Some("main"));
+
+        assert_eq!(work_branches(&state), [(1, strings(&["3a"])), (2, strings(&["loose"]))]);
+        assert_eq!(lookup_branch(&state, Some("main"), &[]), Some("loose"), "3a has the PR");
+        assert_eq!(
+            conflict_tests(Some("loose"), "main", &stack, &[]),
+            [conflict_test(None, "3a"), conflict_test(None, "loose")]
+        );
+    }
+
+    #[test]
+    fn the_shown_work_is_the_newest_open_work() {
+        let shown = |works: &[(&str, Option<Phase>)]| {
+            let mut state = worktree("/w", &[], &[]);
+            for (branch, phase) in works {
+                let first = Some(branch.to_string()).filter(|name| !name.is_empty());
+                state.start_work(first, None, 1);
+                state.works.last_mut().unwrap().phase = *phase;
+            }
+            state.deleted_branches = strings(&["gone"]);
+            state.shown_work().map(|work| work.id)
+        };
+        let (done, watching) = (Some(Phase::Done), Some(Phase::Watching));
+
+        assert_eq!(shown(&[]), None);
+        assert_eq!(shown(&[("a", watching), ("b", done)]), Some(1));
+        assert_eq!(shown(&[("a", watching), ("b", Some(Phase::Plan))]), Some(2));
+        assert_eq!(shown(&[("a", watching), ("", None)]), Some(2), "a new work");
+        assert_eq!(shown(&[("a", watching), ("gone", None)]), Some(1), "no branch left");
+        assert_eq!(shown(&[("a", done), ("b", done)]), Some(2));
+        assert_eq!(shown(&[("", Some(Phase::Spec)), ("b", done)]), Some(2));
     }
 
     #[test]
@@ -1007,7 +1218,7 @@ mod tests {
             "/r".into(),
             Some("main".into()),
             "k".into(),
-            &current_stack(&parse_spice_log(STACK), "main"),
+            &stack_trees(&parse_spice_log(STACK), &strings(&["main"])),
         );
 
         assert_eq!((state.stack, state.prs), (Vec::<String>::new(), Vec::<u64>::new()));
@@ -1020,7 +1231,7 @@ mod tests {
             "/r".into(),
             Some("b".into()),
             "k".into(),
-            &current_stack(&parse_spice_log(STACK), "b"),
+            &stack_trees(&parse_spice_log(STACK), &strings(&["b"])),
         );
 
         assert_eq!(
@@ -1064,6 +1275,16 @@ mod tests {
             .collect()
     }
 
+    /// Each branch of `names` is on top of the branch before it.
+    fn assign_line(state: &mut WorktreeState, names: &[&str]) {
+        state.stack = strings(names);
+        state.parents = names
+            .windows(2)
+            .map(|pair| (pair[1].to_string(), pair[0].to_string()))
+            .collect();
+        state.assign_branches(&strings(names));
+    }
+
     #[test]
     fn a_new_work_takes_its_first_branch_from_an_older_work() {
         let mut state = worktree("/w", &[], &[]);
@@ -1098,7 +1319,7 @@ mod tests {
         state.start_work(Some("b".into()), None, 1);
         state.start_work(Some("d".into()), None, 2);
 
-        state.assign_branches(&strings(&["a", "b", "c", "d", "e"]));
+        assign_line(&mut state, &["a", "b", "c", "d", "e"]);
 
         assert_eq!(
             work_branches(&state),
@@ -1110,12 +1331,12 @@ mod tests {
     fn branches_stay_in_their_work_after_the_bottom_branches_merge() {
         let mut state = worktree("/w", &[], &[]);
         state.start_work(Some("a".into()), None, 1);
-        state.assign_branches(&strings(&["a", "b"]));
+        assign_line(&mut state, &["a", "b"]);
         state.start_work(Some("c".into()), None, 2);
-        state.assign_branches(&strings(&["a", "b", "c"]));
+        assign_line(&mut state, &["a", "b", "c"]);
 
-        state.assign_branches(&strings(&["b", "c", "x"]));
-        state.assign_branches(&strings(&["y", "c", "x"]));
+        assign_line(&mut state, &["b", "c", "x"]);
+        assign_line(&mut state, &["y", "c", "x"]);
 
         assert_eq!(
             work_branches(&state),

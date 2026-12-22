@@ -1656,13 +1656,12 @@ impl Store {
                 value
             })
             .collect();
-        // The sidebar shows the kind and the phase of the active work.
         let worktrees: BTreeMap<String, serde_json::Value> = self
             .worktrees()
             .into_iter()
             .map(|state| {
-                let active = state.active_work();
-                let (kind, phase) = (active.and_then(|work| work.kind), active.and_then(|work| work.phase));
+                let shown = state.shown_work();
+                let (kind, phase) = (shown.and_then(|work| work.kind), shown.and_then(|work| work.phase));
                 let mut value = serde_json::to_value(&state).expect("a worktree state serializes");
                 value["work_kind"] = serde_json::json!(kind);
                 value["phase"] = serde_json::json!(phase);

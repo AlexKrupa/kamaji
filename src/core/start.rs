@@ -1,7 +1,7 @@
 //! The start rule: the watch that the daemon starts for a session in a worktree, from the state of
 //! the work.
 
-use crate::core::phase::{is_ended, work_prs};
+use crate::core::phase::{is_ended, open_prs};
 use crate::core::role::Role;
 use crate::core::watches::HubMode;
 use crate::core::worktrees::{ReviewLink, WorktreeState};
@@ -40,20 +40,24 @@ pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) 
     if work.stop_mark {
         return None;
     }
-    let open: Vec<u64> = work_prs(&state, work)
-        .into_iter()
-        .filter(|number| !is_ended(&state, *number))
-        .collect();
     let linked = reviews
         .iter()
         .filter(|link| link.worktree == state.path)
         .map(|link| link.number)
         .find(|number| !is_ended(&state, *number));
-    let review = linked.or(open.first().copied());
+    let review = linked.or(open_prs(&state, work).first().copied());
     match role {
         Role::Hub => None,
+        // A `mine` watch gets the events of all works.
+        Role::Mine
+            if state
+                .works
+                .iter()
+                .any(|work| !work.stop_mark && !open_prs(&state, work).is_empty()) =>
+        {
+            Some(start(Role::Mine, None, false))
+        }
         // A branch with no git-spice PR is checked through its review link, with the review key.
-        Role::Mine if !open.is_empty() => Some(start(Role::Mine, None, false)),
         Role::Mine => linked.map(|number| start(Role::Mine, Some(number), false)),
         Role::Bot => review.map(|number| start(Role::Bot, Some(number), false)),
         Role::Theirs => review.map(|number| start(Role::Theirs, Some(number), !work.watched)),
@@ -113,6 +117,25 @@ mod tests {
             Some((Role::Mine, Some(7), false)),
             "a PR with no git-spice tracking"
         );
+    }
+
+    #[test]
+    fn mine_starts_at_an_open_pr_of_an_older_work() {
+        let with_new_work = |role: Role| {
+            let mut state = state(role, Some(5));
+            state.start_work(None, None, 2);
+            state
+        };
+        let mut stopped = with_new_work(Role::Mine);
+        stopped.works[0].stop_mark = true;
+
+        assert_eq!(rule(&with_new_work(Role::Mine), &[]), Some((Role::Mine, None, false)));
+        assert_eq!(
+            rule(&stopped, &[]),
+            None,
+            "the user stopped the watch of the older work"
+        );
+        assert_eq!(rule(&with_new_work(Role::Bot), &[]), None);
     }
 
     #[test]

@@ -79,16 +79,18 @@ pub fn repo_of(folder: &Path) -> Option<PathBuf> {
     worktrees.into_iter().next().map(|worktree| worktree.path)
 }
 
-/// A new HEAD, branch, git-spice data, `origin/HEAD`, or local branch name changes the key.
-pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs) -> String {
+/// A new HEAD, branch, git-spice data, `origin/HEAD`, local branch name, or branch of
+/// `stack_branches` changes the key.
+pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs, stack_branches: &[String]) -> String {
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
     format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {} {}",
         text(&worktree.head),
         text(&worktree.branch),
         text(&refs.spice),
         text(&refs.origin_trunk),
-        shasum12(&refs.heads.join("\n"))
+        shasum12(&refs.heads.join("\n")),
+        stack_branches.join(" ")
     )
 }
 
@@ -805,11 +807,11 @@ mod tests {
         let repo = repo_with_commit(&dir);
         git(&repo, &["branch", "a"]);
         let worktree = list_worktrees(&repo).unwrap().remove(0);
-        let before = worktree_key(&worktree, &shared_refs(&repo));
+        let before = worktree_key(&worktree, &shared_refs(&repo), &[]);
 
         git(&repo, &["branch", "-D", "a"]);
 
-        assert_ne!(worktree_key(&worktree, &shared_refs(&repo)), before);
+        assert_ne!(worktree_key(&worktree, &shared_refs(&repo), &[]), before);
     }
 
     #[test]

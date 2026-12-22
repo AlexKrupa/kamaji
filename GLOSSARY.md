@@ -40,6 +40,8 @@ GitLab-specific files use GitLab words.
 | workspace, tab, pane | Multiplexer parts. The hub has the workspace of the main worktree. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
 | work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, a size, and maybe a ticket.                                  |
 | active work          | The newest work of a worktree                                                                                                                                        |
+| tree                 | The lowest git-spice branch above the trunk and all branches above it, also the other branches of a fork                                                             |
+| stack                | The tree of the checked-out branch, then the trees of the open work branches of the worktree                                                                         |
 
 ## Forge
 

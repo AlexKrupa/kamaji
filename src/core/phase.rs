@@ -26,9 +26,10 @@ pub enum Phase {
 }
 
 /// `has_progress`: `progress.sh` printed the progress of a plan. `all_ended`: the work had PRs, and
-/// none is open. `watch_stopped`: the last watch of the worktree ended before all PRs ended.
-/// `branches_deleted`: the work has branches and no PR, and none of its branches is a local branch
-/// or the branch of an ended PR.
+/// none of its PRs and branches is open. `watch_stopped`: the last watch of the worktree ended
+/// before all PRs ended. `branches_deleted`: the work has branches and no PR, and none of its
+/// branches is a local branch or the branch of an ended PR. `branches_open`: a local branch of the
+/// work has no ended PR.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseFacts {
     pub role: Option<Role>,
@@ -39,6 +40,7 @@ pub struct PhaseFacts {
     pub prs_open: bool,
     pub all_ended: bool,
     pub branches_deleted: bool,
+    pub branches_open: bool,
     pub watch_live: bool,
     pub watch_stopped: bool,
 }
@@ -102,7 +104,8 @@ pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
 }
 
 /// An older work gets a phase only from its PRs and their watch: its artifacts and commits are of
-/// the past. With no such phase, it keeps `stored`, but a `watching` with no live watch stops.
+/// the past. With no such phase, it keeps `stored`, but a `watching` with no live watch stops, and a
+/// `done` with an open branch does not stay.
 pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     if facts.branches_deleted {
         return None;
@@ -115,7 +118,8 @@ pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     }
     match (facts.watch_live, stored) {
         (true, _) => Some(Phase::Watching),
-        (false, Some(Phase::Watching)) => facts.prs_open.then_some(Phase::Stopped),
+        (false, Some(Phase::Done)) if !facts.branches_open => stored,
+        (false, Some(Phase::Watching | Phase::Done)) => facts.prs_open.then_some(Phase::Stopped),
         (false, stored) => stored,
     }
 }
@@ -125,7 +129,7 @@ pub(crate) fn is_ended(state: &WorktreeState, number: u64) -> bool {
 }
 
 /// The open and ended PRs of the branches of `work`.
-pub(crate) fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
+fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
     let mut prs: Vec<u64> = Vec::new();
     for branch in &work.branches {
         let ended = state.ended_watches.iter().filter(|ended| ended.branch == *branch);
@@ -141,6 +145,12 @@ pub(crate) fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
             }
         }
     }
+    prs
+}
+
+pub(crate) fn open_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
+    let mut prs = work_prs(state, work);
+    prs.retain(|number| !is_ended(state, *number));
     prs
 }
 
@@ -185,7 +195,8 @@ pub fn design_time(state: &WorktreeState, work: &Work, dated: &[Dated]) -> Optio
 
 /// The facts of `work`. `watches` and `reviews` are of all worktrees, with paths from
 /// `canonicalize`. `watches` has only the watches of live sessions. A watch is of the work of its
-/// PRs. A watch or a review with no PR of another work is of the active work.
+/// PRs. A watch with no PR list has all PRs of the worktree: it is of each work with an open PR. If
+/// no work has one of its PRs, a watch is of the active work, and so is a review.
 pub fn phase_facts(
     state: &WorktreeState,
     work: &Work,
@@ -203,6 +214,7 @@ pub fn phase_facts(
         .filter(|other| other.id != work.id)
         .flat_map(|other| work_prs(state, other))
         .collect();
+    let has_open_pr = |work: &Work| !open_prs(state, work).is_empty();
     let work_watches: Vec<&Watch> = watches
         .iter()
         .filter(|watch| watch.repo == state.path)
@@ -210,22 +222,21 @@ pub fn phase_facts(
             Role::Hub => false,
             Role::Mine | Role::Theirs | Role::Bot => true,
         })
-        .filter(|watch| {
-            watch.prs.iter().any(|number| prs.contains(number))
-                || (active && !watch.prs.iter().any(|number| other_prs.contains(number)))
+        .filter(|watch| match watch.prs.is_empty() {
+            true => has_open_pr(work) || (active && !state.works.iter().any(has_open_pr)),
+            false => {
+                watch.prs.iter().any(|number| prs.contains(number))
+                    || (active && !watch.prs.iter().any(|number| other_prs.contains(number)))
+            }
         })
         .collect();
-    let prs_open = prs.iter().any(|number| !is_ended(state, *number))
+    let prs_open = has_open_pr(work)
         || (active && reviews.iter().any(|link| link.worktree == state.path))
         || work_watches
             .iter()
             .any(|watch| watch.prs.iter().any(|number| !watch.ended_prs.contains(number)));
     let had_prs = (active && state.stage == Some(Stage::Done)) || !prs.is_empty();
-    let branches_ended = work
-        .branches
-        .iter()
-        .filter(|branch| state.stack.contains(branch))
-        .all(|branch| state.ended_branches.contains(branch));
+    let branches_open = state.has_open_branch(work);
     let artifacts = work_artifacts(state, work, dated);
     PhaseFacts {
         role: state.role,
@@ -239,13 +250,14 @@ pub fn phase_facts(
         has_progress,
         commits_after_spec,
         prs_open,
-        all_ended: had_prs && !prs_open && branches_ended,
+        all_ended: had_prs && !prs_open && !branches_open,
         branches_deleted: !had_prs
             && !work.branches.is_empty()
             && work
                 .branches
                 .iter()
                 .all(|branch| state.deleted_branches.contains(branch) && !state.ended_branches.contains(branch)),
+        branches_open,
         watch_live: !work_watches.is_empty(),
         watch_stopped: active && state.stage == Some(Stage::Stopped),
     }
@@ -255,6 +267,7 @@ pub fn phase_facts(
 mod tests {
     use super::*;
     use crate::core::watches::HubMode;
+    use crate::core::worktrees::{EndedWatch, parse_spice_log, stack_branches, stack_ended, stack_trees};
 
     fn artifacts(list: &[(&str, u64)]) -> ArtifactFacts {
         ArtifactFacts {
@@ -485,7 +498,8 @@ mod tests {
         }
     }
 
-    /// One work with branch `b`, which has the first PR if there is one.
+    /// One work with branch `b`, which has the first PR if there is one. With an ended PR or with
+    /// `Stage::Done`, `b` ended.
     fn state(prs: &[u64], ended: &[u64], stage: Option<Stage>) -> WorktreeState {
         WorktreeState {
             prs: prs.to_vec(),
@@ -495,6 +509,10 @@ mod tests {
                 .into_iter()
                 .collect(),
             ended: ended.to_vec(),
+            ended_branches: match ended.is_empty() && stage != Some(Stage::Done) {
+                true => Vec::new(),
+                false => vec!["b".to_string()],
+            },
             stage,
             works: vec![work(1, &["b"], Some(WorkKind::Change))],
             ..WorktreeState::new("/r/a".into(), "/r".into(), Some("b".into()), "k".into(), &[])
@@ -645,7 +663,7 @@ mod tests {
 
     /// Work 1 has `a` and `b`, work 2 has `c` and `d`. `a` has PR 11, `c` has PR 13.
     fn two_works(ended: &[&str]) -> WorktreeState {
-        let ended_watch = |branch: &str, number: u64| crate::core::worktrees::EndedWatch {
+        let ended_watch = |branch: &str, number: u64| EndedWatch {
             branch: branch.to_string(),
             number,
             title: None,
@@ -686,8 +704,17 @@ mod tests {
         assert!(work_facts(&state, 1, &of_work_1, &[]).2);
         assert!(!work_facts(&state, 2, &of_work_1, &[]).2);
         assert!(work_facts(&state, 2, &of_work_2, &[]).2);
-        assert!(!work_facts(&state, 1, &no_pr, &[]).2);
-        assert!(work_facts(&state, 2, &no_pr, &[]).2, "the active work");
+        assert!(work_facts(&state, 1, &no_pr, &[]).2);
+        assert!(work_facts(&state, 2, &no_pr, &[]).2);
+        let merged = two_works(&["c", "d"]);
+        assert!(work_facts(&merged, 1, &no_pr, &[]).2);
+        assert!(!work_facts(&merged, 2, &no_pr, &[]).2, "no open PR in the active work");
+        let no_open_pr = WorktreeState {
+            branch_prs: Default::default(),
+            ..two_works(&[])
+        };
+        assert!(!work_facts(&no_open_pr, 1, &no_pr, &[]).2);
+        assert!(work_facts(&no_open_pr, 2, &no_pr, &[]).2, "the active work");
     }
 
     #[test]
@@ -769,6 +796,178 @@ mod tests {
 
         assert_eq!(pr_facts(&partly, &[], &[]), (false, false, false, false));
         assert_eq!(pr_facts(&merged, &[], &[]), (false, true, false, false));
+    }
+
+    /// Branches 1-2-3-4-5, and 3a on top of 3. PRs 1-5 merged, and 3a has PR 6.
+    const FORK: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
+{"name":"4","down":{"name":"3"},"change":{"id":"!4"}}
+{"name":"3a","down":{"name":"3"},"change":{"id":"!6"}}
+{"name":"3","down":{"name":"2"},"change":{"id":"!3"}}
+{"name":"2","down":{"name":"1"},"change":{"id":"!2"}}
+{"name":"1","down":{"name":"main"},"change":{"id":"!1"}}
+{"name":"main"}
+"#;
+    /// The fork after the merge of 1-3 and a sync.
+    const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
+{"name":"4","down":{"name":"main"},"change":{"id":"!4"}}
+{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+{"name":"main"}
+"#;
+    const FORK_AFTER_SYNC: &str = r#"{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+{"name":"main"}
+"#;
+
+    /// The state after a local round with `branch` checked out, then the merge of PRs 1-5.
+    fn merged_fork(branch: &str, works: Vec<Work>) -> WorktreeState {
+        let read = local_read(FORK, Some(branch), &[branch.to_string()]);
+        let mut state = WorktreeState {
+            works,
+            ..WorktreeState::new("/r/a".into(), "/r".into(), None, String::new(), &[])
+        };
+        state.set_local(read, Some("main"));
+        end_prs(&mut state, &[("1", 1), ("2", 2), ("3", 3), ("4", 4), ("5", 5)]);
+        state
+    }
+
+    fn local_read(log: &str, branch: Option<&str>, names: &[String]) -> WorktreeState {
+        let stack = stack_trees(&parse_spice_log(log), names);
+        WorktreeState::new(
+            "/r/a".into(),
+            "/r".into(),
+            branch.map(str::to_string),
+            "k".into(),
+            &stack,
+        )
+    }
+
+    fn end_prs(state: &mut WorktreeState, prs: &[(&str, u64)]) {
+        for (branch, number) in prs {
+            state.ended.push(*number);
+            state.ended_branches.push(branch.to_string());
+            state.ended_watches.push(EndedWatch {
+                branch: branch.to_string(),
+                number: *number,
+                title: None,
+                url: "u".to_string(),
+                state: "merged".to_string(),
+                stack: state.stack.clone(),
+            });
+        }
+    }
+
+    /// The phases after a phase round, and the phase of the sidebar.
+    fn phases(state: &WorktreeState, watches: &[Watch]) -> (Vec<Option<Phase>>, Option<Phase>) {
+        let mut state = state.clone();
+        let phases: Vec<Option<Phase>> = state
+            .works
+            .iter()
+            .enumerate()
+            .map(|(index, work)| {
+                let facts = phase_facts(&state, work, &[], watches, &[], false, false);
+                match index + 1 == state.works.len() {
+                    true => phase(&facts),
+                    false => older_phase(&facts, work.phase),
+                }
+            })
+            .collect();
+        for (work, phase) in state.works.iter_mut().zip(&phases) {
+            work.phase = *phase;
+        }
+        let shown = state.shown_work().and_then(|work| work.phase);
+        (phases, shown)
+    }
+
+    #[test]
+    fn a_merged_fork_is_done_only_after_its_open_branch_ends() {
+        let live = [watch(Role::Mine, "/r/a", &[], &[1, 2, 3, 4, 5])];
+        let mut state = merged_fork("5", vec![work(1, &["1"], None)]);
+
+        assert_eq!(phases(&state, &live).1, Some(Phase::Watching));
+        end_prs(&mut state, &[("3a", 6)]);
+        assert_eq!(phases(&state, &[]).1, Some(Phase::Done));
+    }
+
+    #[test]
+    fn a_merged_fork_with_a_detached_head_is_done_only_after_its_open_branch_ends() {
+        let live = [watch(Role::Mine, "/r/a", &[], &[1, 2, 3, 4, 5])];
+        let mut state = merged_fork("5", vec![work(1, &["1"], None)]);
+        let names = stack_branches(Some(&state), None, Some("main"), &[]);
+        let mut read = local_read(FORK_AFTER_SYNC, None, &names);
+        read.ended_branches = state.ended_branches.clone();
+        read.deleted_branches = ["1", "2", "3", "4", "5"].map(str::to_string).to_vec();
+        state.set_local(read, Some("main"));
+
+        assert_eq!(
+            (state.stack.clone(), state.prs.clone()),
+            (vec!["3a".to_string()], vec![6])
+        );
+        assert_eq!(state.ended_watches.len(), 5);
+        assert_eq!(phases(&state, &live).1, Some(Phase::Watching));
+        end_prs(&mut state, &[("3a", 6)]);
+        assert_eq!(phases(&state, &[]).1, Some(Phase::Done));
+    }
+
+    #[test]
+    fn a_fork_that_splits_after_the_merge_of_its_lower_branches_stays_one_stack() {
+        let checkouts = ["5".to_string()];
+        let mut state = WorktreeState {
+            works: vec![work(1, &["1"], None)],
+            ..WorktreeState::new("/r/a".into(), "/r".into(), None, String::new(), &[])
+        };
+        state.set_local(local_read(FORK, Some("5"), &checkouts), Some("main"));
+        end_prs(&mut state, &[("1", 1), ("2", 2), ("3", 3)]);
+        let names = stack_branches(Some(&state), Some("5"), Some("main"), &checkouts);
+        let mut read = local_read(FORK_AFTER_LOWER_MERGE, Some("5"), &names);
+        read.ended_branches = state.ended_branches.clone();
+        read.deleted_branches = ["1", "2", "3"].map(str::to_string).to_vec();
+        state.set_local(read, Some("main"));
+
+        assert_eq!(
+            (state.stack.join(" "), state.prs.clone()),
+            ("4 5 3a".to_string(), vec![4, 5, 6])
+        );
+        assert_eq!(state.ended_watches.len(), 3);
+        end_prs(&mut state, &[("4", 4), ("5", 5)]);
+        assert_ne!(phases(&state, &[]).1, Some(Phase::Done));
+        assert!(!stack_ended(&state));
+        end_prs(&mut state, &[("3a", 6)]);
+        assert_eq!(phases(&state, &[]).1, Some(Phase::Done));
+        assert!(stack_ended(&state));
+    }
+
+    #[test]
+    fn a_done_newer_work_does_not_hide_the_open_work_of_the_fork() {
+        let live = [watch(Role::Mine, "/r/a", &[], &[1, 2, 3, 4, 5])];
+        let works = vec![work(1, &["1", "2", "3", "3a"], None), work(2, &["4", "5"], None)];
+        let mut state = merged_fork("3", works);
+
+        assert_eq!(
+            phases(&state, &live),
+            (vec![Some(Phase::Watching), Some(Phase::Done)], Some(Phase::Watching))
+        );
+        end_prs(&mut state, &[("3a", 6)]);
+        assert_eq!(phases(&state, &[]).1, Some(Phase::Done));
+    }
+
+    #[test]
+    fn a_work_with_an_open_branch_outside_the_stack_is_not_done() {
+        let mut state = merged_fork("5", vec![work(1, &["1", "x"], None)]);
+        end_prs(&mut state, &[("3a", 6)]);
+
+        assert_eq!(phases(&state, &[]).1, None);
+        state.deleted_branches = vec!["x".to_string()];
+        assert_eq!(phases(&state, &[]).1, Some(Phase::Done));
+    }
+
+    #[test]
+    fn a_done_older_work_with_a_new_branch_does_not_stay_done() {
+        let state = two_works(&["a", "b"]);
+        let mut works = state.works.clone();
+        works[0].branches.push("b2".to_string());
+        works[0].phase = Some(Phase::Done);
+        let state = WorktreeState { works, ..state };
+
+        assert_eq!(phases(&state, &[]).0[0], None);
     }
 
     #[test]

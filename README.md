@@ -239,12 +239,12 @@ adapter = "superpowers"
 
   | Role     | Start rule                                                                                                                         | Key                             |
   | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-  | `mine`   | The active work has an open PR                                                                                                     | The author key, with no PR list |
+  | `mine`   | A work with no stop mark has an open PR, and the active work has no stop mark                                                      | The author key, with no PR list |
   | `bot`    | The active work has an open PR                                                                                                     | The review key of the PR        |
   | `theirs` | The active work has an open PR. The first start for the work deletes the forge state of the key, as `--reset` does.                | The review key of the PR        |
   | `hub`    | The session ran `watchd role hub --session <id>`, with `--manual` for the manual mode                                              | The repo slug                   |
 
-  An open PR comes from git-spice, for a branch of the active work, or from the review link of the
+  An open PR comes from git-spice, for a branch of the work, or from the review link of the
   worktree. A `mine` PR with only a review link gives the review key. The watch gets the same key,
   role, and events as `watchd watch` in that folder: `key_of` in `src/key.rs` gives the key for
   both.
@@ -369,15 +369,21 @@ flowchart TB
   its branch, and the shared refs. When the key changes, the local round reads the git-spice stack
   and keeps the work branches with no local branch as `deleted_branches`. One
   `git-spice log short --all --json` call for each repo and round gives the stacks of all changed
-  worktrees. A worktree on the trunk or on a detached HEAD has no stack and gets no call. Then it
-  runs the conflict test: `git merge-tree` of the top branch and `origin/<trunk>`. The test does not
+  worktrees. The stack is the full tree of the checked-out branch, then the trees of the work
+  branches that exist, did not end, and are not checked out in another worktree. A tree is the
+  lowest branch above the trunk and all branches above it, also the other branches of a fork. After
+  the merge of the lower branches, the sides of a fork are separate trees, and the works keep them in
+  the stack. These branches are part of the key. The trunk and a detached HEAD have no tree of their
+  own, and a `hub` worktree gets no trees of its works. With no tree, there is no stack and no
+  call. Then it runs the conflict test: `git merge-tree` of each top
+  branch and `origin/<trunk>`. The test does not
   use trunk or the branches of merged or closed PRs. If a branch below the top has an ended PR, only
   the commits above that branch count. When a PR ends, the next local round runs the test again.
 - Works: a worktree keeps a list of works (`src/core/worktrees.rs`). `watchd work [--title TITLE]`
   starts one, with the checked-out branch as its first branch, or none on trunk. `watchd kind` sets
   the kind of the active work, the newest one, and starts a work if there is none. Each local round
-  puts each stack branch that is in no work into the work of the nearest branch below it that has a
-  work, else of the nearest branch above it, else into the active work. A branch stays in its work
+  puts each stack branch that is in no work into the work of the nearest branch below it in the tree
+  that has a work, else of the nearest branch above it, else into the active work. A branch stays in its work
   after it leaves the stack.
 - Artifacts: the mod sends each `Write` and `Edit` of a file under `~/.ai/<repo>/<folder>/`, and a
   `Read` of a handoff, with `watchd artifact <kind> <path>`. `bin/review-report-path.sh` sends the
@@ -392,8 +398,10 @@ flowchart TB
   (`design`, `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`,
   `watching`, `stopped`, or `done`). A work with branches, no PR, and no local branch of its
   branches gets no phase. Only the active work gets all rules. An older work gets `done`, `stopped`,
-  or `watching` from its PRs, else it keeps its phase. Only the watch of a live session gives
-  `watching`. A hub has no phase. The sidebar gets the kind and the phase of the active work. For an
+  or `watching` from its PRs, else it keeps its phase. A local branch with no ended PR keeps its work
+  open, also outside the stack. Only the watch of a live session gives `watching`. A watch with no
+  `--pr` list counts for each work with an open PR. A hub has no phase. The sidebar gets the kind and
+  the phase of the newest open work, and `done` only when all works ended. For an
   active work with a plan, the daemon runs `progress.sh <plan>` of the adapter in the worktree
   folder. The script prints `N M` or nothing, and the daemon stores it as `progress`. The view shows
   `implement N/M` for the phase `implement`. The adapter folder is
@@ -636,7 +644,7 @@ hash of the worktree. A review key also has `-review-NUMBER` at the end.
 | `watchd/format`                                   | The format version of the state (see "Migration")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `watchd/events.jsonl`                             | The event log, which `follow` reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `watchd/repos.json`                               | The managed set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `watchd/worktrees/HASH.json`                      | The state of one worktree: branch, key, stack, PRs and the PR of each stack branch, conflict, role, the works with their branches, ticket title, kind, phase, stop mark (`stop_mark`), and `watched` (a watch of the work started), the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, the ended PRs of the stack, and the hub session (`hub`: the session and the mode of `watchd role hub --session`). `HASH` is the first 12 characters of the SHA-1 of the path.               |
+| `watchd/worktrees/HASH.json`                      | The state of one worktree: branch, key, stack and the branch below each stack branch (`parents`), PRs and the PR of each stack branch, conflict and the branches whose test found it (`conflict_tips`), role, the works with their branches, ticket title, kind, phase, stop mark (`stop_mark`), and `watched` (a watch of the work started), the work branches with no local branch, stage (`done` or `stopped`), progress, the artifacts with their work, the ended PRs of the stack, and the hub session (`hub`: the session and the mode of `watchd role hub --session`). `HASH` is the first 12 characters of the SHA-1 of the path.               |
 | `watchd/reviews.json`                             | The review links: a worktree and the PR that it reviews                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `watchd/watches/KEY.json`                         | One watch, with the ID of its session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `watchd/sessions/ID.json`                         | One session: the harness PID and `harness_gone_at`. `replaced` has the keys that a different session took. `ended` has the keys whose watch ended while the session had them. `delivered` has the ended keys of the last delivery: their results stay for `watchd report` until the next wait. `upgraded` is true from a format change that deleted a watch of the session to the next wait. `worktree` is the link to the managed worktree of the last `wait --dir`. `started` has the keys that the daemon started since the last delivery. |
