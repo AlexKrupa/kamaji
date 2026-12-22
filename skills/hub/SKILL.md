@@ -25,15 +25,15 @@ worktree on the newest commit of the trunk. If it cannot fast-forward it, the wa
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
 At the start, run `watchd role hub --session <id>`, with the session ID that the harness file of
-`~/.config/agents/watchd/references/common.md` tells, and with `--manual` in
-manual mode (see "Mode"). It sets the role of the main worktree and starts the hub watch of this
-session. Outside a git repo, it does nothing.
+`~/.config/agents/watchd/references/common.md` tells, and with `--manual` in manual mode (see
+"Mode"). It sets the role of the main worktree and starts the hub watch of this session. Outside a
+git repo, it does nothing.
 
 Then check the ticket config. If `watchd config get ticket.url` prints nothing, and a branch name in
 `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
 (`[A-Z][A-Z0-9]+-[0-9]+`), the repo has a tracker but no ticket config. Add this line to the first
-status report: `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in
-the main checkout.`
+status report:
+`No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main checkout.`
 
 ## Mode
 
@@ -56,12 +56,12 @@ For any other word, tell the user the two modes and stop.
 
 Give the status when `/hub` starts, and each time the user asks for it.
 
-1. Run `hub-status.sh` in the skill folder. Each output line is TSV: pane id, status, branch,
-   cwd, title. If the script exits `1`, report its stderr text.
+1. Run `hub-status.sh` in the skill folder. Each output line is TSV: pane id, status, branch, cwd,
+   title. If the script exits `1`, report its stderr text.
 2. For each agent, find what it does:
    - If the title tells it, use the title.
-   - Else, run `~/.config/agents/bin/mux.sh pane-read <pane-id> 60`. Find the agent's last
-     message on the screen and use one short sentence from it.
+   - Else, run `~/.config/agents/bin/mux.sh pane-read <pane-id> 60`. Find the agent's last message
+     on the screen and use one short sentence from it.
 3. Output one line for each agent:
 
    ```text
@@ -73,6 +73,6 @@ Give the status when `/hub` starts, and each time the user asks for it.
 ## Watch
 
 The hub watch finds new PRs, review requests, comments, and failed trunk pipelines, and starts the
-review, bump, and debug agents. The watch gives only the events that need the agent. The view of
-the watch shows the others. Its first result has a `watch-started` line. Then read
+review, bump, and debug agents. The watch gives only the events that need the agent. The view of the
+watch shows the others. Its first result has a `watch-started` line. Then read
 `~/.config/agents/watchd/references/common.md` and follow it, with the role file `hub.md`.

@@ -1,8 +1,8 @@
 # Watch: common rules
 
-A watch is a background task that checks the forge. The daemon starts and ends it from the state
-of the work. Each check with events gives a result. You handle the events and report. The harness
-file tells how a result arrives. Between events, the user can use the session for other work.
+A watch is a background task that checks the forge. The daemon starts and ends it from the state of
+the work. Each check with events gives a result. You handle the events and report. The harness file
+tells how a result arrives. Between events, the user can use the session for other work.
 
 The forge file has the words of its forge.
 
@@ -15,9 +15,9 @@ A report row and a reply show no bare id. Each id is a URL or a name.
 Read this file, the forge file, and the role file of the watch role. All files are in
 `~/.config/agents/watchd/references/`.
 
-- Forge file: the commands of the forge. Select it from the host of the `origin` remote:
-  `gitlab.md` for GitLab. If the prompt or a wrapper skill names a different forge file, use that
-  file. If no forge file matches the host, tell it in one line.
+- Forge file: the commands of the forge. Select it from the host of the `origin` remote: `gitlab.md`
+  for GitLab. If the prompt or a wrapper skill names a different forge file, use that file. If no
+  forge file matches the host, tell it in one line.
 - Role file: the events of the role, and the action for each event.
 - Harness file: how the agent gets the results of the watch. For Claude Code, it is
   `~/.config/agents/watchd/integrations/claude-code/watch-harness.md`.
@@ -53,15 +53,15 @@ start rule of the role applies:
 | `0`  | Handle the events and report, as the role file tells. The watch continues: do not start it again. |
 | `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the forge file.   |
 
-On exit `1`, if the stderr text has "Run `watchd watch` again", run the watch command of the
-role again, with no question.
+On exit `1`, if the stderr text has "Run `watchd watch` again", run the watch command of the role
+again, with no question.
 
-On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`,
-`actor`, `detail`, `branch`, `key`, and `role`. The role file tells the other fields of its events.
+On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`, `actor`,
+`detail`, `branch`, `key`, and `role`. The role file tells the other fields of its events.
 
-If all watched PRs are merged or closed, the result has their `merged` or `closed` events. Write
-the report as usual. The daemon ends the watch. Do not run the unwatch command, because it sets the
-stop mark.
+If all watched PRs are merged or closed, the result has their `merged` or `closed` events. Write the
+report as usual. The daemon ends the watch. Do not run the unwatch command, because it sets the stop
+mark.
 
 ## PR events
 
@@ -73,30 +73,31 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md
 - The watch gives no events for the other actions of the user, except `own-comment`.
 - Each event has `row`: the id of its row. The report JSON takes it. The user does not see it. A
   `comment` and an `unaddressed` line of one thread have the same `row`: they are one item.
-- A `pushed` event is a change of the head, with `old_base`, `old_head`, `new_base`, and
-  `new_head`. Before the event, the daemon tries to fetch the commits of `new_head` into the local
-  repo. If the fetch fails, the commits can be missing.
+- A `pushed` event is a change of the head, with `old_base`, `old_head`, `new_base`, and `new_head`.
+  Before the event, the daemon tries to fetch the commits of `new_head` into the local repo. If the
+  fetch fails, the commits can be missing.
 - A `resolved` event is a thread that the user started and a different user resolved.
-- An `assigned` event comes when the user joins the assignees of the PR. An `unassigned` event
-  comes when the user leaves them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes
-  back on `unassigned`. For a watch that starts as `mine`, both events are Info rows. The role file
-  tells the action.
+- An `assigned` event comes when the user joins the assignees of the PR. An `unassigned` event comes
+  when the user leaves them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes back
+  on `unassigned`. For a watch that starts as `mine`, both events are Info rows. The role file tells
+  the action.
 
-Each role gets only the kinds of its list. The lists are in `~/.config/agents/watchd/src/core/filter.rs`.
+Each role gets only the kinds of its list. The lists are in
+`~/.config/agents/watchd/src/core/filter.rs`.
 
-| Role             | Event kinds                       | Condition                                                                     |
-| ---------------- | --------------------------------- | ----------------------------------------------------------------------------- |
-| `mine`           | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
-| `theirs`         | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
-| `bot`            | All PR kinds except `resolved`    | `pushed` as `mine`, `unaddressed` as `theirs`                                 |
+| Role     | Event kinds                       | Condition                                                                     |
+| -------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| `mine`   | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
+| `theirs` | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
+| `bot`    | All PR kinds except `resolved`    | `pushed` as `mine`, `unaddressed` as `theirs`                                 |
 
 The watch wakes you only for the kinds of the event table of the role file, and in the `mine`,
 `theirs`, and `bot` roles also for `own-comment` (see "Own comments"). The daemon handles the other
 events. They are Info rows of the watch view, and you do not see them. The full event list with the
 exceptions is in the doc comment of `~/.config/agents/watchd/src/forge/mod.rs`.
 
-The user does these actions, never you: reply to a comment, resolve a thread, react, approve,
-merge, close, mark a PR ready, or change its title, description, or labels.
+The user does these actions, never you: reply to a comment, resolve a thread, react, approve, merge,
+close, mark a PR ready, or change its title, description, or labels.
 
 ### Own comments
 
@@ -109,14 +110,14 @@ An `own-comment` event is a comment or a reply of the user. Make sure that it is
 Result:
 
 - The comment is correct and clear: the cell of its row is `OK`.
-- A statement is wrong, or the comment refers to the wrong code: put its row in `dismiss`, and add
-  a `needs` row with the error and a short proposed change.
+- A statement is wrong, or the comment refers to the wrong code: put its row in `dismiss`, and add a
+  `needs` row with the error and a short proposed change.
 - Small points only, for example an unclear word: the cell of its row has the points.
-- Do not report what the PR author knows without help, for example that a rename also changes
-  the callers, or that a fix also updates its tests. Report only an error of the comment.
-- A code suggestion shows only the lines of the comment. Do not report changes that it needs
-  outside these lines, for example an import, a dependency, or other call sites. Check only the
-  idea and the lines that it shows.
+- Do not report what the PR author knows without help, for example that a rename also changes the
+  callers, or that a fix also updates its tests. Report only an error of the comment.
+- A code suggestion shows only the lines of the comment. Do not report changes that it needs outside
+  these lines, for example an import, a dependency, or other call sites. Check only the idea and the
+  lines that it shows.
 
 Do not rewrite the full comment. The user edits it on the forge.
 
@@ -130,9 +131,10 @@ success. The watch view shows the rows to the user. The JSON fields, all optiona
 - `agent`: the rows of the events that you handled. A pending item in it goes away.
 - `dismiss`: the rows that need nothing more. A pending item in it goes away. A thread that is still
   in `unaddressed` opens again at the next forge round with events.
-- `add`: a row with no event, as `{"section": "needs", "number": <number>, "what": "<text>",
-  "result": "<text>"}`. The section `needs` opens an item that stays until you dismiss it.
-  Examples: a lost fix commit, "fix waits, session not idle", a new review finding.
+- `add`: a row with no event, as
+  `{"section": "needs", "number": <number>, "what": "<text>", "result": "<text>"}`. The section
+  `needs` opens an item that stays until you dismiss it. Examples: a lost fix commit, "fix waits,
+  session not idle", a new review finding.
 
 The sections:
 
@@ -142,10 +144,11 @@ The sections:
 - Agent shows the actions that you did for the events of this result.
 - Info shows the other events of this result, also the events that did not wake you.
 
-After the report, write one short line in the chat, or nothing. For example: `Fixed lint in !412,
-pushed.` If a row needs a decision or a conversation, add it to Needs you, and write to the user.
+After the report, write one short line in the chat, or nothing. For example:
+`Fixed lint in !412, pushed.` If a row needs a decision or a conversation, add it to Needs you, and
+write to the user.
 
-If the user names a row in a prompt with no id, for example "fix the lint one", run the host
-command "Rows" and match the text. It prints each row with its id.
+If the user names a row in a prompt with no id, for example "fix the lint one", run the host command
+"Rows" and match the text. It prints each row with its id.
 
 A watch reply has no next action, except for an item under Needs you.

@@ -31,20 +31,20 @@ review. Handle it as a `pushed` event with these values:
 
 Handle a `pushed` event first. Then the other events read the new code.
 
-| `kind`        | Action                                                                           | Report section        |
-| ------------- | -------------------------------------------------------------------------------- | --------------------- |
+| `kind`        | Action                                                                           | Report section         |
+| ------------- | -------------------------------------------------------------------------------- | ---------------------- |
 | `pushed`      | See "Pushes"                                                                     | Needs you, Agent, Info |
-| `comment`     | See "Comments"                                                                   | Needs you or Info     |
-| `resolved`    | See "Resolved threads"                                                           | Info or Needs you     |
-| `description` | Read the new description. If the purpose of the PR changed, propose a new review | Needs you or Info     |
-| `assigned`    | See "Assigned"                                                                   | Agent                 |
-| `unassigned`  | No action: the role stays `theirs`                                               | Info                  |
+| `comment`     | See "Comments"                                                                   | Needs you or Info      |
+| `resolved`    | See "Resolved threads"                                                           | Info or Needs you      |
+| `description` | Read the new description. If the purpose of the PR changed, propose a new review | Needs you or Info      |
+| `assigned`    | See "Assigned"                                                                   | Agent                  |
+| `unassigned`  | No action: the role stays `theirs`                                               | Info                   |
 
 ## Pushes
 
-1. If `git cat-file -e <new_head>` fails, run
-   `git fetch <remote> <source_branch> <target_branch>`. Do not use `"$FMR" fetch`. After a force
-   push, it stops. Do not move the local branch: the daemon moves it.
+1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch> <target_branch>`.
+   Do not use `"$FMR" fetch`. After a force push, it stops. Do not move the local branch: the daemon
+   moves it.
 2. Run `~/.config/agents/bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
    - If it exits `1` with `unknown commit`, the old version is not in the local repo. Put it under
      Needs you, and propose a full review of the PR. Stop here.
@@ -54,18 +54,18 @@ Handle a `pushed` event first. Then the other events read the new code.
    rules and the finding format of `review-diff`. Do not use `review-diff` for the full PR again.
 4. Add a section to the end of the review file: `## Update <date> <first 8 characters of new_head>`.
    It has the findings that the push fixed, the new findings, and the findings that stay open.
-5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, review
-   file updated." Under Info: the findings that the push fixed.
-6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the
-   PR. The review read the files at the PR head."
+5. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, review file
+   updated." Under Info: the findings that the push fixed.
+6. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the PR.
+   The review read the files at the PR head."
 
 ## Assigned
 
 The user joined the assignees: the PR is now `mine`.
 
 1. Run `git-spice branch track --no-prompt`.
-2. The constraints of this file and the hard constraints of `review-pr` end. Follow `author.md`
-   for this PR.
+2. The constraints of this file and the hard constraints of `review-pr` end. Follow `author.md` for
+   this PR.
 
 ## Comments
 
@@ -73,16 +73,16 @@ Read the code at `path:line` at the PR head, and the thread.
 
 - A reply in a thread that the user started or replied in: assess the reply. Does it answer the
   user's point? Propose a response. Put it under Needs you.
-- A different comment about the code of a finding, or against the review: give your assessment
-  and the id of the finding. Put it under Needs you.
+- A different comment about the code of a finding, or against the review: give your assessment and
+  the id of the finding. Put it under Needs you.
 - All other comments: one line under Info.
 
 ## Resolved threads
 
-Run `git diff <reviewed_head> <remote>/<source_branch> -- <path>`. Then compare the change with
-the thread's point. Use `reviewed_head`, not the last reviewed head: the fix can be in a push
-that you reviewed.
+Run `git diff <reviewed_head> <remote>/<source_branch> -- <path>`. Then compare the change with the
+thread's point. Use `reviewed_head`, not the last reviewed head: the fix can be in a push that you
+reviewed.
 
 - The change fixes the point: one line under Info.
-- There is no change, or the change does not fix the point: put "resolved with no fix" under
-  Needs you, with the thread's point.
+- There is no change, or the change does not fix the point: put "resolved with no fix" under Needs
+  you, with the thread's point.

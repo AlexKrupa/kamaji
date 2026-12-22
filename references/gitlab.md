@@ -20,7 +20,7 @@ of the daemon, on PATH.
 | Rows                                  | `watchd rows <flags of the watch command>`                                                                                           |
 | PR details: branches, author, labels  | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url>`                                                                              |
 | Author of a PR                        | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r .author`                                                             |
-| Assignees of a PR                     | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '.assignees[]'`                                                       |
+| Assignees of a PR                     | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '.assignees[]'`                                                      |
 | User of the session                   | `glab api user \| jq -r .username`                                                                                                   |
 | URL of a commit                       | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
 | Logs of the failed jobs of a pipeline | `~/.config/agents/bin/gitlab-pipeline.sh failed-logs <pipeline id>`                                                                  |
@@ -29,12 +29,12 @@ of the daemon, on PATH.
 | Retry a job and wait for the new job  | `~/.config/agents/watchd/skills/hub/hub-retry.sh <job id>`                                                                           |
 
 - `<id>` is the session ID. The harness file tells how to get it.
-- The watch and unwatch commands are for the user's "watch" and "stop watch", and for the
-  "Run `watchd watch` again" error (see `common.md`). The daemon starts and ends the watches.
+- The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
+  `watchd watch` again" error (see `common.md`). The daemon starts and ends the watches.
 - The daemon deletes the state of an earlier `theirs` watch of the MR at the first start, as
   `--reset` does. A watch command of the user has no `--reset`.
-- The `mine` watch gets the events of all MRs of the worktree. With one `--pr <number>` for each
-  MR, it gets only the events of these MRs.
+- The `mine` watch gets the events of all MRs of the worktree. With one `--pr <number>` for each MR,
+  it gets only the events of these MRs.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The
   command prints nothing on success. `--print` prints the Markdown report, for debugging.
 - The id of an MR is `!<iid>`. `<number>` of the watchd flags is the `iid` of the MR.
@@ -42,6 +42,6 @@ of the daemon, on PATH.
   the fine-grained token of `glab`.
 - `--events` is optional. With no flag, the watch gets all kinds of its role. The flag can only
   remove kinds: a kind outside the list of the role exits `1`, and the stderr text has the list.
-  `merged` and `closed` always come, because they end the watch. They wake you only if the role
-  file has them.
+  `merged` and `closed` always come, because they end the watch. They wake you only if the role file
+  has them.
 - The events are in the doc comment of `~/.config/agents/watchd/src/forge/mod.rs`.

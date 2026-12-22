@@ -23,14 +23,14 @@ Input: the skill arguments are the user's message. It has two parts:
 
 - Launch instructions: how `/work` starts the works. Flags are exact: `--here`, `--split`,
   `--from <ref>`, `--model <model>`, and `--effort <level>`. Without a flag, infer the same
-  instructions from the text, for example "split", "from `origin/release-1.2`", "opus high", or
-  "in parallel".
+  instructions from the text, for example "split", "from `origin/release-1.2`", "opus high", or "in
+  parallel".
 - Task text: what each work does, for example "fix the flaky FooTest". Ticket ids, tracker URLs,
   branch names, and PR URLs are also task text: the new agent reads them.
 
 A new agent gets only its task, never the launch instructions (step 7). If you are not sure which
-part a word is, or how many works the message asks for, ask the user and end the turn. Start
-nothing before the answer. Examples:
+part a word is, or how many works the message asks for, ask the user and end the turn. Start nothing
+before the answer. Examples:
 
 ```text
 /work --split /debug the flaky FooTest on main
@@ -42,11 +42,11 @@ let's analyze the case from this conversation
 
 ## Several works
 
-Only the text of the message asks for several works. Examples: "in parallel" with two ticket ids,
-or "the 3 issues above, each in its own work". Several ticket ids alone do not ask for it (step 2).
-For each work, find its item: a ticket id, a branch, or an issue of the message or of this session.
-Then do steps 1 to 7 once for each work, and report all works in step 8. In a linked worktree, a
-work that gets stack mode uses split mode, because stack mode replaces this session.
+Only the text of the message asks for several works. Examples: "in parallel" with two ticket ids, or
+"the 3 issues above, each in its own work". Several ticket ids alone do not ask for it (step 2). For
+each work, find its item: a ticket id, a branch, or an issue of the message or of this session. Then
+do steps 1 to 7 once for each work, and report all works in step 8. In a linked worktree, a work
+that gets stack mode uses split mode, because stack mode replaces this session.
 
 ## Here mode
 
@@ -95,47 +95,46 @@ session. Several works cannot run here: ask the user which one to start.
 
 ## Steps
 
-1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is
-   task text for the new work. Else, find the branch in the message:
+1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is task
+   text for the new work. Else, find the branch in the message:
    - A GitLab PR URL or a PR reference `!<number>`: run
      `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is
      `source_branch` in the JSON, and the PR title is `title`. If the script fails, report its
      stderr and stop.
-   - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR.
-     If it exits with `2` and `no open MR for branch '<ref>'`, the pipeline has no PR, and the
-     branch is `<ref>`. On another failure, report its stderr and stop.
+   - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR. If
+     it exits with `2` and `no open MR for branch '<ref>'`, the pipeline has no PR, and the branch
+     is `<ref>`. On another failure, report its stderr and stop.
    - A branch name, for example `feature/foo`: the branch exists if
      `git show-ref --verify refs/heads/<name>` or `git ls-remote --exit-code --heads origin <name>`
      finds it.
    - Else, there is no existing branch.
    - If the branch is the current branch (`git branch --show-current`) or the trunk
-     (`git symbolic-ref --short refs/remotes/origin/HEAD` without `origin/`), there is no
-     existing branch. The URL or name in the message is task text for the new work.
+     (`git symbolic-ref --short refs/remotes/origin/HEAD` without `origin/`), there is no existing
+     branch. The URL or name in the message is task text for the new work.
 2. Ticket id. In the repo, run `watchd config get ticket.placeholder` and
    `watchd config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
    second prints the URL template of a ticket, with `{id}` in place of the ticket id, for example
    `https://<site>.atlassian.net/browse/{id}`. If the repo has no value, each prints nothing.
    - A ticket id of the repo's tracker in the message, as an id or in a tracker URL, for example
-     `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The URL template gives the
-     tracker site, and a tracker URL in the message also gives the ticket and its site. With
-     several works, the ticket id of a work is its item. With one work and more than one ticket
-     id in the message, ask the user which id is the ticket.
-   - Else, in existing mode: if the branch name starts with a ticket id, that id is the ticket
-     id.
+     `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The URL template gives the tracker
+     site, and a tracker URL in the message also gives the ticket and its site. With several works,
+     the ticket id of a work is its item. With one work and more than one ticket id in the message,
+     ask the user which id is the ticket.
+   - Else, in existing mode: if the branch name starts with a ticket id, that id is the ticket id.
    - Else, use the placeholder id.
    - Else, there is no ticket id. Do not ask the user for one. The branch has no ticket prefix.
 
-   If the ticket id comes from the message or the branch name, and `ticket.url` printed nothing,
-   the repo has a tracker but no ticket config. Step 8 then adds this line to the report:
-   `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main
-   checkout.`
+   If the ticket id comes from the message or the branch name, and `ticket.url` printed nothing, the
+   repo has a tracker but no ticket config. Step 8 then adds this line to the report:
+   `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main checkout.`
+
 3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a
    branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
    `work-start.sh tops`. Each output line is a top branch of the stack above the current branch. If
    there is output, ask the user: stack on the current branch, or on a top branch? If there is more
    than one top branch, ask which. Then end the turn and continue after the answer.
-4. Slug text, always in English: translate a source in another language. Keep code
-   identifiers and product names as they are. The script also makes the session name from it.
+4. Slug text, always in English: translate a source in another language. Keep code identifiers and
+   product names as they are. The script also makes the session name from it.
    - A PR from step 1: the slug text is the PR title, in English.
    - Real ticket id: read only the ticket title, with the tracker tool from the project
      instructions. The slug text is the title, in English. If the context has no tool that reads the
@@ -145,65 +144,66 @@ session. Several works cannot run here: ask the user which one to start.
    - If the tracker read fails or the ticket does not exist, stop and report it. Do not run the
      script.
 5. New, split, and existing mode:
-   - Base, new and split mode only: `--from <remote ref>`, or "from <remote ref>" in the text,
-     for example "from `origin/release-1.2`". Use the ref as the user wrote it. If the user names a
+   - Base, new and split mode only: `--from <remote ref>`, or "from <remote ref>" in the text, for
+     example "from `origin/release-1.2`". Use the ref as the user wrote it. If the user names a
      local branch as the base, tell the user to run `/work` in the worktree of that branch, and
      stop.
-   - Model and effort: `--model` and `--effort`, or words in the text, for example "opus high"
-     gives `--model opus --effort high`. The user can give only one of the two.
+   - Model and effort: `--model` and `--effort`, or words in the text, for example "opus high" gives
+     `--model opus --effort high`. The user can give only one of the two.
    - Effort: if the user gave none, pick it for each work from its task: the task text, and the
      ticket title in new mode. Start at `medium`. Use a different level only if the task clearly
      matches it. If unsure, use the lower level.
-     - `low`, less common: a trivial change. The task names the change and its location, for
-       example a typo, a text change, or a version bump.
-     - `medium`, the default for most changes: features and bug fixes where the answer is in
-       the area that the task points to. Library docs, a code base search, and a small design
-       choice are still `medium`.
-     - `high`, less common: a harder change. The answer is outside that area, for example in
-       other repos or in many modules, or the task has several separate unknowns.
-     - `xhigh`, rare: a very hard change with unknowns. No test shows that an answer is
-       correct, so the agent must compare possible answers. Examples:
+     - `low`, less common: a trivial change. The task names the change and its location, for example
+       a typo, a text change, or a version bump.
+     - `medium`, the default for most changes: features and bug fixes where the answer is in the
+       area that the task points to. Library docs, a code base search, and a small design choice are
+       still `medium`.
+     - `high`, less common: a harder change. The answer is outside that area, for example in other
+       repos or in many modules, or the task has several separate unknowns.
+     - `xhigh`, rare: a very hard change with unknowns. No test shows that an answer is correct, so
+       the agent must compare possible answers. Examples:
        - a bug with no reproduction
        - a performance or concurrency problem with many possible causes
        - an architecture choice across modules that the task does not settle
 
        Investigation alone, or a design choice in one module, is `high` at most.
+
      - Never `max`, unless the user asks for it.
    - If the user gave no model, do not add `--model`.
    - In a `nono` sandbox (`printenv NONO_CAP_FILE` prints a path), `--effort` is the only agent
-     flag. Do not add `--model`. If the user gave a model, tell the user to set the model in the
-     new agent.
+     flag. Do not add `--model`. If the user gave a model, tell the user to set the model in the new
+     agent.
 6. Stack mode:
-   - No base and no agent flags. If the user gave a model or an effort, tell the user to set it
-     in the agent after the clear.
-   - Handoff: always write a summary of this session for the new agent. When the multiplexer
-     gives the session ID, the script adds it. Rex gives none, and the handoff has the summary
-     only. If the PR URL of the current branch is in this session, add `--pr <URL>`. Else the
-     script finds it with `glab`. The summary tells:
+   - No base and no agent flags. If the user gave a model or an effort, tell the user to set it in
+     the agent after the clear.
+   - Handoff: always write a summary of this session for the new agent. When the multiplexer gives
+     the session ID, the script adds it. Rex gives none, and the handoff has the summary only. If
+     the PR URL of the current branch is in this session, add `--pr <URL>`. Else the script finds it
+     with `glab`. The summary tells:
      - the status of the current branch: done, pushed, or with pending items
      - decisions, with their reasons
      - facts that this session found and the next work needs
      - the related spec and plan files that are important, and why
    - If the user selected a top branch in step 3, add `--onto <branch>`.
 
-   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode, that
-   tells only what the new work needs:
+   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode, that tells
+   only what the new work needs:
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found about the cause, and what it did not find
    - the files and the commands that are important
+
 7. Run the script. The prompt goes on stdin in a quoted heredoc. A work's prompt has only its task:
    - The user's task text for this work, word for word. Do not summarize or fix it.
-   - If the message has no task text for this work, write a short prompt from the message and
-     this session: the item of the work and what the user wants done with it.
+   - If the message has no task text for this work, write a short prompt from the message and this
+     session: the item of the work and what the user wants done with it.
    - If a `/skill` prefix is on the first line, the prefix stays first.
    - Do not add a `classify` line. The script adds it.
-   - Leave out the flags and the launch instructions, for example "split", "opus high",
-     "from `origin/release-1.2`", or "in parallel". With several works, leave out the items of
-     the other works.
+   - Leave out the flags and the launch instructions, for example "split", "opus high", "from
+     `origin/release-1.2`", or "in parallel". With several works, leave out the items of the other
+     works.
 
-   The slug text and the branch name go in single quotes, with each `'` in the slug text replaced
-   by a space. A ticket title can contain `` ` `` or `$`, and the shell runs these in double
-   quotes.
+   The slug text and the branch name go in single quotes, with each `'` in the slug text replaced by
+   a space. A ticket title can contain `` ` `` or `$`, and the shell runs these in double quotes.
 
    New mode:
 
@@ -213,9 +213,9 @@ session. Several works cannot run here: ask the user which one to start.
    PROMPT
    ```
 
-   If the user named a base, add `--base <ref>` before `--`. In new, split, and stack mode,
-   if step 2 found a placeholder id, add `--placeholder <id>` before `--`. If the placeholder
-   id is the ticket id, it is also the first argument, and the branch gets its prefix:
+   If the user named a base, add `--base <ref>` before `--`. In new, split, and stack mode, if step
+   2 found a placeholder id, add `--placeholder <id>` before `--`. If the placeholder id is the
+   ticket id, it is also the first argument, and the branch gets its prefix:
 
    ```sh
    <skill folder>/work-start.sh ABC-0 'Fix flaky test' --placeholder ABC-0 -- --effort low <<'PROMPT'
@@ -227,11 +227,10 @@ session. Several works cannot run here: ask the user which one to start.
    with the title as the tracker gives it and each `'` replaced by a space. A PR title, a
    placeholder id, or words of your own give no `--ticket-title`.
 
-   With no ticket id, leave out the ticket id: the slug text is the first argument.
-   Split mode: the new mode command with `--split` before `--`, and the summary on fd 3 as in
-   stack mode. Stack mode: the same command with the ticket id, the slug text, and the options
-   from step 6, and no `--base` and no `--` part. The summary goes on fd 3 in a second quoted
-   heredoc:
+   With no ticket id, leave out the ticket id: the slug text is the first argument. Split mode: the
+   new mode command with `--split` before `--`, and the summary on fd 3 as in stack mode. Stack
+   mode: the same command with the ticket id, the slug text, and the options from step 6, and no
+   `--base` and no `--` part. The summary goes on fd 3 in a second quoted heredoc:
 
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' \
@@ -242,11 +241,11 @@ session. Several works cannot run here: ask the user which one to start.
    SUMMARY
    ```
 
-   Stack mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run
-   the script as a background task, because `nono` blocks `herdr` calls from a detached helper.
-   Then read the output file of the task once. If the file is empty, read it again. JSON is exit
-   `0`. A line that starts with `work-start:` is an error. If the line has `agent not ready`, it is
-   exit `4`. Else, it is exit `1`.
+   Stack mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run the
+   script as a background task, because `nono` blocks `herdr` calls from a detached helper. Then
+   read the output file of the task once. If the file is empty, read it again. JSON is exit `0`. A
+   line that starts with `work-start:` is an error. If the line has `agent not ready`, it is exit
+   `4`. Else, it is exit `1`.
 
    Existing mode: if the slug text is a PR title or a ticket title, add it. Then add
    `--branch <name>`. Do not add `--base`. The script gets the worktree role from the PR author:
@@ -257,6 +256,7 @@ session. Several works cannot run here: ask the user which one to start.
    <the prompt>
    PROMPT
    ```
+
 8. Report the result of each work, then end the turn. The user fixes each error: the turn has no
    more tool calls after the report. The stale bump branch below is the only exception. If step 2
    asks for its config line, add it.
@@ -269,8 +269,8 @@ session. Several works cannot run here: ask the user which one to start.
      `<branch> - <worktree> - <model or "default model"> - <effort> (<picked or given>)`.
    - Exit `0`, stack mode: "`<branch>` on `<base>`. This session clears after this turn and starts
      the new prompt. Do not type in this pane until the prompt shows."
-   - Exit `1` or `5`: the stderr text, word for word. Exit `5` is existing mode with a branch
-     that is open in a workspace. The error is a report for the user, not a task. The repo and the
+   - Exit `1` or `5`: the stderr text, word for word. Exit `5` is existing mode with a branch that
+     is open in a workspace. The error is a report for the user, not a task. The repo and the
      worktree stay as they are: the user fixes the cause, then runs `/work` again.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or stack mode:
      also tell the user that `/work` again needs a new branch name. The branch in the message stays.
@@ -279,9 +279,8 @@ session. Several works cannot run here: ask the user which one to start.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell the
      user that the workspace stays. The user can continue there, or close it and run `/work` again.
    - Exit `4`: the stderr text names the pane id. Run
-     `~/.config/agents/bin/mux.sh pane-read <pane-id> 40` and report what blocks the agent.
-     The prompt was not sent. Tell the user to send the message in that pane after the block is
-     gone.
+     `~/.config/agents/bin/mux.sh pane-read <pane-id> 40` and report what blocks the agent. The
+     prompt was not sent. Tell the user to send the message in that pane after the block is gone.
 
 If the new prompt does not show in stack mode, the log is `${TMPDIR:-/tmp}/work-stack.log`. The user
 can clear the session, then send the message by hand.

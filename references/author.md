@@ -1,7 +1,7 @@
 # Watch: author
 
-The role file of the `mine` role: the PRs of the user's worktree. You do clear fixes of failures.
-A fix that needs the user's decision waits under Needs you.
+The role file of the `mine` role: the PRs of the user's worktree. You do clear fixes of failures. A
+fix that needs the user's decision waits under Needs you.
 
 ## Idle session
 
@@ -15,8 +15,8 @@ If the session is not idle, do not do an auto-fix.
 
 ## PRs of other people
 
-Do this check before any auto-fix, push, or restack push. "Push" restacks and pushes each branch
-of the stack that has a PR. The check covers each of these PRs:
+Do this check before any auto-fix, push, or restack push. "Push" restacks and pushes each branch of
+the stack that has a PR. The check covers each of these PRs:
 
 1. Run `git-spice log short --all=false --json --no-prompt`. For each branch object with `change`,
    take `change.url`.
@@ -30,23 +30,23 @@ PR.
 
 ## Start
 
-No steps. The daemon starts the watch when the work gets its first open PR, also during
-`implement`. The watch gets the events of all PRs of the worktree, also of a PR that the worktree
-gets later. When all PRs are merged or closed, the daemon ends the watch. This also covers a sync
-that deletes a merged branch.
+No steps. The daemon starts the watch when the work gets its first open PR, also during `implement`.
+The watch gets the events of all PRs of the worktree, also of a PR that the worktree gets later.
+When all PRs are merged or closed, the daemon ends the watch. This also covers a sync that deletes a
+merged branch.
 
 ## Events
 
-| `kind`             | Action                  | Report section       |
-| ------------------ | ----------------------- | -------------------- |
+| `kind`             | Action                  | Report section        |
+| ------------------ | ----------------------- | --------------------- |
 | `pipeline`, failed | See "Pipeline failures" | Agent or Needs you    |
 | `conflict`         | See "Conflicts"         | Agent or Needs you    |
 | `no-pipeline`      | See "Missing pipelines" | Agent or Needs you    |
 | `merged`           | See "Merged PRs"        | Info, Agent/Needs you |
-| `comment`          | See "Comments"          | Needs you            |
-| `pushed`           | See "Pushes"            | Needs you            |
-| `assigned`         | See "Assignments"       | Agent                |
-| `unassigned`       | See "Assignments"       | Agent                |
+| `comment`          | See "Comments"          | Needs you             |
+| `pushed`           | See "Pushes"            | Needs you             |
+| `assigned`         | See "Assignments"       | Agent                 |
+| `unassigned`       | See "Assignments"       | Agent                 |
 
 Needs you also shows the failures that wait for the user, and the fixes that wait.
 
@@ -56,8 +56,8 @@ Get the logs of the failed jobs with the command of the forge file. Find the cau
 
 - The cause is outside the branch: a runner or system failure, the network, a cache, or a service
   that is down. Retry the job with the command of the forge file. A retry needs no idle session.
-- The cause is in the code of the branch. If all four are true, do the fix with steps 1 to 7
-  below and report it under Agent:
+- The cause is in the code of the branch. If all four are true, do the fix with steps 1 to 7 below
+  and report it under Agent:
   - the session is idle
   - the cause is clear
   - the fix is obvious
@@ -76,8 +76,8 @@ Get the logs of the failed jobs with the command of the forge file. Find the cau
   6. Do "Push".
   7. Switch back to the branch that was current.
 
-  If the session is not idle, put the failure under Needs you as "fix waits, session not idle",
-  with the proposed fix. If the session is idle at the next report, or if the user asks, do the fix.
+  If the session is not idle, put the failure under Needs you as "fix waits, session not idle", with
+  the proposed fix. If the session is idle at the next report, or if the user asks, do the fix.
 
 ## Push
 
@@ -87,21 +87,21 @@ that pipeline tests the newest base.
 First do the check of "PRs of other people".
 
 1. Run `git-spice repo sync --no-prompt` and `git-spice stack restack --no-prompt`.
-2. On a conflict, do "Restack conflicts" of `draft-pr` step 2. It resolves a trivial conflict. If
-   it aborts the restack or the validation fails, put the conflict or the failure under Needs you,
-   with the files.
-3. Run `git-spice stack submit --update-only --no-prompt`. After an aborted restack, this pushes
-   the fix with no restack.
+2. On a conflict, do "Restack conflicts" of `draft-pr` step 2. It resolves a trivial conflict. If it
+   aborts the restack or the validation fails, put the conflict or the failure under Needs you, with
+   the files.
+3. Run `git-spice stack submit --update-only --no-prompt`. After an aborted restack, this pushes the
+   fix with no restack.
 
 ## Conflicts
 
-If the session is not idle, put the conflict under Needs you as "fix waits, session not idle".
-Else do "Push".
+If the session is not idle, put the conflict under Needs you as "fix waits, session not idle". Else
+do "Push".
 
 ## Merged PRs
 
-If no branch of the stack is above the branch of the merged PR, do nothing more. A branch with no
-PR counts. If the session is not idle, put the restack under Needs you as "fix waits, session not
+If no branch of the stack is above the branch of the merged PR, do nothing more. A branch with no PR
+counts. If the session is not idle, put the restack under Needs you as "fix waits, session not
 idle". Else do "Push".
 
 ## Missing pipelines
@@ -110,8 +110,7 @@ A `no-pipeline` event is an open PR that GitLab shows with no usable pipeline fo
 `new_head`. GitLab started no pipeline, or the pipeline of the head stopped (manual, skipped, or
 canceled) and the merge needs a pipeline.
 
-1. If the session is not idle, put the event under Needs you as "fix waits, session not idle".
-   Stop.
+1. If the session is not idle, put the event under Needs you as "fix waits, session not idle". Stop.
 2. Do "Push".
 3. If `git rev-parse <branch>` still gives `new_head`, the push started no pipeline. Run the host
    command "Start a PR pipeline". Else do nothing more: the push started a pipeline, and the watch
@@ -130,8 +129,8 @@ commits.
 
 ## Assignments
 
-These events wake you only if the watch started as `bot` or `theirs`. A watch that starts as
-`mine` keeps `mine`, and the events are Info rows.
+These events wake you only if the watch started as `bot` or `theirs`. A watch that starts as `mine`
+keeps `mine`, and the events are Info rows.
 
 - `assigned`: the PR is now `mine`. Do the `assigned` row of the role file of the start role, then
   follow this file.

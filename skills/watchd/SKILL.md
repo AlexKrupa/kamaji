@@ -22,17 +22,17 @@ The watchd folder is `~/.config/agents/watchd/`. The paths below are relative to
 
 ## Where to read
 
-Read only the section of `README.md` for the question. The README has more than 700 lines, and
-one section answers most questions.
+Read only the section of `README.md` for the question. The README has more than 700 lines, and one
+section answers most questions.
 
-| Section | Answers |
-| --- | --- |
-| "Config" | The config files, the keys, and their defaults |
-| "Start and end of watches" | Why a watch started, ended, or did not start |
-| "One watch" | How `watch` and `wait` deliver the events of a session |
-| "State files" | The files of each watch and session, the event log, and the daemon log |
-| "Single instance and restart" | The daemon lock, and the restart after a new build |
-| "Claude Code plugin" | The hooks that run `watchd wait`, and the watch band |
+| Section                       | Answers                                                                |
+| ----------------------------- | ---------------------------------------------------------------------- |
+| "Config"                      | The config files, the keys, and their defaults                         |
+| "Start and end of watches"    | Why a watch started, ended, or did not start                           |
+| "One watch"                   | How `watch` and `wait` deliver the events of a session                 |
+| "State files"                 | The files of each watch and session, the event log, and the daemon log |
+| "Single instance and restart" | The daemon lock, and the restart after a new build                     |
+| "Claude Code plugin"          | The hooks that run `watchd wait`, and the watch band                   |
 
 `GLOSSARY.md` has the terms. The watch rules are in `references/common.md` and the role files in
 `references/`. During a watch, the `watch-started` event gives them.

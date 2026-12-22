@@ -17,60 +17,60 @@ that PR, the watch gives only the review request, the `opened` event, and the `l
 agent reports the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
-watch view shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own
-worktrees. The next report also has their rows.
+watch view shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own worktrees.
+The next report also has their rows.
 
 A `trunk-failed` event is a failed pipeline of the trunk. Its `number` and `title` are null. Its
 `previous` is the status of the earlier trunk pipeline. All other events are PR events. The `actor`
 of an `opened` event is the PR author.
 
 Each event has `row`: the id of its row. The user does not see it. An event that waits for the user
-is a pending item, for example a to-do item or a failed pipeline. The watch keeps the pending
-items and removes them when GitLab shows that their cause is gone.
+is a pending item, for example a to-do item or a failed pipeline. The watch keeps the pending items
+and removes them when GitLab shows that their cause is gone.
 
 For each result with exit `0`, do these steps:
 
 1. For each event whose `ask` has `failed`, do "Failed agent start". For each other `trunk-failed`
    event, do "Auto-debug". For each other event with `ask`, do "Ask of a custom route". Start no
-   agent for an `opened` or `todo` event with no `ask`. The daemon starts the review and bump
-   agents (see "Review and bump agents"). Such an event comes if the daemon cannot read the PR
-   author. A new hub session also gets the pending items of the hub. Each action gives a cell: the
-   Proposal or result text of a row.
+   agent for an `opened` or `todo` event with no `ask`. The daemon starts the review and bump agents
+   (see "Review and bump agents"). Such an event comes if the daemon cannot read the PR author. A
+   new hub session also gets the pending items of the hub. Each action gives a cell: the Proposal or
+   result text of a row.
 2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
-   success. The watch view shows the rows. Then write one short line in the chat, or
-   nothing. If a row needs a decision or a conversation, add it to Needs you, and write to the
-   user. The JSON fields:
+   success. The watch view shows the rows. Then write one short line in the chat, or nothing. If a
+   row needs a decision or a conversation, add it to Needs you, and write to the user. The JSON
+   fields:
    - `cells`: the text for each row, for example `{"2": "Review agent started"}`.
    - `agent`: the rows of the events that an agent handles now. A pending item in it goes away.
    - `dismiss`: the rows that need nothing more.
    - `add`: a row with no event, as
-     `{"section": "agent", "number": <number or null>, "what": "<text>", "result": "<text>"}`.
-     The section `needs` opens an item that waits for the user.
+     `{"section": "agent", "number": <number or null>, "what": "<text>", "result": "<text>"}`. The
+     section `needs` opens an item that waits for the user.
 
 The watch continues: do not start it again.
 
-A result of an action that comes after the report, for example of a background task, is an `add`
-row of the section `agent`. Run the report command with it.
+A result of an action that comes after the report, for example of a background task, is an `add` row
+of the section `agent`. Run the report command with it.
 
 ## Items of own worktrees
 
 The daemon checks the PRs of each own worktree, also when no agent runs in the worktree, and the
-open PRs of the user that have no worktree. If no agent waits for an event of these PRs, its
-pending item comes to the hub. The view shows it as one row, for example `!12: @anna commented`.
-The user starts work on it with `/work`.
+open PRs of the user that have no worktree. If no agent waits for an event of these PRs, its pending
+item comes to the hub. The view shows it as one row, for example `!12: @anna commented`. The user
+starts work on it with `/work`.
 
 ## Review and bump agents
 
-The daemon starts the review and bump agents, and the view shows the result. A bump agent starts
-for each new PR or to-do item of a bot: a PR author whose username has `renovate` or
-`dependabot`. A review agent starts for each review request of a person, unless a review file
-`~/.ai/<repo>/reviews/*-pr-<number>-*.md` exists. A PR that a custom `author` or
-`branch` route takes gets neither agent. The review agent starts at the next check after the review
-request. A draft PR waits until it is ready. Each agent works in its own herdr workspace. After a bump agent starts, the view shows
-`The bump agent of <old branch> is stale` for each older bump agent of the same dependency. Its
-workspace stays, because it can contain changes. The `opened` event of a PR of a person goes away
-with no row. If the start fails, the event comes to you with `ask` (see "Failed agent start"), and
-the row stays a pending item.
+The daemon starts the review and bump agents, and the view shows the result. A bump agent starts for
+each new PR or to-do item of a bot: a PR author whose username has `renovate` or `dependabot`. A
+review agent starts for each review request of a person, unless a review file
+`~/.ai/<repo>/reviews/*-pr-<number>-*.md` exists. A PR that a custom `author` or `branch` route
+takes gets neither agent. The review agent starts at the next check after the review request. A
+draft PR waits until it is ready. Each agent works in its own herdr workspace. After a bump agent
+starts, the view shows `The bump agent of <old branch> is stale` for each older bump agent of the
+same dependency. Its workspace stays, because it can contain changes. The `opened` event of a PR of
+a person goes away with no row. If the start fails, the event comes to you with `ask` (see "Failed
+agent start"), and the row stays a pending item.
 
 ## Failed agent start
 
@@ -94,13 +94,12 @@ use the branch name of an older PR again, and the local branch can be from that 
 
 1. Run `git fetch origin <default>` in the repo. `<default>` is the trunk.
 2. Get the author email of each commit of the old branch that is not on the trunk:
-   `git log --format=%ae origin/<default>..<branch>`. Get the user's email:
-   `git config user.email`.
+   `git log --format=%ae origin/<default>..<branch>`. Get the user's email: `git config user.email`.
 3. Find the worktree of the branch: the `worktree` line before `branch refs/heads/<branch>` in
    `git worktree list --porcelain`. If it exists, `git -C <worktree> status --porcelain` shows its
    local changes.
-4. If no commit has the user's email, and the branch has no worktree or a worktree with no
-   local changes, the branch is stale:
+4. If no commit has the user's email, and the branch has no worktree or a worktree with no local
+   changes, the branch is stale:
    1. Keep the old commits: `git branch <branch>-stale-<YYYY-MM-DD> <branch>`, with today's date.
    2. Answer with `--action start --reset-local`. The start moves `<branch>` and its worktree to
       `origin/<branch>`.
@@ -121,21 +120,21 @@ In manual mode, the daemon starts no agent and retries no job.
 
 The daemon retries each failed job of a trunk pipeline with a runner failure, 2 times at most, and
 the view shows the results. The runner reasons are `runner_system_failure`,
-`stuck_or_timeout_failure`, `scheduler_failure`, and `api_failure`. A `trunk-failed` event has
-only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as
-a new `trunk-failed` event with only that job. With a placeholder id in the config
-(`ticket.placeholder`), the event has `ask`. The daemon starts the debug agent in its own herdr
-workspace when you answer with `watchd route`. With no placeholder id, the daemon gives the row the
-cell `No placeholder id in the watchd config, no debug agent`, and the watch gives no event. Do
-these steps for each `trunk-failed` event. The pipeline id is the last part of `url`. The row is the
-row of the event. Do not put it in `agent` before the answer, because the answer needs the pending
-item of the row. Each result below is its cell, or an `agent` row with `number` null if it comes
-after the report.
+`stuck_or_timeout_failure`, `scheduler_failure`, and `api_failure`. A `trunk-failed` event has only
+the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a new
+`trunk-failed` event with only that job. With a placeholder id in the config (`ticket.placeholder`),
+the event has `ask`. The daemon starts the debug agent in its own herdr workspace when you answer
+with `watchd route`. With no placeholder id, the daemon gives the row the cell
+`No placeholder id in the watchd config, no debug agent`, and the watch gives no event. Do these
+steps for each `trunk-failed` event. The pipeline id is the last part of `url`. The row is the row
+of the event. Do not put it in `agent` before the answer, because the answer needs the pending item
+of the row. Each result below is its cell, or an `agent` row with `number` null if it comes after
+the report.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
-open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-pipeline-*`, or
-`*/debug-*` for `debug`). If the branch list failed, it has `error` in its place. Then treat the
-incident as new.
+open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-pipeline-*`, or `*/debug-*`
+for `debug`). If the branch list failed, it has `error` in its place. Then treat the incident as
+new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
    command for the logs of the failed jobs. `<jobs>` is the `jobs` list of the event.
@@ -148,12 +147,13 @@ incident as new.
    ```
 
    Do not wait for the result. When it comes, do step 2.
+
 2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
    the open debug workspaces (`*/debug-*`).
    - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
-   - A debug workspace is open, and its branch ends with `-pipeline-<pipeline id>`, or `previous`
-     of the event is not `success`: this is the same incident. Answer with `--action skip`. The
-     result is `A debug agent has this incident`. The user tells that agent about the new jobs.
+   - A debug workspace is open, and its branch ends with `-pipeline-<pipeline id>`, or `previous` of
+     the event is not `success`: this is the same incident. Answer with `--action skip`. The result
+     is `A debug agent has this incident`. The user tells that agent about the new jobs.
    - A debug workspace is open, and `previous` is `success`: this is a new incident. Answer with
      "Answer the ask". The result is also `The debug agent of <old branch> is stale`. Do not close
      the old workspace, because it can contain changes.
@@ -170,11 +170,11 @@ also asks if one of its workspaces is open, or if `error` is set (then `workspac
 
 Run the command "Answer an ask" of the forge file, in the repo:
 
-- A new incident: `watchd route --row <row> --action start --note "<triage lines>"`. The note is
-  the triage lines of all jobs. The daemon starts the debug agent and gives it the note. Exit `0`:
-  the command prints the cell, for example `Route debug: agent started`. Use it as the cell. An
-  error: exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can
-  answer it again.
+- A new incident: `watchd route --row <row> --action start --note "<triage lines>"`. The note is the
+  triage lines of all jobs. The daemon starts the debug agent and gives it the note. Exit `0`: the
+  command prints the cell, for example `Route debug: agent started`. Use it as the cell. An error:
+  exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can answer it
+  again.
 - The same incident: `watchd route --row <row> --action skip`. It prints nothing. The cell is
   `A debug agent has this incident`.
 

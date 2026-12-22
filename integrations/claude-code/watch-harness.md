@@ -1,8 +1,8 @@
 # Watch: Claude Code
 
-The harness file for Claude Code: how the session gets the results of the watch. The `watchd`
-plugin runs `watchd wait` in the `SessionStart` and `Stop` hooks, with the folder of the session.
-The daemon links the session to the worktree of that folder, and starts and ends the watch from the
+The harness file for Claude Code: how the session gets the results of the watch. The `watchd` plugin
+runs `watchd wait` in the `SessionStart` and `Stop` hooks, with the folder of the session. The
+daemon links the session to the worktree of that folder, and starts and ends the watch from the
 state of the work (see `~/.config/agents/watchd/references/common.md`). The daemon keeps the watch.
 It continues after a restart or `/clear`. The events come back as a system reminder.
 
@@ -11,7 +11,12 @@ It continues after a restart or `/clear`. The events come back as a system remin
 The first result after a start has a `watch-started` line, for example:
 
 ```json
-{"kind": "watch-started", "key": "<key>", "role": "mine", "role_file": "~/.config/agents/watchd/references/author.md"}
+{
+  "kind": "watch-started",
+  "key": "<key>",
+  "role": "mine",
+  "role_file": "~/.config/agents/watchd/references/author.md"
+}
 ```
 
 Read `~/.config/agents/watchd/references/common.md`, the forge file, and the role file. Then do the
@@ -26,10 +31,9 @@ command exits at once. The `Stop` hook of the turn starts the wait.
 ## Results
 
 - The events come as a system reminder from the `Stop` hook ("Stop hook feedback"): one JSON line
-  for each event. Do the exit `0` action of `common.md`. The watch continues. Do not start it
-  again.
-- The band above the prompt shows the view of the watch: the rows of the report and the artifacts
-  of the work. Do not repeat the rows in the chat.
+  for each event. Do the exit `0` action of `common.md`. The watch continues. Do not start it again.
+- The band above the prompt shows the view of the watch: the rows of the report and the artifacts of
+  the work. Do not repeat the rows in the chat.
 - A `replaced` event: a different session watches the key now. Do not start the watch again.
 - A text with the prefix `watchd error:`: do the exit `1` action of `common.md`.
 - All watched PRs are merged or closed: the daemon ends the watch. Do not run the unwatch command.

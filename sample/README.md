@@ -36,8 +36,8 @@ sample ui                    # the control pane: all steps, keys n next, p back,
 sample check [<scenario>]    # run the scenarios with no herdr and look for daemon errors
 ```
 
-A reset stops the agent sessions and closes their workspaces. Then it stops the test daemon,
-deletes its state and the sample repo, makes the repo again, and starts the daemon.
+A reset stops the agent sessions and closes their workspaces. Then it stops the test daemon, deletes
+its state and the sample repo, makes the repo again, and starts the daemon.
 
 ## Scenarios
 
@@ -47,14 +47,14 @@ Each step is a folder `scenarios/<scenario>/NN-<step>/`:
 - `expect.md`: what you see in the sidebar, the output of `watchd rows`, and the agent panes.
 - `errors` (optional): the patterns of the error lines that `sample check` expects.
 
-| Scenario | Steps |
-| --- | --- |
-| `hub` | `clean`, `hub-pipeline-failed`, `pull-blocked` |
+| Scenario | Steps                                                                                  |
+| -------- | -------------------------------------------------------------------------------------- |
+| `hub`    | `clean`, `hub-pipeline-failed`, `pull-blocked`                                         |
 | `branch` | `branch-open`, `branch-watching`, `branch-events`, `branch-merged`, `worktree-removed` |
-| `stack` | `stack-open`, `stack-conflict`, `stack-bottom-merged`, `stack-no-agent` |
-| `review` | `review-open`, `review-update` |
-| `errors` | `own-pr`, `check-error`, `hub-retry` |
-| `daemon` | `restart`, `old-format` |
+| `stack`  | `stack-open`, `stack-conflict`, `stack-bottom-merged`, `stack-no-agent`                |
+| `review` | `review-open`, `review-update`                                                         |
+| `errors` | `own-pr`, `check-error`, `hub-retry`                                                   |
+| `daemon` | `restart`, `old-format`                                                                |
 
 `sample check` compares no sidebar. You do that by eye with `expect.md`. The tests are
 `sample.test.sh`.
