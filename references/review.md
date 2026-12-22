@@ -1,8 +1,7 @@
 # Watch: review
 
 The role file of the `theirs` role: one PR of a different person, for its reviewer. The daemon
-starts the watch when the work has an open PR and a review artifact, for example the review file of
-`review-pr`.
+starts the watch when the work has an open PR, also before or during the review.
 
 The last reviewed head is `reviewed_head` of `review-pr`, or the `new_head` of the last push that
 you reviewed.
@@ -17,6 +16,10 @@ or pushes. Also:
 - No job retries, replies, or reactions.
 
 ## Start
+
+If a review is in progress, finish it and write the review file first. Then do the steps of this
+section, and handle the events that came during the review. If there is no review and the user did
+not ask for one, skip this section, and handle the events with no review file.
 
 Run `git fetch <remote> <source_branch> <target_branch>`. If
 `git rev-parse <remote>/<source_branch>` is not the last reviewed head, the author pushed during the

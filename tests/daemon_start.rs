@@ -317,29 +317,14 @@ fn theirs_worktree(w: &Watchd) -> PathBuf {
 }
 
 #[test]
-fn a_theirs_watch_starts_after_the_review_artifact_with_no_earlier_state() {
+fn a_theirs_watch_starts_at_an_open_pr_with_no_review_and_no_earlier_state() {
     let w = Watchd::new();
     let wb = theirs_worktree(&w);
     let key = format!("{}-review-20", author_key(&wb));
-    let waiter = wait_in(&w, &wb);
-    let linked = wait_for(10, || {
-        let reviews = std::fs::read_to_string(w.watchd.join("reviews.json")).unwrap_or_default();
-        reviews.contains("20")
-    });
-    w.managed_rounds(2);
-    let before = session_keys(&w, &w.session_id());
     w.env.write_forge_state(&key, r#"{"version": 5, "prs": {}}"#);
 
-    let review = w.env.dir.join("review.md");
-    std::fs::write(&review, "# Review\n").unwrap();
-    assert_eq!(
-        w.client_in(&wb, &["artifact", "review", review.to_str().unwrap()]).code,
-        0
-    );
-    let run = waiter.wait(10).expect("the start ends the wait");
+    let run = wait_in(&w, &wb).wait(10).expect("the start ends the wait");
 
-    assert!(linked, "{}", w.log());
-    assert_eq!(before, Vec::<String>::new(), "no watch before the review artifact");
     assert_eq!(
         (run.code, run.out),
         (0, started_line(&key, "theirs", "review.md")),

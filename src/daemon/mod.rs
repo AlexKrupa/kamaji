@@ -368,8 +368,7 @@ impl Daemon {
         let Some(state) = memory.store.worktree(worktree) else {
             return false;
         };
-        let dated = block_in_place(|| dated(&state.artifacts, file_time));
-        let Some(start) = start_rule(&state, &dated, &memory.store.reviews(), session) else {
+        let Some(start) = start_rule(&state, &memory.store.reviews(), session) else {
             return false;
         };
         let slug = match memory.managed.get(&state.repo) {

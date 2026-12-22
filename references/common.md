@@ -29,7 +29,7 @@ start rule of the role applies:
 | -------- | ----------- | -------------------------------------------------- | -------------------------------------------------------------- |
 | `hub`    | `hub.md`    | The project: to-do items, new PRs, comments, trunk | The session ran `watchd role hub --session <id>` (`hub` skill) |
 | `mine`   | `author.md` | The PRs of the user's worktree                     | The active work has an open PR                                 |
-| `theirs` | `review.md` | One PR of a different person, for its reviewer     | The work has a review artifact and an open PR                  |
+| `theirs` | `review.md` | One PR of a different person, for its reviewer     | The active work has an open PR                                 |
 | `bot`    | `bot.md`    | One PR of a bot, for example a dependency bump     | The active work has an open PR                                 |
 
 ## Task

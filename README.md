@@ -241,7 +241,7 @@ adapter = "superpowers"
   | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
   | `mine`   | The active work has an open PR                                                                                                     | The author key, with no PR list |
   | `bot`    | The active work has an open PR                                                                                                     | The review key of the PR        |
-  | `theirs` | The work has a review artifact and an open PR. The first start for the work deletes the forge state of the key, as `--reset` does. | The review key of the PR        |
+  | `theirs` | The active work has an open PR. The first start for the work deletes the forge state of the key, as `--reset` does.                | The review key of the PR        |
   | `hub`    | The session ran `watchd role hub --session <id>`, with `--manual` for the manual mode                                              | The repo slug                   |
 
   An open PR comes from git-spice, for a branch of the active work, or from the review link of the
@@ -380,7 +380,8 @@ flowchart TB
   work, else of the nearest branch above it, else into the active work. A branch stays in its work
   after it leaves the stack.
 - Artifacts: the mod sends each `Write` and `Edit` of a file under `~/.ai/<repo>/<folder>/`, and a
-  `Read` of a handoff, with `watchd artifact <kind> <path>`. The entry gets the active work. A PR
+  `Read` of a handoff, with `watchd artifact <kind> <path>`. `bin/review-report-path.sh` sends the
+  path of a review before the file exists. The entry gets the active work. A PR
   draft also gets the branch that git reads at the time of the call. The daemon reads the file time
   at each build of the view and the phase, and drops the entry of a missing file. A work keeps only
   the newest plan, handoff, and review, and a branch only its newest PR draft

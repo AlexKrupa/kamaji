@@ -758,7 +758,7 @@ design spec that the user approved.
 
 - W16.1 After `review-pr` reviews a PR, it watches the PR for conversation changes, replies, and
   approvals.
-- W16.2 The `theirs` watch starts after each review, with no extra argument.
+- W16.2 The `theirs` watch starts with no extra argument, also if the review file has no artifact.
 - W16.3 A session has one `theirs` watch for one PR, and if a watch for a different PR runs, the
   skill can stop with one line.
 - W16.4 The `theirs` watch is read-only: no job retries, no replies, and no reactions.
@@ -1220,12 +1220,13 @@ design spec that the user approved.
 
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
   view and the phase, the daemon reads the file time of each artifact. A missing file drops its
-  entry. A later change by any writer counts. A file that only Bash created has no entry.
+  entry. A later change by any writer counts. A file that only Bash created has no entry, except a review (W27.8).
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of the file of its `PR draft`
   artifact.
 - W27.8 (spec) The mod records each successful `Write` and `Edit` of a file under
   `~/.ai/<repo>/<folder>/` with the kind of its folder (W27.5). A `Read` records only a handoff. A
-  failed call does not block the tool call. The skills make no `watchd artifact` calls.
+  failed call does not block the tool call. `review-report-path.sh` records the path of a review
+  before the file exists, so the tool that writes the file does not matter.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with
   `watchd config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder,
   there is no ticket id. A tracker URL in the message still gives the ticket and its site. A repo
@@ -1389,8 +1390,7 @@ design spec that the user approved.
   - `mine`: the active work has an open PR. The watch has the author key and no PR list, as
     `watchd watch` in the worktree. A PR with only a review link gives the review key.
   - `bot`: the active work has an open PR. The watch has the review key of the PR.
-  - `theirs`: the active work has a review artifact and an open PR. The watch has the review key of
-    the PR. The first start for the work deletes the earlier forge state of the key, as `--reset`
+  - `theirs`: the active work has an open PR. The watch has the review key of the PR. The first start for the work deletes the earlier forge state of the key, as `--reset`
     does.
   - `hub`: the session ran `watchd role hub --session <id>` (W30.4). No PR, no watch: a `mine` work
     in `design` or `implement` with no PR has no watch.

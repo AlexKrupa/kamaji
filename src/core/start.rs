@@ -1,8 +1,7 @@
 //! The start rule: the watch that the daemon starts for a session in a worktree, from the state of
 //! the work.
 
-use crate::core::artifacts::{Dated, REVIEW};
-use crate::core::phase::{is_ended, work_artifacts, work_prs};
+use crate::core::phase::{is_ended, work_prs};
 use crate::core::role::Role;
 use crate::core::watches::HubMode;
 use crate::core::worktrees::{ReviewLink, WorktreeState};
@@ -18,8 +17,8 @@ pub struct Start {
 }
 
 /// The watch of `session` in the worktree of `state`, if the start rule of the worktree role
-/// applies. `dated` has the artifacts of the worktree whose files exist.
-pub fn start_rule(state: &WorktreeState, dated: &[Dated], reviews: &[ReviewLink], session: &str) -> Option<Start> {
+/// applies.
+pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) -> Option<Start> {
     let start = |role: Role, review: Option<u64>, reset: bool| Start {
         role,
         review,
@@ -57,15 +56,7 @@ pub fn start_rule(state: &WorktreeState, dated: &[Dated], reviews: &[ReviewLink]
         Role::Mine if !open.is_empty() => Some(start(Role::Mine, None, false)),
         Role::Mine => linked.map(|number| start(Role::Mine, Some(number), false)),
         Role::Bot => review.map(|number| start(Role::Bot, Some(number), false)),
-        Role::Theirs => {
-            let reviewed = work_artifacts(&state, work, dated)
-                .iter()
-                .any(|artifact| artifact.kind == REVIEW);
-            let reset = !work.watched;
-            review
-                .filter(|_| reviewed)
-                .map(|number| start(Role::Theirs, Some(number), reset))
-        }
+        Role::Theirs => review.map(|number| start(Role::Theirs, Some(number), !work.watched)),
     }
 }
 
@@ -96,16 +87,6 @@ mod tests {
         state
     }
 
-    fn review_artifact() -> Dated {
-        Dated {
-            kind: REVIEW.to_string(),
-            target: "/review.md".to_string(),
-            work: 1,
-            branch: None,
-            modified: 2,
-        }
-    }
-
     fn link(number: u64) -> ReviewLink {
         ReviewLink {
             worktree: "/w".into(),
@@ -113,28 +94,22 @@ mod tests {
         }
     }
 
-    fn rule(state: &WorktreeState, dated: &[Dated], reviews: &[ReviewLink]) -> Option<(Role, Option<u64>, bool)> {
-        start_rule(state, dated, reviews, "s").map(|start| (start.role, start.review, start.reset))
+    fn rule(state: &WorktreeState, reviews: &[ReviewLink]) -> Option<(Role, Option<u64>, bool)> {
+        start_rule(state, reviews, "s").map(|start| (start.role, start.review, start.reset))
     }
 
     #[test]
     fn mine_and_bot_start_at_an_open_pr_of_the_active_work() {
-        assert_eq!(rule(&state(Role::Mine, None), &[], &[]), None);
+        assert_eq!(rule(&state(Role::Mine, None), &[]), None);
+        assert_eq!(rule(&state(Role::Mine, Some(5)), &[]), Some((Role::Mine, None, false)));
+        assert_eq!(rule(&state(Role::Bot, None), &[]), None);
+        assert_eq!(rule(&state(Role::Bot, Some(5)), &[]), Some((Role::Bot, Some(5), false)));
         assert_eq!(
-            rule(&state(Role::Mine, Some(5)), &[], &[]),
-            Some((Role::Mine, None, false))
-        );
-        assert_eq!(rule(&state(Role::Bot, None), &[], &[]), None);
-        assert_eq!(
-            rule(&state(Role::Bot, Some(5)), &[], &[]),
-            Some((Role::Bot, Some(5), false))
-        );
-        assert_eq!(
-            rule(&state(Role::Bot, None), &[], &[link(7)]),
+            rule(&state(Role::Bot, None), &[link(7)]),
             Some((Role::Bot, Some(7), false))
         );
         assert_eq!(
-            rule(&state(Role::Mine, None), &[], &[link(7)]),
+            rule(&state(Role::Mine, None), &[link(7)]),
             Some((Role::Mine, Some(7), false)),
             "a PR with no git-spice tracking"
         );
@@ -147,46 +122,39 @@ mod tests {
         let mut stopped = state(Role::Mine, Some(5));
         stopped.set_stop_mark(Role::Mine, 1);
 
-        assert_eq!(rule(&ended, &[], &[]), None);
-        assert_eq!(rule(&stopped, &[], &[]), None);
+        assert_eq!(rule(&ended, &[]), None);
+        assert_eq!(rule(&stopped, &[]), None);
         stopped.remove_stop_mark(Role::Mine, "s", HubMode::Auto);
-        assert_eq!(rule(&stopped, &[], &[]), Some((Role::Mine, None, false)));
+        assert_eq!(rule(&stopped, &[]), Some((Role::Mine, None, false)));
     }
 
     #[test]
-    fn theirs_starts_after_the_review_artifact_and_resets_only_at_the_first_start() {
+    fn theirs_starts_at_an_open_pr_and_resets_only_at_the_first_start() {
         let mut theirs = state(Role::Theirs, None);
 
-        assert_eq!(rule(&theirs, &[], &[link(7)]), None);
-        assert_eq!(rule(&theirs, &[review_artifact()], &[]), None, "no PR");
-        assert_eq!(
-            rule(&theirs, &[review_artifact()], &[link(7)]),
-            Some((Role::Theirs, Some(7), true))
-        );
+        assert_eq!(rule(&theirs, &[]), None, "no PR");
+        assert_eq!(rule(&theirs, &[link(7)]), Some((Role::Theirs, Some(7), true)));
         theirs.works[0].watched = true;
-        assert_eq!(
-            rule(&theirs, &[review_artifact()], &[link(7)]),
-            Some((Role::Theirs, Some(7), false))
-        );
+        assert_eq!(rule(&theirs, &[link(7)]), Some((Role::Theirs, Some(7), false)));
     }
 
     #[test]
     fn hub_starts_only_for_its_session_with_its_mode() {
         let mut hub = state(Role::Hub, None);
-        assert_eq!(start_rule(&hub, &[], &[], "s"), None);
+        assert_eq!(start_rule(&hub, &[], "s"), None);
         hub.hub = Some(HubSession {
             session: "s".to_string(),
             mode: HubMode::Manual,
         });
 
-        let start = start_rule(&hub, &[], &[], "s");
+        let start = start_rule(&hub, &[], "s");
 
         assert_eq!(
             start.map(|start| (start.role, start.hub_mode)),
             Some((Role::Hub, HubMode::Manual))
         );
-        assert_eq!(start_rule(&hub, &[], &[], "other"), None);
+        assert_eq!(start_rule(&hub, &[], "other"), None);
         hub.set_stop_mark(Role::Hub, 1);
-        assert_eq!(start_rule(&hub, &[], &[], "s"), None);
+        assert_eq!(start_rule(&hub, &[], "s"), None);
     }
 }
