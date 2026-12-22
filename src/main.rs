@@ -12,7 +12,6 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// One check of the forge project or PRs of a repo.
-    #[command(disable_help_flag = true)]
     Check {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -20,19 +19,16 @@ enum Commands {
     /// The daemon, which a client starts.
     Daemon,
     /// Save the watch of the session, remove the stop mark of the work, and exit: --session ID [--repo PATH] [--max-interval MINUTES] [--reset] [--review] [--pr NUMBER]... [--events KIND,KIND]
-    #[command(disable_help_flag = true)]
     Watch {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Wait for the events of the watches of the session, one JSON line each: --session ID --harness-pid PID [--inherit-watches] [--dir PATH].
-    #[command(disable_help_flag = true)]
     Wait {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// End the watch of the session for the repo and role, and set the stop mark of the work: --session ID [--repo PATH] [--review] [--pr NUMBER]...
-    #[command(disable_help_flag = true)]
     Unwatch {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -40,43 +36,36 @@ enum Commands {
     /// The daemon, the last forge round of each repo, and the watches.
     Status,
     /// The watches of the session, from the state files, one line each: --session ID.
-    #[command(disable_help_flag = true)]
     Watches {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Set the role of the worktree of the current folder: hub|mine|theirs|bot. With hub, --session ID [--manual] gives the session the hub watch.
-    #[command(disable_help_flag = true)]
     Role {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Set the work kind of the worktree of the current folder: change|problem|question.
-    #[command(disable_help_flag = true)]
     Kind {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Start a new work in the worktree of the current folder: [--title TICKET_TITLE].
-    #[command(disable_help_flag = true)]
     Work {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// One value of the merged config of the repo of the current folder: get KEY [--repo PATH].
-    #[command(disable_help_flag = true)]
     Config {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Record a file of the active work of the worktree of the current folder: KIND PATH.
-    #[command(disable_help_flag = true)]
     Artifact {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// The route action of an opened event of the hub: --pr NUMBER --action bump|review|none [--repo PATH]. The answer to an ask: --row ROW --action start|skip [--note TEXT] [--reset-local] [--repo PATH].
-    #[command(disable_help_flag = true)]
     Route {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -93,13 +82,11 @@ enum Commands {
         after: Option<u64>,
     },
     /// The view of the watch as text, one row a line with its id: [--repo PATH] [--review] [--pr NUMBER]...
-    #[command(disable_help_flag = true)]
     Rows {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Save the report of the last delivery, and print it with --print: [--repo PATH] [--review] [--pr NUMBER]... [--print] <JSON.
-    #[command(disable_help_flag = true)]
     Report {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,

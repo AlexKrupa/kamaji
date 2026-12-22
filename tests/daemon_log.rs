@@ -198,6 +198,17 @@ fn log_and_worktrees() -> &'static Checks {
             "1 watchd: unknown role: foo",
             format!("{} {}", run.code, run.out),
         );
+        let run = role(&w, &w.env.repo, &["--help"]);
+        c.check(
+            "role --help: prints the usage and keeps the role",
+            format!("0 true {}", norm(r#"{"role":"theirs","stage":null}"#)),
+            format!(
+                "{} {} {}",
+                run.code,
+                run.out.contains("Usage: watchd role"),
+                work_of(&w)
+            ),
+        );
         let run = kind(&w, &w.env.dir, &["problem"]);
         c.check("kind outside a git repo does nothing", "0", run.code.to_string());
         let run = kind(&w, &w.env.repo, &["problem"]);
@@ -509,6 +520,11 @@ fn role_writes_the_worktree_state() {
 #[test]
 fn unknown_role() {
     log_and_worktrees().assert("unknown role");
+}
+
+#[test]
+fn role_help_prints_the_usage_and_keeps_the_role() {
+    log_and_worktrees().assert("role --help: prints the usage and keeps the role");
 }
 
 #[test]
