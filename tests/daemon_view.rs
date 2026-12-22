@@ -66,6 +66,7 @@ fn follow_gets_a_view_after_an_event() {
 fn follow_sends_a_changed_view_only_once() {
     let w = Watchd::new();
     let author = reported_comment(&w);
+    w.local_rounds(2);
 
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     wait_for(10, || {
@@ -75,7 +76,12 @@ fn follow_sends_a_changed_view_only_once() {
     sleep(2);
 
     assert!(before > 0, "{}", std::fs::read_to_string(&output).unwrap_or_default());
-    assert_eq!(views(&output, &author).len(), before);
+    assert_eq!(
+        views(&output, &author).len(),
+        before,
+        "{}",
+        std::fs::read_to_string(&output).unwrap_or_default()
+    );
 }
 
 fn approved(number: u64) -> String {
