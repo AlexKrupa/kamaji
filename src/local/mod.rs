@@ -249,10 +249,8 @@ pub fn fast_forward(main: &Path, branch: &str) -> Result<bool, Blocked> {
     if git(main, &["diff-index", "--quiet", "HEAD"]).is_err() {
         return Err(Blocked::Changes);
     }
-    match git(main, &["merge", "-q", "--ff-only", &remote]) {
-        Ok(_) => Ok(true),
-        Err(_) => Err(Blocked::NoFastForward),
-    }
+    git(main, &["merge", "-q", "--ff-only", &remote]).map_err(Blocked::Failed)?;
+    Ok(true)
 }
 
 /// After a force push, it resets only a branch with no commit outside `old_head` and the past heads
@@ -561,6 +559,19 @@ mod tests {
         let blocked = fast_forward(&clone, "main").unwrap_err();
 
         assert_eq!(blocked.text("main"), "cannot fast-forward main to origin/main");
+    }
+
+    #[test]
+    fn fast_forward_reports_the_git_error_of_a_failed_merge() {
+        let (_scratch, pusher, clone) = origin_and_clones("ff-untracked");
+        push(&pusher, "g");
+        fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
+        std::fs::write(clone.join("g"), "local\n").unwrap();
+
+        let blocked = fast_forward(&clone, "main").unwrap_err();
+
+        assert!(matches!(&blocked, Blocked::Failed(error) if error.contains("untracked")), "{blocked:?}");
+        assert_eq!(std::fs::read_to_string(clone.join("g")).unwrap(), "local\n");
     }
 
     fn review_clone(name: &str) -> (Scratch, PathBuf, PathBuf, String, String) {
