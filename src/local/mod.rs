@@ -570,7 +570,10 @@ mod tests {
 
         let blocked = fast_forward(&clone, "main").unwrap_err();
 
-        assert!(matches!(&blocked, Blocked::Failed(error) if error.contains("untracked")), "{blocked:?}");
+        assert!(
+            matches!(&blocked, Blocked::Failed(error) if error.contains("untracked")),
+            "{blocked:?}"
+        );
         assert_eq!(std::fs::read_to_string(clone.join("g")).unwrap(), "local\n");
     }
 
