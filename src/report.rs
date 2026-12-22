@@ -350,7 +350,7 @@ pub fn sentence(event: &Event) -> String {
         },
         EventKind::Note => by(actor, &format!("commented: \"{detail}\"")),
         EventKind::Reaction => by(actor, &format!("reacted {detail}")),
-        EventKind::Opened => by(actor, "opened a dependency bump"),
+        EventKind::Opened => by(actor, "opened a PR"),
         EventKind::TrunkFailed => failed(event),
         EventKind::Pipeline if event.jobs.is_some() => failed(event),
         EventKind::Pipeline => "Pipeline passed".to_string(),
@@ -591,6 +591,13 @@ mod tests {
             sentence(&event),
             "Pull blocked: the main worktree has changes in tracked files"
         );
+    }
+
+    #[test]
+    fn opened_row_does_not_call_each_pr_a_bump() {
+        let event = pr_event(EventKind::Opened, 7, "anna", "opened", "u/7");
+
+        assert_eq!(sentence(&event), "@anna opened a PR");
     }
 
     #[test]
