@@ -696,9 +696,10 @@ folder again. The change takes effect at the next session start or after `/reloa
 - `make fmt`: `cargo fmt --check`
 - `make lint`: `cargo clippy` with `-D warnings`. The lint `unwrap_used` stops `unwrap` outside of
   tests.
-- `make test`: `test.sh`, which starts all test binaries at the same time and takes about 45
-  seconds. The unit tests are in `src/`, the forge and daemon tests in `tests/`. A test binary
-  starts one test daemon at a time.
+- `make test`: `test.sh`, which starts all test binaries at the same time and takes about 2
+  minutes. The unit tests are in `src/`, the forge and daemon tests in `tests/`. A test binary
+  starts one test daemon at a time. It runs its own hard link to the `watchd` build, so a cargo
+  build during the tests does not restart the test daemons.
 
 The plugin tests run from their folders: `bash tests/test.sh` in `integrations/herdr/`, and
 `bash watchd.test.sh` in `integrations/rex/`.

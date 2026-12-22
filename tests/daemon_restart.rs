@@ -16,7 +16,7 @@ fn yes_no(value: bool) -> &'static str {
 /// A check installs a new binary over this copy under a live daemon and client.
 fn copy_binary(w: &Watchd) -> PathBuf {
     let copy = w.env.dir.join("bin/watchd");
-    std::fs::copy(env!("CARGO_BIN_EXE_watchd"), &copy).unwrap();
+    std::fs::copy(support::watchd_binary(), &copy).unwrap();
     copy
 }
 

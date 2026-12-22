@@ -6,6 +6,7 @@ pub mod daemon;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
@@ -113,6 +114,31 @@ const FAKE_NC: &str = "#!/bin/sh\nexit 0\n";
 const FAKE_SPICE: &str = include_str!("../../sample/bin/git-spice");
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+/// The `watchd` binary of this test process: a hard link to the build. A daemon restarts when its
+/// binary gets a new inode, and a cargo build of another session replaces the file in `target/`
+/// during the tests.
+pub fn watchd_binary() -> &'static Path {
+    static BINARY: OnceLock<PathBuf> = OnceLock::new();
+    BINARY.get_or_init(|| {
+        let binary = binary_folder().join("watchd");
+        let _ = std::fs::remove_dir_all(binary_folder());
+        std::fs::create_dir_all(binary_folder()).unwrap();
+        std::fs::hard_link(env!("CARGO_BIN_EXE_watchd"), &binary).unwrap();
+        // SAFETY: the handler is a function with no arguments, and it does not unwind.
+        unsafe { libc::atexit(remove_binary_folder) };
+        binary
+    })
+}
+
+/// In `target/`, because a hard link stays in one file system.
+fn binary_folder() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("watchd-test-{}", std::process::id()))
+}
+
+extern "C" fn remove_binary_folder() {
+    let _ = std::fs::remove_dir_all(binary_folder());
+}
 
 pub struct TestEnv {
     pub dir: PathBuf,
@@ -241,7 +267,7 @@ impl TestEnv {
     }
 
     pub fn command(&self) -> Command {
-        self.command_of(Path::new(env!("CARGO_BIN_EXE_watchd")))
+        self.command_of(watchd_binary())
     }
 
     pub fn command_of(&self, program: &Path) -> Command {

@@ -200,7 +200,7 @@ impl Watchd {
     }
 
     pub fn command(&self) -> Command {
-        self.command_of(Path::new(env!("CARGO_BIN_EXE_watchd")))
+        self.command_of(super::watchd_binary())
     }
 
     pub fn command_of(&self, program: &Path) -> Command {
