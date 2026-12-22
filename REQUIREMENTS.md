@@ -776,11 +776,12 @@ design spec that the user approved.
 - W16.10 A `merged` or `closed` event goes under "Info" and ends the `theirs` watch.
 - W16.11 On an author push, the agent reviews only the content change and adds a round to the review
   report, and an amend or a force push gives no review of the whole branch.
-- W16.12 A push with no content change gives one Info row.
+- W16.12 A push with no content change gives one Info row and does not change the review report.
 - W16.13 (spec) The content change of a push is the diff of the two heads if the base did not
   change, and after a rebase it has only the files whose patch changed.
-- W16.14 (spec) Each round of the review report has the date, the short new head, the fixed
-  findings, the new findings, and the open findings.
+- W16.14 (spec) A push review updates the review report in place: the statuses of the findings, the
+  verdict, the counts, and one round line with the short new head, the fixed findings, and the new
+  findings.
 - W16.15 (spec) Right after the `theirs` watch starts, if the remote PR branch is not the reviewed
   head, the agent handles it as a `pushed` event.
 - W16.16 (spec) The `theirs` watch report shows if the local branch stays behind the PR after a

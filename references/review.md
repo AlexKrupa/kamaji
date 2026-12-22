@@ -58,12 +58,13 @@ Handle a `pushed` event first. Then the other events read the new code.
      Needs you, and propose a full review of the PR. Stop here.
    - If the output is empty, put "Rebased, no content change." under Info. Stop here.
 4. Review only the lines of the output. Read the files at `new_head` with
-   `git show <new_head>:<path>`, because the working tree can have the old version. Use the severity
-   rules and the finding format of `review-diff`. Do not use `review-diff` for the full PR again.
-5. Add a section to the end of the review file: `## Update <date> <first 8 characters of new_head>`.
-   It has the findings that the push fixed, the new findings, and the findings that stay open.
-6. Under Needs you: one item for each new finding. Under Agent: "Reviewed the push, review file
-   updated." Under Info: the findings that the push fixed.
+   `git show <new_head>:<path>`, because the working tree can have the old version. Grade the
+   findings with `review-diff`, section "Severity". Do not use `review-diff` for the full PR again.
+5. Update the review file in place with `~/.config/agents/references/review-file.md`, section "Next
+   round". The commit of the round is `new_head`. If a finding of a selected thread changes, also
+   update the thread in Discussions.
+6. Under Needs you: one item for each new finding, with its id. Under Agent: "Reviewed the push,
+   review file updated." Under Info: the findings that the push fixed, with their ids.
 7. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the PR.
    The review read the files at the PR head."
 
