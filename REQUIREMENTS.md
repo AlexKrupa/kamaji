@@ -90,6 +90,9 @@ design spec that the user approved.
 - W2.25 (spec) The fetch continues while the fast-forward is skipped, and the daemon tries the
   fast-forward again in each forge round.
 - W2.26 The daemon does not compare the branches of parallel worktrees for overlapping work.
+- W2.27 (spec) If a PR is in the stacks of several worktrees, only one worktree gets its events: the
+  one whose checked-out branch is the branch of the PR, or is below or above it. With no such
+  worktree or with several, a live author watch decides.
 
 ## W3 Forge rounds and GitLab access
 
@@ -1405,8 +1408,10 @@ design spec that the user approved.
   link and no watch waits: it gets no empty delivery.
 - W30.2 (spec) At each local round and at each wait, the daemon starts the watch of each live
   session with a link when the start rule of the worktree role applies:
-  - `mine`: a work with no stop mark has an open PR, and the active work has no stop mark. The watch has the author key and no PR list, as
-    `watchd watch` in the worktree. A PR with only a review link gives the review key.
+  - `mine`: a work with no stop mark has an open PR, and the active work has no stop mark. The watch
+    has the author key and no PR list, as `watchd watch` in the worktree. If the active work has
+    only a PR with a review link, the watch has the review key, also when an older work has an open
+    PR.
   - `bot`: the active work has an open PR. The watch has the review key of the PR.
   - `theirs`: the active work has an open PR. The watch has the review key of the PR. The first start for the work deletes the earlier forge state of the key, as `--reset`
     does.

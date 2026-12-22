@@ -245,7 +245,8 @@ adapter = "superpowers"
   | `hub`    | The session ran `watchd role hub --session <id>`, with `--manual` for the manual mode                                              | The repo slug                   |
 
   An open PR comes from git-spice, for a branch of the work, or from the review link of the
-  worktree. A `mine` PR with only a review link gives the review key. The watch gets the same key,
+  worktree. A `mine` PR with only a review link gives the review key, also when an older work has an
+  open git-spice PR. The watch gets the same key,
   role, and events as `watchd watch` in that folder: `key_of` in `src/key.rs` gives the key for
   both.
 
@@ -456,6 +457,8 @@ flowchart TB
 - Targets: each review link, and the PRs of each worktree and of each live `mine` agent. A repo with
   a hub agent also has the project target and the own open PRs with no worktree (key `<slug>-own`).
   An away hub session counts until its watch ends. A PR is in one worktree or own target only.
+  If the stacks of several worktrees have it, it goes to the worktree whose checked-out branch is
+  the branch of the PR, or is below or above it, else to one with a live watch.
 - PR lookup: for a branch with no git-spice PR, the loop asks GitLab for the open PR of the branch
   one time. A result is a review link.
 - Check: the forge gives one event set for each PR, with no role. Then the check does these steps:

@@ -45,19 +45,17 @@ pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) 
         .filter(|link| link.worktree == state.path)
         .map(|link| link.number)
         .find(|number| !is_ended(&state, *number));
-    let review = linked.or(open_prs(&state, work).first().copied());
+    let open = open_prs(&state, work);
+    let review = linked.or(open.first().copied());
+    let has_open_work = || {
+        let mut works = state.works.iter();
+        works.any(|work| !work.stop_mark && !open_prs(&state, work).is_empty())
+    };
     match role {
         Role::Hub => None,
-        // A `mine` watch gets the events of all works.
-        Role::Mine
-            if state
-                .works
-                .iter()
-                .any(|work| !work.stop_mark && !open_prs(&state, work).is_empty()) =>
-        {
-            Some(start(Role::Mine, None, false))
-        }
-        // A branch with no git-spice PR is checked through its review link, with the review key.
+        // This watch gets the events of the git-spice PRs of all works. A PR with only a review link
+        // needs the review key, so an older work does not come before it.
+        Role::Mine if !open.is_empty() || (linked.is_none() && has_open_work()) => Some(start(Role::Mine, None, false)),
         Role::Mine => linked.map(|number| start(Role::Mine, Some(number), false)),
         Role::Bot => review.map(|number| start(Role::Bot, Some(number), false)),
         Role::Theirs => review.map(|number| start(Role::Theirs, Some(number), !work.watched)),
@@ -136,6 +134,11 @@ mod tests {
             "the user stopped the watch of the older work"
         );
         assert_eq!(rule(&with_new_work(Role::Bot), &[]), None);
+        assert_eq!(
+            rule(&with_new_work(Role::Mine), &[link(7)]),
+            Some((Role::Mine, Some(7), false)),
+            "the PR of the active work comes first"
+        );
     }
 
     #[test]

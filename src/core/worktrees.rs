@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::core::kind::WorkKind;
-use crate::core::phase::Phase;
+use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Watch};
 use crate::forge::state::{OwnPr, WorktreeStatus};
@@ -174,7 +174,8 @@ pub fn lookup_branch<'a>(state: &'a WorktreeState, trunk: Option<&str>, reviews:
     }
 }
 
-/// A PR of an author or own target is in no other target.
+/// A PR of an author or own target is in no other target. A PR in the stacks of several worktrees
+/// goes to the worktree with its branch in line with the checked-out branch, else to one with a watch.
 pub fn targets(
     repo: &Path,
     slug: &str,
@@ -220,9 +221,23 @@ pub fn targets(
     let open = |prs: &[u64], ended: &[u64]| -> Vec<u64> {
         prs.iter().copied().filter(|number| !ended.contains(number)).collect()
     };
+    let owner_of = |number: u64| {
+        let with_pr = worktrees
+            .iter()
+            .filter(|state| state.prs.contains(&number) && !state.ended.contains(&number));
+        with_pr.min_by_key(|state| {
+            let key = key_of(&state.path);
+            let has_watch = watches.iter().any(|watch| watch.key == key);
+            (!state.has_in_line(number), !has_watch)
+        })
+    };
     let mut authors: Vec<(String, PathBuf, Vec<u64>)> = worktrees
         .iter()
-        .map(|state| (key_of(&state.path), state.path.clone(), open(&state.prs, &state.ended)))
+        .map(|state| {
+            let mut prs = open(&state.prs, &state.ended);
+            prs.retain(|number| owner_of(*number).is_some_and(|owner| owner.path == state.path));
+            (key_of(&state.path), state.path.clone(), prs)
+        })
         .collect();
     for watch in watches.iter().filter(|watch| watch.role == Role::Mine) {
         let prs = open(&watch.prs, &watch.ended_prs);
@@ -311,10 +326,27 @@ impl WorktreeState {
         std::iter::successors(self.parents.get(branch), |lower| self.parents.get(*lower))
     }
 
+    /// True if the branch of the PR is the checked-out branch, or is below or above it.
+    fn has_in_line(&self, number: u64) -> bool {
+        let Some(current) = &self.branch else {
+            return false;
+        };
+        let is_above = |upper: &str, lower: &str| self.below(upper).any(|name| name == lower);
+        self.branch_prs
+            .iter()
+            .filter(|(_, pr)| **pr == number)
+            .any(|(name, _)| name == current || is_above(name, current) || is_above(current, name))
+    }
+
     /// A branch with no local branch cannot get a commit or a new PR: it does not keep the work
     /// open.
     fn is_open(&self, branch: &String) -> bool {
-        !self.ended_branches.contains(branch) && !self.deleted_branches.contains(branch)
+        // A branch can get a new PR after its PR ended.
+        let has_ended = match self.branch_prs.get(branch) {
+            Some(number) => is_ended(self, *number),
+            None => self.ended_branches.contains(branch),
+        };
+        !has_ended && !self.deleted_branches.contains(branch)
     }
 
     pub fn has_open_branch(&self, work: &Work) -> bool {
@@ -852,6 +884,45 @@ mod tests {
                 row("app-own", Role::Mine, "/r", &[30]),
             ]
         );
+    }
+
+    #[test]
+    fn a_pr_in_the_stacks_of_two_worktrees_goes_to_the_worktree_that_has_its_branch() {
+        let in_worktree = |path: &str, branch: Option<&str>| {
+            let stack = stack_trees(&parse_spice_log(FORK_AFTER_LOWER_MERGE), &strings(&["5", "3a"]));
+            WorktreeState::new(path.into(), "/r".into(), branch.map(str::to_string), "k".into(), &stack)
+        };
+        let prs = |worktrees: &[WorktreeState], watches: &[Watch]| {
+            let targets = targets(Path::new("/r"), "app", worktrees, &[], &[], watches, &key_of);
+            targets
+                .into_iter()
+                .map(|target| (target.key, target.prs))
+                .collect::<Vec<_>>()
+        };
+        let row = |key: &str, prs: &[u64]| (key.to_string(), prs.to_vec());
+        let watch_of_b = [Watch {
+            ended_prs: Vec::new(),
+            ..watch("app-/r/b", Role::Mine, "/r/b", &[])
+        }];
+
+        let both = [in_worktree("/r/a", Some("5")), in_worktree("/r/b", Some("3a"))];
+        assert_eq!(prs(&both, &[]), [row("app-/r/a", &[4, 5]), row("app-/r/b", &[6])]);
+        let rebase_in_b = [in_worktree("/r/a", None), in_worktree("/r/b", None)];
+        assert_eq!(prs(&rebase_in_b, &watch_of_b), [row("app-/r/b", &[4, 5, 6])]);
+        assert_eq!(prs(&rebase_in_b, &[]), [row("app-/r/a", &[4, 5, 6])]);
+    }
+
+    #[test]
+    fn a_new_pr_of_the_branch_of_an_ended_pr_keeps_the_branch_open() {
+        let stack = stack_trees(&parse_spice_log(FORK_AFTER_LOWER_MERGE), &strings(&["3a"]));
+        let mut state = WorktreeState::new("/w".into(), "/r".into(), None, "k".into(), &stack);
+        state.start_work(Some("3a".into()), None, 1);
+        state.ended_branches = strings(&["3a"]);
+        state.ended = vec![2];
+
+        assert_eq!(state.open_work_branches(&[]), ["3a"]);
+        state.ended.push(6);
+        assert_eq!(state.open_work_branches(&[]), Vec::<String>::new());
     }
 
     #[test]

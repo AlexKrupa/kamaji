@@ -162,10 +162,10 @@ pub fn view_text(view: &View) -> String {
 }
 
 /// The branches come in stack order, after the ended branches that left the stack. A checked-out
-/// branch that git-spice does not track comes last. With no stack,
-/// the checked-out branch has the first PR. A PR or a row of a PR that no branch has gets a
-/// branch with no name. A row with no PR goes to the checked-out branch, else to the first open
-/// branch of the stack. An ended branch has no rows. A branch is in its work, else in the active work. A PR draft of a branch that is not in
+/// branch that git-spice does not track comes last. With no stack, the checked-out branch has the
+/// first PR. A PR or a row of a PR that no branch has gets a branch with no name. A row with no PR
+/// goes to the checked-out branch, else to the first open branch of the stack. An ended branch has
+/// no rows. A branch is in its work, else in the active work. A PR draft of a branch that is not in
 /// the view does not show.
 pub fn compose(
     key: &str,
