@@ -1,0 +1,220 @@
+//! `watchd submit-after-turn`: an agent cannot type a slash command in its own session during its
+//! turn, so the daemon types it after the turn. The scripts of the terminals and of the agents do the
+//! work: `bin/mux.sh` and `integrations/*/agent.sh`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+
+use crate::core::eventlog::{LogLine, submit_failed_line};
+use crate::daemon::Daemon;
+use crate::paths::root;
+use crate::platform::{now_seconds, output_of};
+use crate::protocol::SubmitRequest;
+use crate::workspaces::remove_multiplexer;
+
+/// A request in the state folder. Each submitted text goes away from it, so that a restart of the
+/// daemon submits no text two times.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Submit {
+    pane: String,
+    multiplexer: BTreeMap<String, String>,
+    created_at: i64,
+    stage: Stage,
+    actions: Vec<Action>,
+    prompt: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Action {
+    /// The text of the integration, for example `/clear old`.
+    text: String,
+    clears: bool,
+}
+
+/// What the next text waits for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Stage {
+    Turn,
+    /// The terminal reports a session other than `old`.
+    Session {
+        old: String,
+        since: i64,
+    },
+    Pause,
+}
+
+pub struct SubmitTimes {
+    pub turn: Duration,
+    pub session: Duration,
+    pub pause: Duration,
+}
+
+/// For a script that waits for nothing.
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The text of each action, before anything is typed.
+pub async fn prepare(request: SubmitRequest) -> Result<Submit, String> {
+    let pane = request.pane;
+    let harness = mux(&request.multiplexer, &["agent-harness", &pane], SCRIPT_TIMEOUT).await?;
+    if harness.is_empty() {
+        return Err(format!("no agent in pane {pane}"));
+    }
+    let adapter = adapter_of(&harness).await?;
+    let mut actions = Vec::new();
+    for action in &request.actions {
+        let words: Vec<&str> = action.splitn(2, ' ').collect();
+        let mut command = Command::new(&adapter);
+        command.args(&words);
+        actions.push(Action {
+            text: script_output(command, SCRIPT_TIMEOUT).await?,
+            clears: words[0] == "clear",
+        });
+    }
+    Ok(Submit {
+        pane,
+        multiplexer: request.multiplexer,
+        created_at: now_seconds(),
+        stage: Stage::Turn,
+        actions,
+        prompt: request.prompt,
+    })
+}
+
+/// The `agent.sh` of the integration of the harness.
+async fn adapter_of(harness: &str) -> Result<PathBuf, String> {
+    let folders = std::fs::read_dir(root().join("integrations")).into_iter().flatten();
+    for folder in folders.flatten() {
+        let adapter = folder.path().join("agent.sh");
+        if !adapter.is_file() {
+            continue;
+        }
+        let mut command = Command::new(&adapter);
+        command.arg("harness");
+        if script_output(command, SCRIPT_TIMEOUT).await.as_deref() == Ok(harness) {
+            return Ok(adapter);
+        }
+    }
+    Err(format!("no integration for harness '{harness}'"))
+}
+
+/// Runs `bin/mux.sh` in the multiplexer of the client.
+async fn mux(multiplexer: &BTreeMap<String, String>, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let mut command = Command::new(root().join("bin/mux.sh"));
+    remove_multiplexer(command.as_std_mut());
+    command.args(args).envs(multiplexer);
+    script_output(command, timeout).await
+}
+
+/// The stdout text with no trailing newlines, or the stderr text of a failure.
+async fn script_output(command: Command, timeout: Duration) -> Result<String, String> {
+    let program = command.as_std().get_program().to_string_lossy().into_owned();
+    let output = output_of(command, timeout)
+        .await
+        .map_err(|error| format!("{program}: {error}"))?
+        .ok_or_else(|| format!("{program}: timed out after {} s", timeout.as_secs()))?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_string();
+    match (output.status.success(), text(&output.stderr)) {
+        (true, _) => Ok(text(&output.stdout)),
+        (false, error) if error.is_empty() => Err(format!("{program}: {}", output.status)),
+        (false, error) => Err(error),
+    }
+}
+
+/// Submits the texts of a saved request. An error ends the request.
+pub async fn run(daemon: Arc<Daemon>, id: String, mut submit: Submit) {
+    let Err(error) = submit_texts(&daemon, &id, &mut submit).await else {
+        return;
+    };
+    daemon.log("", "", &format!("submit-after-turn {}: {error}", submit.pane));
+    let memory = daemon.lock().await;
+    let prompt_file = memory.store.fail_submit(&id, &submit.prompt);
+    let line = submit_failed_line(now_seconds(), &submit.pane, &error, prompt_file);
+    memory.store.event_log(vec![LogLine::SubmitFailed(line)]);
+    drop(memory);
+    daemon.changed.notify_waiters();
+}
+
+async fn submit_texts(daemon: &Daemon, id: &str, submit: &mut Submit) -> Result<(), String> {
+    loop {
+        wait(daemon, submit).await?;
+        // A restart or a stop waits until the state file shows the submitted text.
+        let _delivery = daemon.delivering.read().await;
+        let action = submit.actions.first().cloned();
+        let stage = match &action {
+            Some(Action { clears: true, .. }) => session_stage(submit).await,
+            Some(Action { clears: false, .. }) | None => Stage::Pause,
+        };
+        let text = action.as_ref().map_or(&submit.prompt, |action| &action.text);
+        if !text.is_empty() {
+            let args = ["agent-prompt", &submit.pane, text];
+            mux(&submit.multiplexer, &args, SCRIPT_TIMEOUT).await?;
+        }
+        let memory = daemon.lock().await;
+        if action.is_none() {
+            memory.store.remove_submit(id);
+            return Ok(());
+        }
+        submit.actions.remove(0);
+        submit.stage = stage;
+        if let Err(error) = memory.store.write_submit(id, submit) {
+            return Err(format!("the state is not saved: {error}"));
+        }
+    }
+}
+
+/// For an integration that reports no sessions, a pause.
+async fn session_stage(submit: &Submit) -> Stage {
+    match session_of(submit).await {
+        Some(old) => Stage::Session {
+            old,
+            since: now_seconds(),
+        },
+        None => Stage::Pause,
+    }
+}
+
+async fn session_of(submit: &Submit) -> Option<String> {
+    let args = ["agent-session", &submit.pane];
+    let session = mux(&submit.multiplexer, &args, SCRIPT_TIMEOUT).await.ok()?;
+    (!session.is_empty()).then_some(session)
+}
+
+async fn wait(daemon: &Daemon, submit: &Submit) -> Result<(), String> {
+    let pane = &submit.pane;
+    match &submit.stage {
+        Stage::Turn => {
+            let left = left_of(daemon.submit_times.turn, submit.created_at);
+            mux(&submit.multiplexer, &["agent-wait", pane], left)
+                .await
+                .map(|_| ())
+                .map_err(|error| format!("the agent in {pane} did not end its turn: {error}"))
+        }
+        Stage::Session { old, since } => {
+            let left = left_of(daemon.submit_times.session, *since);
+            tokio::time::timeout(left, new_session(submit, old))
+                .await
+                .map_err(|_| format!("no new session in {pane} after the clear"))
+        }
+        Stage::Pause => {
+            tokio::time::sleep(daemon.submit_times.pause).await;
+            Ok(())
+        }
+    }
+}
+
+fn left_of(limit: Duration, since: i64) -> Duration {
+    let waited = u64::try_from(now_seconds() - since).unwrap_or(0);
+    limit.saturating_sub(Duration::from_secs(waited))
+}
+
+async fn new_session(submit: &Submit, old: &str) {
+    while session_of(submit).await.is_none_or(|session| session == old) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
