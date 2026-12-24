@@ -11,8 +11,6 @@ disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
   - Bash(watchd root)
-  - Bash(*/bin/fetch-gitlab-mr.sh *)
-  - Bash(*/bin/mux.sh pane-read *)
 ---
 
 # work

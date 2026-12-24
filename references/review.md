@@ -11,6 +11,8 @@ path.
 
 ## Constraints
 
+The constraints of the session's skill also apply during the watch.
+
 - No writes to the forge: no comment, reply, reaction, approval, update, merge, close, or job retry,
   with a CLI or the API.
 - No commits, amends, rebases, or pushes.

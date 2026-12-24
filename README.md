@@ -11,7 +11,8 @@ The terms of this README are in the [glossary](GLOSSARY.md).
 ## Install
 
 The folder depends on no file outside it, and it works from any path. The programs that it needs are
-cargo, bash 5, jq, git, git-spice, and glab, and herdr or Rex for the workspaces of the agents.
+cargo, bash 5, jq, git, git-absorb, git-spice, and glab, and herdr or Rex for the workspaces of the
+agents.
 
 1. `./build.sh` builds the program and installs it to `~/.local/bin/watchd`. It compiles the path of
    the folder into the program. After a move of the folder, run it again.

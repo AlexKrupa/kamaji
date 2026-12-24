@@ -1207,9 +1207,9 @@ design spec that the user approved.
 
 ## W27 Artifacts
 
-- W27.1 (spec) An artifact is a file of a work under `~/.ai/<repo>/<folder>/`, with a kind and a
-  target. A link is a URL that watchd derives: PR, pipeline, and ticket. A client never sends a
-  link, and its scope is a branch.
+- W27.1 (spec) An artifact is a file of a work in `<folder>/` of the artifact folder (W8.69), with a
+  kind and a target. A link is a URL that watchd derives: PR, pipeline, and ticket. A client never
+  sends a link, and its scope is a branch.
 - W27.2 (spec) watchd adds the PR link, and the pipeline link of an open PR while it runs and after
   it fails. A passed pipeline has no link.
 - W27.3 (spec) The ticket id of a branch name is the first match of `[A-Z][A-Z0-9]+-[0-9]+`. The
@@ -1245,8 +1245,8 @@ design spec that the user approved.
   by any writer counts. A file that only Bash created has no entry, except a review (W27.8).
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of the file of its `PR draft`
   artifact.
-- W27.8 (spec) The mod records each successful `Write` and `Edit` of a file under
-  `~/.ai/<repo>/<folder>/` with the kind of its folder (W27.5). A `Read` records only a handoff. A
+- W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in `<folder>/` of the
+  artifact folder (W8.69) with the kind of its folder (W27.5). A `Read` records only a handoff. A
   failed call does not block the tool call. `review-report-path.sh` records the path of a review
   before the file exists, so the tool that writes the file does not matter.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with

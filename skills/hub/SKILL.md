@@ -12,7 +12,6 @@ allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/../work/work-start.sh *)
   - Bash(watchd *)
   - Bash(git for-each-ref *)
-  - Bash(*/bin/mux.sh pane-read *)
 ---
 
 # hub
