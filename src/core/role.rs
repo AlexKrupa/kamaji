@@ -1,7 +1,8 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
-/// The folder of the role files: `references/` of the watchd folder.
-const ROLE_FOLDER: &str = "~/.config/agents/watchd/references";
+use crate::paths::root;
 
 /// What an agent does. A worktree keeps its role also with no agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -25,14 +26,14 @@ impl Role {
     }
 
     /// The file of the rules of the agent of a watch with this role.
-    pub fn role_file(self) -> String {
+    pub fn role_file(self) -> PathBuf {
         let name = match self {
             Role::Hub => "hub.md",
             Role::Mine => "author.md",
             Role::Theirs => "review.md",
             Role::Bot => "bot.md",
         };
-        format!("{ROLE_FOLDER}/{name}")
+        root().join("references").join(name)
     }
 }
 

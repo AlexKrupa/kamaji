@@ -21,7 +21,7 @@ GitLab-specific files use GitLab words.
 | Term            | Definition                                                                                                                                                  |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | harness         | The program that runs sessions, for example Claude Code                                                                                                     |
-| integration     | The folder that connects one harness to this setup (`integrations/<harness>/`)                                                                              |
+| integration     | The folder that connects one harness to watchd (`integrations/<harness>/`)                                                                                  |
 | harness process | One running harness in a pane                                                                                                                               |
 | session         | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
 | agent           | A session with a role: `hub`, `mine`, `theirs`, or `bot`                                                                                                    |
@@ -112,7 +112,7 @@ GitLab-specific files use GitLab words.
 | PR status       | The display text of one PR in the view (`pr_status`)                                                                       |
 | sidebar         | The herdr sidebar                                                                                                          |
 | band            | The Claude Code strip above the prompt that draws the view                                                                 |
-| artifact        | A file of a work under `~/.ai/<repo>/<folder>/`: spec, plan, handoff, report, ticket draft, review, or PR draft            |
+| artifact        | A file of a work in `<folder>/` of `artifacts.root`: spec, plan, handoff, report, ticket draft, review, or PR draft        |
 | link            | A URL that watchd derives for a branch: PR, pipeline, and ticket                                                           |
 | stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.            |
 | event log       | The file of the events and the router actions (`events.jsonl`)                                                             |
@@ -184,11 +184,11 @@ and sets the kind. Each term answers one question.
 
 ## Watch files
 
-| Term         | Definition                                                                                                                        |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| role file    | `watchd/references/author.md` (`mine`), `review.md` (`theirs`), or `bot.md` (`bot`): the events of a role and the action for each |
-| forge file   | `watchd/references/gitlab.md`: the commands of one forge                                                                          |
-| harness file | `watchd/integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent                   |
+| Term         | Definition                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| role file    | `references/author.md` (`mine`), `review.md` (`theirs`), or `bot.md` (`bot`): the events of a role and the action for each |
+| forge file   | `references/gitlab.md`: the commands of one forge                                                                          |
+| harness file | `integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent                   |
 
 ## Harness and forge words
 

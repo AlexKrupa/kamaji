@@ -766,9 +766,9 @@ fn review_request_of_a_pr_with_a_file_in_the_reviews_folder_starts_no_agent() {
     let reviews = w.env.dir.join("ai/app/reviews");
     std::fs::create_dir_all(&reviews).unwrap();
     std::fs::write(reviews.join("2026-10-01-pr-6-x.md"), "").unwrap();
-    let folder = w.env.dir.join("ai/{repo}/reviews");
+    let folder = w.env.dir.join("ai/{repo}");
     w.env
-        .write_config(&format!("[artifacts]\nreviews = \"{}\"\n", folder.display()));
+        .write_config(&format!("[artifacts]\nroot = \"{}\"\n", folder.display()));
     live_hub(&w);
 
     w.events("app", &[REVIEW_REQUEST.to_string()]);

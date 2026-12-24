@@ -12,15 +12,15 @@ A report row and a reply show no bare id. Each id is a URL or a name.
 
 ## Files
 
-Read this file, the forge file, and the role file of the watch role. All files are in
-`~/.config/agents/watchd/references/`.
+Read this file, the forge file, and the role file of the watch role. They are in the folder of this
+file. Paths that start with `../` are relative to that folder.
 
 - Forge file: the commands of the forge. Select it from the host of the `origin` remote: `gitlab.md`
   for GitLab. If the prompt or a wrapper skill names a different forge file, use that file. If no
   forge file matches the host, tell it in one line.
 - Role file: the events of the role, and the action for each event.
 - Harness file: how the agent gets the results of the watch. For Claude Code, it is
-  `~/.config/agents/watchd/integrations/claude-code/watch-harness.md`.
+  `../integrations/claude-code/watch-harness.md`.
 
 The role of a watch is the role of its worktree. The daemon starts the watch of a session when the
 start rule of the role applies:
@@ -82,8 +82,7 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md
   on `unassigned`. For a watch that starts as `mine`, both events are Info rows. The role file tells
   the action.
 
-Each role gets only the kinds of its list. The lists are in
-`~/.config/agents/watchd/src/core/filter.rs`.
+Each role gets only the kinds of its list. The lists are in `../src/core/filter.rs`.
 
 | Role     | Event kinds                       | Condition                                                                     |
 | -------- | --------------------------------- | ----------------------------------------------------------------------------- |
@@ -94,7 +93,7 @@ Each role gets only the kinds of its list. The lists are in
 The watch wakes you only for the kinds of the event table of the role file, and in the `mine`,
 `theirs`, and `bot` roles also for `own-comment` (see "Own comments"). The daemon handles the other
 events. They are Info rows of the watch view, and you do not see them. The full event list with the
-exceptions is in the doc comment of `~/.config/agents/watchd/src/forge/mod.rs`.
+exceptions is in the doc comment of `../src/forge/mod.rs`.
 
 The user does these actions, never you: reply to a comment, resolve a thread, react, approve, merge,
 close, mark a PR ready, or change its title, description, or labels.

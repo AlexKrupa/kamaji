@@ -11,7 +11,7 @@ set -euo pipefail
 E_NOTFOUND=2
 E_DEP=4
 
-mux=$HOME/.config/agents/bin/mux.sh
+mux=$(cd -P "$(dirname "$0")/../.." && pwd)/bin/mux.sh
 
 die() { echo "worktree: $1" >&2; exit "${2:-1}"; }
 

@@ -70,6 +70,8 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// The watchd folder, with the skills, the workflow, and the role files.
+    Root,
     /// Diagnostics.
     Debug {
         #[command(subcommand)]
@@ -113,6 +115,7 @@ async fn main() {
         Commands::Kind { args } => client::kind(args).await,
         Commands::Work { args } => client::work(args).await,
         Commands::Config { args } => client::config(args),
+        Commands::Root => client::root(),
         Commands::Route { args } => client::route(args).await,
         Commands::Artifact { args } => client::artifact(args).await,
         Commands::Report { args } => client::report(args).await,

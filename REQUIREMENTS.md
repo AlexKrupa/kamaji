@@ -371,9 +371,9 @@ design spec that the user approved.
   the first hub check after the check that saw the request, and only while the PR is not a draft. If
   users add themselves as reviewers, GitLab creates no to-do item. An open MR that waits for the
   review of the user and has no `review_requested` to-do item gives the same event.
-- W8.22 If a review report for the PR exists in the folder of `artifacts.reviews` (W8.69), the
-  router starts no agent, the row shows `Already reviewed: <path>`, and the to-do item stays
-  pending, also after new commits.
+- W8.22 If a review report for the PR exists in the reviews folder (W8.69), the router starts no
+  agent, the row shows `Already reviewed: <path>`, and the to-do item stays pending, also after new
+  commits.
 - W8.23 A new PR that is not a bump and requests no review of the user gets no row, no output, and
   no notification.
 - W8.24 (spec) When an agent already works on the branch, the router starts no agent, and the cell
@@ -469,9 +469,10 @@ design spec that the user approved.
   and asks nothing for it, and its event is a plain notification, as for an event with no route. A
   review request gives the row `Review requested`. A failed trunk job with no custom route is a row
   with no agent. A runner failure still gets its retry.
-- W8.69 (spec) The router reads the review reports from the folder of the config key
-  `artifacts.reviews`. `{repo}` in the value is the repo slug (W6.30), and a leading `~/` is the
-  home folder. With no value, each PR counts as not reviewed.
+- W8.69 (spec) The router reads the review reports from `reviews/` of the artifact folder. The
+  config key `artifacts.root` has this folder, by default `~/.ai/{repo}`. `{repo}` in the value is
+  the repo slug (W6.30), and a leading `~/` is the home folder. All scripts of watchd use the same
+  key.
 
 ## W9 Pending items
 
@@ -590,10 +591,12 @@ design spec that the user approved.
   place, for example a wrapper with local conventions. `watchd config get skills.<name>` prints the
   mapped skill, or `<name>` with no entry. A key or a value that is not a skill name (`a-z`, `0-9`,
   `-`, with an optional `plugin:` prefix) is a config error that names `skills.<name>`.
-- W11.13 (spec) `watchd config get phases.<phase> [--repo PATH]` reads `phases.toml` of the adapter
-  of the repo, in `$WATCHD_WORKFLOW` or `~/.config/agents/workflow/`, and prints the skill of
-  `<phase>` resolved with `[skills]`. A phase that the file does not have, or a missing or invalid
-  file, is an error with the file path, exit code 1.
+- W11.13 (spec) `watchd config get phases.<phase> [--repo PATH]` prints the skill of `<phase>`
+  resolved with `[skills]`. A value in the `[phases]` table of the config wins over `phases.toml` of
+  the adapter of the repo, in `workflow/` of the watchd folder. A phase with no value in both is an
+  error with the config key and the file path, exit code 1.
+- W11.14 (spec) `watchd root` prints the watchd folder, with no daemon and also outside a git repo.
+  `build.sh` compiles the path into the program. `WATCHD_ROOT`, if it is not empty, overrides it.
 
 ## W12 Reports
 
@@ -645,8 +648,8 @@ design spec that the user approved.
   session of the watch of the key or null, the ticket (W27.3) or null, the count of open stack
   branches, and the works, oldest first. A work has its id, its ticket or null, its phase (W19.33)
   or null, its artifacts of work scope (W27.5), and its branches: the ended branches that left the
-  stack in end order (W27.11), then the stack order, each branch after the branch below it, then
-  a checked-out branch that git-spice does not track. A branch is in its work, else in the active
+  stack in end order (W27.11), then the stack order, each branch after the branch below it, then a
+  checked-out branch that git-spice does not track. A branch is in its work, else in the active
   work. A worktree with no work has one work with id 0. A work with no branch and no artifact does
   not show, but the active work does.
 - W13.4 (spec) A branch has its name, its title (the PR title, else the title of its ended PR, else
@@ -654,8 +657,8 @@ design spec that the user approved.
   its end state or null, its ticket or null, the PR status, the rows with Needs you first, and the
   artifacts: the links and its PR draft. An open branch of a stack of 2 or more has a place: its
   height among the open branches from the trunk to the branch, from 1. The two sides of a fork can
-  have the same place, and each tree starts at 1. A stack branch with no PR shows no PR and no pipeline link. An ended branch has
-  no rows, and its PR link is its only artifact.
+  have the same place, and each tree starts at 1. A stack branch with no PR shows no PR and no
+  pipeline link. An ended branch has no rows, and its PR link is its only artifact.
 - W13.5 (spec) The hub view is one work with no ticket and no artifacts. It has one entry for each
   PR or trunk pipeline. Only a PR of the user has a PR status.
 - W13.6 (spec) A row has its id, section, kind, text, result, and URL. The kind comes from the
@@ -733,9 +736,9 @@ design spec that the user approved.
 - W15.8 The agent pushes fixes with the assumption that a push does not remove approvals.
 - W15.9 Before each push, the agent syncs the repo and restacks the tree of the checked-out branch
   with `bin/git-stack-sync.sh restack`. If the watch has open PRs in more than one tree, the agent
-  does this and the submit for each tree, then checks out its first branch again. If a branch of the stack is checked out in another worktree, the
-  agent does not push and does not change that worktree. It puts the branch and the path under
-  "Needs you".
+  does this and the submit for each tree, then checks out its first branch again. If a branch of the
+  stack is checked out in another worktree, the agent does not push and does not change that
+  worktree. It puts the branch and the path under "Needs you".
 - W15.10 (spec) The agent pushes with `bin/git-stack-sync.sh submit`. It runs
   `git-spice stack submit --update-only` from the lowest branch of the tree, which covers all sides
   of a fork and never opens a PR for a new branch.
@@ -930,10 +933,10 @@ design spec that the user approved.
 
   An older work gets no phase from rule 1, else the phase of rules 2, 3, and 5 from its own PRs,
   else it keeps its last phase. A last phase `watching` with no live watch, or `done` with an open
-  branch, becomes `stopped` while PRs are open, else no phase. `progress.sh` and the commit check run only for the active work. A
-  worktree with no work gets a work if the rules give it a phase. The sidebar shows the kind and the
-  phase of the newest open work, and `done` only when all works ended. An older work is open while
-  it has a local branch with no ended PR and is not `done`.
+  branch, becomes `stopped` while PRs are open, else no phase. `progress.sh` and the commit check
+  run only for the active work. A worktree with no work gets a work if the rules give it a phase.
+  The sidebar shows the kind and the phase of the newest open work, and `done` only when all works
+  ended. An older work is open while it has a local branch with no ended PR and is not `done`.
 
 - W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the
   current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
@@ -942,9 +945,8 @@ design spec that the user approved.
   Outside a git worktree, both do nothing and exit 0. An unknown kind exits 1 with an error that has
   the value. Each local round puts each stack branch that is in no work into the work of the nearest
   branch below it in the git-spice tree that has a work, else of the nearest branch above it, else
-  into the active work. A
-  branch that is not in the git-spice stack goes to the active work. A branch stays in its work
-  after it leaves the stack.
+  into the active work. A branch that is not in the git-spice stack goes to the active work. A
+  branch stays in its work after it leaves the stack.
 - W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter in `workflow.adapter`, with the
   worktree as its current folder. Output `N M` gives `N/M` for `implement`. Other output, a missing
   script, or a failure gives no progress.
@@ -1008,12 +1010,10 @@ design spec that the user approved.
   `watchd` files.
 - W21.11 The `labels` plugin watcher keeps running and updates the glyph of each workspace each time
   the watch state changes.
-- W21.12 One command restarts the running herdr watchers, and `chezmoi update` runs it when the
-  watcher files change.
+- W21.12 One command restarts the running herdr watchers, for use when the watcher files change.
 - W21.13 The restart covers the `watchd`, `labels`, and `caffeinate` watchers, and a watcher that
   does not run stays stopped.
-- W21.14 A chezmoi run script links the herdr `watchd` plugin at the first apply on a machine and
-  when its setup files change.
+- W21.14 A setup script of the user's dotfiles links the herdr `watchd` plugin.
 
 ## W22 herdr workspace order
 
@@ -1033,8 +1033,7 @@ design spec that the user approved.
 ## W23 Claude Code plugin
 
 - W23.1 One Claude Code plugin holds all Claude Code logic of `watchd`.
-- W23.2 The plugin is in `watchd/integrations/claude-code/`, with a symlink from the `local-pins`
-  marketplace.
+- W23.2 The plugin is in `integrations/claude-code/`, in the marketplace `integrations/`.
 - W23.3 Claude Code reads the plugin live through its symlink, with no version pins, and a plugin
   change takes effect at the next session start or after `/reload-plugins`.
 - W23.4 The plugin runs `watchd wait` from hooks and wakes Claude with the events, with no `Monitor`
@@ -1124,19 +1123,21 @@ design spec that the user approved.
 
 ## W25 Build and install
 
-- W25.1 The daemon source is in the `watchd/` folder of the dotfiles repo, next to the skills, not
-  in its own repo.
+- W25.1 One folder has the daemon, the workflow, and their scripts and skills. It depends on no file
+  outside it, and it works from any path.
+- W25.12 (spec) `integrations/claude-code/install.sh` links the skills of the folder and installs
+  its Claude Code plugin. A second run changes nothing.
 - W25.2 A skill change and its daemon change go into the same commit.
-- W25.3 The binary is not in git, and `chezmoi update` builds it again.
-- W25.4 (spec) The binary installs to a folder on `PATH` outside chezmoi management, and on the main
-  machine the agent runs the build script after each change.
+- W25.3 The binary is not in git, and an update of the source builds it again.
+- W25.4 (spec) The binary installs to a folder on `PATH` outside the source, and the agent runs the
+  build script after each change.
 - W25.5 (spec) No build runs in a session at run time, and a compile error does not stop the
   watches.
 - W25.6 The build uses a simple toolchain and dependency manager, with no Gradle-like complexity.
-- W25.7 A clean build of about 1 minute after `chezmoi update` is acceptable.
+- W25.7 A clean build of about 1 minute after an update is acceptable.
 - W25.8 The build can assume Homebrew.
 - W25.9 (spec) `dot_brewfile` installs the Rust toolchain.
-- W25.10 The old Bash watch scripts are deleted, and `.chezmoiremove` lists them.
+- W25.10 The old Bash watch scripts are deleted.
 - W25.11 The Bash scripts of `watchd` need Bash 5 or later, and macOS `/bin/bash` 3.2 is not
   supported.
 
@@ -1413,15 +1414,15 @@ design spec that the user approved.
     only a PR with a review link, the watch has the review key, also when an older work has an open
     PR.
   - `bot`: the active work has an open PR. The watch has the review key of the PR.
-  - `theirs`: the active work has an open PR. The watch has the review key of the PR. The first start for the work deletes the earlier forge state of the key, as `--reset`
-    does.
+  - `theirs`: the active work has an open PR. The watch has the review key of the PR. The first
+    start for the work deletes the earlier forge state of the key, as `--reset` does.
   - `hub`: the session ran `watchd role hub --session <id>` (W30.4). No PR, no watch: a `mine` work
     in `design` or `implement` with no PR has no watch.
 - W30.3 (spec) The next delivery after a start has one line for each started watch:
   `{"kind":"watch-started","key":"<key>","role":"<role>","role_file":"<path>"}`. The role files are
-  `author.md` for `mine`, `review.md`, `bot.md`, and `hub.md`, in
-  `~/.config/agents/watchd/references/`. A start alone gives a delivery. A watch of a `watchd watch`
-  call gives no line.
+  `author.md` for `mine`, `review.md`, `bot.md`, and `hub.md`, in `references/` of the watchd
+  folder, and the path is absolute. A start alone gives a delivery. A watch of a `watchd watch` call
+  gives no line.
 - W30.4 (spec) `watchd role hub --session <id> [--manual]` sets the role and makes the session the
   hub session of the worktree. Only that session gets the hub watch, and `--manual` gives the manual
   mode. Other sessions in the main worktree get no hub watch. `--session` and `--manual` with

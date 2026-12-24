@@ -159,8 +159,15 @@ pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-pub fn workflow_folder() -> PathBuf {
-    std::env::var_os("WATCHD_WORKFLOW")
+/// The watchd folder, with `skills/`, `workflow/`, and `references/`: `WATCHD_ROOT`, else the folder
+/// of the build.
+pub fn root() -> PathBuf {
+    std::env::var_os("WATCHD_ROOT")
         .filter(|value| !value.is_empty())
-        .map_or_else(|| home().join(".config/agents/workflow"), PathBuf::from)
+        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from)
+}
+
+/// The folder of the workflow adapters, each in a folder with the adapter name.
+pub fn workflow_folder() -> PathBuf {
+    root().join("workflow")
 }

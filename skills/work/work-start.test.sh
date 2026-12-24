@@ -105,6 +105,7 @@ echo >>"$MOCK_LOG"
 EOF
 cat >"$tmp/bin/watchd" <<'EOF'
 #!/bin/sh
+[ "$*" != "config get artifacts.root" ] || exit 0
 printf 'watchd %s\n' "$*" >>"$MOCK_LOG"
 if [ "$*" = "config get bots.authors" ]; then printf 'renovate\ndependabot\n'; exit 0; fi
 pwd -P >"$MOCK_LOG.folder"
@@ -148,16 +149,13 @@ git config --global user.email tester@example.com
 git config --global init.defaultBranch main
 
 # fresh_repo [trunk]: a new repo whose local trunk (main if not given) is one commit
-# behind origin, with git-spice set up. Sets $d and $work. Makes the home $tmp/home$n, whose
-# ~/.config/agents is the real one, because work-start.sh finds bin/ through $HOME.
-agents=$(cd "$here/../../.." && pwd)
+# behind origin, with git-spice set up. Sets $d and $work. Makes the home $tmp/home$n.
 n=0
 fresh_repo() {
   local b=${1:-main}
   n=$((n + 1))
   d="$tmp/case$n"
-  mkdir -p "$tmp/home$n/.config"
-  ln -s "$agents" "$tmp/home$n/.config/agents"
+  mkdir -p "$tmp/home$n"
   git init -q --bare -b "$b" "$d/remote.git"
   git init -q -b "$b" "$d/work"
   git -C "$d/work" commit -q --allow-empty -m one
@@ -172,7 +170,7 @@ fresh_repo() {
   : >"$MOCK_LOG"
 }
 
-classify_line='Before the entry phase, read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with `watchd kind <kind>`.'
+classify_line="Before the entry phase, read \`$(cd "$here/../.." && pwd -P)/workflow/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
 
 # run <stdin> <args...>: runs work-start.sh in ${cwd:-$work}. If $summary is set, it goes on
 # fd 3. Sets $out, $err, $code.

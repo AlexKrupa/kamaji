@@ -385,16 +385,26 @@ test('shows_the_view_again_after_a_state_reset', async ($, on) => {
 
 const HOME = '/home/u'
 
-/** The argument vectors of `$.process.run`. With `fails`, each call rejects. */
-function runs(on: On, fails = false): (readonly string[])[] {
+/**
+ * The argument vectors of the `watchd artifact` calls. `root` is the `artifacts.root` of the
+ * config. With `fails`, each `watchd artifact` call rejects.
+ */
+function runs(on: On, { root = '~/.ai/{repo}', fails = false } = {}): (readonly string[])[] {
   const calls: (readonly string[])[] = []
   mock.env(on, { HOME })
+  on('session.cwd', () => ({ value: '/r-wt' }))
   on('process.run', (_, e) => {
-    calls.push(e.argv)
-    if (fails) {
+    const isConfig = e.argv[1] === 'config'
+    if (isConfig) {
+      expect(e.argv).toEqual(['watchd', 'config', 'get', 'artifacts.root', '--repo', '/r-wt'])
+    } else {
+      calls.push(e.argv)
+    }
+    if (fails && !isConfig) {
       throw new Error('watchd: no such file')
     }
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const stdout = isConfig ? `${root}\n` : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('tool.call', () => ({ result: {} }))
   on('ui.log', () => ({ value: undefined }))
@@ -443,8 +453,18 @@ test('ignores_a_write_outside_the_ai_folders', async ($, on) => {
   expect(calls).toEqual([])
 })
 
+test('records_an_artifact_of_a_custom_root', async ($, on) => {
+  const calls = runs(on, { root: '/work/a.b/{repo}/docs' })
+
+  await $.tool.call({ tool: 'Write', file_path: '/work/a.b/app/docs/plans/p.md', content: '# P' })
+  await $.tool.call({ tool: 'Write', file_path: '/work/axb/app/docs/plans/p.md', content: '# P' })
+  await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/plans/p.md`, content: '# P' })
+
+  expect(calls).toEqual([['watchd', 'artifact', 'plan', '/work/a.b/app/docs/plans/p.md']])
+})
+
 test('a_failed_call_does_not_block_the_tool', async ($, on) => {
-  const calls = runs(on, true)
+  const calls = runs(on, { fails: true })
 
   const result = await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/prs/p.md`, content: '# P' })
 

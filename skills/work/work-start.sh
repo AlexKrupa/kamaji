@@ -36,7 +36,7 @@
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
-# glab), the files in ~/.ai/<repo>/{specs,plans,reviews} with the ticket id of the current branch
+# glab), the files in {specs,plans,reviews}/ of the artifact folder with the ticket id of the current branch
 # (no search for the placeholder ID), and the summary on fd 3. Then starts bin/after-turn.sh, which
 # clears this agent session after the turn, renames it, and submits the prompt. In a nono sandbox
 # (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the foreground. The agent runs
@@ -65,10 +65,11 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
-bin=$HOME/.config/agents/bin
-# shellcheck source=../../../bin/git-lib.sh
+watchd_root=$(cd -P "$(dirname "$0")/../.." && pwd)
+bin=$watchd_root/bin
+# shellcheck source=../../bin/git-lib.sh
 source "$bin/git-lib.sh"
-# shellcheck source=../../../bin/agent-lib.sh
+# shellcheck source=../../bin/agent-lib.sh
 source "$bin/agent-lib.sh"
 WORK_AFTER_TURN=${WORK_AFTER_TURN:-$bin/after-turn.sh}
 watch_client=${WATCHD:-$HOME/.local/bin/watchd}
@@ -114,7 +115,7 @@ register_work() {
 
 add_role_lines() {
   if [[ $role != theirs ]]; then
-    prompt+=$'\nBefore the entry phase, read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with `watchd kind <kind>`.'
+    prompt+=$'\n'"Before the entry phase, read \`$watchd_root/workflow/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
   fi
 }
 
@@ -289,7 +290,7 @@ trunk."
   [[ -z $pr ]] || handoff+=$'\n'"- PR of \`$old\`: $pr"
   key=${old%%/*}
   if [[ $old == */* && $key != "$placeholder" ]]; then
-    ai="$HOME/.ai/$("$bin/repo-slug.sh")"
+    ai=$("$bin/artifacts-root.sh")
     files=()
     for f in "$ai"/{specs,plans,reviews}/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
     if ((${#files[@]})); then

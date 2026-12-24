@@ -140,7 +140,7 @@ settle() { # waits until the daemon takes all event files of the fake forge
 # main worktree, which has the pane of `sample ui`, it runs in the background. The files
 # $SAMPLE_STATE/agents/<role>.<name> keep the multiplexer workspace, the pane, and the loop PID.
 agents=$SAMPLE_STATE/agents
-mux=$HOME/.config/agents/bin/mux.sh
+mux=$sample_dir/../bin/mux.sh
 
 agent_open() { # agent_open <role>: opens the workspace in the multiplexer
   local branch opened workspace pane
@@ -149,7 +149,7 @@ agent_open() { # agent_open <role>: opens the workspace in the multiplexer
     return 0
   fi
   branch=$(git -C "$(worktree_of "$1")" symbolic-ref --short HEAD) || return 1
-  opened=$("$HOME/.config/agents/watchd/skills/work/worktree.sh" "$branch" --repo "$repo") || return 1
+  opened=$("$sample_dir/../skills/work/worktree.sh" "$branch" --repo "$repo") || return 1
   workspace=$(jq -r .workspace_id <<<"$opened")
   pane=$(jq -r .root_pane_id <<<"$opened")
   # A workspace that was open gives no root pane.

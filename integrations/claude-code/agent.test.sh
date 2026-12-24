@@ -40,8 +40,8 @@ check "start-args: flags in the given order" $'0 --name\nT\n--effort\nhigh\n--mo
 run start-args '-x'
 check "start-args: a title with a leading - is the title" $'0 --name\n-x' "$code $out"
 
-run skill review-pr 'https://g/mr/5'
-check "skill review-pr URL: /review-pr URL" "0 /review-pr https://g/mr/5" "$code $out"
+run skill my-skill 'https://g/mr/5'
+check "skill my-skill URL: /my-skill URL" "0 /my-skill https://g/mr/5" "$code $out"
 
 run model opus
 check "unknown action: exit 3, no stdout" "3 " "$code $out"

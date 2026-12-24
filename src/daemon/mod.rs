@@ -619,10 +619,7 @@ impl Daemon {
         let hub = match &recipient {
             Some((key, events)) if *key == target.slug => {
                 let config = block_in_place(|| memory.store.config.get(&target.repo));
-                let read = match config.artifacts.reviews_folder(&target.slug) {
-                    Some(reviews) => router::read_facts(&reviews, events),
-                    None => Facts::default(),
-                };
+                let read = router::read_facts(&config.artifacts.reviews_folder(&target.slug), events);
                 let facts = Facts {
                     worktree: match target.role {
                         Role::Hub => false,

@@ -10,14 +10,17 @@ argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <l
 disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
-  - Bash(~/.config/agents/bin/fetch-gitlab-mr.sh *)
-  - Bash(~/.config/agents/bin/mux.sh pane-read *)
+  - Bash(watchd root)
+  - Bash(*/bin/fetch-gitlab-mr.sh *)
+  - Bash(*/bin/mux.sh pane-read *)
 ---
 
 # work
 
 Starts work on a ticket, or work with no ticket. It can start several works from one message. Each
 work's agent gets its task. If the work has a ticket, the agent reads it itself.
+
+`<watchd>` below is the watchd folder, the output of `watchd root`.
 
 Input: the skill arguments are the user's message. It has two parts:
 
@@ -62,14 +65,14 @@ Do these steps in place of the sections below:
 
 1. The task is the task text of the message, or the item of this session that it names. If it has a
    ticket id, read the ticket.
-2. Read `~/.config/agents/workflow/workflow.md` and run `classify`, then record the kind with
+2. Read `<watchd>/workflow/workflow.md` and run `classify`, then record the kind with
    `watchd kind <kind>`. Here mode starts no new watchd work: the kind goes to the active work of
    the worktree.
 3. Start the entry phase of the kind.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
-before the first commit. Do not ask. Exception: the chezmoi source repo, where the work stays on
-trunk.
+before the first commit. Do not ask. If the user's instructions tell another rule for the repo,
+follow that rule.
 
 Here mode has no model or effort setting. If the user gave one, tell the user to set it in this
 session. Several works cannot run here: ask the user which one to start.
@@ -98,9 +101,8 @@ session. Several works cannot run here: ask the user which one to start.
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is task
    text for the new work. Else, find the branch in the message:
    - A GitLab PR URL or a PR reference `!<number>`: run
-     `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is
-     `source_branch` in the JSON, and the PR title is `title`. If the script fails, report its
-     stderr and stop.
+     `<watchd>/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is `source_branch` in the
+     JSON, and the PR title is `title`. If the script fails, report its stderr and stop.
    - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR. If
      it exits with `2` and `no open MR for branch '<ref>'`, the pipeline has no PR, and the branch
      is `<ref>`. On another failure, report its stderr and stop.
@@ -258,13 +260,13 @@ session. Several works cannot run here: ask the user which one to start.
    ```
 
 8. Report the result of each work, then end the turn. The user fixes each error: the turn has no
-   more tool calls after the report. The stale bump branch below is the only exception. If step 2
-   asks for its config line, add it.
-   - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded `/bump`: the local
-     branch can be from an older bump with the same branch name. Follow "Stale branch" of
-     `~/.config/agents/watchd/references/hub.md`. In place of the answer with `--reset-local`, run
-     the script again with `--reset-local` after `--branch <name>`, and report its result. If the
-     rule asks the user, report the error and what you found.
+   more tool calls after the report. The stale branch below is the only exception. If step 2 asks
+   for its config line, add it.
+   - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded a skill for a bot PR:
+     the local branch can be from an older PR with the same branch name. Follow "Stale branch" of
+     `<watchd>/references/hub.md`. In place of the answer with `--reset-local`, run the script again
+     with `--reset-local` after `--branch <name>`, and report its result. If the rule asks the user,
+     report the error and what you found.
    - Exit `0`, new, split, or existing mode: one line from the JSON:
      `<branch> - <worktree> - <model or "default model"> - <effort> (<picked or given>)`.
    - Exit `0`, stack mode: "`<branch>` on `<base>`. This session clears after this turn and starts
@@ -278,9 +280,9 @@ session. Several works cannot run here: ask the user which one to start.
      continue there or remove them.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell the
      user that the workspace stays. The user can continue there, or close it and run `/work` again.
-   - Exit `4`: the stderr text names the pane id. Run
-     `~/.config/agents/bin/mux.sh pane-read <pane-id> 40` and report what blocks the agent. The
-     prompt was not sent. Tell the user to send the message in that pane after the block is gone.
+   - Exit `4`: the stderr text names the pane id. Run `<watchd>/bin/mux.sh pane-read <pane-id> 40`
+     and report what blocks the agent. The prompt was not sent. Tell the user to send the message in
+     that pane after the block is gone.
 
 If the new prompt does not show in stack mode, the log is `${TMPDIR:-/tmp}/work-stack.log`. The user
 can clear the session, then send the message by hand.

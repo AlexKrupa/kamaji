@@ -65,9 +65,11 @@ fn session_keys(w: &Watchd, id: &str) -> Vec<String> {
         .collect()
 }
 
-fn started_line(key: &str, role: &str, file: &str) -> String {
+fn started_line(w: &Watchd, key: &str, role: &str, file: &str) -> String {
+    let file = w.root().join("references").join(file);
     format!(
-        r#"{{"kind":"watch-started","key":"{key}","role":"{role}","role_file":"~/.config/agents/watchd/references/{file}"}}"#
+        r#"{{"kind":"watch-started","key":"{key}","role":"{role}","role_file":"{}"}}"#,
+        file.display()
     )
 }
 
@@ -99,7 +101,7 @@ fn started_mine(w: &Watchd) -> (PathBuf, String) {
     let key = author_key(&wt);
     assert_eq!(
         (run.code, run.out),
-        (0, started_line(&key, "mine", "author.md")),
+        (0, started_line(w, &key, "mine", "author.md")),
         "{}",
         run.err
     );
@@ -131,7 +133,7 @@ fn a_bot_watch_starts_with_the_review_key_of_the_open_pr() {
     let key = format!("{}-review-12", author_key(&wt));
     assert_eq!(
         (run.code, run.out),
-        (0, started_line(&key, "bot", "bot.md")),
+        (0, started_line(&w, &key, "bot", "bot.md")),
         "{}",
         run.err
     );
@@ -327,7 +329,7 @@ fn a_theirs_watch_starts_at_an_open_pr_with_no_review_and_no_earlier_state() {
 
     assert_eq!(
         (run.code, run.out),
-        (0, started_line(&key, "theirs", "review.md")),
+        (0, started_line(&w, &key, "theirs", "review.md")),
         "{}",
         run.err
     );
@@ -363,7 +365,7 @@ fn a_wait_in_a_worktree_with_an_unknown_pr_starts_the_lookup_at_once() {
     let key = format!("{}-review-20", author_key(&wb));
     assert_eq!(
         (run.code, run.out),
-        (0, started_line(&key, "bot", "bot.md")),
+        (0, started_line(&w, &key, "bot", "bot.md")),
         "{}",
         w.log()
     );
@@ -391,7 +393,7 @@ fn only_the_session_of_role_hub_gets_the_hub_watch() {
         "{watch}"
     );
     assert_eq!(watch["hub_mode"], Value::Null, "auto mode");
-    assert_eq!((first.code, first.out), (0, started_line("app", "hub", "hub.md")));
+    assert_eq!((first.code, first.out), (0, started_line(&w, "app", "hub", "hub.md")));
     assert!(second.running(), "another session in the main worktree gets nothing");
     assert_eq!(session_keys(&w, &other_id), Vec::<String>::new());
     end(other);
@@ -447,7 +449,7 @@ fn an_inherit_wait_after_clear_moves_the_hub_session_and_its_watch() {
     wait_for(5, || w.waiting("cleared"));
     w.local_rounds(2);
 
-    assert_eq!((first.code, first.out), (0, started_line("app", "hub", "hub.md")));
+    assert_eq!((first.code, first.out), (0, started_line(&w, "app", "hub", "hub.md")));
     assert_eq!(w.worktree_state(&w.env.repo)["hub"]["session"], json!("cleared"));
     assert_eq!(w.watch_of("app")["session"], json!("cleared"));
     assert!(cleared.running(), "the hub watch moves with no new start");

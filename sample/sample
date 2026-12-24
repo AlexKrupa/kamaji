@@ -78,7 +78,7 @@ plugin_state=$SAMPLE_STATE/herdr-watchd
 
 start_follower() {
   if [ "${SAMPLE_NO_MUX:-}" = 1 ]; then return 0; fi
-  XDG_STATE_HOME=$SAMPLE_STATE WATCHD=$watchd "$HOME/.config/agents/watchd/integrations/herdr/watch.sh" ensure
+  XDG_STATE_HOME=$SAMPLE_STATE WATCHD=$watchd "$sample_dir/../integrations/herdr/watch.sh" ensure
 }
 
 # The follower and its child processes hold the lock file while they live.
@@ -309,7 +309,7 @@ case ${1:-} in
     ;;
   stop) close_agents; stop_follower; stop_daemon ;;
   run) [ $# = 2 ] || [ $# = 3 ] || usage; require_daemon; run_scenario "$2" "${3:-1}"; status ;;
-  # A `chezmoi apply` of the plugin stops the sample follower too.
+  # An update of the plugin can stop the sample follower too.
   next) require_daemon; start_follower; next; status ;;
   back) require_daemon; back; status ;;
   status) require_daemon; status ;;

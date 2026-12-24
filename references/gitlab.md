@@ -1,32 +1,33 @@
 # Watch: GitLab
 
 The forge file for GitLab. Run each command in the repo of the watched MRs. `watchd` is the client
-of the daemon, on PATH.
+of the daemon, on PATH. Paths that start with `../` are relative to the folder of this file. Run a
+script with its absolute path.
 
-| Function                              | Command                                                                                                                              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Watch command, hub                    | `watchd watch --session <id>`                                                                                                        |
-| Watch command, hub manual             | `watchd watch --session <id> --manual`                                                                                               |
-| Watch command, `mine`                 | `watchd watch --session <id>` in the worktree of the MRs                                                                             |
-| Watch command, `theirs` or review key | `watchd watch --session <id> --review --pr <number>`                                                                                 |
-| Watch command, chosen kinds           | `--events <kind>,<kind>` after the flags of the watch command                                                                        |
-| Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 2                                                          |
-| Unwatch                               | `watchd unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command                                           |
-| Daemon status                         | `watchd status`                                                                                                                      |
-| Config value                          | `watchd config get <key>`, for example `ticket.placeholder` or `ticket.url`                                                          |
-| Route action                          | `watchd route --pr <number> --action <bump\|review\|none>`                                                                           |
-| Answer an ask                         | `watchd route --row <row> --action <start\|skip> [--note <text>] [--reset-local]`                                                    |
-| Report                                | `printf '%s' '<json>' \| watchd report <flags of the watch command>`                                                                 |
-| Rows                                  | `watchd rows <flags of the watch command>`                                                                                           |
-| PR details: branches, author, labels  | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url>`                                                                              |
-| Author of a PR                        | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r .author`                                                             |
-| Assignees of a PR                     | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '.assignees[]'`                                                      |
-| User of the session                   | `glab api user \| jq -r .username`                                                                                                   |
-| URL of a commit                       | `~/.config/agents/bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
-| Logs of the failed jobs of a pipeline | `~/.config/agents/bin/gitlab-pipeline.sh failed-logs <pipeline id>`                                                                  |
-| Retry a job                           | `glab ci retry <job id>`                                                                                                             |
-| Start a PR pipeline                   | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                                                           |
-| Retry a job and wait for the new job  | `~/.config/agents/watchd/skills/hub/hub-retry.sh <job id>`                                                                           |
+| Function                              | Command                                                                                                                |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Watch command, hub                    | `watchd watch --session <id>`                                                                                          |
+| Watch command, hub manual             | `watchd watch --session <id> --manual`                                                                                 |
+| Watch command, `mine`                 | `watchd watch --session <id>` in the worktree of the MRs                                                               |
+| Watch command, `theirs` or review key | `watchd watch --session <id> --review --pr <number>`                                                                   |
+| Watch command, chosen kinds           | `--events <kind>,<kind>` after the flags of the watch command                                                          |
+| Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 2                                            |
+| Unwatch                               | `watchd unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command                             |
+| Daemon status                         | `watchd status`                                                                                                        |
+| Config value                          | `watchd config get <key>`, for example `ticket.placeholder` or `ticket.url`                                            |
+| Route action                          | `watchd route --pr <number> --action <bump\|review\|none>`                                                             |
+| Answer an ask                         | `watchd route --row <row> --action <start\|skip> [--note <text>] [--reset-local]`                                      |
+| Report                                | `printf '%s' '<json>' \| watchd report <flags of the watch command>`                                                   |
+| Rows                                  | `watchd rows <flags of the watch command>`                                                                             |
+| PR details: branches, author, labels  | `../bin/fetch-gitlab-mr.sh resolve <url>`                                                                              |
+| Author of a PR                        | `../bin/fetch-gitlab-mr.sh resolve <url> \| jq -r .author`                                                             |
+| Assignees of a PR                     | `../bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '.assignees[]'`                                                      |
+| User of the session                   | `glab api user \| jq -r .username`                                                                                     |
+| URL of a commit                       | `../bin/fetch-gitlab-mr.sh resolve <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
+| Logs of the failed jobs of a pipeline | `../bin/gitlab-pipeline.sh failed-logs <pipeline id>`                                                                  |
+| Retry a job                           | `glab ci retry <job id>`                                                                                               |
+| Start a PR pipeline                   | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                                             |
+| Retry a job and wait for the new job  | `../skills/hub/hub-retry.sh <job id>`                                                                                  |
 
 - `<id>` is the session ID. The harness file tells how to get it.
 - The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
@@ -44,4 +45,4 @@ of the daemon, on PATH.
   remove kinds: a kind outside the list of the role exits `1`, and the stderr text has the list.
   `merged` and `closed` always come, because they end the watch. They wake you only if the role file
   has them.
-- The events are in the doc comment of `~/.config/agents/watchd/src/forge/mod.rs`.
+- The events are in the doc comment of `../src/forge/mod.rs`.

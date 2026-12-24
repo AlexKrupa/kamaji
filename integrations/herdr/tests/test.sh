@@ -43,7 +43,7 @@ start_failed() { # start_failed <action> <error>
 }
 # notify <line>...: the output of notify.jq for one group.
 notify() {
-  printf '%s\n' "$@" | jq -sc -f ~/.config/agents/watchd/lib/notify/notify.jq
+  printf '%s\n' "$@" | jq -sc -f ../../../lib/notify/notify.jq
 }
 
 check "one comment" \

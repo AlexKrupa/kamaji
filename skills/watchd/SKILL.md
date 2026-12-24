@@ -10,11 +10,12 @@ description: >-
 
 # watchd
 
-The watchd folder is `~/.config/agents/watchd/`. The paths below are relative to it.
+`watchd root` prints the watchd folder. The paths below are relative to it.
 
 ## First commands
 
 - `watchd --help`: the commands and their flags
+- `watchd root`: the watchd folder
 - `watchd status`: the daemon, the last forge round of each repo, and the watches
 - `watchd watches --session <id>`: the watches of one session
 - `watchd debug state`: all state as JSON, also the parts in memory only

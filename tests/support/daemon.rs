@@ -215,7 +215,7 @@ impl Watchd {
             .env("WATCHD_TICK", "0.2")
             .env("WATCH_CLIENT_TICK", "1")
             .env("WATCHD_FAKE_WORKSPACES", self.workspaces())
-            .env("WATCHD_WORKFLOW", self.workflow());
+            .env("WATCHD_ROOT", self.root());
         command
     }
 
@@ -224,9 +224,14 @@ impl Watchd {
         self.env.dir.join("workspaces")
     }
 
+    /// The watchd folder of the daemon and its clients.
+    pub fn root(&self) -> PathBuf {
+        self.env.dir.join("root")
+    }
+
     /// The folder of the workflow adapters. A test puts an adapter script there.
     pub fn workflow(&self) -> PathBuf {
-        self.env.dir.join("workflow")
+        self.root().join("workflow")
     }
 
     pub fn watch_command(&self, args: &[&str]) -> Command {

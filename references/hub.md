@@ -63,14 +63,14 @@ starts work on it with `/work`.
 
 The daemon starts the review and bump agents, and the view shows the result. A bump agent starts for
 each new PR or to-do item of a bot: a PR author whose username has `renovate` or `dependabot`. A
-review agent starts for each review request of a person, unless a review file
-`~/.ai/<repo>/reviews/*-pr-<number>-*.md` exists. A PR that a custom `author` or `branch` route
-takes gets neither agent. The review agent starts at the next check after the review request. A
-draft PR waits until it is ready. Each agent works in its own herdr workspace. After a bump agent
-starts, the view shows `The bump agent of <old branch> is stale` for each older bump agent of the
-same dependency. Its workspace stays, because it can contain changes. The `opened` event of a PR of
-a person goes away with no row. If the start fails, the event comes to you with `ask` (see "Failed
-agent start"), and the row stays a pending item.
+review agent starts for each review request of a person, unless the `reviews/` folder of the
+artifacts (`artifacts.root` of the config) has a file `*-pr-<number>-*.md`. A PR that a custom
+`author` or `branch` route takes gets neither agent. The review agent starts at the next check after
+the review request. A draft PR waits until it is ready. Each agent works in its own herdr workspace.
+After a bump agent starts, the view shows `The bump agent of <old branch> is stale` for each older
+bump agent of the same dependency. Its workspace stays, because it can contain changes. The `opened`
+event of a PR of a person goes away with no row. If the start fails, the event comes to you with
+`ask` (see "Failed agent start"), and the row stays a pending item.
 
 ## Failed agent start
 
@@ -137,7 +137,8 @@ for `debug`). If the branch list failed, it has `error` in its place. Then treat
 new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
-   command for the logs of the failed jobs. `<jobs>` is the `jobs` list of the event.
+   command for the logs of the failed jobs, with its absolute path. `<jobs>` is the `jobs` list of
+   the event.
 
    ```text
    Run `<logs command> <pipeline id>` in <main worktree>. Look only at the jobs <jobs>.

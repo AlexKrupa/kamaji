@@ -376,8 +376,9 @@ fn deliver(response: Response) -> i32 {
         } => {
             let started = started.iter().map(|key| {
                 let name = serde_json::to_string(&key.key).expect("a key serializes");
-                let (role, file) = (key.role.as_str(), key.role.role_file());
-                format!(r#"{{"kind":"watch-started","key":{name},"role":"{role}","role_file":"{file}"}}"#)
+                let role = key.role.as_str();
+                let file = serde_json::to_string(&key.role.role_file().to_string_lossy()).expect("a path serializes");
+                format!(r#"{{"kind":"watch-started","key":{name},"role":"{role}","role_file":{file}}}"#)
             });
             let replaced = replaced.iter().map(|key| {
                 let name = serde_json::to_string(&key.key).expect("a key serializes");
@@ -508,6 +509,12 @@ fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> R
         .map_err(|_| format!("unknown {name}: {value}"))
 }
 
+/// It needs no daemon and no repo.
+pub fn root() -> i32 {
+    println!("{}", crate::paths::root().display());
+    0
+}
+
 /// `config get KEY [--repo PATH]`: the merged value, one line for each item of a list of strings,
 /// or nothing for an unset key. It needs no daemon.
 pub fn config(args: Vec<String>) -> i32 {
@@ -566,13 +573,20 @@ pub fn config(args: Vec<String>) -> i32 {
     0
 }
 
+/// The skill of the config, else the skill of the adapter.
 fn phase_skill(config: &crate::config::Config, phase: &str) -> Result<String, String> {
+    if let Some(skill) = config.phases.0.get(phase) {
+        return Ok(config.skills.resolve(skill).to_string());
+    }
     let path = workflow_folder().join(&config.workflow.adapter).join("phases.toml");
     let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let phases: toml::Table = toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
     match phases.get(phase) {
         Some(toml::Value::String(skill)) => Ok(config.skills.resolve(skill).to_string()),
-        _ => Err(format!("{}: no phase {phase}", path.display())),
+        _ => Err(format!(
+            "no skill for the phase {phase}: set phases.{phase} in the watchd config, because {} does not have it",
+            path.display()
+        )),
     }
 }
 

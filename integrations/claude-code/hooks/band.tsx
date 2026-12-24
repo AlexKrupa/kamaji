@@ -168,7 +168,7 @@ async function follow($: EngineInterface) {
   }
 }
 
-/** The kind of a file under `~/.ai/<repo>/<folder>/` by folder. A read records only a handoff. */
+/** The kind of a file by its folder in the artifact folder. A read records only a handoff. */
 const WRITTEN_KINDS: Record<string, string> = {
   specs: 'spec',
   plans: 'plan',
@@ -181,33 +181,46 @@ const WRITTEN_KINDS: Record<string, string> = {
 
 type RecordedTool = 'Write' | 'Edit' | 'Read'
 
-function artifactKind(home: string, path: string, tool: RecordedTool): string | null {
-  const prefix = `${home}/.ai/`
-  if (!path.startsWith(prefix)) {
-    return null
-  }
-  const [repo, folder, ...file] = path.slice(prefix.length).split('/')
-  const kind = WRITTEN_KINDS[folder ?? '']
-  if (!repo || kind === undefined || file.join('/') === '') {
-    return null
-  }
-  return tool !== 'Read' || kind === 'handoff' ? kind : null
+function isRecorded(kind: string | undefined, tool: RecordedTool): kind is string {
+  return kind !== undefined && (tool !== 'Read' || kind === 'handoff')
 }
 
-/** A failed call goes to the debug log. */
+/** The kind of the file in the artifact folder of any repo. `root` is the `artifacts.root` template. */
+function artifactKind(home: string, root: string, path: string, tool: RecordedTool): string | null {
+  const repos = root
+    .replace(/^~\//, `${home}/`)
+    .split('{repo}')
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^/]+')
+  const folder = new RegExp(`^${repos}/([^/]+)/.`).exec(path)?.[1]
+  const kind = WRITTEN_KINDS[folder ?? '']
+  return isRecorded(kind, tool) ? kind : null
+}
+
+/** The stdout of a `watchd` call, or null. A failed call goes to the debug log. */
+async function runWatchd($: EngineInterface, args: string[]): Promise<string | null> {
+  try {
+    const run = await $.process.run(['watchd', ...args], { timeoutMs: ARTIFACT_TIMEOUT_MS })
+    if (run.exitCode === 0) {
+      return run.stdout.trim()
+    }
+    $.ui.log(`watchd ${args.join(' ')}: ${run.stderr}`, { to: 'debug' })
+  } catch (error) {
+    $.ui.log(`watchd ${args.join(' ')}: ${String(error)}`, { to: 'debug' })
+  }
+  return null
+}
+
 async function record($: EngineInterface, tool: RecordedTool, path: string) {
-  const home = await $.env.get('HOME')
-  const kind = home === undefined ? null : artifactKind(home, path, tool)
-  if (kind === null) {
+  // Most files are in no artifact folder: this check saves the process of the config call.
+  if (!path.split('/').some(folder => isRecorded(WRITTEN_KINDS[folder], tool))) {
     return
   }
-  try {
-    const run = await $.process.run(['watchd', 'artifact', kind, path], { timeoutMs: ARTIFACT_TIMEOUT_MS })
-    if (run.exitCode !== 0) {
-      $.ui.log(`watchd artifact ${kind} ${path}: ${run.stderr}`, { to: 'debug' })
-    }
-  } catch (error) {
-    $.ui.log(`watchd artifact ${kind} ${path}: ${String(error)}`, { to: 'debug' })
+  const home = await $.env.get('HOME')
+  const root = await runWatchd($, ['config', 'get', 'artifacts.root', '--repo', await $.session.cwd()])
+  const kind = home === undefined || root === null ? null : artifactKind(home, root, path, tool)
+  if (kind !== null) {
+    await runWatchd($, ['artifact', kind, path])
   }
 }
 

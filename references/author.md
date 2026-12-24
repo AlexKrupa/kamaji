@@ -3,6 +3,9 @@
 The role file of the `mine` role: the PRs of the user's worktree. You do clear fixes of failures. A
 fix that needs the user's decision waits under Needs you.
 
+Paths that start with `../` are relative to the folder of this file. Run a script with its absolute
+path.
+
 ## Idle session
 
 The session is idle if all three are true:
@@ -70,10 +73,11 @@ Get the logs of the failed jobs with the command of the forge file. Find the cau
 
   1. Switch to the branch of the PR. Remember the branch that was current.
   2. Make the fix.
-  3. Run `~/.config/agents/bin/git-diff-context.sh --parent-only` and get `parent`.
-  4. Run `~/.config/agents/bin/git-absorb-fixes.sh <parent> <file>...` with the changed files.
-     Commit its `needs-message` files as the `git-fixup` skill tells.
-  5. Run `~/.config/agents/bin/git-squash-fixups.sh "$(git merge-base <parent> HEAD)"`.
+  3. Run `../bin/git-diff-context.sh --parent-only` and get `parent`.
+  4. Run `../bin/git-absorb-fixes.sh <parent> <file>...` with the changed files. It makes no commit
+     for the files in `needs-message` of its output. For each of them, write a one-line commit
+     message in the convention of the repo and run `git commit -m "<msg>" -- <file>`.
+  5. Run `../bin/git-squash-fixups.sh "$(git merge-base <parent> HEAD)"`.
   6. Do "Push".
   7. Switch back to the branch that was current.
 
@@ -93,17 +97,17 @@ has open PRs in more than one tree, remember the branch that is checked out. For
 out one of its branches and do the steps below. Then check out the first branch again. If HEAD is
 detached and the script exits `1` with a list of stacks, do the same for the trees of the watch.
 
-1. Run `~/.config/agents/bin/git-stack-sync.sh restack`. It syncs the repo and restacks the full
-   tree, also the other branches of a fork.
+1. Run `../bin/git-stack-sync.sh restack`. It syncs the repo and restacks the full tree, also the
+   other branches of a fork.
 2. Handle its exit code:
    - `0`: continue.
    - `1`: with a list of stacks, see above. Else put the error under Needs you and stop.
    - `2`: do "Stack in several worktrees" and stop.
-   - `3`: do "Restack conflicts" of `draft-pr` step 2. It resolves a trivial conflict. If it aborts
-     the restack or the validation fails, put the conflict or the failure under Needs you, with the
-     files.
-3. Run `~/.config/agents/bin/git-stack-sync.sh submit`. After an aborted restack, this pushes the
-   fix with no restack. The exit codes are the same.
+   - `3`: follow `restack-conflicts.md` in the folder of this file. It resolves a trivial conflict.
+     If it aborts the restack or the validation fails, put the conflict or the failure under Needs
+     you, with the files.
+3. Run `../bin/git-stack-sync.sh submit`. After an aborted restack, this pushes the fix with no
+   restack. The exit codes are the same.
 
 ## Stack in several worktrees
 
@@ -122,8 +126,8 @@ do "Push".
 ## Merged PRs
 
 If no branch of the stack is above the branch of the merged PR, do nothing more. A branch with no PR
-counts, and so does each branch of a fork. If the session is not idle, put the restack under Needs you as "fix waits, session not
-idle". Else do "Push".
+counts, and so does each branch of a fork. If the session is not idle, put the restack under Needs
+you as "fix waits, session not idle". Else do "Push".
 
 ## Missing pipelines
 
@@ -155,8 +159,8 @@ keeps `mine`, and the events are Info rows.
 
 - `assigned`: the PR is now `mine`. Do the `assigned` row of the role file of the start role, then
   follow this file.
-- `unassigned`: the PR goes back to its start role. Read its role file in
-  `~/.config/agents/watchd/references/` and follow it for this PR.
+- `unassigned`: the PR goes back to its start role. Read its role file in the folder of this file
+  and follow it for this PR.
 
 ## Comments
 

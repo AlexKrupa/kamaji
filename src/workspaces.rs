@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Launch;
 use crate::core::role::Role;
-use crate::paths::home;
+use crate::paths::root;
 
 pub trait Workspaces: Send + Sync {
     /// Starts an agent on the existing branch, in its own workspace.
@@ -250,10 +250,9 @@ pub fn workspaces_of() -> Box<dyn Workspaces> {
     if let Some(dir) = std::env::var_os("WATCHD_FAKE_WORKSPACES").filter(|value| !value.is_empty()) {
         return Box::new(FakeWorkspaces { dir: dir.into() });
     }
-    let scripts = std::env::var_os("WATCHD_SCRIPTS")
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| home().join(".config/agents/watchd/skills"), PathBuf::from);
-    Box::new(ScriptWorkspaces { scripts })
+    Box::new(ScriptWorkspaces {
+        scripts: root().join("skills"),
+    })
 }
 
 #[cfg(test)]

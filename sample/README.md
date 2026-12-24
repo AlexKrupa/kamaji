@@ -20,7 +20,7 @@ not change it.
 - The test daemon ends the watch of an away session after 3 seconds (`WATCHD_GRACE_SECONDS`).
 - `SAMPLE_ROOT` and `SAMPLE_STATE` change the two base folders.
 
-Requirements: herdr, cargo, jq, and bash 5. The script is `~/.config/agents/watchd/sample/sample`.
+Requirements: herdr, cargo, jq, and bash 5. The script is `sample` in this folder.
 
 ## Commands
 

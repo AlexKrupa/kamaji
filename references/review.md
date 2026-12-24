@@ -3,17 +3,19 @@
 The role file of the `theirs` role: one PR of a different person, for its reviewer. The daemon
 starts the watch when the work has an open PR, also before or during the review.
 
-The last reviewed head is `reviewed_head` of `review-pr`, or the `new_head` of the last push that
-you reviewed.
+The last reviewed head is the PR head of the review of this session, as the session's skill tells,
+or the `new_head` of the last push that you reviewed.
+
+Paths that start with `../` are relative to the folder of this file. Run a script with its absolute
+path.
 
 ## Constraints
 
-The hard constraints of `review-pr` apply during the watch: no writes to the forge, and no commits
-or pushes. Also:
-
+- No writes to the forge: no comment, reply, reaction, approval, update, merge, close, or job retry,
+  with a CLI or the API.
+- No commits, amends, rebases, or pushes.
 - `git fetch` changes only the remote-tracking refs. The daemon moves the local branch to the PR
   head after a push.
-- No job retries, replies, or reactions.
 
 ## Start
 
@@ -49,20 +51,20 @@ Handle a `pushed` event first. Then the other events read the new code.
 ## Pushes
 
 1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch> <target_branch>`.
-   Do not use `"$FMR" fetch`. After a force push, it stops. Do not move the local branch: the daemon
-   moves it.
+   Do not use `../bin/fetch-gitlab-mr.sh fetch`. After a force push, it stops. Do not move the local
+   branch: the daemon moves it.
 2. If `new_head` is the last reviewed head, you reviewed this push already. Put its row in `agent`.
    Stop here.
-3. Run `~/.config/agents/bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
+3. Run `../bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
    - If it exits `1` with `unknown commit`, the old version is not in the local repo. Put it under
      Needs you, and propose a full review of the PR. Stop here.
    - If the output is empty, put "Rebased, no content change." under Info. Stop here.
 4. Review only the lines of the output. Read the files at `new_head` with
    `git show <new_head>:<path>`, because the working tree can have the old version. Grade the
-   findings with `review-diff`, section "Severity". Do not use `review-diff` for the full PR again.
-5. Update the review file in place with `~/.config/agents/references/review-file.md`, section "Next
-   round". The commit of the round is `new_head`. If a finding of a selected thread changes, also
-   update the thread in Discussions.
+   findings as the session's skill tells. Do not review the full PR again.
+5. Update the review file in place, in the format for a next round, as the session's skill tells.
+   The commit of the round is `new_head`. If a finding of a selected thread changes, also update the
+   thread in Discussions.
 6. Under Needs you: one item for each new finding, with its id. Under Agent: "Reviewed the push,
    review file updated." Under Info: the findings that the push fixed, with their ids.
 7. If the local branch is not at `new_head`, add under Info: "The local branch stays behind the PR.
@@ -73,8 +75,8 @@ Handle a `pushed` event first. Then the other events read the new code.
 The user joined the assignees: the PR is now `mine`.
 
 1. Run `git-spice branch track --no-prompt`.
-2. The constraints of this file and the hard constraints of `review-pr` end. Follow `author.md` for
-   this PR.
+2. The constraints of this file and of the session's review skill end. Follow `author.md` for this
+   PR.
 
 ## Comments
 
@@ -88,9 +90,10 @@ Read the code at `path:line` at the PR head, and the thread.
 
 ## Resolved threads
 
-Run `git diff <reviewed_head> <remote>/<source_branch> -- <path>`. Then compare the change with the
-thread's point. Use `reviewed_head`, not the last reviewed head: the fix can be in a push that you
-reviewed. With no review, read the code of the thread at the PR head instead.
+Run `git diff <first reviewed head> <remote>/<source_branch> -- <path>`. Then compare the change
+with the thread's point. The first reviewed head is the PR head of the review of this session, not
+of a later push: the fix can be in a push that you reviewed. With no review, read the code of the
+thread at the PR head instead.
 
 - The change fixes the point: one line under Info.
 - There is no change, or the change does not fix the point: put "resolved with no fix" under Needs

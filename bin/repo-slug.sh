@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: repo-slug.sh
-# Prints the ~/.ai/ subdirectory name for the current location.
+# Prints the repo slug of the current location: the {repo} value of artifacts.root.
 # All linked worktrees of one repo resolve to the same name.
 # Outside a git repo: prints `_no-repo`.
 # Writes nothing. Exit codes: 0 ok.

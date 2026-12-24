@@ -3,8 +3,10 @@
 The harness file for Claude Code: how the session gets the results of the watch. The `watchd` plugin
 runs `watchd wait` in the `SessionStart` and `Stop` hooks, with the folder of the session. The
 daemon links the session to the worktree of that folder, and starts and ends the watch from the
-state of the work (see `~/.config/agents/watchd/references/common.md`). The daemon keeps the watch.
-It continues after a restart or `/clear`. The events come back as a system reminder.
+state of the work (see `../../references/common.md`). The daemon keeps the watch. It continues after
+a restart or `/clear`. The events come back as a system reminder.
+
+Paths that start with `../` are relative to the folder of this file.
 
 ## Start
 
@@ -15,11 +17,11 @@ The first result after a start has a `watch-started` line, for example:
   "kind": "watch-started",
   "key": "<key>",
   "role": "mine",
-  "role_file": "~/.config/agents/watchd/references/author.md"
+  "role_file": "<watchd folder>/references/author.md"
 }
 ```
 
-Read `~/.config/agents/watchd/references/common.md`, the forge file, and the role file. Then do the
+Read `common.md` in the folder of `role_file`, the forge file, and the role file. Then do the
 "Start" steps of the role file.
 
 ## Commands

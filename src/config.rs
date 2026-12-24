@@ -24,6 +24,7 @@ pub struct Config {
     pub routes: Routes,
     pub ticket: Ticket,
     pub workflow: Workflow,
+    pub phases: Phases,
     pub skills: Skills,
 }
 
@@ -36,19 +37,20 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Artifacts {
-    /// The folder of the review files, a template with the variable `repo`. A leading `~/` is the
-    /// home folder.
-    pub reviews: Option<String>,
+    /// The folder of the artifacts of a repo, a template with the variable `repo`. A leading `~/`
+    /// is the home folder.
+    pub root: String,
 }
 
 impl Artifacts {
-    /// None with no `reviews` value. Valid after `parse`.
-    pub fn reviews_folder(&self, slug: &str) -> Option<PathBuf> {
-        let folder = fill(self.reviews.as_deref()?, &[("repo", slug)]).ok()?;
-        Some(match folder.strip_prefix("~/") {
+    /// Valid after `parse`.
+    pub fn reviews_folder(&self, slug: &str) -> PathBuf {
+        let root = fill(&self.root, &[("repo", slug)]).expect("parse checks the variables");
+        let root = match root.strip_prefix("~/") {
             Some(rest) => home().join(rest),
-            None => PathBuf::from(folder),
-        })
+            None => PathBuf::from(root),
+        };
+        root.join("reviews")
     }
 }
 
@@ -225,9 +227,14 @@ impl Route {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
-    /// The folder name under `~/.config/agents/workflow/`.
+    /// The folder name under `workflow/` of the watchd folder.
     pub adapter: String,
 }
+
+/// The skill of each phase. A phase with no value has the skill of `phases.toml` of the adapter.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Phases(pub BTreeMap<String, String>);
 
 /// Maps a skill name to the skill that runs in its place, for example a wrapper.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -383,15 +390,22 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
             route.launch(&Vars::default()).map_err(|text| error(&key, text))?;
         }
     }
-    if let Some(reviews) = &config.artifacts.reviews {
-        fill(reviews, &[("repo", "")]).map_err(|text| error("artifacts.reviews", text))?;
-    }
+    fill(&config.artifacts.root, &[("repo", "")]).map_err(|text| error("artifacts.root", text))?;
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
     }
     // The name must not leave the workflow folder: the daemon runs scripts of the adapter folder.
     if !is_name(&config.workflow.adapter) {
         return Err(error("workflow.adapter", ConfigError::new(path, NAME_RULE)));
+    }
+    for (phase, skill) in &config.phases.0 {
+        let key = format!("phases.{phase}");
+        if !is_name(phase) {
+            return Err(error(&key, ConfigError::new(path, NAME_RULE)));
+        }
+        if !is_skill_name(skill) {
+            return Err(error(&key, ConfigError::new(path, SKILL_NAME_RULE)));
+        }
     }
     for (name, skill) in &config.skills.0 {
         if !is_skill_name(name) || !is_skill_name(skill) {
@@ -596,7 +610,7 @@ mod tests {
         let (review, bump) = (config.routes.get("review").unwrap(), config.routes.get("bump").unwrap());
         assert!(review.notify);
         assert!(bump.notify);
-        assert_eq!(config.artifacts.reviews, None);
+        assert_eq!(config.artifacts.root, "~/.ai/{repo}");
         assert_eq!(config.ticket.url, None);
         assert_eq!(config.workflow.adapter, "superpowers");
     }
@@ -675,6 +689,20 @@ mod tests {
         assert!(text.contains("skills.My PR"), "{text}");
     }
 
+    #[test]
+    fn phase_with_a_bad_skill_name_is_an_error() {
+        let text = project_error("phase-skill", "[phases]\nreview = \"My review\"\n");
+
+        assert!(text.contains("phases.review"), "{text}");
+    }
+
+    #[test]
+    fn phase_with_a_bad_name_is_an_error() {
+        let text = project_error("phase-name", "[phases]\npr_draft = \"draft-pr\"\n");
+
+        assert!(text.contains("phases.pr_draft"), "{text}");
+    }
+
     fn project_error(name: &str, text: &str) -> String {
         let dir = scratch(name);
         let repo = repo(&dir);
@@ -718,38 +746,25 @@ mod tests {
 
     #[test]
     fn reviews_folder_fills_the_repo_and_the_home_folder() {
-        let dir = scratch("reviews");
-        let repo = repo(&dir);
-        let user = dir.join("user.toml");
-        write(&user, "[artifacts]\nreviews = \"~/.ai/{repo}/reviews\"\n");
+        let folder = Config::default().artifacts.reviews_folder("app");
 
-        let config = load_from(&user, &repo).unwrap();
-
-        assert_eq!(
-            config.artifacts.reviews_folder("app"),
-            Some(home().join(".ai/app/reviews"))
-        );
+        assert_eq!(folder, home().join(".ai/app/reviews"));
     }
 
     #[test]
     fn reviews_folder_keeps_a_path_with_no_home_prefix() {
         let artifacts = Artifacts {
-            reviews: Some("/r/{repo}".to_string()),
+            root: "/r/{repo}".to_string(),
         };
 
-        assert_eq!(artifacts.reviews_folder("app"), Some(PathBuf::from("/r/app")));
+        assert_eq!(artifacts.reviews_folder("app"), PathBuf::from("/r/app/reviews"));
     }
 
     #[test]
-    fn reviews_folder_is_none_with_no_value() {
-        assert_eq!(Config::default().artifacts.reviews_folder("app"), None);
-    }
+    fn unknown_variable_in_the_artifact_folder_is_an_error() {
+        let text = project_error("artifacts-variable", "[artifacts]\nroot = \"~/{slug}\"\n");
 
-    #[test]
-    fn unknown_variable_in_the_reviews_folder_is_an_error() {
-        let text = project_error("reviews-variable", "[artifacts]\nreviews = \"~/{slug}\"\n");
-
-        assert!(text.contains("artifacts.reviews") && text.contains("slug"), "{text}");
+        assert!(text.contains("artifacts.root") && text.contains("slug"), "{text}");
     }
 
     #[test]
