@@ -12,7 +12,7 @@ fail=0
 
 root="$tmp/standalone"
 mkdir -p "$root" "$tmp/home/.local/bin" "$tmp/logs"
-tar -C "$here" --exclude ./target -cf - . | tar -C "$root" -xf - || exit 1
+tar -C "$here" --exclude ./target --exclude ./.git -cf - . | tar -C "$root" -xf - || exit 1
 
 setup=".config/""agents"
 if paths=$(grep -rnIF "$setup" "$root"); then
