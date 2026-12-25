@@ -129,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn network_error_matches_the_bash_patterns() {
+    fn network_error_matches_network_and_server_errors() {
         assert!(is_network_error("dial tcp: i/o timeout"));
         assert!(is_network_error("HTTP 503"));
         assert!(is_network_error(

@@ -1,8 +1,7 @@
 # Watch: GitLab
 
 The forge file for GitLab. Run each command in the repo of the watched MRs. `kamaji` is the client
-of the daemon, on PATH. Paths that start with `../` are relative to the folder of this file. Run a
-script with its absolute path.
+of the daemon, on PATH. Paths that start with `../` are relative to the folder of this file.
 
 | Function                              | Command                                                                                             |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -27,7 +26,7 @@ script with its absolute path.
 | Logs of the failed jobs of a pipeline | `kamaji pipeline failed-logs <pipeline id>`                                                         |
 | Retry a job                           | `glab ci retry <job id>`                                                                            |
 | Start a PR pipeline                   | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                          |
-| Retry a job and wait for the new job  | `../skills/hub/hub-retry.sh <job id>`                                                               |
+| Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                         |
 
 - `<id>` is the session ID. The harness file tells how to get it.
 - The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
@@ -39,7 +38,7 @@ script with its absolute path.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The
   command prints nothing on success. `--print` prints the Markdown report, for debugging.
 - The id of an MR is `!<iid>`. `<number>` of the kamaji flags is the `iid` of the MR.
-- If the stderr text of exit `1` names a token permission, tell the user to add that permission to
+- If the stderr text of a command names a token permission, tell the user to add that permission to
   the fine-grained token of `glab`.
 - `--events` is optional. With no flag, the watch gets all kinds of its role. The flag can only
   remove kinds: a kind outside the list of the role exits `1`, and the stderr text has the list.
