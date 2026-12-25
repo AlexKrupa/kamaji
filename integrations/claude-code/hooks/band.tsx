@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
 
@@ -202,11 +202,27 @@ async function writtenFolders($: EngineInterface): Promise<string[]> {
   return names.split('\n')
 }
 
-/** Records a file with one of the folder names in its path. watchd skips it if the root differs. */
-async function record($: EngineInterface, path: string, folders: string[]) {
-  if (path.split('/').some(name => folders.includes(name))) {
-    await runWatchd($, ['artifact', path])
+function isIn(folders: string[], path: string): boolean {
+  return path.split('/').some(name => folders.includes(name))
+}
+
+/**
+ * Records a file with one of the folder names in its path. watchd skips it if the root differs.
+ * For a new file, the main session gets the text of watchd about the next phase.
+ */
+async function recordWrite(
+  $: EngineInterface,
+  e: { file_path: string; agentId?: string },
+  result: ToolCallResult,
+): Promise<ToolCallResult> {
+  if (result.deny !== undefined || result.isError === true || !isIn(await writtenFolders($), e.file_path)) {
+    return result
   }
+  const text = await runWatchd($, ['artifact', '--new', e.file_path])
+  if (!text || e.agentId !== undefined) {
+    return result
+  }
+  return { ...result, context: [...(result.context ?? []), text] }
 }
 
 export const register: Register = on => {
@@ -217,26 +233,14 @@ export const register: Register = on => {
     return started
   })
 
-  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
-    const result = await next(e)
-    if (result.deny === undefined && result.isError !== true) {
-      await record($, e.file_path, await writtenFolders($))
-    }
-    return result
-  })
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => recordWrite($, e, await next(e)))
 
-  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
-    const result = await next(e)
-    if (result.deny === undefined && result.isError !== true) {
-      await record($, e.file_path, await writtenFolders($))
-    }
-    return result
-  })
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => recordWrite($, e, await next(e)))
 
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const result = await next(e)
-    if (result.deny === undefined && result.isError !== true) {
-      await record($, e.file_path, [HANDOFFS])
+    if (result.deny === undefined && result.isError !== true && isIn([HANDOFFS], e.file_path)) {
+      await runWatchd($, ['artifact', e.file_path])
     }
     return result
   })

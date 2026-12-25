@@ -385,9 +385,18 @@ test('shows_the_view_again_after_a_state_reset', async ($, on) => {
 
 /**
  * The argument vectors of the `watchd` calls. `folders` are the artifact folders of the config.
- * With `fails`, each record call rejects.
+ * With `fails`, each record call rejects. `text` is the stdout of a record call, and `context` is
+ * the context that the tool result has already.
  */
-function runs(on: On, { folders = ['thoughts', 'handoffs'], fails = false } = {}): (readonly string[])[] {
+function runs(
+  on: On,
+  {
+    folders = ['thoughts', 'handoffs'],
+    fails = false,
+    text = '',
+    context = undefined as readonly string[] | undefined,
+  } = {},
+): (readonly string[])[] {
   const calls: (readonly string[])[] = []
   on('session.cwd', () => ({ value: '/r-wt' }))
   on('process.run', (_, e) => {
@@ -396,10 +405,10 @@ function runs(on: On, { folders = ['thoughts', 'handoffs'], fails = false } = {}
     if (fails && !isFolders) {
       throw new Error('watchd: no such file')
     }
-    const stdout = isFolders ? `${folders.join('\n')}\n` : ''
+    const stdout = isFolders ? `${folders.join('\n')}\n` : text
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('tool.call', () => ({ result: {} }))
+  on('tool.call', () => ({ result: {}, context }))
   on('ui.log', () => ({ value: undefined }))
   return calls
 }
@@ -414,8 +423,8 @@ test('records_a_write_and_an_edit_in_a_folder_of_the_config', async ($, on) => {
 
   expect(calls).toEqual([
     FOLDERS,
-    ['watchd', 'artifact', '/ai/app/thoughts/a.md'],
-    ['watchd', 'artifact', '/ai/app/thoughts/b.md'],
+    ['watchd', 'artifact', '--new', '/ai/app/thoughts/a.md'],
+    ['watchd', 'artifact', '--new', '/ai/app/thoughts/b.md'],
   ])
 })
 
@@ -442,9 +451,48 @@ test('a_failed_call_does_not_block_the_tool', async ($, on) => {
 
   const result = await $.tool.call({ tool: 'Write', file_path: '/ai/app/thoughts/p.md', content: '# P' })
 
-  expect(calls).toEqual([FOLDERS, ['watchd', 'artifact', '/ai/app/thoughts/p.md']])
+  expect(calls).toEqual([FOLDERS, ['watchd', 'artifact', '--new', '/ai/app/thoughts/p.md']])
   expect(result.deny).toBeUndefined()
   expect(result.isError ?? false).toBe(false)
+  expect(result.context).toBeUndefined()
+})
+
+const NEXT = 'The file of the phase `think` is saved.'
+const THOUGHT = { tool: 'Write', file_path: '/ai/app/thoughts/a.md', content: '# A' } as const
+
+test('adds_the_text_of_a_new_file_to_the_context_of_a_write_and_an_edit', async ($, on) => {
+  runs(on, { text: `${NEXT}\n`, context: ['other'] })
+
+  const written = await $.tool.call(THOUGHT)
+  const edited = await $.tool.call({ ...THOUGHT, tool: 'Edit', old_string: 'a', new_string: 'b' })
+
+  expect(written.context).toEqual(['other', NEXT])
+  expect(edited.context).toEqual(['other', NEXT])
+})
+
+test('records_the_file_of_a_subagent_with_no_text', async ($, on) => {
+  const calls = runs(on, { text: `${NEXT}\n` })
+
+  const result = await $.tool.call({ ...THOUGHT, agentId: 'a1' })
+
+  expect(calls).toEqual([FOLDERS, ['watchd', 'artifact', '--new', '/ai/app/thoughts/a.md']])
+  expect(result.context).toBeUndefined()
+})
+
+test('an_empty_output_adds_no_context', async ($, on) => {
+  runs(on)
+
+  const result = await $.tool.call(THOUGHT)
+
+  expect(result.context).toBeUndefined()
+})
+
+test('a_read_handoff_adds_no_context', async ($, on) => {
+  runs(on, { text: `${NEXT}\n` })
+
+  const result = await $.tool.call({ tool: 'Read', file_path: '/ai/app/handoffs/h.md' })
+
+  expect(result.context).toBeUndefined()
 })
 
 test('forgets_the_views_of_an_ended_stream_at_the_first_new_line', async ($, on) => {

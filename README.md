@@ -505,7 +505,9 @@ flowchart TB
 - Text for the next phase: `watchd kind` and `watchd artifact` print which phases come next, with
   their skills and approvals, up to and with the next phase that has a folder. The daemon answers
   with the role and the kind of the active work, and the client makes the text from the config
-  (`src/next_phase.rs`). `watchd artifact --new` prints it only at the first record of the file.
+  (`src/next_phase.rs`). `watchd artifact --new` prints it only at the first record of the file. The
+  mod uses `--new` after a `Write` or an `Edit`, and adds the text to the result of the tool in the
+  main session.
 - Phase round: after each local round, the daemon computes the phase of each work from facts
   (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, its newest file of a
   workflow phase, its own commits, and the phases of its kind or of `workflow.theirs`. The first

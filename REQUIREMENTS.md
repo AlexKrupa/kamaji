@@ -1299,7 +1299,9 @@ design spec that the user approved.
 - W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in a folder of the
   config (W27.5) below the artifact folder (W8.69). A `Read` records only a handoff. A failed call
   does not block the tool call. A skill can record a path with `watchd artifact` before the file
-  exists, so the tool that writes the file does not matter.
+  exists, so the tool that writes the file does not matter. After the first record of a file of a
+  phase by a `Write` or an `Edit`, the main session reads the text of W27.12 with the result of the
+  tool. A subagent gets no text.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with
   `watchd config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder,
   there is no ticket id. A tracker URL in the message still gives the ticket and its site. A repo
