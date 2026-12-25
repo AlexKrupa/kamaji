@@ -6,12 +6,12 @@ In a hub session, it also starts agents, for example for a review request or a f
 
 ```mermaid
 flowchart LR
-  forge[("Forge")] <--> kamaji["kamaji"]
-  repos[("Git repos")] <--> kamaji
-  kamaji <--> harness["Harness"]
-  kamaji --> mux["Multiplexer"]
-  harness <--> you["You"]
-  mux --> you
+  forge[("Forge")] --- kamaji["kamaji"]
+  repos[("Git repos")] --- kamaji
+  kamaji --- harness["Harness"]
+  kamaji --- mux["Multiplexer"]
+  harness --- you["You"]
+  mux --- you
 ```
 
 ## Install
