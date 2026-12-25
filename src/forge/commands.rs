@@ -60,7 +60,7 @@ fn finish(result: Result<String, Failure>) -> i32 {
             0
         }
         Err(failure) => {
-            eprintln!("watchd: {}", failure.message);
+            eprintln!("kamaji: {}", failure.message);
             failure.code
         }
     }
@@ -73,7 +73,7 @@ pub async fn pr(args: Vec<String>) -> i32 {
         ["show", target] if !target.is_empty() => show(Path::new("."), target).await,
         ["fetch", branch] if !branch.is_empty() => move_to_remote(Path::new("."), branch).await,
         _ => Err(Failure::other(
-            "usage: watchd pr show <URL | number | branch>, or watchd pr fetch <branch>",
+            "usage: kamaji pr show <URL | number | branch>, or kamaji pr fetch <branch>",
         )),
     })
 }
@@ -83,7 +83,7 @@ pub async fn pipeline(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish(match args[..] {
         ["failed-logs", id] if digits(id) => failed_logs(Path::new("."), id).await,
-        _ => Err(Failure::other("usage: watchd pipeline failed-logs <pipeline id>")),
+        _ => Err(Failure::other("usage: kamaji pipeline failed-logs <pipeline id>")),
     })
 }
 

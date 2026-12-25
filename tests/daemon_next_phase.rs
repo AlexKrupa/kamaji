@@ -1,7 +1,7 @@
 mod support;
 
 use support::Run;
-use support::daemon::Watchd;
+use support::daemon::Kamaji;
 
 /// The kinds, the phases, and the skills have other names than in `workflow.toml`.
 const OTHER_WORKFLOW: &str = r#"
@@ -43,24 +43,24 @@ folder = "notes"
 checker = "my-checker"
 "#;
 
-fn in_repo(w: &Watchd, args: &[&str]) -> Run {
+fn in_repo(w: &Kamaji, args: &[&str]) -> Run {
     w.client_in(&w.env.repo, args)
 }
 
 /// The stdout of a call that must exit 0.
-fn text(w: &Watchd, args: &[&str]) -> String {
+fn text(w: &Kamaji, args: &[&str]) -> String {
     let run = in_repo(w, args);
     assert_eq!((run.code, run.err.as_str()), (0, ""), "{args:?}");
     run.out
 }
 
-fn saved(w: &Watchd, file: &str) -> String {
+fn saved(w: &Kamaji, file: &str) -> String {
     text(w, &["artifact", &w.env.write_artifact(file, "# T\n")])
 }
 
 #[test]
 fn the_text_has_the_phases_up_to_the_next_one_with_a_folder() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let kind = text(&w, &["kind", "change"]);
     let files = ["specs/s.md", "plans/p.md", "reviews/r.md"].map(|file| saved(&w, file));
@@ -85,7 +85,7 @@ fn the_text_has_the_phases_up_to_the_next_one_with_a_folder() {
 
 #[test]
 fn the_text_has_the_names_the_approvals_and_the_mapped_skills_of_the_config() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_config_without_workflow(OTHER_WORKFLOW);
 
     let kind = text(&w, &["kind", "feature"]);
@@ -110,7 +110,7 @@ fn the_text_has_the_names_the_approvals_and_the_mapped_skills_of_the_config() {
 
 #[test]
 fn a_file_with_no_next_phase_gives_no_text() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_config_without_workflow(OTHER_WORKFLOW);
 
     let no_kind = saved(&w, "thoughts/t.md");
@@ -126,7 +126,7 @@ fn a_file_with_no_next_phase_gives_no_text() {
 
 #[test]
 fn a_repo_with_no_workflow_config_gives_no_text() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env
         .write_config_without_workflow("[artifacts.note]\nfolder = \"notes\"\n");
 
@@ -135,7 +135,7 @@ fn a_repo_with_no_workflow_config_gives_no_text() {
 
 #[test]
 fn theirs_work_uses_its_own_phases_and_no_kind() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_config_without_workflow(OTHER_WORKFLOW);
     text(&w, &["role", "theirs"]);
 
@@ -149,7 +149,7 @@ fn theirs_work_uses_its_own_phases_and_no_kind() {
 
 #[test]
 fn new_gives_the_text_only_at_the_first_record_of_the_file() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     text(&w, &["kind", "change"]);
     let spec = w.env.write_artifact("specs/s.md", "# S\n");
 
@@ -163,7 +163,7 @@ fn new_gives_the_text_only_at_the_first_record_of_the_file() {
 
 #[test]
 fn a_change_of_the_kind_gives_the_text_of_the_new_kind() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     text(&w, &["kind", "change"]);
 
     let kind = text(&w, &["kind", "question"]);
@@ -177,7 +177,7 @@ fn a_change_of_the_kind_gives_the_text_of_the_new_kind() {
 
 #[test]
 fn a_call_that_records_nothing_keeps_its_exit_code_and_gives_no_text() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let outside = w.env.dir.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
 
@@ -188,10 +188,10 @@ fn a_call_that_records_nothing_keeps_its_exit_code_and_gives_no_text() {
     assert_eq!((kind.code, kind.out, kind.err), (0, String::new(), String::new()));
     assert_eq!(
         (unknown.code, unknown.out.as_str(), unknown.err.as_str()),
-        (1, "", "watchd: unknown kind: foo. Kinds: change, problem, question")
+        (1, "", "kamaji: unknown kind: foo. Kinds: change, problem, question")
     );
     assert_eq!(
         (no_path.code, no_path.out.as_str(), no_path.err.as_str()),
-        (1, "", "watchd: artifact needs a path")
+        (1, "", "kamaji: artifact needs a path")
     );
 }

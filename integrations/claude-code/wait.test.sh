@@ -12,18 +12,18 @@ check() {
   else printf 'FAIL %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3"; fail=1; fi
 }
 
-# Fake watchd: logs its arguments, then answers from FAKE_OUT (stdout), FAKE_ERR (stderr),
+# Fake kamaji: logs its arguments, then answers from FAKE_OUT (stdout), FAKE_ERR (stderr),
 # and FAKE_CODE (exit code).
 mkdir -p "$tmp/bin"
-cat >"$tmp/bin/watchd" <<'FAKE'
+cat >"$tmp/bin/kamaji" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_LOG"
 [ -z "${FAKE_OUT:-}" ] || printf '%s\n' "$FAKE_OUT"
 [ -z "${FAKE_ERR:-}" ] || printf '%s\n' "$FAKE_ERR" >&2
 exit "${FAKE_CODE:-0}"
 FAKE
-chmod +x "$tmp/bin/watchd"
-export WATCHD="$tmp/bin/watchd" TMPDIR="$tmp" FAKE_LOG="$tmp/calls.log"
+chmod +x "$tmp/bin/kamaji"
+export KAMAJI="$tmp/bin/kamaji" TMPDIR="$tmp" FAKE_LOG="$tmp/calls.log"
 export CLAUDE_CODE_SESSION_ID=session-1 CLAUDE_PID=4242
 
 # run <env assignments...>: runs wait.sh with the hook input of $tmp/stdin, sets code, stdout, and
@@ -35,7 +35,7 @@ run() {
   stderr=$(cat "$tmp/stderr")
 }
 
-fresh() { rm -rf "$tmp/watchd-wait" "$FAKE_LOG"; : >"$FAKE_LOG"; : >"$tmp/stdin"; }
+fresh() { rm -rf "$tmp/kamaji-wait" "$FAKE_LOG"; : >"$FAKE_LOG"; : >"$tmp/stdin"; }
 
 fresh
 run FAKE_CODE=0
@@ -55,7 +55,7 @@ check "exit 0, event lines: no stdout" "" "$stdout"
 fresh
 run FAKE_CODE=1 FAKE_ERR="token expired"
 check "exit 1: exit 2" 2 "$code"
-check "exit 1: error row on stderr" "watchd error: token expired" "$stderr"
+check "exit 1: error row on stderr" "kamaji error: token expired" "$stderr"
 
 run FAKE_CODE=1 FAKE_ERR="token expired"
 check "exit 1 with the same text again: exit 0" 0 "$code"
@@ -63,7 +63,7 @@ check "exit 1 with the same text again: no stderr" "" "$stderr"
 
 run FAKE_CODE=1 FAKE_ERR="network down"
 check "exit 1 with a different text: exit 2" 2 "$code"
-check "exit 1 with a different text: error row" "watchd error: network down" "$stderr"
+check "exit 1 with a different text: error row" "kamaji error: network down" "$stderr"
 
 CLAUDE_CODE_SESSION_ID=session-2 run FAKE_CODE=1 FAKE_ERR="network down"
 check "the same text in another session: exit 2" 2 "$code"
@@ -73,26 +73,26 @@ run FAKE_CODE=1 FAKE_ERR="token expired"
 run FAKE_CODE=0
 run FAKE_CODE=1 FAKE_ERR="token expired"
 check "exit 1, then exit 0, then the same text: exit 2" 2 "$code"
-check "exit 1, then exit 0, then the same text: error row" "watchd error: token expired" "$stderr"
+check "exit 1, then exit 0, then the same text: error row" "kamaji error: token expired" "$stderr"
 
 fresh
-upgrade='the state format changed. The watch of this session ended. Run `watchd watch` again.'
-run FAKE_CODE=1 FAKE_ERR="watchd: $upgrade"
-run FAKE_CODE=1 FAKE_ERR="watchd: $upgrade"
+upgrade='the state format changed. The watch of this session ended. Run `kamaji watch` again.'
+run FAKE_CODE=1 FAKE_ERR="kamaji: $upgrade"
+run FAKE_CODE=1 FAKE_ERR="kamaji: $upgrade"
 check "two upgrade errors in a row: the second one wakes Claude" 2 "$code"
 check "two upgrade errors in a row: the second error row, with one prefix" \
-  "watchd error: $upgrade" "$stderr"
+  "kamaji error: $upgrade" "$stderr"
 
 fresh
 run FAKE_CODE=2 FAKE_ERR="unknown subcommand wait"
-check "exit 2 of watchd (an old binary): exit 2" 2 "$code"
-check "exit 2 of watchd (an old binary): error row" \
-  "watchd error: unknown subcommand wait" "$stderr"
+check "exit 2 of kamaji (an old binary): exit 2" 2 "$code"
+check "exit 2 of kamaji (an old binary): error row" \
+  "kamaji error: unknown subcommand wait" "$stderr"
 
 fresh
 run FAKE_CODE=1
 check "exit 1, no text: exit 2" 2 "$code"
-check "exit 1, no text: error row with the code" "watchd error: exit code 1, no message" "$stderr"
+check "exit 1, no text: error row with the code" "kamaji error: exit code 1, no message" "$stderr"
 
 args="wait --session session-1 --harness-pid 4242"
 for source in startup resume compact fork; do
@@ -131,21 +131,21 @@ check "input that is not JSON: no inherit flag" "$args" "$(cat "$FAKE_LOG")"
 
 fresh
 mkdir -p "$tmp/home/.local/bin"
-cp "$tmp/bin/watchd" "$tmp/home/.local/bin/watchd"
-run -u WATCHD HOME="$tmp/home" PATH=/usr/bin:/bin FAKE_CODE=0
-check "no WATCHD: exit 0" 0 "$code"
-check "no WATCHD: runs ~/.local/bin/watchd" "$args" "$(cat "$FAKE_LOG")"
+cp "$tmp/bin/kamaji" "$tmp/home/.local/bin/kamaji"
+run -u KAMAJI HOME="$tmp/home" PATH=/usr/bin:/bin FAKE_CODE=0
+check "no KAMAJI: exit 0" 0 "$code"
+check "no KAMAJI: runs ~/.local/bin/kamaji" "$args" "$(cat "$FAKE_LOG")"
 
 fresh
 env -u CLAUDE_CODE_SESSION_ID "$script" >"$tmp/stdout" 2>"$tmp/stderr"; code=$?
 check "no CLAUDE_CODE_SESSION_ID: exit 0" 0 "$code"
 check "no CLAUDE_CODE_SESSION_ID: no stderr" "" "$(cat "$tmp/stderr")"
-check "no CLAUDE_CODE_SESSION_ID: watchd not started" "" "$(cat "$FAKE_LOG")"
+check "no CLAUDE_CODE_SESSION_ID: kamaji not started" "" "$(cat "$FAKE_LOG")"
 
 fresh
 env -u CLAUDE_PID "$script" >"$tmp/stdout" 2>"$tmp/stderr"; code=$?
 check "no CLAUDE_PID: exit 0" 0 "$code"
 check "no CLAUDE_PID: no stderr" "" "$(cat "$tmp/stderr")"
-check "no CLAUDE_PID: watchd not started" "" "$(cat "$FAKE_LOG")"
+check "no CLAUDE_PID: kamaji not started" "" "$(cat "$FAKE_LOG")"
 
 exit "$fail"

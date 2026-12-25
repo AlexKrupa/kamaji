@@ -25,7 +25,7 @@ use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, SubmitR
 use crate::view::view_text;
 
 fn die(message: &str) -> i32 {
-    eprintln!("watchd: {message}");
+    eprintln!("kamaji: {message}");
     1
 }
 
@@ -177,7 +177,7 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
     Ok(Target { top, slug, key, role })
 }
 
-/// The role that `watchd role` or an earlier watch gave the worktree.
+/// The role that `kamaji role` or an earlier watch gave the worktree.
 fn worktree_role(top: &Path) -> Option<Role> {
     let top = top.canonicalize().ok()?;
     Store::new(StateDirs::for_client(&top).dirs).worktree(&top)?.role
@@ -193,9 +193,9 @@ async fn connect(client: &ClientDirs, start: bool) -> Result<UnixStream, String>
         return Ok(stream);
     }
     if !client.start {
-        let base = dirs.watchd.parent().unwrap_or(&dirs.watchd);
+        let base = dirs.kamaji.parent().unwrap_or(&dirs.kamaji);
         return Err(format!(
-            "no watchd daemon in {}, run: watchd/sample/sample start",
+            "no kamaji daemon in {}, run: kamaji/sample/sample start",
             base.display()
         ));
     }
@@ -204,7 +204,7 @@ async fn connect(client: &ClientDirs, start: bool) -> Result<UnixStream, String>
         true => format!("the daemon did not start, see {}", dirs.log().display()),
         false => format!(
             "the daemon did not start, and it has no log in {}",
-            dirs.watchd.display()
+            dirs.kamaji.display()
         ),
     };
     if !start {
@@ -505,7 +505,7 @@ fn known_kind(args: Vec<String>) -> Result<(String, Config), String> {
     match (kinds.contains(&kind.as_str()), kinds.is_empty()) {
         (true, _) => Ok((kind, config)),
         (false, false) => Err(format!("unknown kind: {kind}. Kinds: {}", kinds.join(", "))),
-        (false, true) => Err(format!("unknown kind: {kind}. The watchd config has no kinds")),
+        (false, true) => Err(format!("unknown kind: {kind}. The kamaji config has no kinds")),
     }
 }
 
@@ -614,7 +614,7 @@ fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
     match &entry.skill {
         Some(skill) => Ok(config.skills.resolve(skill).to_string()),
         None => Err(format!(
-            "no skill for the phase {phase}: set phases.{phase}.skill in the watchd config"
+            "no skill for the phase {phase}: set phases.{phase}.skill in the kamaji config"
         )),
     }
 }

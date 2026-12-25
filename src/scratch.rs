@@ -6,7 +6,7 @@ pub struct Scratch(PathBuf);
 
 impl Scratch {
     pub fn new(module: &str, name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("watchd-{module}-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kamaji-{module}-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir.canonicalize().unwrap())

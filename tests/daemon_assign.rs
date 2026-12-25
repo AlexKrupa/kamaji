@@ -1,10 +1,10 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::daemon::{Watchd, ev};
+use support::daemon::{Kamaji, ev};
 
 /// A `--review` watch of PR 20 in a worktree with the role, if any. Returns the review key.
-fn review_watch(w: &Watchd, role: Option<&str>) -> String {
+fn review_watch(w: &Kamaji, role: Option<&str>) -> String {
     let review = format!("{}-review-20", w.author_key());
     w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
     if let Some(role) = role {
@@ -15,24 +15,24 @@ fn review_watch(w: &Watchd, role: Option<&str>) -> String {
 }
 
 /// The forge check of the key has the event in the next round.
-fn round_with(w: &Watchd, key: &str, kind: &str) {
+fn round_with(w: &Kamaji, key: &str, kind: &str) {
     w.events(key, &[ev(kind, 20)]);
     w.managed_rounds(2);
 }
 
-fn roles(w: &Watchd, key: &str) -> (Value, Value, Value) {
+fn roles(w: &Kamaji, key: &str) -> (Value, Value, Value) {
     let watch = w.watch_of(key);
     let worktree = w.worktree_state(&w.env.repo)["role"].clone();
     (watch["role"].clone(), watch["first_role"].clone(), worktree)
 }
 
-fn inbox_kinds(w: &Watchd, key: &str) -> String {
+fn inbox_kinds(w: &Kamaji, key: &str) -> String {
     support::each(&w.inbox_of(key), "kind")
 }
 
 #[test]
 fn assigned_bot_watch_becomes_mine() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
 
     round_with(&w, &review, "assigned");
@@ -45,7 +45,7 @@ fn assigned_bot_watch_becomes_mine() {
 
 #[test]
 fn round_of_the_switch_filters_with_the_new_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
 
     w.events(&review, &[ev("assigned", 20), ev("pipeline", 20)]);
@@ -60,7 +60,7 @@ fn round_of_the_switch_filters_with_the_new_role() {
 
 #[test]
 fn unassigned_returns_to_first_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
     round_with(&w, &review, "assigned");
 
@@ -72,7 +72,7 @@ fn unassigned_returns_to_first_role() {
 
 #[test]
 fn assigned_theirs_watch_becomes_mine_and_back() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, None);
 
     round_with(&w, &review, "assigned");
@@ -85,7 +85,7 @@ fn assigned_theirs_watch_becomes_mine_and_back() {
 
 #[test]
 fn assigned_mine_watch_keeps_mine() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = w.author_key();
     assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
     assert_eq!(w.watch(&["--pr", "20"]).code, 0);
@@ -104,7 +104,7 @@ fn assigned_mine_watch_keeps_mine() {
 
 #[test]
 fn watch_again_keeps_first_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
     round_with(&w, &review, "assigned");
 
@@ -115,7 +115,7 @@ fn watch_again_keeps_first_role() {
 
 #[test]
 fn new_watch_after_the_switch_keeps_first_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
     round_with(&w, &review, "assigned");
     assert_eq!(w.unwatch(&["--review", "--pr", "20"]).code, 0);
@@ -128,7 +128,7 @@ fn new_watch_after_the_switch_keeps_first_role() {
 
 #[test]
 fn switched_watch_checks_with_the_review_key() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
     round_with(&w, &review, "assigned");
 

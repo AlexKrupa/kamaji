@@ -27,7 +27,7 @@ start rule of the role applies:
 
 | Role     | Role file   | Watches                                            | Start rule                                                     |
 | -------- | ----------- | -------------------------------------------------- | -------------------------------------------------------------- |
-| `hub`    | `hub.md`    | The project: to-do items, new PRs, comments, trunk | The session ran `watchd role hub --session <id>` (`hub` skill) |
+| `hub`    | `hub.md`    | The project: to-do items, new PRs, comments, trunk | The session ran `kamaji role hub --session <id>` (`hub` skill) |
 | `mine`   | `author.md` | The PRs of the user's worktree                     | The active work has an open PR                                 |
 | `theirs` | `review.md` | One PR of a different person, for its reviewer     | The active work has an open PR                                 |
 | `bot`    | `bot.md`    | One PR of a bot, for example a dependency bump     | The active work has an open PR                                 |
@@ -44,7 +44,7 @@ start rule of the role applies:
   watch and removes the stop mark. With no open PR, the checks begin when the work gets one.
 - The watch pauses during system sleep. During a network outage, it waits for the network with no
   report.
-- The `watchd` herdr plugin sends all watch notifications. Do not send any.
+- The `kamaji` herdr plugin sends all watch notifications. Do not send any.
 
 ## Result
 
@@ -53,7 +53,7 @@ start rule of the role applies:
 | `0`  | Handle the events and report, as the role file tells. The watch continues: do not start it again. |
 | `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the forge file.   |
 
-On exit `1`, if the stderr text has "Run `watchd watch` again", run the watch command of the role
+On exit `1`, if the stderr text has "Run `kamaji watch` again", run the watch command of the role
 again, with no question.
 
 On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`, `actor`,

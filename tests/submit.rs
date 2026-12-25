@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use support::Run;
-use support::daemon::{Watchd, wait_for};
+use support::daemon::{Kamaji, wait_for};
 
 const PANE: &str = "w1:p1";
 
@@ -37,13 +37,13 @@ esac
 "#;
 
 struct Pane {
-    w: Watchd,
+    w: Kamaji,
 }
 
 impl Pane {
     fn new() -> Pane {
-        let mut w = Watchd::new();
-        w.env.set_env("WATCHD_SUBMIT_PAUSE", "0");
+        let mut w = Kamaji::new();
+        w.env.set_env("KAMAJI_SUBMIT_PAUSE", "0");
         let root = w.root();
         for folder in ["bin", "integrations/fake", "integrations/herdr"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
@@ -75,7 +75,7 @@ impl Pane {
     }
 
     fn submit(&self, args: &[&str], prompt: &str) -> Run {
-        self.w.run(self.command(support::watchd_binary(), args, prompt))
+        self.w.run(self.command(support::kamaji_binary(), args, prompt))
     }
 
     fn calls(&self) -> Vec<String> {
@@ -97,7 +97,7 @@ impl Pane {
     }
 
     fn saved_requests(&self) -> usize {
-        let files = std::fs::read_dir(self.w.watchd.join("submits")).into_iter().flatten();
+        let files = std::fs::read_dir(self.w.kamaji.join("submits")).into_iter().flatten();
         files
             .flatten()
             .filter(|file| file.path().extension().is_some_and(|extension| extension == "json"))
@@ -174,7 +174,7 @@ fn waits_for_the_new_session_after_a_clear() {
 #[test]
 fn fails_with_no_new_session_after_a_clear() {
     let mut pane = Pane::new();
-    pane.w.env.set_env("WATCHD_SESSION_SECONDS", "1");
+    pane.w.env.set_env("KAMAJI_SESSION_SECONDS", "1");
     pane.write("idle", "");
     pane.write("session", "old\n");
     assert_eq!(pane.submit(&["--clear", "old"], "go").code, 0);
@@ -202,14 +202,14 @@ fn rejects_a_request_before_anything_is_typed() {
     };
     assert_eq!(
         error_of(&["--clear", "old", "model opus"], "go"),
-        "watchd: fake: no model action"
+        "kamaji: fake: no model action"
     );
     assert!(error_of(&["--clear"], "go").contains("--clear needs a title"));
     assert!(error_of(&["--clear", "old"], "").contains("needs a prompt on stdin or an action"));
     pane.write("harness", "other\n");
-    assert_eq!(error_of(&[], "go"), "watchd: no integration for harness 'other'");
+    assert_eq!(error_of(&[], "go"), "kamaji: no integration for harness 'other'");
     pane.write("harness", "");
-    assert_eq!(error_of(&[], "go"), format!("watchd: no agent in pane {PANE}"));
+    assert_eq!(error_of(&[], "go"), format!("kamaji: no agent in pane {PANE}"));
     assert_eq!(pane.calls(), [""; 0]);
     assert_eq!(pane.saved_requests(), 0);
 }
@@ -217,7 +217,7 @@ fn rejects_a_request_before_anything_is_typed() {
 #[test]
 fn saves_the_prompt_when_the_turn_does_not_end() {
     let mut pane = Pane::new();
-    pane.w.env.set_env("WATCHD_TURN_SECONDS", "1");
+    pane.w.env.set_env("KAMAJI_TURN_SECONDS", "1");
     assert_eq!(pane.submit(&["rename x"], "line 1\n\nline 2").code, 0);
     let line = pane.wait_for_failure();
     let error = line["error"].as_str().unwrap();
@@ -262,8 +262,8 @@ fn runs_in_the_multiplexer_of_the_client() {
 #[test]
 fn continues_after_a_restart_of_the_daemon() {
     let pane = Pane::new();
-    let copy = pane.w.env.dir.join("bin/watchd");
-    std::fs::copy(support::watchd_binary(), &copy).unwrap();
+    let copy = pane.w.env.dir.join("bin/kamaji");
+    std::fs::copy(support::kamaji_binary(), &copy).unwrap();
     let command = pane.command(&copy, &["rename x"], "line 1\nline 2");
     assert_eq!(pane.w.run(command).code, 0);
     assert!(wait_for(10, || pane.calls().len() == 1));

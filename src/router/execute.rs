@@ -257,7 +257,7 @@ pub enum RouteLaunch {
 /// branch, which needs the placeholder id. `reset_local` applies only to the PR branch.
 pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: bool) -> Result<RouteLaunch, String> {
     let Some(route) = config.routes.get(&start.route) else {
-        return Err(format!("No route {} in the watchd config", start.route));
+        return Err(format!("No route {} in the kamaji config", start.route));
     };
     let role = route_role(&start.route, route);
     // `start_agent` starts bump on the PR branch with each role.
@@ -273,7 +273,7 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: b
                 .ticket
                 .placeholder
                 .clone()
-                .ok_or_else(|| format!("No placeholder id in the watchd config, no {} agent", start.route))?,
+                .ok_or_else(|| format!("No placeholder id in the kamaji config, no {} agent", start.route))?,
         ),
     };
     let number = start.number.map(|number| number.to_string()).unwrap_or_default();
@@ -936,7 +936,7 @@ mod tests {
         assert_eq!(start_failed(&lines), Vec::<serde_json::Value>::new());
         assert_eq!(
             routing.input.cells["3"],
-            "No placeholder id in the watchd config, no debug agent"
+            "No placeholder id in the kamaji config, no debug agent"
         );
         assert_eq!(routing.handled, [3]);
         assert!(routing.input.agent.is_empty());

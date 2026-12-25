@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(\"$HOME/.local/bin/watchd\" root)/integrations/claude-code/wait.sh\"",
+            "command": "\"$(\"$HOME/.local/bin/kamaji\" root)/integrations/claude-code/wait.sh\"",
             "timeout": 604800,
             "asyncRewake": true
           }
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(\"$HOME/.local/bin/watchd\" root)/integrations/claude-code/context.sh\"",
+            "command": "\"$(\"$HOME/.local/bin/kamaji\" root)/integrations/claude-code/context.sh\"",
             "timeout": 10
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(\"$HOME/.local/bin/watchd\" root)/integrations/claude-code/wait.sh\"",
+            "command": "\"$(\"$HOME/.local/bin/kamaji\" root)/integrations/claude-code/wait.sh\"",
             "timeout": 604800,
             "asyncRewake": true
           }
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(\"$HOME/.local/bin/watchd\" root)/integrations/claude-code/wait.sh\"",
+            "command": "\"$(\"$HOME/.local/bin/kamaji\" root)/integrations/claude-code/wait.sh\"",
             "timeout": 604800,
             "asyncRewake": true
           }

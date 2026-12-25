@@ -1,4 +1,4 @@
-//! The config of watchd: built-in defaults, then the user file, then the project file of the repo.
+//! The config of kamaji: built-in defaults, then the user file, then the project file of the repo.
 //! A project value replaces the user value for each key.
 
 use std::collections::{BTreeMap, HashMap};
@@ -342,7 +342,7 @@ pub struct Phases(pub BTreeMap<String, PhaseEntry>);
 #[serde(default, deny_unknown_fields)]
 pub struct PhaseEntry {
     pub skill: Option<String>,
-    /// The agent stops after the phase and waits for the user. watchd does not enforce it.
+    /// The agent stops after the phase and waits for the user. kamaji does not enforce it.
     pub approval: bool,
     pub starts_on: Option<StartsOn>,
     /// The folder of the files of the phase, below `artifacts.root`.
@@ -433,10 +433,10 @@ impl ConfigError {
 
 pub fn user_file() -> PathBuf {
     #[cfg(feature = "test-support")]
-    if let Some(file) = std::env::var_os("WATCHD_FAKE_USER_CONFIG").filter(|value| !value.is_empty()) {
+    if let Some(file) = std::env::var_os("KAMAJI_FAKE_USER_CONFIG").filter(|value| !value.is_empty()) {
         return file.into();
     }
-    home().join(".config/watchd/config.toml")
+    home().join(".config/kamaji/config.toml")
 }
 
 /// The file in the main checkout. A folder outside git and a bare repo have none.
@@ -446,7 +446,7 @@ fn project_file(repo: &Path) -> Option<PathBuf> {
     let bare = git(&common, &["config", "--bool", "core.bare"]).unwrap_or_default();
     match bare.trim_end() {
         "true" => None,
-        _ => Some(common.parent()?.join(".watchd.toml")),
+        _ => Some(common.parent()?.join(".kamaji.toml")),
     }
 }
 
@@ -651,7 +651,7 @@ fn check_list(config: &Config, key: &str, phases: &[String]) -> Result<(), (Stri
     }
 }
 
-const BUILT_IN_RULE: &str = "watchd has a built-in entry with this name";
+const BUILT_IN_RULE: &str = "kamaji has a built-in entry with this name";
 
 const NAME_RULE: &str = "the name has only a-z, 0-9, and -";
 
@@ -866,7 +866,7 @@ mod tests {
             &user,
             "[routes.review]\nskill = \"review-pr\"\nargs = \"{url} a\"\n\n[ticket]\nplaceholder = \"ABC-0\"\n",
         );
-        write(&repo.join(".watchd.toml"), "[routes.review]\nargs = \"{url} b\"\n");
+        write(&repo.join(".kamaji.toml"), "[routes.review]\nargs = \"{url} b\"\n");
 
         let config = load_from(&user, &repo).unwrap();
 
@@ -882,7 +882,7 @@ mod tests {
         let repo = repo(&dir);
         git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
         git(&repo, &["worktree", "add", "-q", "../wt", "-b", "a"]);
-        write(&repo.join(".watchd.toml"), "[ticket]\nplaceholder = \"ABC-0\"\n");
+        write(&repo.join(".kamaji.toml"), "[ticket]\nplaceholder = \"ABC-0\"\n");
 
         let config = load_from(&dir.join("user.toml"), &dir.join("wt")).unwrap();
 
@@ -893,7 +893,7 @@ mod tests {
     fn unknown_key_is_an_error() {
         let dir = scratch("unknown-key");
         let repo = repo(&dir);
-        let project = repo.join(".watchd.toml");
+        let project = repo.join(".kamaji.toml");
         write(&project, "[routes.review]\nskil = \"x\"\n");
 
         let error = load_from(&dir.join("user.toml"), &repo).unwrap_err();
@@ -948,7 +948,7 @@ mod tests {
     fn project_error(name: &str, text: &str) -> String {
         let dir = scratch(name);
         let repo = repo(&dir);
-        write(&repo.join(".watchd.toml"), text);
+        write(&repo.join(".kamaji.toml"), text);
 
         load_from(&dir.join("user.toml"), &repo).unwrap_err().to_string()
     }
@@ -996,7 +996,7 @@ mod tests {
             "[kinds]\nfix = [\"spec\"]\n\n[phases.spec]\nskill = \"refine\"\nfolder = \"specs\"\n",
         );
         write(
-            &repo.join(".watchd.toml"),
+            &repo.join(".kamaji.toml"),
             "[kinds]\nfix = [\"spec\", \"ship\"]\n\n[phases.spec]\nskill = \"to-spec\"\n\n[phases.ship]\n",
         );
 
@@ -1067,14 +1067,14 @@ mod tests {
                 "[phases.a]\nfolder = \"x/y\"\n",
                 "phases.a.folder: needs the name of one folder",
             ),
-            ("[phases.watching]\n", "phases.watching: watchd has a built-in entry"),
+            ("[phases.watching]\n", "phases.watching: kamaji has a built-in entry"),
             (
                 "[phases.a]\nfolder = \"handoffs\"\n",
                 "phases.a.folder: handoffs is also the folder of handoff",
             ),
             (
                 "[artifacts.handoff]\nfolder = \"x\"\n",
-                "artifacts.handoff: watchd has a built-in entry",
+                "artifacts.handoff: kamaji has a built-in entry",
             ),
             (
                 "[artifacts.a]\nfolder = \"x\"\n\n[phases.a]\n",
@@ -1094,7 +1094,7 @@ mod tests {
         for (index, (text, expected)) in cases.into_iter().enumerate() {
             let error = project_error(&format!("workflow-{index}"), text);
             assert!(
-                error.contains(expected) && error.contains(".watchd.toml"),
+                error.contains(expected) && error.contains(".kamaji.toml"),
                 "{text}: {error}"
             );
         }
@@ -1226,7 +1226,7 @@ mod tests {
         let dir = scratch("branch");
         let repo = repo(&dir);
         write(
-            &repo.join(".watchd.toml"),
+            &repo.join(".kamaji.toml"),
             "[routes.a]\nskill = \"s\"\nmatch = { branch = \"renovate/major-*\" }\n\
              [routes.b]\nskill = \"s\"\nmatch = { branch = \"renovate/*\", author = \"renovate*\" }\n",
         );
@@ -1270,7 +1270,7 @@ mod tests {
         let user = dir.join("user.toml");
         write(&user, "[routes.flaky]\nskill = \"fix\"\nmatch = { label = \"x\" }\n");
         write(
-            &repo.join(".watchd.toml"),
+            &repo.join(".kamaji.toml"),
             "[routes.flaky]\nprompt = \"Fix {url}\"\nmatch = { comment = \"^/fix\" }\n",
         );
 
@@ -1324,7 +1324,7 @@ mod tests {
         let dir = scratch("trunk-job-ask");
         let repo = repo(&dir);
         write(
-            &repo.join(".watchd.toml"),
+            &repo.join(".kamaji.toml"),
             "[routes.lint]\nskill = \"fix\"\nask = \"Same?\"\nmatch = { trunk-job = \"detekt*\" }\n",
         );
 
@@ -1338,7 +1338,7 @@ mod tests {
         let dir = scratch("kinds");
         let repo = repo(&dir);
         write(
-            &repo.join(".watchd.toml"),
+            &repo.join(".kamaji.toml"),
             "[routes.a]\nskill = \"s\"\nmatch = { label = \"l\" }\n\
              [routes.b]\nskill = \"s\"\nmatch = { comment = \"^/fix\", author = \"me\" }\n\
              [routes.c]\nskill = \"s\"\nmatch = { trunk-job = \"detekt*\" }\n",
@@ -1360,7 +1360,7 @@ mod tests {
         let dir = scratch("order");
         let repo = repo(&dir);
         write(
-            &repo.join(".watchd.toml"),
+            &repo.join(".kamaji.toml"),
             "[routes.zed]\nskill = \"s\"\nmatch = { label = \"z\" }\n\
              [routes.alpha]\nskill = \"s\"\nmatch = { label = \"a\" }\n",
         );
@@ -1384,7 +1384,7 @@ mod tests {
     fn project_prompt_replaces_the_debug_prompt() {
         let dir = scratch("debug-prompt");
         let repo = repo(&dir);
-        write(&repo.join(".watchd.toml"), "[routes.debug]\nprompt = \"Fix {url}\"\n");
+        write(&repo.join(".kamaji.toml"), "[routes.debug]\nprompt = \"Fix {url}\"\n");
 
         let config = load_from(&dir.join("user.toml"), &repo).unwrap();
 
@@ -1448,7 +1448,7 @@ mod tests {
     fn cache_keeps_last_valid_config() {
         let dir = scratch("cache");
         let repo = repo(&dir);
-        let project = repo.join(".watchd.toml");
+        let project = repo.join(".kamaji.toml");
         write(&project, "[routes.review]\nskill = \"r\"\nargs = \"{url} b\"\n");
         let errors = Arc::new(Mutex::new(Vec::new()));
         let logged = errors.clone();
@@ -1478,7 +1478,7 @@ mod tests {
     fn cache_uses_the_user_file_alone_with_an_invalid_project_file_and_no_valid_load() {
         let dir = scratch("cache-first");
         let repo = repo(&dir);
-        write(&repo.join(".watchd.toml"), "[routes.review\n");
+        write(&repo.join(".kamaji.toml"), "[routes.review\n");
         let user = dir.join("user.toml");
         write(&user, "[routes.review]\nskill = \"review-pr\"\n");
         let cache = ConfigCache::new(user, |_: &ConfigError| {});
@@ -1493,7 +1493,7 @@ mod tests {
         let dir = scratch("outside");
         let folder = dir.join("folder");
         std::fs::create_dir_all(&folder).unwrap();
-        write(&folder.join(".watchd.toml"), "[ticket]\nplaceholder = \"P-0\"\n");
+        write(&folder.join(".kamaji.toml"), "[ticket]\nplaceholder = \"P-0\"\n");
         let user = dir.join("user.toml");
         write(&user, "[ticket]\nplaceholder = \"U-0\"\n");
 
@@ -1510,7 +1510,7 @@ mod tests {
         git(&dir, &["clone", "-q", "--bare", "repo", "bare.git"]);
         git(&dir.join("bare.git"), &["worktree", "add", "-q", "../wt"]);
         for folder in [dir.to_path_buf(), dir.join("bare.git"), dir.join("wt")] {
-            write(&folder.join(".watchd.toml"), "[ticket]\nplaceholder = \"P-0\"\n");
+            write(&folder.join(".kamaji.toml"), "[ticket]\nplaceholder = \"P-0\"\n");
         }
 
         let config = load_from(&dir.join("user.toml"), &dir.join("wt")).unwrap();

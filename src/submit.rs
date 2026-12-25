@@ -1,4 +1,4 @@
-//! `watchd submit-after-turn`: an agent cannot type a slash command in its own session during its
+//! `kamaji submit-after-turn`: an agent cannot type a slash command in its own session during its
 //! turn, so the daemon types it after the turn. The scripts of the terminals and of the agents do the
 //! work: `bin/mux.sh` and `integrations/*/agent.sh`.
 

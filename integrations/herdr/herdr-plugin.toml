@@ -1,4 +1,4 @@
-id = "local.watchd"
+id = "local.kamaji"
 name = "Watch"
 version = "0.1.0"
 min_herdr_version = "0.9.5"

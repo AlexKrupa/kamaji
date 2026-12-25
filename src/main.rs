@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand};
-use watchd::{client, daemon, forge};
+use kamaji::{client, daemon, forge};
 
 #[derive(Parser)]
-#[command(name = "watchd", about = "The daemon, the forge checks, and the clients of watchd")]
+#[command(name = "kamaji", about = "The daemon, the forge checks, and the clients of kamaji")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -95,7 +95,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The watchd folder, with the skills and the role files.
+    /// The kamaji folder, with the skills and the role files.
     Root,
     /// Diagnostics.
     Debug {

@@ -1,3 +1,3 @@
 - Sidebar: the `feature` workspace shows the phase "watching".
-- Agent pane: `agent loop in .../repo-branch: watchd watch --session <PID>`, and no event yet.
-- `watchd status` in the repo: one live watch for the branch, with PR 5.
+- Agent pane: `agent loop in .../repo-branch: kamaji watch --session <PID>`, and no event yet.
+- `kamaji status` in the repo: one live watch for the branch, with PR 5.

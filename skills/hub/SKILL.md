@@ -10,7 +10,7 @@ disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/hub-status.sh *)
   - Bash(${CLAUDE_SKILL_DIR}/../work/work-start.sh *)
-  - Bash(watchd *)
+  - Bash(kamaji *)
   - Bash(git for-each-ref *)
 ---
 
@@ -19,21 +19,21 @@ allowed-tools:
 This session is the repo's hub: it manages the agents in the repo's workspaces. It tells the user
 about GitLab events for other people's PRs and the trunk. The `mine` watch of each own worktree
 reports the user's own PRs. The hub reports the pending items of own worktrees with no agent. The
-session runs in the main worktree, which stays on the trunk. The daemon `watchd` keeps the main
+session runs in the main worktree, which stays on the trunk. The daemon `kamaji` keeps the main
 worktree on the newest commit of the trunk. If it cannot fast-forward it, the watch gives a
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
-At the start, run `watchd root`. It prints the watchd folder, `<watchd>` below. Then run
-`watchd role hub --session <id>`, with the session ID that the harness file of
-`<watchd>/references/common.md` tells, and with `--manual` in manual mode (see "Mode"). It sets the
+At the start, run `kamaji root`. It prints the kamaji folder, `<kamaji>` below. Then run
+`kamaji role hub --session <id>`, with the session ID that the harness file of
+`<kamaji>/references/common.md` tells, and with `--manual` in manual mode (see "Mode"). It sets the
 role of the main worktree and starts the hub watch of this session. Outside a git repo, it does
 nothing.
 
-Then check the ticket config. If `watchd config get ticket.url` prints nothing, and a branch name in
+Then check the ticket config. If `kamaji config get ticket.url` prints nothing, and a branch name in
 `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
 (`[A-Z][A-Z0-9]+-[0-9]+`), the repo has a tracker but no ticket config. Add this line to the first
 status report:
-`No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main checkout.`
+`No ticket config for this repo: add [ticket] url and placeholder to .kamaji.toml in the main checkout.`
 
 ## Mode
 
@@ -48,7 +48,7 @@ For any other word, tell the user the two modes and stop.
 
 - Do no code work in this session, unless the user asks for it.
 - If a hub task needs edits, for example a test, tell the user to start it with `/work` and the
-  placeholder id (`watchd config get ticket.placeholder`). The work then happens in a short-lived
+  placeholder id (`kamaji config get ticket.placeholder`). The work then happens in a short-lived
   worktree.
 - Do not send prompts or keys to the worktree agents. The user talks to each agent in its pane.
 
@@ -60,7 +60,7 @@ Give the status when `/hub` starts, and each time the user asks for it.
    title. If the script exits `1`, report its stderr text.
 2. For each agent, find what it does:
    - If the title tells it, use the title.
-   - Else, run `<watchd>/bin/mux.sh pane-read <pane-id> 60`. Find the agent's last message on the
+   - Else, run `<kamaji>/bin/mux.sh pane-read <pane-id> 60`. Find the agent's last message on the
      screen and use one short sentence from it.
 3. Output one line for each agent:
 
@@ -75,4 +75,4 @@ Give the status when `/hub` starts, and each time the user asks for it.
 The hub watch finds new PRs, review requests, comments, and failed trunk pipelines, and starts the
 review, bump, and debug agents. The watch gives only the events that need the agent. The view of the
 watch shows the others. Its first result has a `watch-started` line. Then read
-`<watchd>/references/common.md` and follow it, with the role file `hub.md`.
+`<kamaji>/references/common.md` and follow it, with the role file `hub.md`.

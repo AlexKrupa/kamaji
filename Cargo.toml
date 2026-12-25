@@ -1,5 +1,5 @@
 [package]
-name = "watchd"
+name = "kamaji"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -23,7 +23,7 @@ test-support = []
 
 [dev-dependencies]
 tungstenite = "0.30"
-watchd = { path = ".", features = ["test-support"] }
+kamaji = { path = ".", features = ["test-support"] }
 
 [lints.clippy]
 # `clippy.toml` permits `unwrap` in tests.

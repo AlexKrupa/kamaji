@@ -2,8 +2,8 @@
 "$sample_dir/sample" stop
 while IFS= read -r file; do
   jq '.version = 1' "$file" >"$file.tmp" && mv "$file.tmp" "$file"
-done < <(find "$SAMPLE_STATE/watchd" -name '*.json')
+done < <(find "$SAMPLE_STATE/kamaji" -name '*.json')
 "$sample_dir/sample" start >/dev/null
-(cd "$repo" && "$watchd" status >/dev/null)
-dropped() { grep -q 'format 1 not supported, record removed' "$SAMPLE_STATE/watchd/watchd.log"; }
+(cd "$repo" && "$kamaji" status >/dev/null)
+dropped() { grep -q 'format 1 not supported, record removed' "$SAMPLE_STATE/kamaji/kamaji.log"; }
 wait_until "the daemon drops a version 1 file" dropped

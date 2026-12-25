@@ -125,7 +125,7 @@ pub struct StartFailedLine {
     pub error: String,
 }
 
-/// A `watchd submit-after-turn` that failed after its client exited.
+/// A `kamaji submit-after-turn` that failed after its client exited.
 #[derive(Clone, Debug, Serialize)]
 pub struct SubmitFailedLine {
     /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.

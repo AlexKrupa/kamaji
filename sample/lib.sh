@@ -3,15 +3,15 @@
 # file. A role is `hub`, `branch`, `stack`, `review`, or `own`: one check target of the test daemon.
 
 sample_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-export SAMPLE_ROOT=${SAMPLE_ROOT:-$HOME/.local/share/watchd-sample}
-export SAMPLE_STATE=${SAMPLE_STATE:-$HOME/.local/state/watchd-sample}
+export SAMPLE_ROOT=${SAMPLE_ROOT:-$HOME/.local/share/kamaji-sample}
+export SAMPLE_STATE=${SAMPLE_STATE:-$HOME/.local/state/kamaji-sample}
 # The daemon hashes the physical path of a worktree, with no symlinks.
 mkdir -p "$SAMPLE_ROOT" "$SAMPLE_STATE"
 SAMPLE_ROOT=$(cd "$SAMPLE_ROOT" && pwd -P)
 SAMPLE_STATE=$(cd "$SAMPLE_STATE" && pwd -P)
 repo=$SAMPLE_ROOT/repo
 origin=$SAMPLE_ROOT/origin.git
-watchd=$SAMPLE_ROOT/bin/watchd
+kamaji=$SAMPLE_ROOT/bin/kamaji
 forge=$SAMPLE_STATE/forge
 review_number=7
 
@@ -55,7 +55,7 @@ event() { # event <role> <json>: an event for the next check of the role
 # daemon writes the current format to the `format` file at its start.
 forge_state() { # forge_state <role> <json>: the forge state, with the status values of the sidebar
   local key version
-  key=$(key_of "$1") && version=$(cat "$SAMPLE_STATE/watchd/format") \
+  key=$(key_of "$1") && version=$(cat "$SAMPLE_STATE/kamaji/format") \
     && jq --argjson version "$version" '. + {version: $version}' <<<"$2" >"$forge/$key.state"
 }
 
@@ -104,7 +104,7 @@ open_branch() { # the branch `feature` in the worktree of the role branch, with 
   commit "$SAMPLE_ROOT/repo-branch" feature.txt "Add feature"
   spice "$SAMPLE_ROOT/repo-branch" '{"name": "main", "ups": [{"name": "feature"}]}
 {"name": "feature", "current": true, "down": {"name": "main"}, "change": {"id": "!5"}}'
-  (cd "$SAMPLE_ROOT/repo-branch" && "$watchd" role mine)
+  (cd "$SAMPLE_ROOT/repo-branch" && "$kamaji" role mine)
 }
 
 wait_until() { # wait_until <what> <command>...: runs the command until it succeeds, 15 seconds
@@ -119,7 +119,7 @@ wait_until() { # wait_until <what> <command>...: runs the command until it succe
 }
 
 watch_gone() { # watch_gone <role>: the test daemon has no watch of the role
-  (cd "$repo" && "$watchd" debug state) \
+  (cd "$repo" && "$kamaji" debug state) \
     | jq -e --arg key "$(key_of "$1")" '.watches | has($key) | not' >/dev/null
 }
 
@@ -180,7 +180,7 @@ agent_run() { # agent_run <role> [<watch argument>...]: starts the loop, waits f
 agent_live() { # agent_live <role>: the watch of the role has the session of its loop
   local pid key
   pid=$(cat "$agents/$1.pid" 2>/dev/null) && key=$(key_of "$1") || return 1
-  [ "$(cd "$repo" && "$watchd" debug state \
+  [ "$(cd "$repo" && "$kamaji" debug state \
     | jq -r --arg key "$key" '.watches[$key].session // empty')" = "$pid" ]
 }
 

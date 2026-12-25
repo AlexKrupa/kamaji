@@ -3,8 +3,8 @@
   "owner": { "name": "Alex Krupa" },
   "plugins": [
     {
-      "name": "watchd",
-      "description": "Wakes Claude Code with the events of the watchd watch of the session",
+      "name": "kamaji",
+      "description": "Wakes Claude Code with the events of the kamaji watch of the session",
       "source": "./claude-code"
     }
   ]

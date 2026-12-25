@@ -35,11 +35,11 @@ use crate::view::{StoredArtifact, View, compose, compose_hub};
 
 pub const ALL_ENDED: &str = "all PRs merged or closed";
 
-pub const UPGRADE_TEXT: &str = "the state format changed. The watch of this session ended. Run `watchd watch` again.";
+pub const UPGRADE_TEXT: &str = "the state format changed. The watch of this session ended. Run `kamaji watch` again.";
 
 /// The entries of the state folder that a format change keeps: a running daemon holds them, and
 /// the forge state has its own version.
-const KEPT_ENTRIES: [&str; 5] = ["daemon.lock", "daemon.pid", "daemon.sock", "watchd.log", "forge"];
+const KEPT_ENTRIES: [&str; 5] = ["daemon.lock", "daemon.pid", "daemon.sock", "kamaji.log", "forge"];
 
 fn unreadable() -> String {
     "report: jq could not read the input or the state".to_string()
@@ -168,7 +168,7 @@ impl Store {
             "routes",
             "submits",
         ] {
-            std::fs::create_dir_all(self.dirs.watchd.join(dir))?;
+            std::fs::create_dir_all(self.dirs.kamaji.join(dir))?;
         }
         Ok(())
     }
@@ -181,14 +181,14 @@ impl Store {
     /// current format can read. Each session of a watch that it cannot read gets the upgrade
     /// error at its next wait. A new folder only gets the format file.
     pub fn reset_on_format_change(&self) {
-        let format_path = self.dirs.watchd.join(FORMAT_FILE);
+        let format_path = self.dirs.kamaji.join(FORMAT_FILE);
         let format = std::fs::read_to_string(&format_path)
             .ok()
             .map(|text| text.trim().to_string());
         if format == Some(FORMAT_VERSION.to_string()) {
             return;
         }
-        let entries: Vec<PathBuf> = std::fs::read_dir(&self.dirs.watchd)
+        let entries: Vec<PathBuf> = std::fs::read_dir(&self.dirs.kamaji)
             .into_iter()
             .flatten()
             .flatten()
@@ -209,7 +209,7 @@ impl Store {
             let text = std::fs::read_to_string(path).ok()?;
             serde_json::from_str::<serde_json::Value>(&text).ok()
         };
-        let (kept, unreadable): (Vec<_>, Vec<_>) = std::fs::read_dir(self.dirs.watchd.join("watches"))
+        let (kept, unreadable): (Vec<_>, Vec<_>) = std::fs::read_dir(self.dirs.kamaji.join("watches"))
             .into_iter()
             .flatten()
             .filter_map(|entry| raw(entry.ok()?.path()))
@@ -233,7 +233,7 @@ impl Store {
                 (id, pid)
             })
             .collect();
-        let upgraded = std::fs::read_dir(self.dirs.watchd.join("sessions"))
+        let upgraded = std::fs::read_dir(self.dirs.kamaji.join("sessions"))
             .into_iter()
             .flatten()
             .filter_map(|entry| {
@@ -261,7 +261,7 @@ impl Store {
             }
         }
         for folder in ["sessions", "watches"] {
-            let _ = std::fs::create_dir_all(self.dirs.watchd.join(folder));
+            let _ = std::fs::create_dir_all(self.dirs.kamaji.join(folder));
         }
         for (id, harness_pid) in kept_sessions {
             let session = Session {
@@ -322,7 +322,7 @@ impl Store {
     }
 
     pub fn watches(&self) -> Vec<Watch> {
-        let Ok(entries) = std::fs::read_dir(self.dirs.watchd.join("watches")) else {
+        let Ok(entries) = std::fs::read_dir(self.dirs.kamaji.join("watches")) else {
             return Vec::new();
         };
         let mut keys: Vec<String> = entries
@@ -350,7 +350,7 @@ impl Store {
     }
 
     pub fn sessions(&self) -> Vec<(String, Session)> {
-        self.json_files(&self.dirs.watchd.join("sessions"), ".json")
+        self.json_files(&self.dirs.kamaji.join("sessions"), ".json")
             .into_iter()
             .collect()
     }
@@ -452,7 +452,7 @@ impl Store {
     pub fn end_gone_worktrees(&self) -> Vec<String> {
         let mut keys = Vec::new();
         for watch in self.watches().into_iter().filter(|watch| !watch.repo.is_dir()) {
-            let error = format!("watchd: the worktree is gone: {}\n", watch.repo.display());
+            let error = format!("kamaji: the worktree is gone: {}\n", watch.repo.display());
             self.remove_watch(&watch, "worktree gone", Some(&error));
             keys.push(watch.key);
         }
@@ -520,7 +520,7 @@ impl Store {
     }
 
     pub fn worktrees(&self) -> Vec<WorktreeState> {
-        let states: BTreeMap<String, WorktreeState> = self.json_files(&self.dirs.watchd.join("worktrees"), ".json");
+        let states: BTreeMap<String, WorktreeState> = self.json_files(&self.dirs.kamaji.join("worktrees"), ".json");
         states.into_values().collect()
     }
 
@@ -689,8 +689,8 @@ impl Store {
     pub fn remove_watch(&self, watch: &Watch, reason: &str, error: Option<&str>) {
         if let Some(text) = error {
             // The text names the watch: a session can have more than one, with the same error.
-            let detail = text.strip_prefix("watchd: ").unwrap_or(text);
-            let named = format!("watchd: {} watch {}: {detail}", watch.role.as_str(), watch.key);
+            let detail = text.strip_prefix("kamaji: ").unwrap_or(text);
+            let named = format!("kamaji: {} watch {}: {detail}", watch.role.as_str(), watch.key);
             self.write_text(&self.dirs.error(&watch.key), &named);
             let title = match watch.role {
                 Role::Hub => None,
@@ -776,7 +776,7 @@ impl Store {
         let mut keys = Vec::new();
         let inbox = &[".last.jsonl", ".jsonl", ".error"][..];
         for (dir, suffixes) in [("inbox", inbox), ("items", &[".json", ".rows"][..])] {
-            let Ok(entries) = std::fs::read_dir(self.dirs.watchd.join(dir)) else {
+            let Ok(entries) = std::fs::read_dir(self.dirs.kamaji.join(dir)) else {
                 continue;
             };
             for name in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
@@ -1744,7 +1744,7 @@ impl Store {
     pub fn debug_disk(&self) -> DebugState {
         let mut inbox = BTreeMap::new();
         let mut errors = BTreeMap::new();
-        if let Ok(entries) = std::fs::read_dir(self.dirs.watchd.join("inbox")) {
+        if let Ok(entries) = std::fs::read_dir(self.dirs.kamaji.join("inbox")) {
             for name in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
                 if let Some(key) = name.strip_suffix(".jsonl").filter(|key| !key.ends_with(".last")) {
                     let text = std::fs::read_to_string(self.dirs.inbox(key)).unwrap_or_default();
@@ -1763,17 +1763,17 @@ impl Store {
             }
         }
         DebugState {
-            watches: self.json_files(&self.dirs.watchd.join("watches"), ".json"),
+            watches: self.json_files(&self.dirs.kamaji.join("watches"), ".json"),
             inbox,
             errors,
-            items: self.json_files(&self.dirs.watchd.join("items"), ".json"),
+            items: self.json_files(&self.dirs.kamaji.join("items"), ".json"),
             forge: self.json_files(&self.dirs.forge, ".json"),
             worktrees: self
                 .worktrees()
                 .into_iter()
                 .map(|state| (state.path.display().to_string(), state))
                 .collect(),
-            sessions: self.json_files(&self.dirs.watchd.join("sessions"), ".json"),
+            sessions: self.json_files(&self.dirs.kamaji.join("sessions"), ".json"),
             ..DebugState::default()
         }
     }
@@ -1835,13 +1835,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let base = Scratch::new("store", "reset");
         let store = Store::new(StateDirs::from_base(&base));
-        let items = store.dirs.watchd.join("items");
+        let items = store.dirs.kamaji.join("items");
         std::fs::create_dir_all(items.join("app")).unwrap();
         std::fs::write(items.join("app/5.json"), "{}").unwrap();
         std::fs::set_permissions(items.join("app"), std::fs::Permissions::from_mode(0o500)).unwrap();
 
         store.reset_on_format_change();
-        let format = store.dirs.watchd.join(FORMAT_FILE).exists();
+        let format = store.dirs.kamaji.join(FORMAT_FILE).exists();
         let log = std::fs::read_to_string(store.dirs.log()).unwrap_or_default();
         std::fs::set_permissions(items.join("app"), std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1944,7 +1944,7 @@ mod tests {
         std::fs::create_dir_all(base.join("repo")).unwrap();
         let repo = base.join("repo").canonicalize().unwrap();
         crate::local::git(&repo, &["init", "-q"]).unwrap();
-        std::fs::write(repo.join(".watchd.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
+        std::fs::write(repo.join(".kamaji.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let hub = Watch {
@@ -2006,13 +2006,13 @@ mod tests {
             role: Role::Hub,
         };
         store.write_session("s1", &Session::default());
-        std::fs::write(store.dirs.error("app"), "watchd: HTTP 403\n").unwrap();
+        std::fs::write(store.dirs.error("app"), "kamaji: HTTP 403\n").unwrap();
         let text = store.take_error("app").unwrap();
 
         store.put_back_error("s1", &ended, &text);
         store.put_back_error("s1", &ended, &text);
 
-        assert_eq!(store.take_error("app").as_deref(), Some("watchd: HTTP 403\n"));
+        assert_eq!(store.take_error("app").as_deref(), Some("kamaji: HTTP 403\n"));
         assert_eq!(store.session("s1").unwrap().ended, [ended]);
     }
 

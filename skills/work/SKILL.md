@@ -10,7 +10,7 @@ argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <l
 disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
-  - Bash(watchd root)
+  - Bash(kamaji root)
 ---
 
 # work
@@ -18,7 +18,7 @@ allowed-tools:
 Starts work on a ticket, or work with no ticket. It can start several works from one message. Each
 work's agent gets its task. If the work has a ticket, the agent reads it itself.
 
-`<watchd>` below is the watchd folder, the output of `watchd root`.
+`<kamaji>` below is the kamaji folder, the output of `kamaji root`.
 
 Input: the skill arguments are the user's message. It has two parts:
 
@@ -63,9 +63,9 @@ Do these steps in place of the sections below:
 
 1. The task is the task text of the message, or the item of this session that it names. If it has a
    ticket id, read the ticket.
-2. Run `watchd config get kinds`. If it prints nothing, there is no workflow: do the task and skip
-   step 3. Else, read `<watchd>/references/workflow.md` and run `classify`, then record the kind
-   with `watchd kind <kind>`. Here mode starts no new watchd work: the kind goes to the active work
+2. Run `kamaji config get kinds`. If it prints nothing, there is no workflow: do the task and skip
+   step 3. Else, read `<kamaji>/references/workflow.md` and run `classify`, then record the kind
+   with `kamaji kind <kind>`. Here mode starts no new kamaji work: the kind goes to the active work
    of the worktree.
 3. Start the entry phase of the kind.
 
@@ -99,7 +99,7 @@ session. Several works cannot run here: ask the user which one to start.
 
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is task
    text for the new work. Else, find the branch in the message:
-   - A GitLab PR URL or a PR reference `!<number>`: run `watchd pr show <URL or number>`. The branch
+   - A GitLab PR URL or a PR reference `!<number>`: run `kamaji pr show <URL or number>`. The branch
      is `source_branch` in the JSON, and the PR title is `title`. If the command fails, report its
      stderr and stop.
    - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR. If
@@ -112,8 +112,8 @@ session. Several works cannot run here: ask the user which one to start.
    - If the branch is the current branch (`git branch --show-current`) or the trunk
      (`git symbolic-ref --short refs/remotes/origin/HEAD` without `origin/`), there is no existing
      branch. The URL or name in the message is task text for the new work.
-2. Ticket id. In the repo, run `watchd config get ticket.placeholder` and
-   `watchd config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
+2. Ticket id. In the repo, run `kamaji config get ticket.placeholder` and
+   `kamaji config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
    second prints the URL template of a ticket, with `{id}` in place of the ticket id, for example
    `https://<site>.atlassian.net/browse/{id}`. If the repo has no value, each prints nothing.
    - A ticket id of the repo's tracker in the message, as an id or in a tracker URL, for example
@@ -127,7 +127,7 @@ session. Several works cannot run here: ask the user which one to start.
 
    If the ticket id comes from the message or the branch name, and `ticket.url` printed nothing, the
    repo has a tracker but no ticket config. Step 8 then adds this line to the report:
-   `No ticket config for this repo: add [ticket] url and placeholder to .watchd.toml in the main checkout.`
+   `No ticket config for this repo: add [ticket] url and placeholder to .kamaji.toml in the main checkout.`
 
 3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a
    branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
@@ -262,7 +262,7 @@ session. Several works cannot run here: ask the user which one to start.
    for its config line, add it.
    - Exit `1`, existing mode, the stderr has `diverged`, and this turn loaded a skill for a bot PR:
      the local branch can be from an older PR with the same branch name. Follow "Stale branch" of
-     `<watchd>/references/hub.md`. In place of the answer with `--reset-local`, run the script again
+     `<kamaji>/references/hub.md`. In place of the answer with `--reset-local`, run the script again
      with `--reset-local` after `--branch <name>`, and report its result. If the rule asks the user,
      report the error and what you found.
    - Exit `0`, new, split, or existing mode: one line from the JSON:
@@ -278,10 +278,10 @@ session. Several works cannot run here: ask the user which one to start.
      continue there or remove them.
    - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell the
      user that the workspace stays. The user can continue there, or close it and run `/work` again.
-   - Exit `4`: the stderr text names the pane id. Run `<watchd>/bin/mux.sh pane-read <pane-id> 40`
+   - Exit `4`: the stderr text names the pane id. Run `<kamaji>/bin/mux.sh pane-read <pane-id> 40`
      and report what blocks the agent. The prompt was not sent. Tell the user to send the message in
      that pane after the block is gone.
 
-If the new prompt does not show in stack mode, watchd sends a notification with the error and the
-file of the prompt, and its log has the error (`~/.local/state/watchd/watchd.log`). The user can
+If the new prompt does not show in stack mode, kamaji sends a notification with the error and the
+file of the prompt, and its log has the error (`~/.local/state/kamaji/kamaji.log`). The user can
 clear the session, then send the message by hand.

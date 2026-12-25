@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use support::Checks;
-use support::daemon::{Watchd, end, ev, norm, norow, session, sleep, wait_for};
+use support::daemon::{Kamaji, end, ev, norm, norow, session, sleep, wait_for};
 
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
@@ -24,12 +24,12 @@ fn item_keys(items: &Value) -> String {
     Value::from(items.iter().map(|item| item["item"].clone()).collect::<Vec<_>>()).to_string()
 }
 
-fn harness_gone_at(w: &Watchd, id: &str) -> Value {
+fn harness_gone_at(w: &Kamaji, id: &str) -> Value {
     w.state()["sessions"][id]["harness_gone_at"].clone()
 }
 
 /// A shell that starts the command in the background and exits at once.
-fn orphaned(w: &Watchd, command: Command, output: &Path) -> Command {
+fn orphaned(w: &Kamaji, command: Command, output: &Path) -> Command {
     let mut shell = Command::new("sh");
     shell
         .arg("-c")
@@ -48,19 +48,19 @@ fn orphaned(w: &Watchd, command: Command, output: &Path) -> Command {
     shell
 }
 
-fn arg_line_ends(w: &Watchd, end: &str) -> bool {
+fn arg_line_ends(w: &Kamaji, end: &str) -> bool {
     w.args().lines().any(|line| line.ends_with(end))
 }
 
 fn leftover_error() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
         w.fake("app", "exit", "5\n");
-        w.fake("app", "err", "watchd: HTTP 403 on todos\n");
+        w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
         wait_for(5, || w.has_error("app"));
         let other = "session-other";
         w.events("app", &[ev("todo", 6)]);
@@ -74,7 +74,7 @@ fn leftover_error() -> &'static Checks {
         let run = w.wait();
         c.check(
             "the error of an ended watch goes to the next wait of its session",
-            "1 watchd: hub watch app: HTTP 403 on todos",
+            "1 kamaji: hub watch app: HTTP 403 on todos",
             format!("{} {}", run.code, run.err),
         );
         c
@@ -84,7 +84,7 @@ fn leftover_error() -> &'static Checks {
 fn review_skip() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let review = format!("{}-review-5", w.author_key());
         let repo = format!("--repo {}", w.env.repo.display());
@@ -105,7 +105,7 @@ fn review_skip() -> &'static Checks {
 fn all_merged() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
         w.events(&author, &[ev("pipeline", 5)]);
@@ -131,7 +131,7 @@ fn all_merged() -> &'static Checks {
 fn watch_again() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         let mut c = Checks::default();
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
@@ -155,7 +155,7 @@ fn watch_again() -> &'static Checks {
 fn author_prs() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
         w.watch(&["--pr", "5"]);
@@ -213,7 +213,7 @@ fn all_prs_merged_the_client_takes_the_inbox() {
 
 #[test]
 fn all_prs_merged_the_report_after_a_sweep_has_the_merged_row() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = w.author_key();
     w.events(&author, &[ev("comment", 5)]);
     w.watch_wait(&["--pr", "5"]);
@@ -247,7 +247,7 @@ fn author_hub_does_not_skip_an_author_pr() {
 
 #[test]
 fn a_newer_waiter_replaces_the_older_one() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
     let older = w.start(w.wait_command());
     let first = wait_for(10, || w.waiting(&w.session_id()));
@@ -266,7 +266,7 @@ fn a_newer_waiter_replaces_the_older_one() {
 
 #[test]
 fn the_harness_process_ends_the_waiter_exits_0() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
     let harness = session();
     let waiter = w.start(w.as_session(w.wait_command(), &w.session_id(), harness.id()));
@@ -281,7 +281,7 @@ fn the_harness_process_ends_the_waiter_exits_0() {
 
 #[test]
 fn the_harness_process_ends_the_events_stay_in_the_inbox() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
     let harness = session();
     let mut command = w.as_session(w.wait_command(), &w.session_id(), harness.id());
@@ -300,7 +300,7 @@ fn the_harness_process_ends_the_events_stay_in_the_inbox() {
 
 #[test]
 fn the_parent_of_the_waiter_ends_the_waiter_continues() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
     let output = w.env.dir.join("orphan.out");
 
@@ -322,8 +322,8 @@ fn the_parent_of_the_waiter_ends_the_waiter_continues() {
 
 #[test]
 fn the_harness_process_comes_back_in_the_grace_period_the_inbox_stays() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_GRACE_SECONDS", "15");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_GRACE_SECONDS", "15");
     let id = w.session_id();
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
@@ -358,7 +358,7 @@ fn the_harness_process_comes_back_in_the_grace_period_the_inbox_stays() {
 
 #[test]
 fn an_away_session_does_not_make_its_worktree_watching() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let id = w.session_id();
     let author = w.author_key();
     let repo = w.env.repo.canonicalize().unwrap();
@@ -384,8 +384,8 @@ fn an_away_session_does_not_make_its_worktree_watching() {
 
 #[test]
 fn no_waiter_comes_back_the_watches_end_after_the_grace_period() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_GRACE_SECONDS", "2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_GRACE_SECONDS", "2");
     let id = w.session_id();
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
@@ -405,8 +405,8 @@ fn no_waiter_comes_back_the_watches_end_after_the_grace_period() {
 
 #[test]
 fn a_watch_with_no_waiter_ends_after_the_grace_period() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_GRACE_SECONDS", "2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_GRACE_SECONDS", "2");
     assert_eq!(w.watch(&[]).code, 0);
 
     let ended = wait_for(10, || !w.has_watch("app"));
@@ -416,7 +416,7 @@ fn a_watch_with_no_waiter_ends_after_the_grace_period() {
 
 #[test]
 fn the_worktree_is_gone_the_next_wait_gives_the_error() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     w.env
@@ -439,14 +439,14 @@ fn the_worktree_is_gone_the_next_wait_gives_the_error() {
         (run.code, run.err),
         (
             1,
-            format!("watchd: mine watch {key}: the worktree is gone: {}", wt.display())
+            format!("kamaji: mine watch {key}: the worktree is gone: {}", wt.display())
         )
     );
 }
 
 #[test]
 fn unwatch_of_a_different_live_session_exit_1() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.events("app", &[ev("todo", 5)]);
     assert_eq!(w.watch_wait(&[]).code, 0);
     let mut command = w.command();
@@ -462,14 +462,14 @@ fn unwatch_of_a_different_live_session_exit_1() {
 
     assert_eq!(
         (run.code, run.err),
-        (1, format!("watchd: the watch app is of session {}", w.session_id()))
+        (1, format!("kamaji: the watch app is of session {}", w.session_id()))
     );
     assert!(w.has_watch("app"));
 }
 
 #[test]
 fn unwatch_of_an_away_session_exit_0() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
     let mut command = w.command();
     command.args([
@@ -488,7 +488,7 @@ fn unwatch_of_an_away_session_exit_0() {
 
 #[test]
 fn status_prints_away_for_an_away_session() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
 
     let status = w.client(&["status"]).out;
@@ -499,7 +499,7 @@ fn status_prints_away_for_an_away_session() {
 
 #[test]
 fn watches_prints_the_watches_of_the_session_only() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let repo = w.env.repo.to_str().unwrap();
     assert_eq!(w.watch(&[]).code, 0);
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
@@ -524,7 +524,7 @@ fn watches_prints_the_watches_of_the_session_only() {
 
 #[test]
 fn watches_prints_nothing_and_starts_no_daemon_for_a_session_with_no_watch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let run = w.client(&["watches", "--session", &w.session_id()]);
 

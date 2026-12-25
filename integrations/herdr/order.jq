@@ -10,7 +10,7 @@
 #
 # Pure: watch.sh does the reads and the herdr calls.
 
-# A worktree with no role is my work from before watchd. A new worktree gets the role `mine`
+# A worktree with no role is my work from before kamaji. A new worktree gets the role `mine`
 # before an agent watches it. A stopped watch keeps its place: its PR is still open.
 def rank:
   (.watch_role // "") as $role

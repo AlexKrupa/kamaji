@@ -32,7 +32,7 @@ use crate::protocol::{
 };
 use crate::view::View;
 
-const OLD_CLIENT: &str = "watchd: this watch client is older than the daemon. Start the watch again.\n";
+const OLD_CLIENT: &str = "kamaji: this watch client is older than the daemon. Start the watch again.\n";
 
 pub async fn serve(daemon: Arc<Daemon>, listener: UnixListener) {
     loop {
@@ -55,13 +55,13 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         Ok(Some(envelope)) => envelope,
         Ok(None) => return,
         Err(error) => {
-            let text = format!("watchd: bad request: {error}\n");
+            let text = format!("kamaji: bad request: {error}\n");
             let _ = send(&mut write, &Response::Error { text }).await;
             return;
         }
     };
     if let Some(Err(message)) = session_of(&request).map(|id| session_id(Some(id.to_string()))) {
-        let text = format!("watchd: {message}\n");
+        let text = format!("kamaji: {message}\n");
         let _ = send(&mut write, &Response::Error { text }).await;
         return;
     }
@@ -338,7 +338,7 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
     if state.upgraded {
         state.upgraded = false;
         store.write_session(session, &state);
-        let text = format!("watchd: {UPGRADE_TEXT}\n");
+        let text = format!("kamaji: {UPGRADE_TEXT}\n");
         return Some((Response::Error { text }, None));
     }
     if let Some((ended, text)) = state

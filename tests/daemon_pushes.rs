@@ -3,10 +3,10 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use support::daemon::{Watchd, wait_for};
+use support::daemon::{Kamaji, wait_for};
 
 /// A bare origin with the branch `b` of the repo, and a clone that pushes the commits of others.
-fn origin(w: &Watchd) -> (PathBuf, PathBuf) {
+fn origin(w: &Kamaji) -> (PathBuf, PathBuf) {
     let env = &w.env;
     let origin = env.dir.join("origin.git");
     env.git(&env.dir, &["init", "-q", "--bare", "origin.git"]);
@@ -19,7 +19,7 @@ fn origin(w: &Watchd) -> (PathBuf, PathBuf) {
 }
 
 /// Returns the new head.
-fn push_pr_head(w: &Watchd, origin: &Path, folder: &Path) -> String {
+fn push_pr_head(w: &Kamaji, origin: &Path, folder: &Path) -> String {
     let head = w.env.git(folder, &["rev-parse", "HEAD"]);
     w.env.git(
         folder,
@@ -44,7 +44,7 @@ fn pushed_over(old_head: &str, new_head: &str) -> String {
     )
 }
 
-fn has(w: &Watchd, commit: &str) -> bool {
+fn has(w: &Kamaji, commit: &str) -> bool {
     std::process::Command::new("git")
         .arg("-C")
         .arg(&w.env.repo)
@@ -63,7 +63,7 @@ fn events(run: &support::Run) -> Vec<Value> {
 
 #[test]
 fn push_from_elsewhere_reaches_the_author() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (origin, pusher) = origin(&w);
     w.env.commit(&pusher, "from elsewhere");
     let head = push_pr_head(&w, &origin, &pusher);
@@ -80,7 +80,7 @@ fn push_from_elsewhere_reaches_the_author() {
 
 #[test]
 fn own_push_reaches_no_author() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     origin(&w);
     let head = w.env.git(&w.env.repo, &["rev-parse", "HEAD"]);
     let key = w.author_key();
@@ -96,7 +96,7 @@ fn own_push_reaches_no_author() {
 
 #[test]
 fn failed_fetch_still_delivers_pushed() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (_, pusher) = origin(&w);
     w.env.commit(&pusher, "from elsewhere");
     let head = w.env.git(&pusher, &["rev-parse", "HEAD"]);
@@ -114,7 +114,7 @@ fn failed_fetch_still_delivers_pushed() {
 
 #[test]
 fn force_push_moves_the_review_branch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (origin, pusher) = origin(&w);
     let reviewed = w.env.git(&w.env.repo, &["rev-parse", "HEAD"]);
     w.env

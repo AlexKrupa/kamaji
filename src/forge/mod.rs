@@ -1,7 +1,7 @@
-//! Usage: watchd check [--repo PATH] [--reset] [--review] [--pr NUMBER]... [--skip-pr NUMBER]...
+//! Usage: kamaji check [--repo PATH] [--reset] [--review] [--pr NUMBER]... [--skip-pr NUMBER]...
 //!                     [--item-pr NUMBER]...
 //!                     [--route-label LABEL]...
-//!        watchd check --lookup BRANCH [--repo PATH]
+//!        kamaji check --lookup BRANCH [--repo PATH]
 //! One check of the forge. It prints one JSON line for each new event: kind, number, title,
 //! url, actor, detail, branch. With no state file, the check only saves the state. A value that the
 //! saved state does not have gives no event at its first check. Exception: for the `mine` role, the
@@ -13,7 +13,7 @@
 //! --route-label: hub role, an MR label of a custom route. A route label that appears on an open
 //! MR gives a labels event.
 //! --lookup: print the open PR of BRANCH, with no check.
-//! WATCHD_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the
+//! KAMAJI_PR_CACHE=DIR: a fetched PR goes to DIR/<project>-<number>.json, and a later fetch of the
 //! PR reads it. Two clones with the same directory name share one DIR.
 //! The check first fetches the GraphQL summary of its PRs, and of the open PRs for the hub role.
 //!
@@ -29,7 +29,7 @@
 //!   trunk-failed    a new failed trunk pipeline, of the newest    a known pipeline, for example
 //!                   20 finished, also one that finishes after a   during a job retry, and a
 //!                   pipeline with a higher id                     pipeline below the known ids
-//!   notice          a free-text detail from watchd, not from the  none
+//!   notice          a free-text detail from kamaji, not from the  none
 //!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the `theirs` watch reports the other events.
@@ -290,7 +290,7 @@ impl Forge for Gitlab {
                 Err(error) => Err(error),
             };
             result.map_err(|error| {
-                let text = format!("watchd: {}\n", error.message());
+                let text = format!("kamaji: {}\n", error.message());
                 match error {
                     ForgeError::Permanent(_) => ForgeError::Permanent(text),
                     ForgeError::Network(_) => ForgeError::Network(text),
@@ -627,13 +627,13 @@ pub async fn run_check(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
 /// The check runs on a copy of the state, so that a debug run takes no events from the daemon.
 async fn debug_check(args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
     // A process that ended before the cleanup can leave the folder of a reused PID.
-    let base = std::env::temp_dir().join(format!("watchd-forge-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("kamaji-forge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let result = async {
         let cache = Arc::new(debug_cache(&args, &base).await?);
-        // `WATCHD_FORGE_SAVE`: the forge tests run several checks on one saved state.
+        // `KAMAJI_FORGE_SAVE`: the forge tests run several checks on one saved state.
         #[cfg(feature = "test-support")]
-        if std::env::var_os("WATCHD_FORGE_SAVE").is_some_and(|value| !value.is_empty()) {
+        if std::env::var_os("KAMAJI_FORGE_SAVE").is_some_and(|value| !value.is_empty()) {
             let ctx = preflight(args, &StateDirs::from_env(), cache).await?;
             return run_check(&ctx).await;
         }
@@ -646,10 +646,10 @@ async fn debug_check(args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
     result
 }
 
-/// A full round with the summary of the check. The PR files go to `WATCHD_PR_CACHE`, else to
+/// A full round with the summary of the check. The PR files go to `KAMAJI_PR_CACHE`, else to
 /// `base`.
 async fn debug_cache(args: &CheckArgs, base: &Path) -> Result<PrCache, ForgeError> {
-    let dir = match std::env::var_os("WATCHD_PR_CACHE").filter(|dir| !dir.is_empty()) {
+    let dir = match std::env::var_os("KAMAJI_PR_CACHE").filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => base.join("round"),
     };
@@ -694,7 +694,7 @@ pub async fn main(args: Vec<String>) -> i32 {
                     0
                 }
                 Err(error) => {
-                    eprintln!("watchd: {}", error.message());
+                    eprintln!("kamaji: {}", error.message());
                     error.exit_code()
                 }
             };
@@ -710,7 +710,7 @@ pub async fn main(args: Vec<String>) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("watchd: {}", error.message());
+            eprintln!("kamaji: {}", error.message());
             error.exit_code()
         }
     }

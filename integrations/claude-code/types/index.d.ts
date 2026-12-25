@@ -1,4 +1,4 @@
-/** A view line of `watchd follow`, as `watchd/src/view.rs` writes it. */
+/** A view line of `kamaji follow`, as `kamaji/src/view.rs` writes it. */
 export type View = {
   key: string
   path: string
@@ -57,6 +57,6 @@ export type Artifact = { kind: string; target: string }
 declare module 'claude-code' {
   interface PluginState {
     /** `null` until the module shows a view in this `$.state`. */
-    watchd: { view: Shaped<{ view: View | null } | null> }
+    kamaji: { view: Shaped<{ view: View | null } | null> }
   }
 }

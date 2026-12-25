@@ -223,7 +223,7 @@ fn hub_basics() -> &'static Checks {
         let run = env.run(&[]);
         c.check("HTTP 403: exit 5", 5, run.code);
         c.check("HTTP 403: message",
-            "watchd: HTTP 403 on projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20. The token needs the Read permission for Pipeline (group or project boundary).",
+            "kamaji: HTTP 403 on projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20. The token needs the Read permission for Pipeline (group or project boundary).",
             run.err);
         env.set_env("MOCK_FAIL_MSG", "dial tcp: i/o timeout");
         c.check("network error: exit 4", 4, env.run(&[]).code);
@@ -233,7 +233,7 @@ fn hub_basics() -> &'static Checks {
         c.check("other error: exit 1", 1, env.run(&[]).code);
         env.set_env("MOCK_FAIL_MSG", "HTTP 404 Not Found");
         c.check("other error: message",
-            "watchd: projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20: HTTP 404 Not Found",
+            "kamaji: projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20: HTTP 404 Not Found",
             env.run(&[]).err);
         env.remove_env("MOCK_FAIL");
         env.remove_env("MOCK_FAIL_MSG");
@@ -241,7 +241,7 @@ fn hub_basics() -> &'static Checks {
         env.set_env("MOCK_NOAUTH", "No token found");
         let run = env.run(&[]);
         c.check("failed auth check: exit 1", 1, run.code);
-        c.check("failed auth check: message", "watchd: glab auth status: No token found", run.err);
+        c.check("failed auth check: message", "kamaji: glab auth status: No token found", run.err);
         env.set_env("MOCK_NOAUTH", "dial tcp: i/o timeout");
         c.check("failed auth check with network text: exit 4", 4, env.run(&[]).code);
         env.remove_env("MOCK_NOAUTH");
@@ -488,7 +488,7 @@ fn author_basics() -> &'static Checks {
         let cache = env.dir.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
         env.clear_calls();
-        env.set_env("WATCHD_PR_CACHE", cache.to_str().unwrap());
+        env.set_env("KAMAJI_PR_CACHE", cache.to_str().unwrap());
         env.run(&["--pr", "5"]);
         env.run(&["--reset", "--pr", "5"]);
         c.check("PR cache: second fetch reads the cache", 1, detail_calls(&env));
@@ -506,14 +506,14 @@ fn author_basics() -> &'static Checks {
         )
         .unwrap();
         env.clear_calls();
-        env.set_env("WATCHD_PR_CACHE", other.to_str().unwrap());
+        env.set_env("KAMAJI_PR_CACHE", other.to_str().unwrap());
         env.run(&["--reset", "--pr", "5"]);
         c.check(
             "PR cache: the PR of a different project is not read",
             1,
             detail_calls(&env),
         );
-        env.remove_env("WATCHD_PR_CACHE");
+        env.remove_env("KAMAJI_PR_CACHE");
 
         gql(&env, 5, pipeline(50, "FAILED"));
         c.check(
@@ -940,29 +940,29 @@ fn author_errors() -> &'static Checks {
         let run = env.run(&["--pr", "5"]);
         c.check("author: comments that the token cannot read: exit 5", 5, run.code);
         c.check("author: comments that the token cannot read: message",
-            "watchd: PR !5 has 2 comment(s), but projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100 gave none. The token needs the Read permission for Work Item (group or project boundary).",
+            "kamaji: PR !5 has 2 comment(s), but projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100 gave none. The token needs the Read permission for Work Item (group or project boundary).",
             run.err);
         env.fixture("pr_5", "{}");
         env.set_env("MOCK_FAIL", "*/discussions*");
         env.set_env("MOCK_FAIL_MSG", "glab: 403 Forbidden (HTTP 403)");
         c.check("author: HTTP 403 on discussions: message",
-            "watchd: HTTP 403 on projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100. The token needs the Read permission for Work Item (group or project boundary).",
+            "kamaji: HTTP 403 on projects/group%2Fsub%2Fapp/merge_requests/5/discussions?per_page=100. The token needs the Read permission for Work Item (group or project boundary).",
             env.run(&["--pr", "5"]).err);
         env.remove_env("MOCK_FAIL");
         env.remove_env("MOCK_FAIL_MSG");
 
         let run = env.run(&["--pr", "7"]);
         c.check("author: unknown PR: exit 5", 5, run.code);
-        c.check("author: unknown PR: message", "watchd: graphql: !7 missing", run.err);
+        c.check("author: unknown PR: message", "kamaji: graphql: !7 missing", run.err);
         env.fixture("gql_Summary", r#"{"errors": [{"message": "Field 'awardEmoji' does not exist"}]}"#);
         let run = env.run(&["--pr", "5"]);
         c.check("author: GraphQL error: exit 5", 5, run.code);
-        c.check("author: GraphQL error: message", "watchd: graphql: Field 'awardEmoji' does not exist", run.err);
+        c.check("author: GraphQL error: message", "kamaji: graphql: Field 'awardEmoji' does not exist", run.err);
         env.fixture("gql_Summary", r#"{"errors": [{"message": "Internal server error"}]}"#);
         c.check("author: GraphQL server error: exit 4", 4, env.run(&["--pr", "5"]).code);
-        c.check("author: bad PR: message", "watchd: --pr needs a PR number", env.run(&["--pr", "x"]).err);
-        c.check("review: no --pr: message", "watchd: --review needs exactly one --pr", env.run(&["--review"]).err);
-        c.check("review: two --pr: message", "watchd: --review needs exactly one --pr",
+        c.check("author: bad PR: message", "kamaji: --pr needs a PR number", env.run(&["--pr", "x"]).err);
+        c.check("review: no --pr: message", "kamaji: --review needs exactly one --pr", env.run(&["--review"]).err);
+        c.check("review: two --pr: message", "kamaji: --review needs exactly one --pr",
             env.run(&["--review", "--pr", "5", "--pr", "6"]).err);
         c
     })
@@ -1376,7 +1376,7 @@ fn arguments() -> &'static Checks {
         let run = env.run(&["--pr", "5", "--deadline", "1"]);
         c.check(
             "author: --deadline is unknown",
-            "1 watchd: unexpected argument: --deadline",
+            "1 kamaji: unexpected argument: --deadline",
             format!("{} {}{}", run.code, run.out, run.err),
         );
 
@@ -1384,7 +1384,7 @@ fn arguments() -> &'static Checks {
         c.check("unexpected argument: exit 1", 1, run.code);
         c.check(
             "unexpected argument: message",
-            "watchd: unexpected argument: --bogus",
+            "kamaji: unexpected argument: --bogus",
             format!("{}{}", run.out, run.err),
         );
         c
@@ -2137,7 +2137,7 @@ fn lookup_of_a_branch_with_no_pr_is_none() {
 #[test]
 fn forge_debug_run_does_not_change_the_state() {
     let mut env = TestEnv::new();
-    env.remove_env("WATCHD_FORGE_SAVE");
+    env.remove_env("KAMAJI_FORGE_SAVE");
     let key = author_key(&env);
     env.write_forge_state(
         &key,
@@ -2188,7 +2188,7 @@ fn summary_error_fails_the_check() {
 
     assert_eq!(
         (run.code, run.err.as_str()),
-        (5, "watchd: graphql: Field 'x' does not exist")
+        (5, "kamaji: graphql: Field 'x' does not exist")
     );
 }
 

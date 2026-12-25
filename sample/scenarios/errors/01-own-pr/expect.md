@@ -1,2 +1,2 @@
-- `watchd.log`: the key `repo-own` routes 1 event.
-- `watchd debug state` in the repo: the hub items have the comment of PR 9.
+- `kamaji.log`: the key `repo-own` routes 1 event.
+- `kamaji debug state` in the repo: the hub items have the comment of PR 9.

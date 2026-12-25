@@ -24,7 +24,7 @@ skill = "bump"
 args = "{url}"
 
 [routes.debug]
-prompt = """Run `watchd kind problem` first.
+prompt = """Run `kamaji kind problem` first.
 
 Find why the trunk pipeline {url} fails, and fix it.
 
@@ -123,16 +123,16 @@ const FAKE_SPICE: &str = include_str!("../../sample/bin/git-spice");
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-/// The `watchd` binary of this test process: a hard link to the build. A daemon restarts when its
+/// The `kamaji` binary of this test process: a hard link to the build. A daemon restarts when its
 /// binary gets a new inode, and a cargo build of another session replaces the file in `target/`
 /// during the tests.
-pub fn watchd_binary() -> &'static Path {
+pub fn kamaji_binary() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
-        let binary = binary_folder().join("watchd");
+        let binary = binary_folder().join("kamaji");
         let _ = std::fs::remove_dir_all(binary_folder());
         std::fs::create_dir_all(binary_folder()).unwrap();
-        std::fs::hard_link(env!("CARGO_BIN_EXE_watchd"), &binary).unwrap();
+        std::fs::hard_link(env!("CARGO_BIN_EXE_kamaji"), &binary).unwrap();
         // SAFETY: the handler is a function with no arguments, and it does not unwind.
         unsafe { libc::atexit(remove_binary_folder) };
         binary
@@ -141,7 +141,7 @@ pub fn watchd_binary() -> &'static Path {
 
 /// In `target/`, because a hard link stays in one file system.
 fn binary_folder() -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("watchd-test-{}", std::process::id()))
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kamaji-test-{}", std::process::id()))
 }
 
 extern "C" fn remove_binary_folder() {
@@ -182,7 +182,7 @@ pub fn executable(path: &Path, text: &str) {
 impl TestEnv {
     pub fn new() -> TestEnv {
         let number = NEXT.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("watchd-test-{}-{number}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kamaji-test-{}-{number}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // The forge sees the worktree top that git gives: the path with no symlinks.
@@ -204,7 +204,7 @@ impl TestEnv {
             repo: dir.join("app"),
             mock: dir.join("mock"),
             dir,
-            env: vec![("WATCHD_FORGE_SAVE".to_string(), "1".to_string())],
+            env: vec![("KAMAJI_FORGE_SAVE".to_string(), "1".to_string())],
         };
         env.git_repo(&env.repo, "https://gitlab.example.com/group/sub/app.git");
         env.write_config("");
@@ -291,7 +291,7 @@ impl TestEnv {
     }
 
     pub fn command(&self) -> Command {
-        self.command_of(watchd_binary())
+        self.command_of(kamaji_binary())
     }
 
     pub fn command_of(&self, program: &Path) -> Command {
@@ -307,7 +307,7 @@ impl TestEnv {
             .env("PATH", path)
             .env("HOME", self.dir.join("home"))
             .env("XDG_STATE_HOME", &self.state)
-            .env("WATCHD_FAKE_USER_CONFIG", self.dir.join("config.toml"))
+            .env("KAMAJI_FAKE_USER_CONFIG", self.dir.join("config.toml"))
             .env("MOCK_LOG", self.dir.join("calls.log"))
             .env("MOCK_DIR", &self.mock)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -319,8 +319,8 @@ impl TestEnv {
             "HERDR_WORKSPACE_ID",
             "HERDR_PANE_ID",
             "HERDR_SOCKET_PATH",
-            "WATCHD_PR_CACHE",
-            "WATCHD_ROOT",
+            "KAMAJI_PR_CACHE",
+            "KAMAJI_ROOT",
             "MOCK_FAIL",
             "MOCK_FAIL_MSG",
             "MOCK_FAIL_TIMES",
@@ -374,7 +374,7 @@ impl TestEnv {
     }
 
     pub fn forge_state(&self, key: &str) -> PathBuf {
-        self.state.join(format!("watchd/forge/{key}.json"))
+        self.state.join(format!("kamaji/forge/{key}.json"))
     }
 
     pub fn write_forge_state(&self, key: &str, json: &str) {

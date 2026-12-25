@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use support::Checks;
-use support::daemon::{Watchd, alive, end, ev, norm, sleep, wait_for};
+use support::daemon::{Kamaji, alive, end, ev, norm, sleep, wait_for};
 
 fn fields(value: &Value, keys: &[&str]) -> String {
     Value::from(
@@ -16,12 +16,12 @@ fn fields(value: &Value, keys: &[&str]) -> String {
     .to_string()
 }
 
-fn work_of(w: &Watchd) -> Value {
+fn work_of(w: &Kamaji) -> Value {
     let state = w.worktree_state(&w.env.repo);
     json!({"role": state["role"], "stage": state["stage"]})
 }
 
-fn role(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
+fn role(w: &Kamaji, folder: &std::path::Path, args: &[&str]) -> support::Run {
     let mut command = w.command();
     command.current_dir(folder).arg("role").args(args);
     let run = w.run(command);
@@ -32,7 +32,7 @@ fn role(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
     }
 }
 
-fn kind(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
+fn kind(w: &Kamaji, folder: &std::path::Path, args: &[&str]) -> support::Run {
     let mut command = w.command();
     command.current_dir(folder).arg("kind").args(args);
     let run = w.run(command);
@@ -43,7 +43,7 @@ fn kind(w: &Watchd, folder: &std::path::Path, args: &[&str]) -> support::Run {
     }
 }
 
-fn write_work(w: &Watchd, work: Value) {
+fn write_work(w: &Kamaji, work: Value) {
     let repo = &w.env.repo;
     let repos = json!({"version": 5, "repos": [repo]});
     w.write_state("repos.json", &repos.to_string());
@@ -60,7 +60,7 @@ const STACK: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 "#;
 
 /// The id, kind, and ticket title of each work of the worktree of the repo.
-fn works(w: &Watchd) -> String {
+fn works(w: &Kamaji) -> String {
     let state = w.worktree_state(&w.env.repo);
     let works: Vec<serde_json::Value> = state["works"]
         .as_array()
@@ -82,9 +82,9 @@ fn log_and_worktrees() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let mut c = Checks::default();
         let mut herdr = false;
-        let repo_of = |w: &Watchd| w.env.repo.to_str().unwrap().to_string();
+        let repo_of = |w: &Kamaji| w.env.repo.to_str().unwrap().to_string();
 
-        let w = Watchd::new();
+        let w = Kamaji::new();
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
         c.check(
@@ -99,7 +99,7 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         let author = w.author_key();
         w.events(&author, &[ev("pipeline", 5)]);
         w.watch_wait(&["--pr", "5"]);
@@ -114,7 +114,7 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         let author = w.author_key();
         w.env.commit(&w.env.repo, "one");
         w.env.git(&w.env.repo, &["switch", "-q", "-c", "c"]);
@@ -134,7 +134,7 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
         w.watch_wait(&["--pr", "5"]);
         w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
@@ -146,19 +146,19 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Kamaji::new();
         w.fake("app", "exit", "5\n");
-        w.fake("app", "err", "watchd: HTTP 403 on todos\n");
+        w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
         w.watch_wait(&[]);
         c.check(
             "permanent error: stopped line",
-            r#"["stopped","watchd: HTTP 403 on todos",null]"#,
+            r#"["stopped","kamaji: HTTP 403 on todos",null]"#,
             fields(&w.log_last(), &["/type", "/error", "/title"]),
         );
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let author = w.author_key();
         w.fake(
             &author,
@@ -166,7 +166,7 @@ fn log_and_worktrees() -> &'static Checks {
             r#"{"version": 5, "prs": {"5": {"title": "Add foo"}}, "status": []}"#,
         );
         w.fake(&author, "exit", "5\n");
-        w.fake(&author, "err", "watchd: HTTP 403 on graphql\n");
+        w.fake(&author, "err", "kamaji: HTTP 403 on graphql\n");
         w.watch_wait(&["--pr", "5"]);
         c.check(
             "permanent error of a mine watch: stopped line has the PR title",
@@ -176,7 +176,7 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let run = role(&w, &w.env.dir, &["mine"]);
         let worktrees = w.state()["worktrees"]
             .as_object()
@@ -195,7 +195,7 @@ fn log_and_worktrees() -> &'static Checks {
         let run = role(&w, &w.env.repo, &["foo"]);
         c.check(
             "unknown role",
-            "1 watchd: unknown role: foo",
+            "1 kamaji: unknown role: foo",
             format!("{} {}", run.code, run.out),
         );
         let run = role(&w, &w.env.repo, &["--help"]);
@@ -205,7 +205,7 @@ fn log_and_worktrees() -> &'static Checks {
             format!(
                 "{} {} {}",
                 run.code,
-                run.out.contains("Usage: watchd role"),
+                run.out.contains("Usage: kamaji role"),
                 work_of(&w)
             ),
         );
@@ -239,13 +239,13 @@ fn log_and_worktrees() -> &'static Checks {
         let run = kind(&w, &w.env.repo, &["foo"]);
         c.check(
             "kind rejects an unknown value",
-            "1 watchd: unknown kind: foo. Kinds: change, problem, question",
+            "1 kamaji: unknown kind: foo. Kinds: change, problem, question",
             format!("{} {}", run.code, run.out),
         );
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         write_work(&w, json!({"role": "mine", "stage": "done"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
         w.watch_wait(&["--pr", "5"]);
@@ -264,7 +264,7 @@ fn log_and_worktrees() -> &'static Checks {
             ("theirs", "theirs", true, &["--review", "--pr", "5"][..]),
             ("hub", "hub", false, &[][..]),
         ] {
-            let w = Watchd::with_real_wait();
+            let w = Kamaji::with_real_wait();
             let key = match (review, args.is_empty()) {
                 (true, _) => format!("{}-review-5", w.author_key()),
                 (false, true) => "app".to_string(),
@@ -286,7 +286,7 @@ fn log_and_worktrees() -> &'static Checks {
             herdr |= w.herdr_called();
         }
 
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         write_work(&w, json!({"role": "bot"}));
         w.events(&w.author_key(), &[ev("pipeline", 5)]);
         w.watch_wait(&["--pr", "5"]);
@@ -299,7 +299,7 @@ fn log_and_worktrees() -> &'static Checks {
         herdr |= w.herdr_called();
         drop(w);
 
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let run = w.client(&["route", "--pr", "61", "--action", "bump"]);
         c.check(
             "route: log line",
@@ -313,7 +313,7 @@ fn log_and_worktrees() -> &'static Checks {
         let run = w.client(&["route", "--pr", "61", "--action", "merge"]);
         c.check(
             "route: unknown action",
-            "1 watchd: unknown action: merge",
+            "1 kamaji: unknown action: merge",
             format!("{} {}{}", run.code, run.out, run.err),
         );
         herdr |= w.herdr_called();
@@ -326,7 +326,7 @@ fn log_and_worktrees() -> &'static Checks {
 fn prune() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -348,7 +348,7 @@ fn prune() -> &'static Checks {
             .unwrap();
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
-        let log = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap();
+        let log = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap();
         let routes: Vec<Value> = log
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -377,7 +377,7 @@ fn event_lines(path: &std::path::Path) -> Vec<Value> {
 fn follow() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let follow = |after: u64, name: &str| {
             let mut command = w.command();
@@ -448,10 +448,10 @@ fn follow() -> &'static Checks {
 fn follow_idle() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let mut command = w.command();
-        command.arg("follow").env("WATCHD_IDLE_SECONDS", "2");
+        command.arg("follow").env("KAMAJI_IDLE_SECONDS", "2");
         let (follower, out) = w.spawn_logged(command, "follow.out");
         wait_for(5, || std::fs::metadata(&out).is_ok_and(|meta| meta.len() > 0));
         let pid = w.daemon_pid().unwrap_or(0);

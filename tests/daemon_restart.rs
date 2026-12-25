@@ -4,19 +4,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use kamaji::daemon::store::UPGRADE_TEXT;
 use serde_json::json;
 use support::Checks;
-use support::daemon::{Watchd, alive, ev, is_daemon, norow, wait_for};
-use watchd::daemon::store::UPGRADE_TEXT;
+use support::daemon::{Kamaji, alive, ev, is_daemon, norow, wait_for};
 
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
 /// A check installs a new binary over this copy under a live daemon and client.
-fn copy_binary(w: &Watchd) -> PathBuf {
-    let copy = w.env.dir.join("bin/watchd");
-    std::fs::copy(support::watchd_binary(), &copy).unwrap();
+fn copy_binary(w: &Kamaji) -> PathBuf {
+    let copy = w.env.dir.join("bin/kamaji");
+    std::fs::copy(support::kamaji_binary(), &copy).unwrap();
     copy
 }
 
@@ -27,20 +27,20 @@ fn install_copy(copy: &Path) {
     std::fs::rename(&new, copy).unwrap();
 }
 
-fn watch_copy(w: &Watchd, copy: &Path, args: &[&str]) -> Command {
+fn watch_copy(w: &Kamaji, copy: &Path, args: &[&str]) -> Command {
     let mut command = w.command_of(copy);
     command.args(["watch", "--session", &w.session_id()]).args(args);
     command
 }
 
-fn wait_copy(w: &Watchd, copy: &Path) -> Command {
+fn wait_copy(w: &Kamaji, copy: &Path) -> Command {
     let mut command = w.command_of(copy);
     let pid = w.session_pid().to_string();
     command.args(["wait", "--session", &w.session_id(), "--harness-pid", &pid]);
     command
 }
 
-fn starts_of(w: &Watchd, pid: Option<u32>) -> usize {
+fn starts_of(w: &Kamaji, pid: Option<u32>) -> usize {
     let line = format!("daemon start {}", pid.unwrap_or(0));
     w.log().lines().filter(|text| text.ends_with(&line)).count()
 }
@@ -50,14 +50,14 @@ fn kill(pid: Option<u32>, signal: i32) {
 }
 
 /// The fake forge writes `args` before it takes the events.
-fn events_taken(w: &Watchd) -> bool {
+fn events_taken(w: &Kamaji) -> bool {
     std::fs::read_to_string(w.events.join("app.jsonl")).is_ok_and(|text| text.is_empty())
 }
 
 fn new_binary() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let copy = copy_binary(&w);
         w.events("app", &[ev("todo", 5)]);
@@ -87,7 +87,7 @@ fn new_binary() -> &'static Checks {
 fn new_binary_client() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         let mut c = Checks::default();
         let copy = copy_binary(&w);
         w.run(watch_copy(&w, &copy, &["--reset"]));
@@ -119,7 +119,7 @@ fn new_binary_client() -> &'static Checks {
 fn daemon_killed() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         w.watch(&[]);
         let client = w.start(w.wait_command());
@@ -142,7 +142,7 @@ fn daemon_killed() -> &'static Checks {
     })
 }
 
-fn slow_check(w: &Watchd) -> support::daemon::Background {
+fn slow_check(w: &Kamaji) -> support::daemon::Background {
     w.events("app", &[ev("todo", 5)]);
     w.watch_wait(&[]);
     w.fake("app", "sleep", "3\n");
@@ -156,7 +156,7 @@ fn slow_check(w: &Watchd) -> support::daemon::Background {
 fn killed_during_check() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         let mut c = Checks::default();
         let client = slow_check(&w);
         kill(w.daemon_pid(), libc::SIGKILL);
@@ -174,10 +174,10 @@ fn killed_during_check() -> &'static Checks {
 fn leftover_socket() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
-        std::fs::create_dir_all(&w.watchd).unwrap();
-        std::fs::write(w.watchd.join("daemon.sock"), "").unwrap();
+        std::fs::create_dir_all(&w.kamaji).unwrap();
+        std::fs::write(w.kamaji.join("daemon.sock"), "").unwrap();
         w.events("app", &[ev("todo", 5)]);
         let run = w.watch_wait(&[]);
         c.check(
@@ -192,11 +192,11 @@ fn leftover_socket() -> &'static Checks {
 fn log_size() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
-        std::fs::create_dir_all(&w.watchd).unwrap();
+        std::fs::create_dir_all(&w.kamaji).unwrap();
         let lines: String = (1..=12000).map(|number| format!("{number}\n")).collect();
-        std::fs::write(w.watchd.join("watchd.log"), lines).unwrap();
+        std::fs::write(w.kamaji.join("kamaji.log"), lines).unwrap();
         w.events("app", &[ev("todo", 5)]);
         w.watch(&[]);
         c.check(
@@ -211,7 +211,7 @@ fn log_size() -> &'static Checks {
 fn sigterm_during_check() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_real_wait();
+        let w = Kamaji::with_real_wait();
         let mut c = Checks::default();
         let client = slow_check(&w);
         let pid = w.daemon_pid();
@@ -234,7 +234,7 @@ fn sigterm_during_check() -> &'static Checks {
 fn network_down() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let nc = w.env.dir.join("bin/nc");
         w.events("app", &[ev("todo", 5)]);
@@ -264,15 +264,15 @@ fn network_down() -> &'static Checks {
 /// The state folder of a daemon of an older format: a hub watch of the session, a watch of session
 /// `s8` that the current format cannot read, an event in the inbox that the session did not get, a
 /// session whose watch the user stopped, and the files that a format change keeps.
-fn old_state(w: &Watchd, format: Option<&str>) {
+fn old_state(w: &Kamaji, format: Option<&str>) {
     for folder in ["watches", "sessions", "inbox"] {
-        std::fs::create_dir_all(w.watchd.join(folder)).unwrap();
+        std::fs::create_dir_all(w.kamaji.join(folder)).unwrap();
     }
     if let Some(format) = format {
-        std::fs::write(w.watchd.join("format"), format!("{format}\n")).unwrap();
+        std::fs::write(w.kamaji.join("format"), format!("{format}\n")).unwrap();
     }
-    std::fs::write(w.watchd.join("daemon.lock"), "").unwrap();
-    std::fs::write(w.watchd.join("watchd.log"), "old line\n").unwrap();
+    std::fs::write(w.kamaji.join("daemon.lock"), "").unwrap();
+    std::fs::write(w.kamaji.join("kamaji.log"), "old line\n").unwrap();
     let id = w.session_id();
     // `role` and `first_role` make this version-4 watch readable.
     let watch = json!({
@@ -280,27 +280,27 @@ fn old_state(w: &Watchd, format: Option<&str>) {
         "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": id, "ended_prs": [],
     });
     // A readable file in `watches/` tests the later reset path, which keeps readable watches.
-    std::fs::write(w.watchd.join("watches/app.json"), watch.to_string()).unwrap();
+    std::fs::write(w.kamaji.join("watches/app.json"), watch.to_string()).unwrap();
     let old = json!({
         "version": 4, "key": "old", "slug": "app", "repo": w.env.repo, "mode": "hub", "prs": [],
         "session": "s8", "ended_prs": [],
     });
-    std::fs::write(w.watchd.join("watches/old.json"), old.to_string()).unwrap();
+    std::fs::write(w.kamaji.join("watches/old.json"), old.to_string()).unwrap();
     let session = json!({"version": 4, "harness_pid": w.session_pid(), "harness_gone_at": null});
-    std::fs::write(w.watchd.join(format!("sessions/{id}.json")), session.to_string()).unwrap();
-    std::fs::write(w.watchd.join("sessions/stopped.json"), session.to_string()).unwrap();
+    std::fs::write(w.kamaji.join(format!("sessions/{id}.json")), session.to_string()).unwrap();
+    std::fs::write(w.kamaji.join("sessions/stopped.json"), session.to_string()).unwrap();
     let other = json!({"version": 4, "harness_pid": std::process::id(), "harness_gone_at": null});
-    std::fs::write(w.watchd.join("sessions/s8.json"), other.to_string()).unwrap();
+    std::fs::write(w.kamaji.join("sessions/s8.json"), other.to_string()).unwrap();
     let routed = ev("pipeline", 5).replacen('}', r#","row":1}"#, 1);
-    std::fs::write(w.watchd.join("inbox/app.jsonl"), format!("{routed}\n")).unwrap();
+    std::fs::write(w.kamaji.join("inbox/app.jsonl"), format!("{routed}\n")).unwrap();
 }
 
 fn entry_count(folder: &Path) -> usize {
     std::fs::read_dir(folder).map_or(0, |entries| entries.count())
 }
 
-fn format_of(w: &Watchd) -> String {
-    std::fs::read_to_string(w.watchd.join("format"))
+fn format_of(w: &Kamaji) -> String {
+    std::fs::read_to_string(w.kamaji.join("format"))
         .unwrap_or_default()
         .trim()
         .to_string()
@@ -309,7 +309,7 @@ fn format_of(w: &Watchd) -> String {
 fn format_change() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         old_state(&w, Some("4"));
         w.fake(
@@ -323,11 +323,11 @@ fn format_change() -> &'static Checks {
             "1 5 1 old line yes",
             format!(
                 "{} {} {} {} {}",
-                entry_count(&w.watchd.join("watches")),
+                entry_count(&w.kamaji.join("watches")),
                 format_of(&w),
                 w.log_count("state reset: format 4 to 5"),
                 w.log().lines().next().unwrap_or_default(),
-                yes_no(w.watchd.join("daemon.lock").exists())
+                yes_no(w.kamaji.join("daemon.lock").exists())
             ),
         );
         let again = w.run(w.as_session(w.wait_command(), "s8", std::process::id()));
@@ -406,10 +406,10 @@ fn inode_of(path: &Path) -> u64 {
 }
 
 /// The inodes of the lock, the PID file, and the socket, and the first log line.
-fn kept_entries(w: &Watchd) -> String {
+fn kept_entries(w: &Kamaji) -> String {
     let inodes: Vec<String> = ["daemon.lock", "daemon.pid", "daemon.sock"]
         .iter()
-        .map(|name| inode_of(&w.watchd.join(name)).to_string())
+        .map(|name| inode_of(&w.kamaji.join(name)).to_string())
         .collect();
     format!("{} {}", inodes.join(" "), w.log().lines().next().unwrap_or_default())
 }
@@ -418,7 +418,7 @@ fn kept_entries(w: &Watchd) -> String {
 fn live_upgrade() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let copy = copy_binary(&w);
         w.run(watch_copy(&w, &copy, &[]));
@@ -426,7 +426,7 @@ fn live_upgrade() -> &'static Checks {
         wait_for(10, || w.rounds_of("app") >= 1 && w.waiting(&w.session_id()));
         let old = w.daemon_pid();
         let kept = kept_entries(&w);
-        std::fs::write(w.watchd.join("format"), "4\n").unwrap();
+        std::fs::write(w.kamaji.join("format"), "4\n").unwrap();
         install_copy(&copy);
         wait_for(10, || w.log_count("state reset: format 4 to 5") == 1);
         w.events("app", &[ev("todo", 7)]);
@@ -463,20 +463,20 @@ fn a_live_upgrade_the_daemon_keeps_the_lock_pid_socket_and_log() {
 
 #[test]
 fn a_missing_format_file_is_a_format_change() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     old_state(&w, None);
 
     let run = w.run(w.as_session(w.wait_command(), "s8", std::process::id()));
 
     assert_eq!(run.code, 1, "{}", run.err);
-    assert_eq!(entry_count(&w.watchd.join("watches")), 1);
+    assert_eq!(entry_count(&w.kamaji.join("watches")), 1);
     assert_eq!(format_of(&w), "5");
     assert_eq!(w.log_count("state reset: format none to 5"), 1, "{}", w.log());
 }
 
 #[test]
 fn a_new_state_folder_gets_the_format_file_and_no_reset() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     assert_eq!(w.watch(&[]).code, 0);
 
@@ -541,7 +541,7 @@ fn network_down_no_client_error_watch_stays() {
 
 #[test]
 fn a_new_session_id_of_the_same_harness_process_after_an_upgrade_gets_the_upgrade_error() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     old_state(&w, Some("4"));
     let mut command = w.as_session(w.wait_command(), "cleared", std::process::id());
     command.arg("--inherit-watches");
@@ -554,7 +554,7 @@ fn a_new_session_id_of_the_same_harness_process_after_an_upgrade_gets_the_upgrad
 
 #[test]
 fn a_watch_after_an_upgrade_removes_the_upgrade_error() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     old_state(&w, Some("4"));
 
     assert_eq!(w.watch(&[]).code, 0);
@@ -566,10 +566,10 @@ fn a_watch_after_an_upgrade_removes_the_upgrade_error() {
 
 #[test]
 fn the_daemon_start_removes_the_folders_of_unfinished_forge_rounds() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.watch(&[]);
     w.stop_daemon();
-    let round = w.watchd.join("rounds/app-1");
+    let round = w.kamaji.join("rounds/app-1");
     std::fs::create_dir_all(&round).unwrap();
 
     w.watch(&[]);

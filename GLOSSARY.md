@@ -1,6 +1,6 @@
 # Glossary
 
-The terms of `watchd`, its skills, and its integrations. Each concept has one name. The code, the
+The terms of `kamaji`, its skills, and its integrations. Each concept has one name. The code, the
 docs, the skills, and the integrations use only these names. The code name is in backticks where it
 differs from the term.
 
@@ -11,9 +11,9 @@ GitLab-specific files use GitLab words.
 
 | Term     | Definition                                                                                   |
 | -------- | -------------------------------------------------------------------------------------------- |
-| `watchd` | The program. One binary with the daemon, the forge checks, and the client commands.          |
-| daemon   | The one long-running `watchd daemon` process for each user. It does all the work.            |
-| client   | A process of any other `watchd` command. It sends one request to the daemon. Code-only term. |
+| `kamaji` | The program. One binary with the daemon, the forge checks, and the client commands.          |
+| daemon   | The one long-running `kamaji daemon` process for each user. It does all the work.            |
+| client   | A process of any other `kamaji` command. It sends one request to the daemon. Code-only term. |
 | forge    | The server that hosts the repo, its pull requests, and its CI. GitLab now.                   |
 
 ## Agents and sessions
@@ -21,7 +21,7 @@ GitLab-specific files use GitLab words.
 | Term            | Definition                                                                                                                                                  |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | harness         | The program that runs sessions, for example Claude Code                                                                                                     |
-| integration     | The folder that connects one harness to watchd (`integrations/<harness>/`)                                                                                  |
+| integration     | The folder that connects one harness to kamaji (`integrations/<harness>/`)                                                                                  |
 | harness process | One running harness in a pane                                                                                                                               |
 | session         | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
 | agent           | A session with a role: `hub`, `mine`, `theirs`, or `bot`                                                                                                    |
@@ -66,8 +66,8 @@ GitLab-specific files use GitLab words.
 | own target      | The open PRs of the user with no worktree                                                                                  |
 | key             | The ID of a target and of its watch                                                                                        |
 | watch           | A session that gets the events of one key. The daemon starts and ends it from the state of the work (`Watch`, `watches/`). |
-| waiter          | The `watchd wait` client of a session. It blocks until the session has events.                                             |
-| follower        | A `watchd follow` client: the herdr plugin, the band, the Rex pane                                                         |
+| waiter          | The `kamaji wait` client of a session. It blocks until the session has events.                                             |
+| follower        | A `kamaji follow` client: the herdr plugin, the band, the Rex pane                                                         |
 | replace         | A second session takes the watch of a key from the first session                                                           |
 | inherit         | After `/clear`, the new session gets the watches of the old session of the same harness process                            |
 | end             | A watch stops for good, for example after the end of its PRs or its session                                                |
@@ -98,22 +98,22 @@ GitLab-specific files use GitLab words.
 
 | Term            | Definition                                                                                                                 |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| event           | One change on the forge that a check finds, or a notice of watchd. Its kind is an event kind.                              |
-| notice          | An event with a free-text detail for the hub, from watchd and not from the forge. It tells the user about an unusual case. |
+| event           | One change on the forge that a check finds, or a notice of kamaji. Its kind is an event kind.                              |
+| notice          | An event with a free-text detail for the hub, from kamaji and not from the forge. It tells the user about an unusual case. |
 | inbox           | The events of a key that no waiter took yet                                                                                |
 | delivery        | The daemon gives the inbox to the waiter. Then the harness wakes the agent.                                                |
 | wake set        | The event kinds that wake the agent of a role                                                                              |
 | handled event   | An event that the daemon or the router acted on with no agent. It becomes an Info row.                                     |
 | pending item    | An open point that waits for an action. The daemon or the agent must act on it.                                            |
 | row             | One line of a report or a view, in one section: Needs you, Agent, or Info                                                  |
-| report          | What an agent tells watchd about its actions. It gives the rows.                                                           |
+| report          | What an agent tells kamaji about its actions. It gives the rows.                                                           |
 | view            | The display data of one key, for the sidebar and the band                                                                  |
 | worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`)                                                         |
 | PR status       | The display text of one PR in the view (`pr_status`)                                                                       |
 | sidebar         | The herdr sidebar                                                                                                          |
 | band            | The Claude Code strip above the prompt that draws the view                                                                 |
 | artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.         |
-| link            | A URL that watchd derives for a branch: PR, pipeline, and ticket                                                           |
+| link            | A URL that kamaji derives for a branch: PR, pipeline, and ticket                                                           |
 | stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.            |
 | event log       | The file of the events and the router actions (`events.jsonl`)                                                             |
 
@@ -131,19 +131,19 @@ GitLab-specific files use GitLab words.
 
 ## Workflow model
 
-`watchd` computes the phase from facts. The agent classifies the work and sets the kind. Each term
+`kamaji` computes the phase from facts. The agent classifies the work and sets the kind. Each term
 answers one question. The config defines the kinds and the workflow phases, so their names are not
 here.
 
 | Term                          | Definition                                                                                                                                                                            |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ownership                     | Whose code the work is: `mine` (I push) or `theirs` (I give feedback). It is also the role of a work agent. `mine` work ends with a PR or a report. `theirs` work ends with feedback. |
-| kind                          | What sort of work it is: a list of workflow phases in the config. `watchd kind` sets it. `theirs` work has none.                                                                      |
+| kind                          | What sort of work it is: a list of workflow phases in the config. `kamaji kind` sets it. `theirs` work has none.                                                                      |
 | `classify`                    | The step where the agent picks the kind of a new work. If the kind is not obvious, it asks the user.                                                                                  |
 | entry phase                   | The first phase of a kind                                                                                                                                                             |
 | phase                         | Where the work is now: a workflow phase or a PR phase. The agent never reports it. A hub has no phase.                                                                                |
 | workflow phase                | A phase that the config defines, in `[phases.<name>]`                                                                                                                                 |
-| PR phase                      | `watching`, `stopped`, or `done`. watchd defines it.                                                                                                                                  |
+| PR phase                      | `watching`, `stopped`, or `done`. kamaji defines it.                                                                                                                                  |
 | `watching`, `stopped`, `done` | The PR phases: a watch runs, the watch ended while PRs are open, all PRs ended                                                                                                        |
 | task counter                  | The patterns `task` and `done_task` of a phase. They count the tasks of its newest file.                                                                                              |
 | progress                      | The result of a task counter: the done and total tasks (`N/M`)                                                                                                                        |

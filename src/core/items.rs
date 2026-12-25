@@ -96,7 +96,7 @@ pub fn daemon_item(n: u64, key: String, event: &Event, now: i64) -> Item {
     }
 }
 
-/// The item of an asked row that has no item of the forge. `watchd route --row` and the next hub
+/// The item of an asked row that has no item of the forge. `kamaji route --row` and the next hub
 /// session find the ask by its row, and only an item keeps a row.
 pub fn ask_item(route: &str, number: u64) -> String {
     format!("ask:{route}:{number}")

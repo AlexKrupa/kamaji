@@ -3,7 +3,7 @@
 # - harness <pane>: prints the harness of the agent in <pane>. If the pane has no agent, prints an
 #   error and returns 1.
 # - agent_adapter <harness>: prints the path of the <integrations>/*/agent.sh whose `harness` output
-#   is <harness>. <integrations> is $AGENT_INTEGRATIONS, else integrations/ of the watchd folder.
+#   is <harness>. <integrations> is $AGENT_INTEGRATIONS, else integrations/ of the kamaji folder.
 #   If no adapter matches, prints an error and returns 1.
 # - agent_default_harness: prints the harness of the only <integrations>/*/agent.sh. With 0 or 2 or
 #   more adapters, prints an error that asks for --harness and returns 1.

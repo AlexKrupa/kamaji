@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use support::{PIPELINES, Run, TestEnv, URL};
 
-fn watchd(env: &TestEnv, args: &[&str]) -> Run {
+fn kamaji(env: &TestEnv, args: &[&str]) -> Run {
     Run::of(env.command().env("TMPDIR", &env.dir).args(args).output().unwrap())
 }
 
@@ -39,7 +39,7 @@ fn pr_show_prints_the_fields_of_a_pr_url() {
     let env = TestEnv::new();
     add_pr(&env);
 
-    let run = watchd(&env, &["pr", "show", &format!("{URL}/5/diffs?tab=x#note_1")]);
+    let run = kamaji(&env, &["pr", "show", &format!("{URL}/5/diffs?tab=x#note_1")]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     let shown: Value = serde_json::from_str(&run.out).unwrap();
@@ -58,9 +58,9 @@ fn pr_show_takes_a_number_and_a_branch() {
     add_pr(&env);
     lookup_gives(&env, &[5]);
 
-    let number = watchd(&env, &["pr", "show", "5"]);
-    let reference = watchd(&env, &["pr", "show", "!5"]);
-    let branch = watchd(&env, &["pr", "show", "ABC-1/foo"]);
+    let number = kamaji(&env, &["pr", "show", "5"]);
+    let reference = kamaji(&env, &["pr", "show", "!5"]);
+    let branch = kamaji(&env, &["pr", "show", "ABC-1/foo"]);
 
     assert_eq!(
         (iid(&number), iid(&reference), iid(&branch)),
@@ -81,8 +81,8 @@ fn pr_show_finds_the_pr_of_a_pipeline_and_of_a_job() {
     env.fixture("pipeline_70", r#"{"id": 70, "ref": "ABC-1/foo"}"#);
     env.fixture("job_81", r#"{"id": 81, "ref": "ABC-1/foo"}"#);
 
-    let pipeline = watchd(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
-    let job = watchd(&env, &["pr", "show", &format!("{JOBS}/81")]);
+    let pipeline = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
+    let job = kamaji(&env, &["pr", "show", &format!("{JOBS}/81")]);
 
     assert_eq!((iid(&pipeline), iid(&job)), (5.into(), 5.into()));
 }
@@ -94,8 +94,8 @@ fn pr_show_reads_the_number_from_the_ref_of_a_pr_pipeline() {
     env.fixture("pipeline_70", r#"{"id": 70, "ref": "refs/merge-requests/5/head"}"#);
     env.fixture("pipeline_71", r#"{"id": 71, "ref": "refs/merge-requests/5/merge"}"#);
 
-    let head = watchd(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
-    let merge = watchd(&env, &["pr", "show", &format!("{PIPELINES}/71")]);
+    let head = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
+    let merge = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/71")]);
 
     assert_eq!((iid(&head), iid(&merge)), (5.into(), 5.into()));
     assert!(!env.calls().contains("source_branch="), "{}", env.calls());
@@ -106,16 +106,16 @@ fn pr_show_exits_2_with_the_ref_when_no_pr_is_open() {
     let env = TestEnv::new();
     env.fixture("pipeline_70", r#"{"id": 70, "ref": "dev/x"}"#);
 
-    let pipeline = watchd(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
-    let branch = watchd(&env, &["pr", "show", "ABC-9/none"]);
+    let pipeline = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
+    let branch = kamaji(&env, &["pr", "show", "ABC-9/none"]);
 
     assert_eq!(
         (pipeline.code, pipeline.err.as_str()),
-        (2, "watchd: no open MR for branch 'dev/x'")
+        (2, "kamaji: no open MR for branch 'dev/x'")
     );
     assert_eq!(
         (branch.code, branch.err.as_str()),
-        (2, "watchd: no open MR for branch 'ABC-9/none'")
+        (2, "kamaji: no open MR for branch 'ABC-9/none'")
     );
 }
 
@@ -124,7 +124,7 @@ fn pr_show_exits_3_with_each_open_pr_of_the_branch() {
     let env = TestEnv::new();
     lookup_gives(&env, &[5, 6]);
 
-    let run = watchd(&env, &["pr", "show", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "show", "ABC-1/foo"]);
 
     assert_eq!(run.code, 3);
     assert!(run.err.contains("!5: T5") && run.err.contains("!6: T6"), "{}", run.err);
@@ -133,12 +133,12 @@ fn pr_show_exits_3_with_each_open_pr_of_the_branch() {
 #[test]
 fn pr_show_has_an_exit_code_for_each_kind_of_error() {
     let mut env = TestEnv::new();
-    let bad_url = watchd(&env, &["pr", "show", "https://gitlab.example.com/group/sub/app"]);
+    let bad_url = kamaji(&env, &["pr", "show", "https://gitlab.example.com/group/sub/app"]);
     env.set_env("MOCK_FAIL", "projects/*/merge_requests/5");
     env.set_env("MOCK_FAIL_MSG", "glab: 403 Forbidden (HTTP 403)");
-    let forbidden = watchd(&env, &["pr", "show", "5"]);
+    let forbidden = kamaji(&env, &["pr", "show", "5"]);
     env.set_env("MOCK_FAIL_MSG", "dial tcp: no such host");
-    let network = watchd(&env, &["pr", "show", "5"]);
+    let network = kamaji(&env, &["pr", "show", "5"]);
 
     assert_eq!(bad_url.code, 1, "{}", bad_url.err);
     assert_eq!(forbidden.code, 4, "{}", forbidden.err);
@@ -176,7 +176,7 @@ fn pr_fetch_moves_the_local_branch_to_the_remote_tip() {
     let (env, other) = fetch_env();
     let tip = push_commit(&env, &other);
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-1/foo"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(
@@ -192,7 +192,7 @@ fn pr_fetch_creates_a_missing_branch_with_its_upstream() {
     let (env, _) = fetch_env();
     env.git(&env.repo, &["branch", "-q", "-D", "ABC-1/foo"]);
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-1/foo"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     let upstream = env.git(&env.repo, &["rev-parse", "--abbrev-ref", "ABC-1/foo@{upstream}"]);
@@ -208,7 +208,7 @@ fn pr_fetch_moves_the_files_of_the_worktree_that_has_the_branch() {
     env.git(&other, &["add", "new.txt"]);
     let tip = push_commit(&env, &other);
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-1/foo"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(env.git(&linked, &["rev-parse", "HEAD"]), tip);
@@ -225,7 +225,7 @@ fn pr_fetch_changes_nothing_when_the_branch_is_at_the_remote_tip() {
     // git refuses to move a branch whose worktree folder is gone.
     std::fs::remove_dir_all(&linked).unwrap();
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-1/foo"]);
 
     assert_eq!((run.code, run.err.as_str()), (0, ""));
     assert_eq!(head_of(&env, "ABC-1/foo"), tip);
@@ -238,7 +238,7 @@ fn pr_fetch_keeps_local_commits_on_top_of_the_remote_tip() {
     env.commit(&env.repo, "local");
     let before = head_of(&env, "ABC-1/foo");
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-1/foo"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(head_of(&env, "ABC-1/foo"), before);
@@ -252,13 +252,13 @@ fn pr_fetch_fails_for_a_diverged_branch_and_does_not_move_it() {
     let before = head_of(&env, "ABC-1/foo");
     let tip = push_commit(&env, &other);
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-1/foo"]);
 
     assert_eq!(
         (run.code, run.err.as_str()),
         (
             1,
-            "watchd: local ABC-1/foo and origin/ABC-1/foo diverged, reconcile them and re-run"
+            "kamaji: local ABC-1/foo and origin/ABC-1/foo diverged, reconcile them and re-run"
         )
     );
     assert_eq!(head_of(&env, "ABC-1/foo"), before);
@@ -269,7 +269,7 @@ fn pr_fetch_fails_for_a_diverged_branch_and_does_not_move_it() {
 fn pr_fetch_fails_for_a_branch_that_is_not_on_the_remote() {
     let (env, _) = fetch_env();
 
-    let run = watchd(&env, &["pr", "fetch", "ABC-9/none"]);
+    let run = kamaji(&env, &["pr", "fetch", "ABC-9/none"]);
 
     assert_eq!(run.code, 1);
     assert!(run.err.contains("ABC-9/none"), "{}", run.err);
@@ -312,7 +312,7 @@ fn failed_logs_shows_the_other_jobs_when_one_has_no_trace() {
     );
     write_trace(&env, 4, "$ make docs\nall good\n");
 
-    let run = watchd(&env, &["pipeline", "failed-logs", "70"]);
+    let run = kamaji(&env, &["pipeline", "failed-logs", "70"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     let list = run.out.split("\n\n== job ").next().unwrap();
@@ -349,7 +349,7 @@ fn failed_logs_saves_the_full_trace_and_prints_its_end() {
     let trace: String = (1..=300).map(|line| format!("line {line}\n")).collect();
     write_trace(&env, 1, &trace);
 
-    let run = watchd(&env, &["pipeline", "failed-logs", "70"]);
+    let run = kamaji(&env, &["pipeline", "failed-logs", "70"]);
 
     let file = env.dir.join("gl-trace-1.log");
     assert!(
@@ -368,9 +368,9 @@ fn failed_logs_retries_after_a_network_error() {
     env.set_env("MOCK_FAIL_MSG", "glab: 502 Bad Gateway (HTTP 502)");
     env.set_env("MOCK_FAIL_TIMES", "1");
 
-    let once = watchd(&env, &["pipeline", "failed-logs", "70"]);
+    let once = kamaji(&env, &["pipeline", "failed-logs", "70"]);
     env.set_env("MOCK_FAIL_TIMES", "9");
-    let always = watchd(&env, &["pipeline", "failed-logs", "70"]);
+    let always = kamaji(&env, &["pipeline", "failed-logs", "70"]);
 
     assert_eq!((once.code, once.out.as_str()), (0, "[]"), "{}", once.err);
     assert_eq!(always.code, 5, "{}", always.err);
@@ -380,8 +380,8 @@ fn failed_logs_retries_after_a_network_error() {
 fn a_wrong_command_prints_the_usage() {
     let env = TestEnv::new();
 
-    let pr = watchd(&env, &["pr", "show"]);
-    let pipeline = watchd(&env, &["pipeline", "failed-logs", "x"]);
+    let pr = kamaji(&env, &["pr", "show"]);
+    let pipeline = kamaji(&env, &["pipeline", "failed-logs", "x"]);
 
     assert_eq!(pr.code, 1);
     assert!(pr.err.contains("pr show <URL | number | branch>"), "{}", pr.err);

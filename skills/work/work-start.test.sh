@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks work-start.sh with real git repos, the real shared bin/ scripts, and fake herdr, glab,
-# git-spice, and watchd.
+# git-spice, and kamaji.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -95,17 +95,17 @@ printf 'start-fake'  >>"$MOCK_LOG"
 printf ' [%s]' "$@" >>"$MOCK_LOG"
 echo >>"$MOCK_LOG"
 EOF
-# Fake watchd: the real program runs `pr fetch`, which needs no daemon. `submit-after-turn` writes
+# Fake kamaji: the real program runs `pr fetch`, which needs no daemon. `submit-after-turn` writes
 # its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of
 # `config get kinds` (default: one kind), and MOCK_CONFIG_FAIL is its error. MOCK_PR is the output of
 # `pr show` (default: no open PR).
-REAL_WATCHD=${WATCHD:-$HOME/.local/bin/watchd}
-export REAL_WATCHD
-cat >"$tmp/bin/watchd" <<'EOF'
+REAL_KAMAJI=${KAMAJI:-$HOME/.local/bin/kamaji}
+export REAL_KAMAJI
+cat >"$tmp/bin/kamaji" <<'EOF'
 #!/bin/sh
-[ "$1 $2" != "pr fetch" ] || exec "$REAL_WATCHD" "$@"
+[ "$1 $2" != "pr fetch" ] || exec "$REAL_KAMAJI" "$@"
 if [ "$1" = submit-after-turn ]; then
-  if [ -n "${MOCK_SUBMIT_FAIL:-}" ]; then echo "watchd: $MOCK_SUBMIT_FAIL" >&2; exit 1; fi
+  if [ -n "${MOCK_SUBMIT_FAIL:-}" ]; then echo "kamaji: $MOCK_SUBMIT_FAIL" >&2; exit 1; fi
   shift
   { printf '%s\n' "$@"; cat; } >"$MOCK_SUBMIT"
   exit 0
@@ -118,15 +118,15 @@ fi
 if [ "$*" = "artifact --folders" ]; then printf 'specs\nplans\nreviews\n'; exit 0; fi
 if [ "$*" = artifacts-root ]; then echo "$HOME/.ai/work"; exit 0; fi
 if [ "$*" = "config get kinds" ]; then
-  if [ -n "${MOCK_CONFIG_FAIL:-}" ]; then echo "watchd: $MOCK_CONFIG_FAIL" >&2; exit 1; fi
+  if [ -n "${MOCK_CONFIG_FAIL:-}" ]; then echo "kamaji: $MOCK_CONFIG_FAIL" >&2; exit 1; fi
   printf '%s' "${MOCK_KINDS-fix design build}"; exit 0
 fi
-printf 'watchd %s\n' "$*" >>"$MOCK_LOG"
+printf 'kamaji %s\n' "$*" >>"$MOCK_LOG"
 if [ "$*" = "config get bots.authors" ]; then printf 'renovate\ndependabot\n'; exit 0; fi
 pwd -P >"$MOCK_LOG.folder"
 EOF
 chmod +x "$tmp/bin/herdr" "$tmp/bin/git-spice" "$tmp/bin/glab" \
-  "$tmp/bin/start-fake" "$tmp/bin/watchd"
+  "$tmp/bin/start-fake" "$tmp/bin/kamaji"
 # Fake integrations. The fake adapter prints --fake-name, the title, then the flags, one on each
 # line, and refuses a flag that is not --model or --effort. Its skill line is "SKILL", then each
 # argument in angle brackets. start-fake marks the sandbox start command of the folder. The plain
@@ -156,7 +156,7 @@ ln -s "$tmp/integrations/fake" "$tmp/two/fake"
 : >"$tmp/integrations/fake/start-fake.test.sh"
 chmod +x "$tmp/integrations/fake/agent.sh" "$tmp/two/plain/agent.sh"
 export PATH="$tmp/bin:$PATH" TMPDIR="$tmp" HERDR_ENV=1 \
-  WATCHD="$tmp/bin/watchd" AGENT_INTEGRATIONS="$tmp/integrations"
+  KAMAJI="$tmp/bin/kamaji" AGENT_INTEGRATIONS="$tmp/integrations"
 unset NONO_CAP_FILE REX_SESSION
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$tmp/gitconfig"
 git config --global user.name tester
@@ -185,7 +185,7 @@ fresh_repo() {
   : >"$MOCK_LOG"
 }
 
-classify_line="Before the entry phase, read \`$(cd "$here/../.." && pwd -P)/references/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
+classify_line="Before the entry phase, read \`$(cd "$here/../.." && pwd -P)/references/workflow.md\` and run \`classify\`, then record the kind with \`kamaji kind <kind>\`."
 
 # run <stdin> <args...>: runs work-start.sh in ${cwd:-$work}. If $summary is set, it goes on
 # fd 3. Sets $out, $err, $code.
@@ -260,9 +260,9 @@ $classify_line --wait --until working --until blocked --timeout 10000" "$(grep -
 check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo-wt-p1" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "new: sets the role mine in the new worktree" "watchd work
-watchd role mine $tmp/wt-path" \
-  "$(grep '^watchd' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
+check "new: sets the role mine in the new worktree" "kamaji work
+kamaji role mine $tmp/wt-path" \
+  "$(grep '^kamaji' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
 # New mode, default base: a trunk that is not main.
 fresh_repo dev/x
@@ -284,7 +284,7 @@ check "no ticket: the slug text is the session name" \
   "herdr agent start fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name Fix README typo" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
-# The ticket URL comes from the config of watchd, not from a flag.
+# The ticket URL comes from the config of kamaji, not from a flag.
 fresh_repo
 run 'fix it' ABC-7 'Fix it' --ticket-url 'https://t/browse/{key}'
 check "--ticket-url: usage error" "1 work-start: unknown option: --ticket-url" "$code $err"
@@ -426,7 +426,7 @@ fresh_repo
 MOCK_START_FAIL='boom' run p ABC-0 'typo'
 check "start fails: exit 1" 1 "$code"
 
-# Stack mode: a stacked branch in the same worktree, then `watchd submit-after-turn`.
+# Stack mode: a stacked branch in the same worktree, then `kamaji submit-after-turn`.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 summary=s cwd="$d/linked" run $'ABC-2\n\nFix `x` in "$HOME"' ABC-2 'Second part'
@@ -457,14 +457,14 @@ Summary of the previous session:
 s" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 check "stack: no worktree create" "" "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "stack: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "stack: sets the role mine" "watchd work
-watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "stack: sets the role mine" "kamaji work
+kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_SUBMIT_FAIL='no agent in pane wL:p1' summary=s cwd="$d/linked" run p ABC-2 'Second part'
 check "stack, submit fails: exit 1" 1 "$code"
-check "stack, submit fails: the errors" "watchd: no agent in pane wL:p1
+check "stack, submit fails: the errors" "kamaji: no agent in pane wL:p1
 work-start: the prompt is not submitted (branch ABC-2/second-part stays)" "$err"
 
 # Stack tops above the current branch.
@@ -526,7 +526,7 @@ Done: foo.
 Open: bar." "$(cat "$MOCK_SUBMIT" | tail -n +5)"
 check "stack handoff: no PR lookup with --pr" "" "$(grep '^pr show' "$MOCK_LOG")"
 
-# Stack mode: PR from watchd, no related files.
+# Stack mode: PR from kamaji, no related files.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_PR='{"iid":7,"web_url":"https://gl/x/-/merge_requests/7"}' HOME="$tmp/home$n" \
@@ -705,9 +705,9 @@ herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep -E '^(git-spice|herdr worktree create)' "$MOCK_LOG")"
 check "existing: main not moved" "$before" "$(git -C "$work" rev-parse main)"
 check "existing: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "existing: sets the role mine in the worktree" "watchd work
-watchd role mine $tmp/wt-path" \
-  "$(grep '^watchd' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
+check "existing: sets the role mine in the worktree" "kamaji work
+kamaji role mine $tmp/wt-path" \
+  "$(grep '^kamaji' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
 fresh_repo
 push_branch ABC-5/review-me
@@ -769,7 +769,7 @@ push_branch ABC-5/review-me
 before=$(git -C "$work" rev-parse ABC-5/review-me)
 run p ABC-5 --branch ABC-5/review-me
 check "existing diverged: exit 1" 1 "$code"
-check "existing diverged: message" "work-start: cannot update ABC-5/review-me: watchd: local \
+check "existing diverged: message" "work-start: cannot update ABC-5/review-me: kamaji: local \
 ABC-5/review-me and origin/ABC-5/review-me diverged, reconcile them and re-run" "$err"
 check "existing diverged: branch not moved" "$before" "$(git -C "$work" rev-parse ABC-5/review-me)"
 check "existing diverged: no herdr call" "" "$(side_calls | grep '^herdr')"
@@ -809,7 +809,7 @@ touch "$d/old/draft.txt"
 MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing merged head with local changes: exit 1" 1 "$code"
 check "existing merged head with local changes: the diverged error" "work-start: cannot update \
-renovate/foo: watchd: local renovate/foo and origin/renovate/foo diverged, reconcile them \
+renovate/foo: kamaji: local renovate/foo and origin/renovate/foo diverged, reconcile them \
 and re-run" "$err"
 check "existing merged head with local changes: branch not moved" \
   "$old_head" "$(git -C "$work" rev-parse renovate/foo)"
@@ -822,7 +822,7 @@ before=$(git -C "$work" rev-parse renovate/foo)
 MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing diverged local commit: exit 1" 1 "$code"
 check "existing diverged local commit: the diverged error" "work-start: cannot update \
-renovate/foo: watchd: local renovate/foo and origin/renovate/foo diverged, reconcile them \
+renovate/foo: kamaji: local renovate/foo and origin/renovate/foo diverged, reconcile them \
 and re-run" "$err"
 check "existing diverged local commit: branch not moved" \
   "$before" "$(git -C "$work" rev-parse renovate/foo)"
@@ -1024,9 +1024,9 @@ run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track --skill revie
 check "existing with --skill: exit 0" 0 "$code"
 check "existing with --skill: the prompt is the adapter skill line and the classify line" \
   $'SKILL <review-pr> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
-check "existing with --skill and no PR: sets the role mine" "watchd work
-watchd role mine" \
-  "$(grep '^watchd' "$MOCK_LOG")"
+check "existing with --skill and no PR: sets the role mine" "kamaji work
+kamaji role mine" \
+  "$(grep '^kamaji' "$MOCK_LOG")"
 fresh_repo
 push_branch ABC-5/review-me
 run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track \
@@ -1065,17 +1065,17 @@ fresh_repo
 push_branch ABC-5/bump-it
 run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5
 check "role bot: exit 0" 0 "$code"
-check "role bot: sets the role, no kind" "watchd work
-watchd role bot" \
-  "$(grep '^watchd' "$MOCK_LOG")"
+check "role bot: sets the role, no kind" "kamaji work
+kamaji role bot" \
+  "$(grep '^kamaji' "$MOCK_LOG")"
 check "role bot: the prompt has the classify line, no watch line" \
   $'SKILL <bump> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review-me
 run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
 check "role theirs: exit 0" 0 "$code"
-check "role theirs: sets the role, no kind" $'watchd work\nwatchd role theirs' \
-  "$(grep '^watchd' "$MOCK_LOG")"
+check "role theirs: sets the role, no kind" $'kamaji work\nkamaji role theirs' \
+  "$(grep '^kamaji' "$MOCK_LOG")"
 check "role theirs: no PR lookup" "" "$(grep '^glab' "$MOCK_LOG")"
 check "role theirs: the prompt has no classify line and no watch line" \
   'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
@@ -1083,8 +1083,8 @@ fresh_repo
 push_branch ABC-5/debug-it
 run '' 'Debug it' --branch ABC-5/debug-it --no-track --role mine --skill debug https://g/mr/5
 check "role mine with skill: exit 0" 0 "$code"
-check "role mine with skill: sets the role, no kind" "watchd work
-watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "role mine with skill: sets the role, no kind" "kamaji work
+kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 check "role mine with skill: the classify line, no watch line" \
   $'SKILL <debug> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
@@ -1099,9 +1099,9 @@ fresh_repo
 push_branch ABC-5/own
 MOCK_PR=$(pr_of tester) MOCK_GLAB_USER=Tester run 'task' 'Own' --branch ABC-5/own --no-track
 check "PR of the user: exit 0" 0 "$code"
-check "PR of the user: sets the role mine, case-insensitive" "watchd work
-watchd role mine" \
-  "$(grep '^watchd' "$MOCK_LOG")"
+check "PR of the user: sets the role mine, case-insensitive" "kamaji work
+kamaji role mine" \
+  "$(grep '^kamaji' "$MOCK_LOG")"
 check "PR of the user: looks up the PR of the branch" \
   "pr show ABC-5/own" "$(grep '^pr show' "$MOCK_LOG")"
 check "PR of the user: the classify line, no watch line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
@@ -1110,8 +1110,8 @@ push_branch ABC-5/bump
 MOCK_PR=$(pr_of Renovate-Bot) MOCK_GLAB_USER=tester run 'task' 'Bump' --branch ABC-5/bump \
   --no-track
 check "PR of a bot: exit 0" 0 "$code"
-check "PR of a bot: sets the role bot, no kind" "watchd role bot" \
-  "$(grep '^watchd [rk]' "$MOCK_LOG")"
+check "PR of a bot: sets the role bot, no kind" "kamaji role bot" \
+  "$(grep '^kamaji [rk]' "$MOCK_LOG")"
 check "PR of a bot: the prompt has the classify line, no watch line" \
   $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
@@ -1120,43 +1120,43 @@ MOCK_PR=$(pr_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/revie
   --no-track --skill review-pr https://g/mr/5
 check "PR of another person: exit 0" 0 "$code"
 check "PR of another person: sets the role theirs, no kind" \
-  'watchd role theirs' "$(grep '^watchd [rk]' "$MOCK_LOG")"
+  'kamaji role theirs' "$(grep '^kamaji [rk]' "$MOCK_LOG")"
 check "PR of another person: the prompt has no watch line" \
   'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/no-user
 MOCK_PR=$(pr_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track
-check "PR with no glab user: sets the role mine" "watchd work
-watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "PR with no glab user: sets the role mine" "kamaji work
+kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 fresh_repo
 push_branch ABC-5/no-pr
 MOCK_GLAB_USER=tester run 'task' 'No PR' --branch ABC-5/no-pr --no-track
 check "no PR: no user lookup" "" "$(grep '^glab api' "$MOCK_LOG")"
 
-# --ticket-title: `watchd work` gets the title in each mode.
+# --ticket-title: `kamaji work` gets the title in each mode.
 fresh_repo
 run 'task' ABC-7 'Add login' --ticket-title 'Add login form'
-check "new with a ticket title: watchd work has the title" \
-  "watchd work --title Add login form" "$(grep '^watchd work' "$MOCK_LOG")"
+check "new with a ticket title: kamaji work has the title" \
+  "kamaji work --title Add login form" "$(grep '^kamaji work' "$MOCK_LOG")"
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-8 'Next part' --ticket-title 'Next part'
-check "stack with a ticket title: watchd work has the title" \
-  "watchd work --title Next part" "$(grep '^watchd work' "$MOCK_LOG")"
+check "stack with a ticket title: kamaji work has the title" \
+  "kamaji work --title Next part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-9 'Other part' --split --ticket-title 'Other part'
-check "split with a ticket title: watchd work has the title" \
-  "watchd work --title Other part" "$(grep '^watchd work' "$MOCK_LOG")"
+check "split with a ticket title: kamaji work has the title" \
+  "kamaji work --title Other part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 push_branch ABC-5/titled
 MOCK_GLAB_USER=tester run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'
-check "existing with a ticket title: watchd work has the title" \
-  "watchd work --title Titled" "$(grep '^watchd work' "$MOCK_LOG")"
+check "existing with a ticket title: kamaji work has the title" \
+  "kamaji work --title Titled" "$(grep '^kamaji work' "$MOCK_LOG")"
 
 fresh_repo
 run 'task' 'Fix typo'
-check "no role: sets the role mine" "watchd work
-watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
+check "no role: sets the role mine" "kamaji work
+kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 check "no role: the prompt is stdin and the classify line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 MOCK_KINDS='' run 'task' 'Fix typo'
@@ -1169,7 +1169,7 @@ check "no kinds in the config, stack mode: no line about a workflow" 0 \
   "$(grep -c 'entry phase' "$MOCK_SUBMIT")"
 fresh_repo
 MOCK_CONFIG_FAIL='bad key' run 'task' ABC-2 'Fix typo'
-check "invalid config: exit 1 with its error" "1 work-start: watchd: bad key" "$code $err"
+check "invalid config: exit 1 with its error" "1 work-start: kamaji: bad key" "$code $err"
 check "invalid config: no branch" no "$(has_branch ABC-2/fix-typo)"
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_CONFIG_FAIL='bad key' summary=s cwd="$d/linked" run 'task' ABC-2 'Next part'

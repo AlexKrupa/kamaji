@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The notifications, the sidebar values, and the worktree order of the daemon `watchd`. This
-# file is transport only: it reads the lines of `watchd follow` and makes the herdr calls. The
+# The notifications, the sidebar values, and the worktree order of the daemon `kamaji`. This
+# file is transport only: it reads the lines of `kamaji follow` and makes the herdr calls. The
 # decisions are in sidebar.jq, order.jq, and the notify.jq that the Rex watch pane also uses. The
 # jq files are pure.
 #
@@ -9,10 +9,10 @@
 #        watch.sh ensure    start a detached follower unless one runs
 #        watch.sh startup   forget the written tokens, then ensure
 #
-# `watchd follow` sends the sidebar state first: the watches with their live state, the status
+# `kamaji follow` sends the sidebar state first: the watches with their live state, the status
 # values of each agent, and the state of each worktree by path. Then one line for each new event log
 # line and each sidebar change. Each event log line has an id.
-# State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-watchd/:
+# State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-kamaji/:
 #   reader         the id of the last event log line read
 #   tokens.json    the tokens written to each workspace
 #   follower       touched when the follower starts: a newer watch.sh makes it start again
@@ -21,9 +21,9 @@ set -u
 
 root=${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")" && pwd)}
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
-state_dir=$state_home/herdr-watchd
+state_dir=$state_home/herdr-kamaji
 notify_dir=$root/../../lib/notify
-watchd=${WATCHD:-$HOME/.local/bin/watchd}
+kamaji=${KAMAJI:-$HOME/.local/bin/kamaji}
 
 mkdir -p "$state_dir"
 
@@ -149,11 +149,11 @@ sidebar_at=0
 
 # With --once, the pass ends at the first pause after the first line, else when the daemon closes
 # the socket or watch.sh changes. Not a coproc: bash unsets the coproc variables when the process
-# exits, and `watchd follow` exits at once while the daemon restarts.
+# exits, and `kamaji follow` exits at once while the daemon restarts.
 pass() { # pass [--once]
   local batch=() line got=0 status id fd pid args=(follow)
   if id=$(last_id); then args+=(--after "$id"); fi
-  exec {fd}< <(exec "$watchd" "${args[@]}" 2>/dev/null)
+  exec {fd}< <(exec "$kamaji" "${args[@]}" 2>/dev/null)
   pid=$!
   while :; do
     IFS= read -r -t 0.5 line <&"$fd"

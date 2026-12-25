@@ -71,7 +71,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
                 return add_row(&daemon, &target, format!("{branch}: job {name}: {text}"), &url).await;
             }
             WaitEnd::Stopped => {
-                let text = format!("{branch}: job {name}: watchd stopped before the job ended");
+                let text = format!("{branch}: job {name}: kamaji stopped before the job ended");
                 return add_row(&daemon, &target, text, &url).await;
             }
         };
@@ -226,7 +226,7 @@ mod tests {
                 store,
                 Box::new(FakeForge {
                     dir: fake.clone(),
-                    forge_dir: base.join("watchd/forge"),
+                    forge_dir: base.join("kamaji/forge"),
                 }),
                 Box::new(FakeWorkspaces { dir: fake }),
                 crate::cable::Cables::new(dirs).0,

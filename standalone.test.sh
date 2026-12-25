@@ -2,7 +2,7 @@
 # Proves that the repo depends on no file outside it: copies it to a temporary folder, sets an empty
 # home folder, and runs all shell tests there. Also fails if a file has a path of the setup, or uses a
 # workflow phase, a kind, or a skill of the setup by its name. The setup is the personal configuration
-# that uses watchd. The herdr test and the `/work` test need the program, so this script builds it.
+# that uses kamaji. The herdr test and the `/work` test need the program, so this script builds it.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,7 +23,7 @@ else
 fi
 
 # The test configuration has the phases, the kinds, and the skills of the workflow. `review` is also a
-# route and a report label of watchd.
+# route and a report label of kamaji.
 workflow="$root/tests/support/workflow.toml"
 phases=$(sed -nE 's/^\[phases\.(.+)\]$/\1/p; /^\[kinds\]$/,/^$/s/^([a-z-]+) = .*/\1/p' "$workflow" |
   grep -vx review)
@@ -31,22 +31,22 @@ workflow_skills=$(sed -nE 's/^skill = "(.+)"$/\1/p' "$workflow")
 other_skills="android-capture android-compose-preview bump debug-gitlab deslop develop diagram
 documenting draft-ticket fix-pr git-fixup gitlab gradle handoff kotlin mine-claude-sessions mine-prs
 review-diff review-pr"
-# Also words of watchd: a route, a forge, and the built-in artifact. As a skill, they have a "/" before
+# Also words of kamaji: a route, a forge, and the built-in artifact. As a skill, they have a "/" before
 # the name or "skill" next to it.
-watchd_words="bump gitlab handoff"
+kamaji_words="bump gitlab handoff"
 
 # Usage: names_in <mode> <name>... -- <path>... Prints the lines that use one of the names, with no
 # tests. Mode "phases": a quoted string in code. Mode "skills": also a name in backticks, a slash
 # command, or a name next to the word "skill".
 names_in() {
-  WATCHD_WORDS=$watchd_words perl -MFile::Find -e '
+  KAMAJI_WORDS=$kamaji_words perl -MFile::Find -e '
     my $mode = shift;
     my (@names, @files);
     while (defined(my $name = shift)) { last if $name eq "--"; push @names, $name }
     find({ no_chdir => 1, wanted => sub {
       push @files, $_ if -f && !m{\.test\.|/tests/};
     } }, @ARGV);
-    my %own = map { $_ => 1 } split " ", $ENV{WATCHD_WORDS};
+    my %own = map { $_ => 1 } split " ", $ENV{KAMAJI_WORDS};
     my $any = join "|", map quotemeta, @names;
     my $free = join "|", map quotemeta, grep { !$own{$_} } @names;
     my $use = $mode eq "phases"
@@ -76,7 +76,7 @@ else
 fi
 
 cargo build -q --locked --manifest-path "$here/Cargo.toml" || exit 1
-cp "$here/target/debug/watchd" "$tmp/home/.local/bin/watchd"
+cp "$here/target/debug/kamaji" "$tmp/home/.local/bin/kamaji"
 
 export root tmp
 run_test() {
@@ -95,8 +95,8 @@ export -f run_test
 # The variables of the user's session and setup must not reach the tests.
 find "$root" -name '*.test.sh' ! -path "$root/standalone.test.sh" -print0 -o \
   -path '*/integrations/herdr/tests/test.sh' -print0 |
-  env -u WATCHD -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u AGENT_INTEGRATIONS \
-    HOME="$tmp/home" WATCHD_ROOT="$root" \
+  env -u KAMAJI -u CLAUDE_CONFIG_DIR -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u AGENT_INTEGRATIONS \
+    HOME="$tmp/home" KAMAJI_ROOT="$root" \
     xargs -0 -P 4 -I{} bash -c 'run_test "$1"' _ {} || fail=1
 
 exit $fail

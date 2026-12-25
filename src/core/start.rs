@@ -33,7 +33,7 @@ pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) 
             ..start(Role::Hub, None, false)
         });
     }
-    // A worktree that `watchd work` did not start has its stack branches as its work.
+    // A worktree that `kamaji work` did not start has its stack branches as its work.
     let mut state = state.clone();
     state.ensure_work(0);
     let work = state.active_work()?;

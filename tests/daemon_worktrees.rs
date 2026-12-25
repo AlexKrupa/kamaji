@@ -6,17 +6,17 @@ use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use support::Checks;
-use support::daemon::{Watchd, end, sleep, wait_for};
+use support::daemon::{Kamaji, end, sleep, wait_for};
 
-fn repos(w: &Watchd) -> String {
-    let path = w.watchd.join("repos.json");
+fn repos(w: &Kamaji) -> String {
+    let path = w.kamaji.join("repos.json");
     match path.exists() {
         true => support::read_json(&path)["repos"].to_string(),
         false => "[]".to_string(),
     }
 }
 
-fn sidebar_lines(w: &Watchd) -> Vec<Value> {
+fn sidebar_lines(w: &Kamaji) -> Vec<Value> {
     let text = std::fs::read_to_string(w.env.dir.join("follow.out")).unwrap_or_default();
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -29,7 +29,7 @@ const STACK: &str = r#"{"name":"main","ups":[{"name":"a"}]}
 {"name":"b","current":true,"down":{"name":"a"}}
 "#;
 
-fn stacked_worktree(w: &Watchd) -> PathBuf {
+fn stacked_worktree(w: &Kamaji) -> PathBuf {
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     w.env
@@ -38,14 +38,14 @@ fn stacked_worktree(w: &Watchd) -> PathBuf {
     wt
 }
 
-fn spice_calls(w: &Watchd) -> usize {
+fn spice_calls(w: &Kamaji) -> usize {
     w.env.calls_with("git-spice").lines().count()
 }
 
 fn local_state() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let wt = stacked_worktree(&w);
         w.env.fake_spice(&wt, STACK);
@@ -117,7 +117,7 @@ fn local_state_follows_git_spice() {
     }
 }
 
-fn path_without_spice(w: &Watchd) -> String {
+fn path_without_spice(w: &Kamaji) -> String {
     std::fs::remove_file(w.env.dir.join("bin/git-spice")).unwrap();
     let git = Command::new("which").arg("git").output().unwrap();
     let git = PathBuf::from(String::from_utf8_lossy(&git.stdout).trim_end());
@@ -133,7 +133,7 @@ fn path_without_spice(w: &Watchd) -> String {
 
 #[test]
 fn worktrees_of_a_repo_share_one_git_spice_call_and_the_trunk_gets_none() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (_, work) = origin(&w);
     let (a, b) = (w.env.dir.join("wt-a"), w.env.dir.join("wt-b"));
     w.env
@@ -159,7 +159,7 @@ fn worktrees_of_a_repo_share_one_git_spice_call_and_the_trunk_gets_none() {
 
 #[test]
 fn local_state_without_git_spice_data() {
-    let mut w = Watchd::new();
+    let mut w = Kamaji::new();
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     w.env
@@ -184,7 +184,7 @@ fn local_state_without_git_spice_data() {
 
 #[test]
 fn local_state_uses_canonical_paths() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.commit(&w.env.repo, "one");
     let canonical = w.env.dir.join("w t");
     let symlinked = PathBuf::from(canonical.to_str().unwrap().replacen("/private/", "/", 1));
@@ -205,7 +205,7 @@ fn local_state_uses_canonical_paths() {
 fn client_folder() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let follow = w.follower(&w.env.dir);
         c.check("client folder: a folder outside git adds nothing", "[]", repos(&w));
@@ -245,7 +245,7 @@ fn client_folder_drops_a_gone_repo() {
 
 #[test]
 fn daemon_start_adds_the_repo_of_each_watch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let watch = json!({
         "version": 5, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
         "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": w.session_id(),
@@ -258,7 +258,7 @@ fn daemon_start_adds_the_repo_of_each_watch() {
     end(follow);
 }
 
-fn origin(w: &Watchd) -> (PathBuf, PathBuf) {
+fn origin(w: &Kamaji) -> (PathBuf, PathBuf) {
     let dir = &w.env.dir;
     w.env.git(dir, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
     w.env.git(dir, &["clone", "-q", "origin.git", "pusher"]);
@@ -270,32 +270,32 @@ fn origin(w: &Watchd) -> (PathBuf, PathBuf) {
     (pusher, dir.join("work"))
 }
 
-fn push(w: &Watchd, pusher: &Path, message: &str) {
+fn push(w: &Kamaji, pusher: &Path, message: &str) {
     w.env.commit(pusher, message);
     w.env.git(pusher, &["push", "-q", "origin", "main"]);
 }
 
 /// A managed repo fetches only while it has a watch.
-fn watch_in(w: &Watchd, folder: &Path) {
+fn watch_in(w: &Kamaji, folder: &Path) {
     let mut watch = w.watch_command(&[]);
     watch.current_dir(folder);
     let run = w.run(watch);
     assert_eq!(run.code, 0, "{}", run.err);
 }
 
-fn head(w: &Watchd, folder: &Path) -> String {
+fn head(w: &Kamaji, folder: &Path) -> String {
     w.env.git(folder, &["rev-parse", "HEAD"])
 }
 
-fn pull_lines(w: &Watchd) -> usize {
-    let text = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+fn pull_lines(w: &Kamaji) -> usize {
+    let text = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
     text.lines()
         .filter(|line| line.contains(r#""kind":"pull-blocked""#))
         .count()
 }
 
-fn items(w: &Watchd, key: &str) -> String {
-    let path = w.watchd.join(format!("items/{key}.json"));
+fn items(w: &Kamaji, key: &str) -> String {
+    let path = w.kamaji.join(format!("items/{key}.json"));
     match path.exists() {
         true => {
             let items = support::read_json(&path)["items"].clone();
@@ -314,8 +314,8 @@ fn items(w: &Watchd, key: &str) -> String {
 fn managed_loop() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let mut w = Watchd::new();
-        w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+        let mut w = Kamaji::new();
+        w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
         let mut c = Checks::default();
         let (pusher, work) = origin(&w);
         let follow = w.follower(&w.env.dir);
@@ -364,8 +364,8 @@ fn managed_loop_fetches_and_fast_forwards() {
 
 #[test]
 fn managed_loop_with_no_agent_does_not_fetch() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let (pusher, work) = origin(&w);
     let follow = w.follower(&w.env.dir);
     w.client_in(&work, &["status"]);
@@ -381,8 +381,8 @@ fn managed_loop_with_no_agent_does_not_fetch() {
 
 #[test]
 fn managed_loop_without_origin_head() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let (_, work) = origin(&w);
     w.env.git(&work, &["remote", "set-head", "origin", "-d"]);
     w.env.git(&work, &["switch", "-q", "-c", "b"]);
@@ -403,8 +403,8 @@ fn managed_loop_without_origin_head() {
 
 #[test]
 fn managed_loop_waits_for_the_network() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let (_, work) = origin(&w);
     w.env.git(
         &work,
@@ -424,7 +424,7 @@ fn managed_loop_waits_for_the_network() {
 
 #[test]
 fn managed_loop_wakes_for_a_new_hub() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (pusher, work) = origin(&w);
     let follow = w.follower(&w.env.dir);
     w.client_in(&work, &["status"]);
@@ -442,8 +442,8 @@ fn managed_loop_wakes_for_a_new_hub() {
 
 #[test]
 fn local_state_has_the_conflict_with_main() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let (pusher, work) = origin(&w);
     let wt = w.env.dir.join("wt");
     w.env
@@ -465,7 +465,7 @@ fn local_state_has_the_conflict_with_main() {
     end(follow);
 }
 
-fn commit_f(w: &Watchd, folder: &Path, text: &str) {
+fn commit_f(w: &Kamaji, folder: &Path, text: &str) {
     std::fs::write(folder.join("f"), text).unwrap();
     w.env.git(folder, &["commit", "-q", "-am", text]);
 }
@@ -477,8 +477,8 @@ const LOWER_AND_UPPER: &str = r#"{"name":"main","ups":[{"name":"lower"}]}
 
 #[test]
 fn merged_lower_branch_leaves_the_conflict_test() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let (pusher, work) = origin(&w);
     commit_f(&w, &pusher, "1\n2\n3\n4\n5\n");
     w.env.git(&pusher, &["push", "-q", "origin", "main"]);
@@ -510,8 +510,8 @@ fn merged_lower_branch_leaves_the_conflict_test() {
 
 #[test]
 fn merged_branch_of_a_lookup_leaves_the_conflict_test() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let (pusher, work) = origin(&w);
     let wb = w.env.dir.join("wb");
     w.env
@@ -536,13 +536,13 @@ fn merged_branch_of_a_lookup_leaves_the_conflict_test() {
     end(follow);
 }
 
-fn pr_lines(w: &Watchd, number: u64) -> usize {
+fn pr_lines(w: &Kamaji, number: u64) -> usize {
     let flag = format!("--pr {number}");
     w.args().lines().filter(|line| line.contains(&flag)).count()
 }
 
-fn checked_worktree(w: &mut Watchd) -> (PathBuf, Child) {
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+fn checked_worktree(w: &mut Kamaji) -> (PathBuf, Child) {
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wt = stacked_worktree(w);
     w.env.fake_spice(&wt, STACK);
     let follow = w.follower(&w.env.dir);
@@ -552,7 +552,7 @@ fn checked_worktree(w: &mut Watchd) -> (PathBuf, Child) {
 
 #[test]
 fn checks_without_an_agent() {
-    let mut w = Watchd::new();
+    let mut w = Kamaji::new();
     let (wt, follow) = checked_worktree(&mut w);
 
     wait_for(10, || pr_lines(&w, 12) > 0);
@@ -564,7 +564,7 @@ fn checks_without_an_agent() {
 
 #[test]
 fn checks_of_a_worktree_stop_after_merge() {
-    let mut w = Watchd::new();
+    let mut w = Kamaji::new();
     let (wt, follow) = checked_worktree(&mut w);
     let key = format!("app-{}", support::hash12(&wt));
     wait_for(10, || pr_lines(&w, 12) > 0);
@@ -614,7 +614,7 @@ const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change"
 {"name":"main","ups":[{"name":"4"},{"name":"3a"}]}
 "#;
 
-fn fork_worktree(w: &Watchd) -> PathBuf {
+fn fork_worktree(w: &Kamaji) -> PathBuf {
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     for branch in ["1", "2", "3", "3a", "4"] {
@@ -627,15 +627,15 @@ fn fork_worktree(w: &Watchd) -> PathBuf {
     wt
 }
 
-fn sidebar_phase(w: &Watchd, wt: &Path) -> Value {
+fn sidebar_phase(w: &Kamaji, wt: &Path) -> Value {
     let last = sidebar_lines(w).last().cloned().unwrap_or(Value::Null);
     last["worktrees"][wt.to_str().unwrap()]["phase"].clone()
 }
 
 #[test]
 fn a_watch_continues_for_the_branch_of_a_fork_that_the_merge_split() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wt = fork_worktree(&w);
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["kind", "change"]);
@@ -671,8 +671,8 @@ fn a_watch_continues_for_the_branch_of_a_fork_that_the_merge_split() {
 
 #[test]
 fn an_open_fork_branch_keeps_its_checks_after_a_sync_detaches_head() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wt = fork_worktree(&w);
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["kind", "change"]);
@@ -707,7 +707,7 @@ fn an_open_fork_branch_keeps_its_checks_after_a_sync_detaches_head() {
 
 #[test]
 fn poke_of_a_key_with_no_target_ends_with_the_round() {
-    let w = Watchd::with_real_wait();
+    let w = Kamaji::with_real_wait();
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let follow = w.follower(&w.env.dir);
@@ -731,7 +731,7 @@ fn comment(number: u64, item: &str) -> String {
 fn hub_items() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let mut w = Watchd::new();
+        let mut w = Kamaji::new();
         let mut c = Checks::default();
         let (wt, follow) = checked_worktree(&mut w);
         let key = format!("app-{}", support::hash12(&wt));
@@ -739,7 +739,7 @@ fn hub_items() -> &'static Checks {
 
         w.events(&key, &[comment(12, "comment:1")]);
         wait_for(10, || items(&w, "app") == "comment:1");
-        let logged = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+        let logged = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
         c.check(
             "no agent: the event of a worktree is a hub item, not a hub inbox line",
             "comment:1 [] 1",
@@ -771,7 +771,7 @@ fn hub_items() -> &'static Checks {
         let hub = w.start(w.wait_command());
         wait_for(5, || w.waiting(&w.session_id()));
         w.events(&key, &[comment(12, "comment:2")]);
-        let rows = || std::fs::read_to_string(w.watchd.join("items/app.rows")).unwrap_or_default();
+        let rows = || std::fs::read_to_string(w.kamaji.join("items/app.rows")).unwrap_or_default();
         let written = wait_for(10, || rows().contains(r#""item": "comment:2""#));
         c.check(
             "live hub: the item of a worktree with no agent goes to the hub rows, not to the hub",
@@ -820,7 +820,7 @@ fn hub_rows_get_the_items_of_a_worktree_without_agent() {
 
 #[test]
 fn route_match_of_a_worktree_without_agent_starts_from_the_main_checkout() {
-    let mut w = Watchd::new();
+    let mut w = Kamaji::new();
     w.env.write_config(
         "[ticket]\nplaceholder = \"ABC-0\"\n\n[routes.fix]\nmatch = { comment = \"^/agent fix\" }\nskill = \"fix\"\n",
     );
@@ -850,7 +850,7 @@ fn route_match_of_a_worktree_without_agent_starts_from_the_main_checkout() {
 
 #[test]
 fn no_live_hub_no_routing() {
-    let mut w = Watchd::new();
+    let mut w = Kamaji::new();
     let (wt, follow) = checked_worktree(&mut w);
     let key = format!("app-{}", support::hash12(&wt));
     wait_for(10, || pr_lines(&w, 12) > 0);
@@ -859,7 +859,7 @@ fn no_live_hub_no_routing() {
     wait_for(10, || items(&w, "app") == "comment:1");
 
     assert_eq!(items(&w, "app"), "comment:1");
-    assert!(!w.watchd.join("items/app.rows").exists());
+    assert!(!w.kamaji.join("items/app.rows").exists());
     end(follow);
 }
 
@@ -875,9 +875,9 @@ fn pushed(number: u64) -> String {
 fn worktree_agents() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let mut w = Watchd::new();
+        let mut w = Kamaji::new();
         let mut c = Checks::default();
-        w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+        w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
         let wt = stacked_worktree(&w);
         w.env.fake_spice(&wt, TWO_PRS);
         let follow = w.follower(&w.env.dir);
@@ -931,8 +931,8 @@ fn old_watch_command_with_pr_still_works() {
 
 #[test]
 fn worktree_with_no_agent_keeps_the_status_of_its_check() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let key = format!("app-{}", support::hash12(&wt));
@@ -955,8 +955,8 @@ fn worktree_with_no_agent_keeps_the_status_of_its_check() {
 
 #[test]
 fn worktree_whose_prs_go_away_loses_their_status() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let key = format!("app-{}", support::hash12(&wt));
@@ -982,7 +982,7 @@ fn worktree_whose_prs_go_away_loses_their_status() {
 
 #[test]
 fn watch_with_no_pr_in_the_main_worktree_on_a_feature_branch_is_an_author_watch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.commit(&w.env.repo, "one");
     w.env
         .git(&w.env.repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -999,15 +999,15 @@ fn watch_with_no_pr_in_the_main_worktree_on_a_feature_branch_is_an_author_watch(
     assert!(!w.has_watch("app"), "a hub watch of the main worktree");
 }
 
-fn reviews(w: &Watchd) -> Value {
-    let path = w.watchd.join("reviews.json");
+fn reviews(w: &Kamaji) -> Value {
+    let path = w.kamaji.join("reviews.json");
     match path.exists() {
         true => support::read_json(&path)["reviews"].clone(),
         false => json!([]),
     }
 }
 
-fn review_worktree(w: &Watchd, name: &str) -> PathBuf {
+fn review_worktree(w: &Kamaji, name: &str) -> PathBuf {
     let folder = w.env.dir.join(name);
     w.env.commit(&w.env.repo, "one");
     w.env.git(
@@ -1019,8 +1019,8 @@ fn review_worktree(w: &Watchd, name: &str) -> PathBuf {
 
 #[test]
 fn review_link_stays_after_the_agent_ends() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wr = review_worktree(&w, "r");
     let follow = w.follower(&w.env.dir);
     let key = format!("app-{}-review-20", support::hash12(&wr));
@@ -1048,8 +1048,8 @@ fn review_link_stays_after_the_agent_ends() {
 
 #[test]
 fn lookup_links_a_worktree_with_no_pr() {
-    let mut w = Watchd::new();
-    w.env.set_env("WATCHD_MANAGED_SECONDS", "0.2");
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let wb = review_worktree(&w, "b");
     std::fs::write(w.events.join("lookup-b"), "20\n").unwrap();
     let follow = w.follower(&w.env.dir);
@@ -1072,7 +1072,7 @@ fn lookup_links_a_worktree_with_no_pr() {
 
 #[test]
 fn follow_client_from_a_repo_adds_no_repo() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let follow = w.follower(&w.env.repo);
     w.local_rounds(2);
@@ -1083,7 +1083,7 @@ fn follow_client_from_a_repo_adds_no_repo() {
 
 #[test]
 fn role_is_kept_by_worktree_path() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = stacked_worktree(&w);
     let follow = w.follower(&w.env.dir);
 
@@ -1104,7 +1104,7 @@ fn role_is_kept_by_worktree_path() {
 
 #[test]
 fn local_round_keeps_a_role_set_during_the_round() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = stacked_worktree(&w);
     w.env.fake_spice(&wt, STACK);
     let follow = w.follower(&w.env.dir);
@@ -1125,7 +1125,7 @@ fn local_round_keeps_a_role_set_during_the_round() {
 
 #[test]
 fn progress_of_a_plan_comes_from_the_patterns_of_the_phase() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = stacked_worktree(&w);
     let plan = "### Task 1: A\n\n**Status:** done\n\n### Task 2: B\n\n**Blocked by:** 1 **Status:** done\n\n\
         ### Task 3: C\n\n**Status:** todo\n";
@@ -1146,7 +1146,7 @@ fn progress_of_a_plan_comes_from_the_patterns_of_the_phase() {
 
 #[test]
 fn phases_have_the_names_and_files_of_the_config() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_config_without_workflow(
         "[kinds]\nfeature = [\"think\", \"build\"]\n\n[phases.think]\nfolder = \"thoughts\"\n\n\
          [phases.build]\nstarts_on = \"commit\"\n",
@@ -1171,7 +1171,7 @@ fn phases_have_the_names_and_files_of_the_config() {
 
     assert_eq!(
         (unknown.code, unknown.err.as_str()),
-        (1, "watchd: unknown kind: change. Kinds: feature")
+        (1, "kamaji: unknown kind: change. Kinds: feature")
     );
     assert_eq!(known.code, 0, "{}", known.err);
     assert_eq!((committed, thinking), (json!("build"), json!("think")));
@@ -1179,7 +1179,7 @@ fn phases_have_the_names_and_files_of_the_config() {
 
 #[test]
 fn a_state_file_with_artifact_kinds_loads_with_its_phase_and_kind() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = stacked_worktree(&w);
     let draft = w.env.write_artifact("prs/d.md", "# Draft title\n");
     let gone = w.env.artifact_path("specs/gone.md");
@@ -1230,7 +1230,7 @@ fn a_state_file_with_artifact_kinds_loads_with_its_phase_and_kind() {
 
 #[test]
 fn a_config_with_no_workflow_gives_no_phase_and_no_files() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_config_without_workflow("");
     let wt = stacked_worktree(&w);
     let spec = w.env.write_artifact("specs/s.md", "# S\n");
@@ -1242,7 +1242,7 @@ fn a_config_with_no_workflow_gives_no_phase_and_no_files() {
 
     assert_eq!(
         (kind.code, kind.err.as_str()),
-        (1, "watchd: unknown kind: change. The watchd config has no kinds")
+        (1, "kamaji: unknown kind: change. The kamaji config has no kinds")
     );
     assert_eq!(recorded.code, 0, "{}", recorded.err);
     let state = w.worktree_state(&wt);
@@ -1252,7 +1252,7 @@ fn a_config_with_no_workflow_gives_no_phase_and_no_files() {
 
 #[test]
 fn a_review_recorded_before_its_file_exists_counts_after_the_write() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = stacked_worktree(&w);
     let review = w.env.artifact_path("reviews/r.md");
 
@@ -1269,7 +1269,7 @@ fn a_review_recorded_before_its_file_exists_counts_after_the_write() {
 
 #[test]
 fn a_work_whose_branch_is_deleted_with_no_pr_loses_its_phase() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = stacked_worktree(&w);
     let review = w.env.write_artifact("reviews/r.md", "# Review\n");
     let run = w.client_in(&wt, &["artifact", &review]);

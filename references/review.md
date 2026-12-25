@@ -50,7 +50,7 @@ Handle a `pushed` event first. Then the other events read the new code.
 ## Pushes
 
 1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch> <target_branch>`.
-   Do not use `watchd pr fetch`. After a force push, it stops. Do not move the local branch: the
+   Do not use `kamaji pr fetch`. After a force push, it stops. Do not move the local branch: the
    daemon moves it.
 2. If `new_head` is the last reviewed head, you reviewed this push already. Put its row in `agent`.
    Stop here.

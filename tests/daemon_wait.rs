@@ -5,11 +5,11 @@ use std::process::Command;
 use std::time::Instant;
 
 use serde_json::{Value, json};
-use support::daemon::{Watchd, end, ev, norow, wait_for};
+use support::daemon::{Kamaji, end, ev, norow, wait_for};
 
 /// Sends one request line to the daemon socket and returns the answer.
-fn raw_request(w: &Watchd, request: &Value) -> Value {
-    let mut stream = std::os::unix::net::UnixStream::connect(w.watchd.join("daemon.sock")).unwrap();
+fn raw_request(w: &Kamaji, request: &Value) -> Value {
+    let mut stream = std::os::unix::net::UnixStream::connect(w.kamaji.join("daemon.sock")).unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(15)))
         .unwrap();
@@ -21,7 +21,7 @@ fn raw_request(w: &Watchd, request: &Value) -> Value {
 
 #[test]
 fn watch_exits_0_at_once_and_writes_the_watch_with_the_session() {
-    let w = Watchd::with_real_wait();
+    let w = Kamaji::with_real_wait();
     let started = Instant::now();
 
     let run = w.watch(&[]);
@@ -35,7 +35,7 @@ fn watch_exits_0_at_once_and_writes_the_watch_with_the_session() {
 
 #[test]
 fn watch_reset_deletes_the_forge_state() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
     w.fake("app", "sleep", "5");
 
@@ -47,7 +47,7 @@ fn watch_reset_deletes_the_forge_state() {
 
 #[test]
 fn review_watch_has_the_theirs_role_with_no_worktree_role_and_the_mine_role_in_a_mine_worktree() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "sleep", "5");
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
@@ -62,7 +62,7 @@ fn review_watch_has_the_theirs_role_with_no_worktree_role_and_the_mine_role_in_a
 
 #[test]
 fn watch_with_no_review_in_a_mine_worktree_has_the_mine_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.fake(&w.author_key(), "sleep", "5");
     assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
 
@@ -73,7 +73,7 @@ fn watch_with_no_review_in_a_mine_worktree_has_the_mine_role() {
 
 #[test]
 fn wait_gives_the_events_of_all_keys_of_the_session_with_key_and_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
     w.events("app", &[ev("todo", 6)]);
     w.events(&review, &[ev("comment", 5)]);
@@ -99,7 +99,7 @@ fn wait_gives_the_events_of_all_keys_of_the_session_with_key_and_role() {
 
 #[test]
 fn wait_with_no_watch_exits_0_with_no_output_and_starts_no_daemon() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let started = Instant::now();
 
     let run = w.run(w.as_session(w.wait_command(), "new-session", w.session_pid()));
@@ -111,20 +111,20 @@ fn wait_with_no_watch_exits_0_with_no_output_and_starts_no_daemon() {
 
 #[test]
 fn wait_of_a_session_with_no_watch_writes_no_session_file() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
 
     let run = w.run(w.as_session(w.wait_command(), "new-session", w.session_pid()));
 
     assert_eq!((run.code, run.out.as_str(), run.err.as_str()), (0, "", ""));
-    assert!(!w.watchd.join("sessions/new-session.json").exists(), "{}", w.state());
+    assert!(!w.kamaji.join("sessions/new-session.json").exists(), "{}", w.state());
 }
 
 #[test]
 fn wait_after_a_permanent_error_exits_1_with_the_error_text() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.fake("app", "exit", "5\n");
-    w.fake("app", "err", "watchd: HTTP 403 on todos\n");
+    w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
     assert_eq!(w.watch(&[]).code, 0);
 
     let first = w.wait();
@@ -132,18 +132,18 @@ fn wait_after_a_permanent_error_exits_1_with_the_error_text() {
 
     assert_eq!(
         (first.code, first.err.as_str()),
-        (1, "watchd: hub watch app: HTTP 403 on todos")
+        (1, "kamaji: hub watch app: HTTP 403 on todos")
     );
     assert_eq!((second.code, second.out.as_str(), second.err.as_str()), (0, "", ""));
 }
 
 #[test]
 fn wait_after_an_error_with_events_in_the_inbox_gives_the_error_then_the_events() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.events("app", &[ev("todo", 5)]);
     assert_eq!(w.watch(&[]).code, 0);
     let filled = wait_for(10, || !w.inbox_of("app").is_empty());
-    w.fake("app", "err", "watchd: HTTP 403 on todos\n");
+    w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
     w.fake("app", "exit", "5\n");
     let ended = wait_for(10, || !w.has_watch("app"));
 
@@ -153,14 +153,14 @@ fn wait_after_an_error_with_events_in_the_inbox_gives_the_error_then_the_events(
     assert!(filled && ended, "{}", w.log());
     assert_eq!(
         (first.code, first.err.as_str()),
-        (1, "watchd: hub watch app: HTTP 403 on todos")
+        (1, "kamaji: hub watch app: HTTP 403 on todos")
     );
     assert_eq!((second.code, norow(&second.out)), (0, ev("todo", 5)), "{}", second.err);
 }
 
 #[test]
 fn wait_after_all_prs_merged_gives_the_merged_events() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = w.author_key();
     w.events(&author, &[ev("merged", 5)]);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
@@ -176,7 +176,7 @@ fn wait_after_all_prs_merged_gives_the_merged_events() {
 
 #[test]
 fn wait_adds_no_repo() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let other = w.env.dir.join("other");
     w.env.git_repo(&other, "https://gitlab.example.com/group/sub/other.git");
     let mut command = w.wait_command();
@@ -185,22 +185,22 @@ fn wait_adds_no_repo() {
     let run = w.run(command);
 
     assert_eq!(run.code, 0, "{}", run.err);
-    let repos = std::fs::read_to_string(w.watchd.join("repos.json")).unwrap_or_default();
+    let repos = std::fs::read_to_string(w.kamaji.join("repos.json")).unwrap_or_default();
     assert!(!repos.contains(other.to_str().unwrap()), "{repos}");
 }
 
 #[test]
 fn session_id_with_a_slash_is_an_error() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let run = w.run(w.as_session(w.watch_command(&[]), "a/b", w.session_pid()));
 
-    assert_eq!((run.code, run.err.as_str()), (1, "watchd: --session needs an ID"));
+    assert_eq!((run.code, run.err.as_str()), (1, "kamaji: --session needs an ID"));
 }
 
 #[test]
 fn the_daemon_answers_a_request_with_a_bad_session_id_with_the_error() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let follow = w.follower(&w.env.dir);
     let requests = [
         json!({"type": "wait", "session": "../x", "harness_pid": w.session_pid()}),
@@ -213,16 +213,16 @@ fn the_daemon_answers_a_request_with_a_bad_session_id_with_the_error() {
 
     let answers: Vec<Value> = requests.iter().map(|request| raw_request(&w, request)).collect();
 
-    let error = json!({"type": "error", "text": "watchd: --session needs an ID\n"});
+    let error = json!({"type": "error", "text": "kamaji: --session needs an ID\n"});
     assert_eq!(answers, [error.clone(), error.clone(), error]);
-    assert!(!w.watchd.join("x.json").exists());
+    assert!(!w.kamaji.join("x.json").exists());
     assert!(!w.has_watch("app"));
     end(follow);
 }
 
 #[test]
 fn subscribe_request_gets_the_error_text() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let follow = w.follower(&w.env.dir);
     let line = json!({
         "type": "subscribe", "key": "app", "slug": "app", "repo": w.env.repo, "mode": "hub",
@@ -234,14 +234,14 @@ fn subscribe_request_gets_the_error_text() {
 
     assert_eq!(
         answer,
-        json!({"type": "error", "text": "watchd: this watch client is older than the daemon. Start the watch again.\n"})
+        json!({"type": "error", "text": "kamaji: this watch client is older than the daemon. Start the watch again.\n"})
     );
     end(follow);
 }
 
 /// A `wait` of the session `id` with the harness process of the test session and
 /// `--inherit-watches`.
-fn inherit_wait(w: &Watchd, id: &str) -> Command {
+fn inherit_wait(w: &Kamaji, id: &str) -> Command {
     let mut command = w.as_session(w.wait_command(), id, w.session_pid());
     command.arg("--inherit-watches");
     command
@@ -249,7 +249,7 @@ fn inherit_wait(w: &Watchd, id: &str) -> Command {
 
 #[test]
 fn a_wait_with_a_new_id_and_the_same_harness_process_takes_the_watches_of_the_old_id() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
     let first = w.start(w.wait_command());
@@ -274,7 +274,7 @@ fn a_wait_with_a_new_id_and_the_same_harness_process_takes_the_watches_of_the_ol
 
 #[test]
 fn a_wait_with_a_new_id_and_the_same_harness_process_and_no_inherit_flag_makes_the_old_id_away() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
     let first = w.start(w.wait_command());
@@ -299,7 +299,7 @@ fn a_wait_with_a_new_id_and_the_same_harness_process_and_no_inherit_flag_makes_t
 
 #[test]
 fn an_inherit_wait_after_a_resume_takes_the_resumed_id_and_not_the_old_id() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
     let first = w.start(w.wait_command());
@@ -321,10 +321,10 @@ fn an_inherit_wait_after_a_resume_takes_the_resumed_id_and_not_the_old_id() {
 
 #[test]
 fn an_inherit_wait_takes_no_watch_of_an_away_session_with_the_same_harness_pid() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let old = w.session_id();
     assert_eq!(w.watch(&[]).code, 0);
-    let record = w.watchd.join(format!("sessions/{old}.json"));
+    let record = w.kamaji.join(format!("sessions/{old}.json"));
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let away =
         json!({"version": 5, "harness_pid": w.session_pid(), "harness_gone_at": now, "replaced": [], "ended": []});
@@ -342,7 +342,7 @@ fn an_inherit_wait_takes_no_watch_of_an_away_session_with_the_same_harness_pid()
 
 #[test]
 fn a_second_session_takes_the_key_and_the_first_gets_one_replaced_event() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
 
     let second = w.run(w.as_session(w.watch_command(&[]), "second", w.session_pid()));
@@ -361,7 +361,7 @@ fn a_second_session_takes_the_key_and_the_first_gets_one_replaced_event() {
 
 #[test]
 fn a_session_that_takes_its_key_back_gets_no_replaced_event() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
     let second = w.run(w.as_session(w.watch_command(&[]), "second", w.session_pid()));
     w.events("app", &[ev("todo", 5)]);
@@ -382,7 +382,7 @@ fn a_session_that_takes_its_key_back_gets_no_replaced_event() {
 
 #[test]
 fn watch_with_events_gets_only_those_kinds() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
     w.events(&review, &[ev("comment", 5), ev("pushed", 5)]);
 
@@ -394,23 +394,23 @@ fn watch_with_events_gets_only_those_kinds() {
 
 #[test]
 fn watch_with_a_kind_outside_the_role_exits_1_with_no_watch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
 
     let run = w.watch(&["--review", "--pr", "5", "--events", "todo"]);
 
     assert_eq!(run.code, 1);
-    let prefix = "watchd: --events todo: not a kind of the theirs role. Kinds: ";
+    let prefix = "kamaji: --events todo: not a kind of the theirs role. Kinds: ";
     assert!(run.err.starts_with(prefix), "{}", run.err);
-    assert!(!w.watchd.join(format!("watches/{review}.json")).exists());
+    assert!(!w.kamaji.join(format!("watches/{review}.json")).exists());
 }
 
 #[test]
 fn watch_without_events_field_gets_the_role_list() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
-    let path = w.watchd.join(format!("watches/{review}.json"));
+    let path = w.kamaji.join(format!("watches/{review}.json"));
     let mut watch = support::read_json(&path);
     watch.as_object_mut().unwrap().remove("events");
     std::fs::write(&path, watch.to_string()).unwrap();

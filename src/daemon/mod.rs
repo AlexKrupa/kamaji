@@ -49,8 +49,8 @@ use crate::submit::{self, Submit, SubmitTimes};
 use crate::view::View;
 use crate::workspaces::{Workspaces, workspaces_of};
 
-const LOCK_FD: &str = "WATCHD_LOCK_FD";
-const SOCKET_FD: &str = "WATCHD_SOCKET_FD";
+const LOCK_FD: &str = "KAMAJI_LOCK_FD";
+const SOCKET_FD: &str = "KAMAJI_SOCKET_FD";
 /// Short, so that a poke or a stop gets an answer in seconds.
 pub(crate) const INTERVAL_STEP: Duration = Duration::from_secs(2);
 
@@ -69,7 +69,7 @@ fn env_duration(name: &str) -> Option<Duration> {
 
 fn forge_of(dirs: &StateDirs) -> Box<dyn Forge> {
     #[cfg(feature = "test-support")]
-    if let Some(dir) = std::env::var_os("WATCHD_FAKE_FORGE").filter(|value| !value.is_empty()) {
+    if let Some(dir) = std::env::var_os("KAMAJI_FAKE_FORGE").filter(|value| !value.is_empty()) {
         return Box::new(crate::forge::fake::FakeForge {
             dir: dir.into(),
             forge_dir: dirs.forge.clone(),
@@ -233,17 +233,17 @@ impl Daemon {
             retries: std::sync::Mutex::new(JoinSet::new()),
             submits: std::sync::Mutex::new(JoinSet::new()),
             submit_times: SubmitTimes {
-                turn: env_duration("WATCHD_TURN_SECONDS").unwrap_or(Duration::from_secs(600)),
-                session: env_duration("WATCHD_SESSION_SECONDS").unwrap_or(Duration::from_secs(30)),
-                pause: env_duration("WATCHD_SUBMIT_PAUSE").unwrap_or(Duration::from_secs(2)),
+                turn: env_duration("KAMAJI_TURN_SECONDS").unwrap_or(Duration::from_secs(600)),
+                session: env_duration("KAMAJI_SESSION_SECONDS").unwrap_or(Duration::from_secs(30)),
+                pause: env_duration("KAMAJI_SUBMIT_PAUSE").unwrap_or(Duration::from_secs(2)),
             },
-            tick: env_duration("WATCHD_TICK").unwrap_or(Duration::from_secs(5)),
-            idle_seconds: env_seconds("WATCHD_IDLE_SECONDS", 600),
-            grace_seconds: env_seconds("WATCHD_GRACE_SECONDS", 1800),
-            test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
+            tick: env_duration("KAMAJI_TICK").unwrap_or(Duration::from_secs(5)),
+            idle_seconds: env_seconds("KAMAJI_IDLE_SECONDS", 600),
+            grace_seconds: env_seconds("KAMAJI_GRACE_SECONDS", 1800),
+            test_interval: env_duration("KAMAJI_MANAGED_SECONDS"),
             forge,
             workspaces,
-            retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
+            retry_interval: Duration::from_secs(env_seconds("KAMAJI_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
             cables,
@@ -972,7 +972,7 @@ impl Daemon {
             state.ensure_work(now);
             let dated = block_in_place(|| dated(&state.artifacts, &folders, file_time));
             let active_id = state.active_work().map(|work| work.id);
-            // A `watchd work` between the two locks makes another work active.
+            // A `kamaji work` between the two locks makes another work active.
             let (tasks, has_commits) = match active_id == Some(measured_id) {
                 true => (tasks, has_commits),
                 false => (None, false),
@@ -1529,28 +1529,28 @@ pub async fn main() -> i32 {
     let _ = std::env::set_current_dir("/");
     let dirs = StateDirs::from_env();
     let store = Store::new(dirs.clone());
-    if let Err(error) = std::fs::create_dir_all(&dirs.watchd) {
-        eprintln!("watchd: {}: {error}", dirs.watchd.display());
+    if let Err(error) = std::fs::create_dir_all(&dirs.kamaji) {
+        eprintln!("kamaji: {}: {error}", dirs.kamaji.display());
         return 1;
     }
     // The output goes to the log before the lock, so that the log has the errors from here on.
     let log = std::fs::OpenOptions::new().create(true).append(true).open(dirs.log());
     if let Err(error) = log.and_then(|log| redirect_output(&log)) {
-        eprintln!("watchd: {}: {error}", dirs.log().display());
+        eprintln!("kamaji: {}: {error}", dirs.log().display());
         return 1;
     }
     let lock = match take_lock(&dirs) {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(error) => {
-            eprintln!("watchd: {}: {error}", dirs.lock().display());
+            eprintln!("kamaji: {}: {error}", dirs.lock().display());
             return 1;
         }
     };
     // The folders come after the reset, so that a new state folder gets no reset.
     store.reset_on_format_change();
     if let Err(error) = store.ensure_dirs() {
-        eprintln!("watchd: {}: {error}", dirs.watchd.display());
+        eprintln!("kamaji: {}: {error}", dirs.kamaji.display());
         return 1;
     }
     store.trim_log();
@@ -1711,9 +1711,9 @@ mod tests {
         let file = std::fs::File::open("/dev/null").unwrap();
         keep_open(file.as_raw_fd()).unwrap();
         // SAFETY: no other test reads this variable.
-        unsafe { std::env::set_var("WATCHD_TEST_INHERITED_FD", file.as_raw_fd().to_string()) };
+        unsafe { std::env::set_var("KAMAJI_TEST_INHERITED_FD", file.as_raw_fd().to_string()) };
 
-        let fd = inherited_fd("WATCHD_TEST_INHERITED_FD").unwrap();
+        let fd = inherited_fd("KAMAJI_TEST_INHERITED_FD").unwrap();
 
         // SAFETY: fcntl on an open descriptor.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };

@@ -20,11 +20,11 @@ static NEXT_OUTPUT: AtomicUsize = AtomicUsize::new(0);
 /// checks wait for.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-pub struct Watchd {
+pub struct Kamaji {
     pub env: TestEnv,
     pub session: Child,
     pub events: PathBuf,
-    pub watchd: PathBuf,
+    pub kamaji: PathBuf,
     fake_forge: bool,
     _serial: MutexGuard<'static, ()>,
 }
@@ -68,7 +68,7 @@ pub fn is_daemon(pid: Option<u32>) -> bool {
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output()
         .unwrap();
-    String::from_utf8_lossy(&output.stdout).contains("watchd daemon")
+    String::from_utf8_lossy(&output.stdout).contains("kamaji daemon")
 }
 
 pub fn wait_for(seconds: u64, mut condition: impl FnMut() -> bool) -> bool {
@@ -152,13 +152,13 @@ impl Background {
     }
 }
 
-impl Watchd {
-    pub fn new() -> Watchd {
+impl Kamaji {
+    pub fn new() -> Kamaji {
         // A failed test leaves the lock poisoned: the next test can still run.
         let serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut env = TestEnv::new();
         // A short wait after each forge round, with no backoff.
-        env.set_env("WATCHD_MANAGED_SECONDS", "1");
+        env.set_env("KAMAJI_MANAGED_SECONDS", "1");
         let events = env.dir.join("events");
         std::fs::create_dir_all(&events).unwrap();
         let herdr = format!(
@@ -167,11 +167,11 @@ impl Watchd {
         );
         super::executable(&env.dir.join("bin/herdr"), &herdr);
         std::fs::create_dir_all(env.dir.join("workspaces")).unwrap();
-        let watchd = env.state.join("watchd");
-        Watchd {
+        let kamaji = env.state.join("kamaji");
+        Kamaji {
             session: session(),
             events,
-            watchd,
+            kamaji,
             env,
             fake_forge: true,
             _serial: serial,
@@ -179,16 +179,16 @@ impl Watchd {
     }
 
     /// The managed loops use the real waits: 120 s after a forge round.
-    pub fn with_real_wait() -> Watchd {
-        let mut watchd = Watchd::new();
-        watchd.env.remove_env("WATCHD_MANAGED_SECONDS");
-        watchd
+    pub fn with_real_wait() -> Kamaji {
+        let mut kamaji = Kamaji::new();
+        kamaji.env.remove_env("KAMAJI_MANAGED_SECONDS");
+        kamaji
     }
 
-    pub fn with_gitlab_forge() -> Watchd {
-        let mut watchd = Watchd::new();
-        watchd.fake_forge = false;
-        watchd
+    pub fn with_gitlab_forge() -> Kamaji {
+        let mut kamaji = Kamaji::new();
+        kamaji.fake_forge = false;
+        kamaji
     }
 
     pub fn session_pid(&self) -> u32 {
@@ -200,22 +200,22 @@ impl Watchd {
     }
 
     pub fn command(&self) -> Command {
-        self.command_of(super::watchd_binary())
+        self.command_of(super::kamaji_binary())
     }
 
     pub fn command_of(&self, program: &Path) -> Command {
         let mut command = self.env.command_of(program);
-        for name in ["WATCHD_FAKE_FORGE", "WATCHD_IDLE_SECONDS", "WATCHD_FORGE_SAVE"] {
+        for name in ["KAMAJI_FAKE_FORGE", "KAMAJI_IDLE_SECONDS", "KAMAJI_FORGE_SAVE"] {
             command.env_remove(name);
         }
         if self.fake_forge {
-            command.env("WATCHD_FAKE_FORGE", &self.events);
+            command.env("KAMAJI_FAKE_FORGE", &self.events);
         }
         command
-            .env("WATCHD_TICK", "0.2")
+            .env("KAMAJI_TICK", "0.2")
             .env("WATCH_CLIENT_TICK", "1")
-            .env("WATCHD_FAKE_WORKSPACES", self.workspaces())
-            .env("WATCHD_ROOT", self.root());
+            .env("KAMAJI_FAKE_WORKSPACES", self.workspaces())
+            .env("KAMAJI_ROOT", self.root());
         command
     }
 
@@ -224,7 +224,7 @@ impl Watchd {
         self.env.dir.join("workspaces")
     }
 
-    /// The watchd folder of the daemon and its clients.
+    /// The kamaji folder of the daemon and its clients.
     pub fn root(&self) -> PathBuf {
         self.env.dir.join("root")
     }
@@ -316,7 +316,7 @@ impl Watchd {
     }
 
     pub fn worktree_state(&self, path: &Path) -> Value {
-        let file = self.watchd.join(format!("worktrees/{}.json", super::hash12(path)));
+        let file = self.kamaji.join(format!("worktrees/{}.json", super::hash12(path)));
         match file.exists() {
             true => super::read_json(&file),
             false => Value::Null,
@@ -378,14 +378,14 @@ impl Watchd {
     /// A state file that a test writes before the daemon starts needs the format file of the
     /// state folder: with no format file, the daemon deletes the state.
     pub fn write_state(&self, path: &str, text: &str) {
-        let file = self.watchd.join(path);
+        let file = self.kamaji.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(self.watchd.join("format"), "5\n").unwrap();
+        std::fs::write(self.kamaji.join("format"), "5\n").unwrap();
         std::fs::write(file, text).unwrap();
     }
 
     pub fn log(&self) -> String {
-        std::fs::read_to_string(self.watchd.join("watchd.log")).unwrap_or_default()
+        std::fs::read_to_string(self.kamaji.join("kamaji.log")).unwrap_or_default()
     }
 
     pub fn log_count(&self, text: &str) -> usize {
@@ -410,7 +410,7 @@ impl Watchd {
     }
 
     pub fn daemon_pid(&self) -> Option<u32> {
-        std::fs::read_to_string(self.watchd.join("daemon.pid"))
+        std::fs::read_to_string(self.kamaji.join("daemon.pid"))
             .ok()?
             .trim()
             .parse()
@@ -471,7 +471,7 @@ impl Watchd {
     }
 
     pub fn log_last(&self) -> Value {
-        let text = std::fs::read_to_string(self.watchd.join("events.jsonl")).unwrap_or_default();
+        let text = std::fs::read_to_string(self.kamaji.join("events.jsonl")).unwrap_or_default();
         text.lines()
             .last()
             .map_or(Value::Null, |line| serde_json::from_str(line).unwrap())
@@ -504,7 +504,7 @@ impl Watchd {
     }
 }
 
-impl Drop for Watchd {
+impl Drop for Kamaji {
     fn drop(&mut self) {
         self.stop_daemon();
         let _ = self.session.kill();

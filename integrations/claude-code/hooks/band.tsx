@@ -3,7 +3,7 @@ import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
 
-const shownView = atom({ plugin: 'watchd', key: 'view' } as const, null, { shape: 'view-5' })
+const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-5' })
 
 const RESTART_MS = 2000
 /** A slow daemon start must not hold the tool call. */
@@ -101,7 +101,7 @@ function wake($: EngineInterface) {
         folder = cwd
         return begin($)
       })
-      .catch(error => $.ui.log(`watchd band: ${String(error)}`, { to: 'debug' }))
+      .catch(error => $.ui.log(`kamaji band: ${String(error)}`, { to: 'debug' }))
       .finally(() => {
         isWaking = false
       })
@@ -132,7 +132,7 @@ async function take($: EngineInterface, text: string, isFirst: boolean) {
 }
 
 /**
- * Runs `watchd follow` for the life of the module, and again after each end. After an end, the
+ * Runs `kamaji follow` for the life of the module, and again after each end. After an end, the
  * band keeps the last view until the first new line. After a failure, it draws nothing.
  */
 async function follow($: EngineInterface) {
@@ -140,10 +140,10 @@ async function follow($: EngineInterface) {
     let pending = ''
     let isFirst = true
     try {
-      const follower = $.process.spawn({ argv: ['watchd', 'follow'] })
+      const follower = $.process.spawn({ argv: ['kamaji', 'follow'] })
       for await (const { stream, text } of follower) {
         if (stream === 'stderr') {
-          $.ui.log(`watchd follow: ${text}`, { to: 'debug' })
+          $.ui.log(`kamaji follow: ${text}`, { to: 'debug' })
           continue
         }
         const end = (pending + text).lastIndexOf('\n')
@@ -158,9 +158,9 @@ async function follow($: EngineInterface) {
       if (code !== 0) {
         throw new Error(`exit ${code}`)
       }
-      $.ui.log('watchd follow ended, starting it again', { to: 'debug' })
+      $.ui.log('kamaji follow ended, starting it again', { to: 'debug' })
     } catch (error) {
-      $.ui.log(`watchd follow failed: ${String(error)}`, { to: 'debug' })
+      $.ui.log(`kamaji follow failed: ${String(error)}`, { to: 'debug' })
       views.clear()
       await show($)
     }
@@ -174,16 +174,16 @@ const HANDOFFS = 'handoffs'
 /** The artifact folder names of the config, for each session folder. */
 const artifactFolders = new Map<string, string[]>()
 
-/** The stdout of a `watchd` call, or null. A failed call goes to the debug log. */
-async function runWatchd($: EngineInterface, args: string[]): Promise<string | null> {
+/** The stdout of a `kamaji` call, or null. A failed call goes to the debug log. */
+async function runKamaji($: EngineInterface, args: string[]): Promise<string | null> {
   try {
-    const run = await $.process.run(['watchd', ...args], { timeoutMs: ARTIFACT_TIMEOUT_MS })
+    const run = await $.process.run(['kamaji', ...args], { timeoutMs: ARTIFACT_TIMEOUT_MS })
     if (run.exitCode === 0) {
       return run.stdout.trim()
     }
-    $.ui.log(`watchd ${args.join(' ')}: ${run.stderr}`, { to: 'debug' })
+    $.ui.log(`kamaji ${args.join(' ')}: ${run.stderr}`, { to: 'debug' })
   } catch (error) {
-    $.ui.log(`watchd ${args.join(' ')}: ${String(error)}`, { to: 'debug' })
+    $.ui.log(`kamaji ${args.join(' ')}: ${String(error)}`, { to: 'debug' })
   }
   return null
 }
@@ -194,7 +194,7 @@ async function writtenFolders($: EngineInterface): Promise<string[]> {
   if (known !== undefined) {
     return known
   }
-  const names = await runWatchd($, ['artifact', '--folders'])
+  const names = await runKamaji($, ['artifact', '--folders'])
   if (names === null) {
     return []
   }
@@ -207,8 +207,8 @@ function isIn(folders: string[], path: string): boolean {
 }
 
 /**
- * Records a file with one of the folder names in its path. watchd skips it if the root differs.
- * For a new file, the main session gets the text of watchd about the next phase.
+ * Records a file with one of the folder names in its path. kamaji skips it if the root differs.
+ * For a new file, the main session gets the text of kamaji about the next phase.
  */
 async function recordWrite(
   $: EngineInterface,
@@ -218,7 +218,7 @@ async function recordWrite(
   if (result.deny !== undefined || result.isError === true || !isIn(await writtenFolders($), e.file_path)) {
     return result
   }
-  const text = await runWatchd($, ['artifact', '--new', e.file_path])
+  const text = await runKamaji($, ['artifact', '--new', e.file_path])
   if (!text || e.agentId !== undefined) {
     return result
   }
@@ -240,7 +240,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true && isIn([HANDOFFS], e.file_path)) {
-      await runWatchd($, ['artifact', e.file_path])
+      await runKamaji($, ['artifact', e.file_path])
     }
     return result
   })

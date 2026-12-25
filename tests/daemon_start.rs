@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
-use support::daemon::{Background, Watchd, end, ev, norow, session, wait_for};
+use support::daemon::{Background, Kamaji, end, ev, norow, session, wait_for};
 
 const NO_PR: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 {"name":"b","current":true,"down":{"name":"main"}}
@@ -17,7 +17,7 @@ const PR_12: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 "#;
 
 /// A linked worktree on branch `b` with the role `mine` and a work, as `work-start.sh` makes it.
-fn mine_worktree(w: &Watchd, spice: &str) -> PathBuf {
+fn mine_worktree(w: &Kamaji, spice: &str) -> PathBuf {
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     w.env
@@ -30,7 +30,7 @@ fn mine_worktree(w: &Watchd, spice: &str) -> PathBuf {
 }
 
 /// git-spice gives PR 12 for branch `b`, and a commit makes the local round read it.
-fn open_pr(w: &Watchd, wt: &Path) {
+fn open_pr(w: &Kamaji, wt: &Path) {
     w.env.fake_spice(wt, PR_12);
     w.env.commit(wt, "two");
 }
@@ -39,24 +39,24 @@ fn author_key(folder: &Path) -> String {
     format!("app-{}", support::hash12(folder))
 }
 
-fn wait_command_in(w: &Watchd, id: &str, pid: u32, dir: &Path) -> Command {
+fn wait_command_in(w: &Kamaji, id: &str, pid: u32, dir: &Path) -> Command {
     let mut command = w.as_session(w.wait_command(), id, pid);
     command.args(["--dir", dir.to_str().unwrap()]);
     command
 }
 
 /// A `wait --dir` of the session of the test.
-fn wait_in(w: &Watchd, dir: &Path) -> Background {
+fn wait_in(w: &Kamaji, dir: &Path) -> Background {
     w.start(wait_command_in(w, &w.session_id(), w.session_pid(), dir))
 }
 
-fn command_in(w: &Watchd, folder: &Path, args: &[&str]) -> Command {
+fn command_in(w: &Kamaji, folder: &Path, args: &[&str]) -> Command {
     let mut command = w.command();
     command.current_dir(folder).args(args);
     command
 }
 
-fn session_keys(w: &Watchd, id: &str) -> Vec<String> {
+fn session_keys(w: &Kamaji, id: &str) -> Vec<String> {
     let watches = w.state()["watches"].as_object().cloned().unwrap_or_default();
     watches
         .into_iter()
@@ -65,7 +65,7 @@ fn session_keys(w: &Watchd, id: &str) -> Vec<String> {
         .collect()
 }
 
-fn started_line(w: &Watchd, key: &str, role: &str, file: &str) -> String {
+fn started_line(w: &Kamaji, key: &str, role: &str, file: &str) -> String {
     let file = w.root().join("references").join(file);
     format!(
         r#"{{"kind":"watch-started","key":"{key}","role":"{role}","role_file":"{}"}}"#,
@@ -73,7 +73,7 @@ fn started_line(w: &Watchd, key: &str, role: &str, file: &str) -> String {
     )
 }
 
-fn active_work(w: &Watchd, folder: &Path) -> Value {
+fn active_work(w: &Kamaji, folder: &Path) -> Value {
     let works = w.worktree_state(folder)["works"].clone();
     works
         .as_array()
@@ -82,7 +82,7 @@ fn active_work(w: &Watchd, folder: &Path) -> Value {
 }
 
 /// The session waits in a `mine` worktree with no PR, and the watch starts when the PR opens.
-fn started_mine(w: &Watchd) -> (PathBuf, String) {
+fn started_mine(w: &Kamaji) -> (PathBuf, String) {
     let wt = mine_worktree(w, NO_PR);
     w.local_rounds(2);
     let waiter = wait_in(w, &wt);
@@ -110,7 +110,7 @@ fn started_mine(w: &Watchd) -> (PathBuf, String) {
 
 #[test]
 fn a_mine_watch_starts_at_the_first_open_pr_with_the_key_of_the_watch_command() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let (_, key) = started_mine(&w);
 
@@ -124,7 +124,7 @@ fn a_mine_watch_starts_at_the_first_open_pr_with_the_key_of_the_watch_command() 
 
 #[test]
 fn a_bot_watch_starts_with_the_review_key_of_the_open_pr() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, PR_12);
     assert_eq!(w.client_in(&wt, &["role", "bot"]).code, 0);
 
@@ -142,7 +142,7 @@ fn a_bot_watch_starts_with_the_review_key_of_the_open_pr() {
 
 #[test]
 fn a_plain_unwatch_ends_the_review_key_watch_of_the_session_in_the_worktree() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, PR_12);
     assert_eq!(w.client_in(&wt, &["role", "bot"]).code, 0);
     let id = w.session_id();
@@ -161,7 +161,7 @@ fn a_plain_unwatch_ends_the_review_key_watch_of_the_session_in_the_worktree() {
 
 #[test]
 fn a_wait_outside_the_managed_worktrees_gives_no_watch_and_no_session_file() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     mine_worktree(&w, PR_12);
     let other = w.env.dir.join("other");
     w.env.git_repo(&other, "https://gitlab.example.com/group/sub/other.git");
@@ -169,13 +169,13 @@ fn a_wait_outside_the_managed_worktrees_gives_no_watch_and_no_session_file() {
     let run = w.run(wait_command_in(&w, &w.session_id(), w.session_pid(), &other));
 
     assert_eq!((run.code, run.out.as_str(), run.err.as_str()), (0, "", ""));
-    let file = w.watchd.join(format!("sessions/{}.json", w.session_id()));
+    let file = w.kamaji.join(format!("sessions/{}.json", w.session_id()));
     assert!(!file.exists(), "{}", w.state());
 }
 
 #[test]
 fn the_daemon_takes_no_key_from_a_live_watch_of_another_session() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, PR_12);
     assert_eq!(
         w.run(command_in(&w, &wt, &["watch", "--session", &w.session_id()]))
@@ -200,7 +200,7 @@ fn the_daemon_takes_no_key_from_a_live_watch_of_another_session() {
 
 #[test]
 fn the_daemon_takes_no_key_from_a_session_that_a_resume_made_away() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, PR_12);
     assert_eq!(
         w.run(command_in(&w, &wt, &["watch", "--session", &w.session_id()]))
@@ -222,13 +222,13 @@ fn the_daemon_takes_no_key_from_a_session_that_a_resume_made_away() {
 
 #[test]
 fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (wt, key) = started_mine(&w);
     w.events(&key, &[ev("merged", 12)]);
     let ended = wait_for(10, || !w.has_watch(&key));
 
     let delivery = w.run(wait_command_in(&w, &w.session_id(), w.session_pid(), &wt));
-    let last = w.watchd.join(format!("inbox/{key}.last.jsonl"));
+    let last = w.kamaji.join(format!("inbox/{key}.last.jsonl"));
     let kept = last.exists();
     let next = wait_in(&w, &wt);
     wait_for(5, || w.waiting(&w.session_id()));
@@ -249,9 +249,9 @@ fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait() {
 
 #[test]
 fn a_watch_that_ends_with_an_error_does_not_start_again() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let (wt, key) = started_mine(&w);
-    w.fake(&key, "err", "watchd: HTTP 403 on todos\n");
+    w.fake(&key, "err", "kamaji: HTTP 403 on todos\n");
     w.fake(&key, "exit", "5\n");
     let ended = wait_for(10, || !w.has_watch(&key));
 
@@ -269,7 +269,7 @@ fn a_watch_that_ends_with_an_error_does_not_start_again() {
 
 #[test]
 fn a_stop_mark_blocks_the_start_also_after_a_restart_and_watch_removes_it() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, NO_PR);
     let id = w.session_id();
     assert_eq!(w.run(command_in(&w, &wt, &["unwatch", "--session", &id])).code, 0);
@@ -292,7 +292,7 @@ fn a_stop_mark_blocks_the_start_also_after_a_restart_and_watch_removes_it() {
 
 #[test]
 fn a_watch_with_no_open_pr_gets_the_events_when_the_pr_opens() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, NO_PR);
     let id = w.session_id();
     assert_eq!(w.run(command_in(&w, &wt, &["unwatch", "--session", &id])).code, 0);
@@ -307,7 +307,7 @@ fn a_watch_with_no_open_pr_gets_the_events_when_the_pr_opens() {
 }
 
 /// A review worktree on branch `b` with the role `theirs`, and the lookup of PR 20.
-fn theirs_worktree(w: &Watchd) -> PathBuf {
+fn theirs_worktree(w: &Kamaji) -> PathBuf {
     let wb = w.env.dir.join("wb");
     w.env.commit(&w.env.repo, "one");
     w.env
@@ -320,7 +320,7 @@ fn theirs_worktree(w: &Watchd) -> PathBuf {
 
 #[test]
 fn a_theirs_watch_starts_at_an_open_pr_with_no_review_and_no_earlier_state() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wb = theirs_worktree(&w);
     let key = format!("{}-review-20", author_key(&wb));
     w.env.write_forge_state(&key, r#"{"version": 5, "prs": {}}"#);
@@ -347,7 +347,7 @@ fn a_theirs_watch_starts_at_an_open_pr_with_no_review_and_no_earlier_state() {
 
 #[test]
 fn a_wait_in_a_worktree_with_an_unknown_pr_starts_the_lookup_at_once() {
-    let w = Watchd::with_real_wait();
+    let w = Kamaji::with_real_wait();
     w.env.commit(&w.env.repo, "one");
     let follow = w.follower(&w.env.dir);
     assert_eq!(w.client(&["status"]).code, 0);
@@ -374,7 +374,7 @@ fn a_wait_in_a_worktree_with_an_unknown_pr_starts_the_lookup_at_once() {
 
 #[test]
 fn only_the_session_of_role_hub_gets_the_hub_watch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let id = w.session_id();
 
     let role = w.client(&["role", "hub", "--session", &id]);
@@ -401,7 +401,7 @@ fn only_the_session_of_role_hub_gets_the_hub_watch() {
 
 #[test]
 fn role_hub_with_manual_gives_the_manual_mode() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let id = w.session_id();
 
     let role = w.client(&["role", "hub", "--session", &id, "--manual"]);
@@ -412,19 +412,19 @@ fn role_hub_with_manual_gives_the_manual_mode() {
 
 #[test]
 fn role_flags_apply_only_to_the_hub() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let run = w.client(&["role", "mine", "--session", "s"]);
 
     assert_eq!(
         (run.code, run.err.as_str()),
-        (1, "watchd: --session and --manual apply only to the hub role, not mine")
+        (1, "kamaji: --session and --manual apply only to the hub role, not mine")
     );
 }
 
 #[test]
 fn role_hub_again_with_a_new_mode_starts_the_hub_watch_again() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let id = w.session_id();
     assert_eq!(w.client(&["role", "hub", "--session", &id]).code, 0);
     let auto = w.watch_of("app")["hub_mode"].clone();
@@ -438,7 +438,7 @@ fn role_hub_again_with_a_new_mode_starts_the_hub_watch_again() {
 
 #[test]
 fn an_inherit_wait_after_clear_moves_the_hub_session_and_its_watch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let id = w.session_id();
     assert_eq!(w.client(&["role", "hub", "--session", &id]).code, 0);
     let first = w.run(wait_command_in(&w, &id, w.session_pid(), &w.env.repo));
@@ -457,7 +457,7 @@ fn an_inherit_wait_after_clear_moves_the_hub_session_and_its_watch() {
 
 #[test]
 fn each_wait_with_a_folder_updates_the_link_of_the_session() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let wt = mine_worktree(&w, NO_PR);
     let id = w.session_id();
     let linked = wait_in(&w, &wt);
@@ -474,7 +474,7 @@ fn each_wait_with_a_folder_updates_the_link_of_the_session() {
 
 #[test]
 fn a_watch_that_ended_before_the_next_wait_gives_no_watch_started_line() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let id = w.session_id();
     assert_eq!(w.client(&["role", "hub", "--session", &id]).code, 0);
     assert_eq!(

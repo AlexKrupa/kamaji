@@ -1,7 +1,7 @@
 mod support;
 
 use serde_json::Value;
-use support::daemon::{Watchd, ev, sleep, wait_for};
+use support::daemon::{Kamaji, ev, sleep, wait_for};
 
 fn comment(number: u64) -> String {
     serde_json::json!({"kind": "comment", "number": number, "title": "Add foo", "url": "u", "actor": "anna",
@@ -37,7 +37,7 @@ fn row_kinds(view: &Value) -> Vec<String> {
 }
 
 /// A `mine` watch whose delivery has one comment, and a report of it.
-fn reported_comment(w: &Watchd) -> String {
+fn reported_comment(w: &Kamaji) -> String {
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
     w.events(&author, &[comment(5)]);
@@ -48,7 +48,7 @@ fn reported_comment(w: &Watchd) -> String {
 
 #[test]
 fn follow_gets_a_view_after_an_event() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
 
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
@@ -64,7 +64,7 @@ fn follow_gets_a_view_after_an_event() {
 
 #[test]
 fn follow_sends_a_changed_view_only_once() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     w.local_rounds(2);
 
@@ -90,7 +90,7 @@ fn approved(number: u64) -> String {
     .to_string()
 }
 
-fn wait_limited(w: &Watchd, seconds: u64) -> support::Run {
+fn wait_limited(w: &Kamaji, seconds: u64) -> support::Run {
     support::daemon::run_limited(w.wait_command(), &w.env.dir, seconds)
 }
 
@@ -104,7 +104,7 @@ fn view_with(output: &std::path::Path, key: &str, kinds: &[&str]) -> bool {
 
 #[test]
 fn an_approval_reaches_the_view_and_not_the_agent() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
 
@@ -118,7 +118,7 @@ fn an_approval_reaches_the_view_and_not_the_agent() {
 
 #[test]
 fn a_comment_wakes_and_an_approval_waits_for_the_report() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
@@ -136,13 +136,13 @@ fn a_comment_wakes_and_an_approval_waits_for_the_report() {
     );
 }
 
-fn artifact(w: &Watchd, args: &[&str]) -> support::Run {
+fn artifact(w: &Kamaji, args: &[&str]) -> support::Run {
     w.client_in(&w.env.repo, &[&["artifact"][..], args].concat())
 }
 
 #[test]
 fn pr_draft_right_after_a_checkout_gets_the_new_branch() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     wait_for(10, || w.worktree_state(&w.env.repo)["branch"] == "main");
@@ -164,7 +164,7 @@ fn pr_draft_right_after_a_checkout_gets_the_new_branch() {
 
 #[test]
 fn spec_shows_in_the_view_of_the_work() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
@@ -186,7 +186,7 @@ fn spec_shows_in_the_view_of_the_work() {
 
 #[test]
 fn a_missing_file_leaves_the_view() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
@@ -212,7 +212,7 @@ fn a_missing_file_leaves_the_view() {
 
 #[test]
 fn artifact_outside_a_worktree_fails_with_the_folder() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let outside = w.env.dir.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
 
@@ -225,7 +225,7 @@ fn artifact_outside_a_worktree_fails_with_the_folder() {
 
 #[test]
 fn a_file_in_no_known_folder_is_not_recorded() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     reported_comment(&w);
     let notes = w.env.write_artifact("notes/n.md", "# Notes\n");
     let outside = w.env.repo.join("specs/s.md");
@@ -246,7 +246,7 @@ fn a_file_in_no_known_folder_is_not_recorded() {
 
 #[test]
 fn artifact_folders_lists_the_folders_of_the_config_and_the_handoffs() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let all = artifact(&w, &["--folders"]);
     w.env
@@ -264,7 +264,7 @@ fn artifact_folders_lists_the_folders_of_the_config_and_the_handoffs() {
 
 #[test]
 fn rows_prints_the_view() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     reported_comment(&w);
 
     let run = w.client_in(&w.env.repo, &["rows", "--pr", "5"]);
@@ -281,7 +281,7 @@ fn rows_prints_the_view() {
 
 #[test]
 fn rows_prints_nothing_with_no_view() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let outside = w.env.dir.join("other");
     w.env
         .git_repo(&outside, "https://gitlab.example.com/group/sub/other.git");
@@ -293,7 +293,7 @@ fn rows_prints_nothing_with_no_view() {
 
 #[test]
 fn report_prints_nothing_without_print() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
     w.events(&author, &[comment(5)]);
@@ -314,7 +314,7 @@ fn unaddressed(number: u64) -> String {
 
 #[test]
 fn a_comment_wakes_after_a_round_that_handled_its_thread_row() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     let pushed =
         r#"{"kind":"pushed","number":5,"title":"Add foo","url":"u","actor":"","detail":"pushed","branch":"b"}"#;
@@ -330,7 +330,7 @@ fn a_comment_wakes_after_a_round_that_handled_its_thread_row() {
 
 #[test]
 fn a_handled_thread_row_keeps_its_comment_that_waits_in_the_inbox() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let author = reported_comment(&w);
     let other = serde_json::json!({"kind": "comment", "number": 5, "title": "Add foo", "url": "u", "actor": "bob",
         "detail": "And this?", "branch": "b", "item": "thread:d2"})
@@ -348,7 +348,7 @@ fn a_handled_thread_row_keeps_its_comment_that_waits_in_the_inbox() {
 
 #[test]
 fn a_review_watch_has_a_review_view_in_place_of_the_author_view() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
@@ -362,7 +362,7 @@ fn a_review_watch_has_a_review_view_in_place_of_the_author_view() {
 
 #[test]
 fn a_hub_watch_has_a_hub_view() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);
 
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
@@ -374,7 +374,7 @@ fn a_hub_watch_has_a_hub_view() {
 
 #[test]
 fn bot_watch_has_the_bot_role() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
     assert_eq!(w.client_in(&w.env.repo, &["role", "bot"]).code, 0);
@@ -390,7 +390,7 @@ fn bot_watch_has_the_bot_role() {
 
 #[test]
 fn review_watch_in_a_mine_worktree_keeps_the_review_key() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let review = format!("{}-review-20", w.author_key());
     w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
     assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
@@ -402,7 +402,7 @@ fn review_watch_in_a_mine_worktree_keeps_the_review_key() {
     assert_eq!(w.state()["watches"].as_object().unwrap().len(), 1);
 }
 
-fn follower(w: &Watchd) -> std::process::Command {
+fn follower(w: &Kamaji) -> std::process::Command {
     let mut command = w.command();
     command.current_dir(&w.env.repo).arg("follow");
     command

@@ -5,7 +5,7 @@ fix that needs the user's decision waits under Needs you.
 
 ## Skill of the role
 
-`watchd config get roles.mine.skill` prints the name of the skill that tells how to change the
+`kamaji config get roles.mine.skill` prints the name of the skill that tells how to change the
 branches of the PRs. Run the command before the first fix, push, or restack of the session.
 
 - It prints a name: use that skill for each fix, conflict, restack after a merge, and missing

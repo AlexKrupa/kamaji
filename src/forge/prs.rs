@@ -1626,7 +1626,7 @@ pub(super) mod tests {
     pub(in crate::forge) fn fake_glab() -> &'static Path {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         DIR.get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("watchd-glab-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("kamaji-glab-{}", std::process::id()));
             std::fs::create_dir_all(dir.join("bin")).unwrap();
             let script = r#"#!/bin/sh
 base=BASE

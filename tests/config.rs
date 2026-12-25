@@ -23,7 +23,7 @@ fn write_user_file(env: &TestEnv, text: &str) {
 fn config_get_prints_merged_value() {
     let env = TestEnv::new();
     write_user_file(&env, "[ticket]\nurl = \"https://u/{id}\"\nplaceholder = \"ABC-0\"\n");
-    std::fs::write(env.repo.join(".watchd.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
+    std::fs::write(env.repo.join(".kamaji.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
 
     let url = config_get(&env, &env.repo, &["ticket.url"]);
     let placeholder = config_get(&env, &env.dir, &["ticket.placeholder", "--repo", "app"]);
@@ -46,7 +46,7 @@ fn artifacts_root_is_a_template_that_a_project_file_can_set() {
     let env = TestEnv::new();
 
     let default = config_get(&env, &env.repo, &["artifacts.root"]);
-    std::fs::write(env.repo.join(".watchd.toml"), "[artifacts]\nroot = \"~/docs/{repo}\"\n").unwrap();
+    std::fs::write(env.repo.join(".kamaji.toml"), "[artifacts]\nroot = \"~/docs/{repo}\"\n").unwrap();
     let project = config_get(&env, &env.repo, &["artifacts.root"]);
 
     assert_eq!(
@@ -70,7 +70,7 @@ fn config_get_prints_nothing_for_unset_key() {
 #[test]
 fn config_get_fails_for_invalid_file() {
     let env = TestEnv::new();
-    let project = env.repo.join(".watchd.toml");
+    let project = env.repo.join(".kamaji.toml");
     std::fs::write(&project, "[routes.review\n").unwrap();
 
     let run = config_get(&env, &env.repo, &["routes.review.skill"]);
@@ -113,7 +113,7 @@ fn config_get_prints_the_mapped_skill_or_the_same_name() {
         &env,
         "[skills]\ndraft-pr = \"mr\"\ndraft-ticket = \"work:jira-ticket\"\n",
     );
-    std::fs::write(env.repo.join(".watchd.toml"), "[skills]\ndraft-pr = \"repo-mr\"\n").unwrap();
+    std::fs::write(env.repo.join(".kamaji.toml"), "[skills]\ndraft-pr = \"repo-mr\"\n").unwrap();
 
     let mapped = config_get(&env, &env.repo, &["skills.draft-pr"]);
     let plugin = config_get(&env, &env.repo, &["skills.draft-ticket"]);
@@ -150,11 +150,11 @@ fn phase_with_no_skill_is_an_error_with_the_config_key() {
 
     assert_eq!((no_skill.code, no_skill.out.as_str()), (1, ""));
     assert!(
-        no_skill.err.contains("set phases.implement.skill in the watchd config"),
+        no_skill.err.contains("set phases.implement.skill in the kamaji config"),
         "{}",
         no_skill.err
     );
-    assert_eq!((unknown.code, unknown.err.as_str()), (1, "watchd: unknown phase: ship"));
+    assert_eq!((unknown.code, unknown.err.as_str()), (1, "kamaji: unknown phase: ship"));
 }
 
 #[test]
@@ -181,14 +181,14 @@ fn root_is_the_folder_of_the_build_or_of_the_variable() {
     let root = |env: &TestEnv| Run::of(env.command().current_dir("/").arg("root").output().unwrap());
 
     let built = root(&env);
-    env.set_env("WATCHD_ROOT", "");
+    env.set_env("KAMAJI_ROOT", "");
     let empty = root(&env);
-    env.set_env("WATCHD_ROOT", "/other/watchd");
+    env.set_env("KAMAJI_ROOT", "/other/kamaji");
     let set = root(&env);
 
     assert_eq!((built.code, built.out.as_str()), (0, env!("CARGO_MANIFEST_DIR")));
     assert_eq!(empty.out, env!("CARGO_MANIFEST_DIR"));
-    assert_eq!((set.code, set.out.as_str()), (0, "/other/watchd"));
+    assert_eq!((set.code, set.out.as_str()), (0, "/other/kamaji"));
 }
 
 fn artifacts_root(env: &TestEnv, folder: &Path, args: &[&str]) -> Run {
@@ -237,7 +237,7 @@ fn artifacts_root_fills_the_template_of_the_config() {
     let env = TestEnv::new();
     let root = |template: &str, args: &[&str]| {
         let text = format!("[artifacts]\nroot = \"{template}\"\n");
-        std::fs::write(env.repo.join(".watchd.toml"), text).unwrap();
+        std::fs::write(env.repo.join(".kamaji.toml"), text).unwrap();
         artifacts_root(&env, &env.repo, args).out
     };
 
@@ -254,15 +254,15 @@ fn artifacts_root_fails_for_an_invalid_file_and_a_second_argument() {
     let env = TestEnv::new();
 
     let second = artifacts_root(&env, &env.repo, &["a", "b"]);
-    std::fs::write(env.repo.join(".watchd.toml"), "[artifacts\n").unwrap();
+    std::fs::write(env.repo.join(".kamaji.toml"), "[artifacts\n").unwrap();
     let invalid = artifacts_root(&env, &env.repo, &[]);
 
     assert_eq!(
         (second.code, second.err.as_str()),
-        (1, "watchd: unexpected argument: b")
+        (1, "kamaji: unexpected argument: b")
     );
     assert_eq!((invalid.code, invalid.out.as_str()), (1, ""));
-    assert!(invalid.err.contains(".watchd.toml"), "{}", invalid.err);
+    assert!(invalid.err.contains(".kamaji.toml"), "{}", invalid.err);
 }
 
 #[test]
@@ -316,9 +316,9 @@ fn repo_name_takes_a_folder() {
 
     assert_eq!((given.code, given.out.as_str()), (0, "app"), "{}", given.err);
     assert_eq!((outside.code, outside.out.as_str()), (0, "_no-repo"), "{}", outside.err);
-    assert_eq!((missing.code, missing.err.as_str()), (1, "watchd: no folder: nope"));
+    assert_eq!((missing.code, missing.err.as_str()), (1, "kamaji: no folder: nope"));
     assert_eq!(
         (second.code, second.err.as_str()),
-        (1, "watchd: unexpected argument: b")
+        (1, "kamaji: unexpected argument: b")
     );
 }

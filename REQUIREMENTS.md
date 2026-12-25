@@ -1,27 +1,27 @@
-# watchd requirements
+# kamaji requirements
 
 Each item is a behavior that the user asked for. An item with the `(spec)` marker comes only from a
 design spec that the user approved.
 
 ## W1 Daemon process
 
-- W1.1 One `watchd` daemon checks each repo one time in each forge round and sends each event to the
+- W1.1 One `kamaji` daemon checks each repo one time in each forge round and sends each event to the
   session that watches it or to the hub.
 - W1.2 The `hub`, `mine`, `theirs`, and `bot` watches all use the daemon.
 - W1.3 One binary contains the daemon, the forge checks, and the client.
 - W1.4 The daemon is a program in Rust with Tokio.
 - W1.5 The daemon fetches and processes data in parallel.
-- W1.6 The daemon and its clients are separate, and the clients talk to the daemon through `watchd`
+- W1.6 The daemon and its clients are separate, and the clients talk to the daemon through `kamaji`
   CLI commands.
 - W1.7 Client commands talk to the daemon over a Unix socket, and the daemon pushes events to a
   waiting client.
 - W1.8 The daemon is the only writer of the state files: it creates its own state folder and log,
-  the client writes nothing, and `watchd check` is read-only.
+  the client writes nothing, and `kamaji check` is read-only.
 - W1.9 If no daemon runs, a client that needs it starts it, and the user never starts the daemon by
   hand.
 - W1.10 (spec) If no daemon answers on the socket, the client removes the old socket file and starts
   the daemon.
-- W1.11 `watchd wait` of a session with no watch connects to a running daemon but does not start a
+- W1.11 `kamaji wait` of a session with no watch connects to a running daemon but does not start a
   daemon. A `--dir` in a managed repo starts the daemon (W30.1).
 - W1.12 (spec) Only one daemon runs on each machine, and a start lock stops a second daemon.
 - W1.13 (spec) The daemon runs apart from the session that started it, and a stop of that session or
@@ -32,7 +32,7 @@ design spec that the user approved.
 - W1.16 The inside of the daemon and the client has no Claude Code names or knowledge, a session is
   any agent conversation that has an ID, and only the plugin, or a narrow part at the program
   boundary, knows Claude Code.
-- W1.17 `watchd` makes herdr calls only through one explicit interface for agents and panes, and no
+- W1.17 `kamaji` makes herdr calls only through one explicit interface for agents and panes, and no
   other daemon code calls herdr.
 - W1.18 The daemon reacts to events from any data source, and a new source such as Jira needs no new
   architecture.
@@ -238,24 +238,24 @@ design spec that the user approved.
   status is `ci_must_pass`. A merged results or merge train pipeline is a pipeline of the head.
 - W5.28 (spec) A `no-pipeline` event comes only if the head is the same as at the last check, and
   only once for each head. GitLab creates the pipeline of a push after the push.
-- W5.29 A `notice` event has a free-text detail from watchd, not from the forge. It goes to the hub
+- W5.29 A `notice` event has a free-text detail from kamaji, not from the forge. It goes to the hub
   only. It has no item: it is one event, and nothing closes it. The router reports it and sends it
   to no route.
 
 ## W6 Watches
 
-- W6.1 `watchd watch` in a worktree saves a watch of all PRs of the worktree, with no `--pr` list.
+- W6.1 `kamaji watch` in a worktree saves a watch of all PRs of the worktree, with no `--pr` list.
 - W6.2 A `mine` watch gets `--pr` only for PRs of its worktree, and `--pr` then narrows the events
   to these PRs.
-- W6.3 `watchd watch --session <id>` saves the watch for the session and exits at once, with no
+- W6.3 `kamaji watch --session <id>` saves the watch for the session and exits at once, with no
   `--once` and no `--stream` flag.
 - W6.4 The watch of the PRs of one worktree, with one branch or many, has the role `mine`.
 - W6.5 In the main worktree on a branch that is not trunk, a watch with no `--pr` has the role
   `mine`, not `hub`.
 - W6.6 (spec) Each watch has a key from its role and folder, and a hub, `mine`, and `theirs` watch
   in one worktree have separate state and do not replace each other.
-- W6.7 A client that runs `watchd watch` and takes the events of its key is an agent, and a client
-  that runs `watchd follow` and takes nothing is a follower.
+- W6.7 A client that runs `kamaji watch` and takes the events of its key is an agent, and a client
+  that runs `kamaji follow` and takes nothing is a follower.
 - W6.8 (spec) The CLI names are `watch`, `unwatch`, and `follow`.
 - W6.9 Each role has a default event list in one daemon table, with the condition and the exceptions
   of each event.
@@ -265,7 +265,7 @@ design spec that the user approved.
 - W6.12 A bot watch gets a `pushed` event when a different person pushes to the branch.
 - W6.13 A `theirs` watch gets all PR kinds. A `bot` watch gets all PR kinds except `resolved`. Both
   get `unaddressed` only for threads with a comment of the user.
-- W6.14 `watchd watch --events <kinds>` can only remove kinds from the list of the role.
+- W6.14 `kamaji watch --events <kinds>` can only remove kinds from the list of the role.
 - W6.15 `--events` with a kind outside the role list exits 1 with an error that contains the role
   and its kinds.
 - W6.16 (spec) A client that sends no `events` field gets the full list of the role.
@@ -279,14 +279,14 @@ design spec that the user approved.
 - W6.22 (spec) The `draft-pr`, `review-pr`, and `bot` watches work with no hub session and continue
   after the hub session closes.
 - W6.23 `unwatch` does not remove a live watch of a different session, for example the hub watch.
-- W6.24 (spec) `watchd unwatch --session <id>` removes the watch of the folder.
+- W6.24 (spec) `kamaji unwatch --session <id>` removes the watch of the folder.
 - W6.25 The cleanup of sessions never removes a watch that a new session just saved.
 - W6.26 A watch ends only when all its PRs are merged or closed, an error needs the user, a newer
   session takes it, the user stops it, its worktree is gone, or its session ends. The daemon ends
   the watch of ended PRs itself: the agent runs no unwatch command (W30.6).
 - W6.27 When the worktree folder is gone, the daemon ends the watch with the error
   `the worktree is gone: PATH`.
-- W6.28 (spec) `watchd watch` gives the watch its role one time. With `--review`, a worktree with
+- W6.28 (spec) `kamaji watch` gives the watch its role one time. With `--review`, a worktree with
   the role `bot` or `mine` gives that role, else the role is `theirs`. The roles are `hub`, `mine`,
   `theirs`, and `bot`.
 - W6.29 (spec) The watch key comes from `--review` and the PR number, not from the role. With
@@ -296,14 +296,14 @@ design spec that the user approved.
   review target, `--review` forge check, review view), also with the role `mine`.
 - W6.30 (spec) The repo slug is the folder name of the main checkout, of a bare repo with no `.git`
   suffix, or the last part of the name of a submodule, in lowercase ASCII words with `-` between
-  them. All linked worktrees of a repo have one slug. watchd computes it and runs no script of the
+  them. All linked worktrees of a repo have one slug. kamaji computes it and runs no script of the
   agent setup.
 
 ## W7 Sessions and delivery
 
-- W7.1 (spec) `watchd wait --session <id> --harness-pid <pid>` blocks until the session has events,
+- W7.1 (spec) `kamaji wait --session <id> --harness-pid <pid>` blocks until the session has events,
   prints them, and exits 0.
-- W7.2 (spec) `watchd wait` exits with no output when the harness process ends or a newer waiter of
+- W7.2 (spec) `kamaji wait` exits with no output when the harness process ends or a newer waiter of
   the session replaces it.
 - W7.3 The waiter checks only the harness PID, every 3 seconds, and the end of a process above the
   harness process, for example Ghostty, does not stop the watch.
@@ -389,8 +389,8 @@ design spec that the user approved.
   the title or, with no title, the branch name.
 - W8.29 The daemon starts review and bump agents through `work-start.sh` with no harness, and the
   start needs no herdr agent pane: it uses the harness of the only integration.
-- W8.30 An agent that `watchd` starts gets the same sandbox setting as an agent that the user
-  starts, and `watchd` does not change it.
+- W8.30 An agent that `kamaji` starts gets the same sandbox setting as an agent that the user
+  starts, and `kamaji` does not change it.
 - W8.31 The hub starts agents with no prompt and no keys in the hub pane or in worktree agents, and
   nothing mixes with the typing of the user.
 - W8.32 When a trunk job fails for a runner reason, the daemon retries it at most 2 times.
@@ -454,10 +454,10 @@ design spec that the user approved.
 - W8.61 (spec) In manual mode, a bump PR with no review request and a failed trunk pipeline give no
   row.
 - W8.62 The mode comes only from the argument of `/hub`. No per-repo setting keeps it.
-- W8.63 (spec) The built-in config defaults of watchd have no skill names and no prompts: the user
+- W8.63 (spec) The built-in config defaults of kamaji have no skill names and no prompts: the user
   file gives the skill or the prompt of each route.
-- W8.64 (spec) Two TOML files give the config: the user file `~/.config/watchd/config.toml` and the
-  project file `.watchd.toml` in the main checkout of the repo. Both have the same keys, and a
+- W8.64 (spec) Two TOML files give the config: the user file `~/.config/kamaji/config.toml` and the
+  project file `.kamaji.toml` in the main checkout of the repo. Both have the same keys, and a
   project value replaces the user value for each key. Built-in defaults fill the other keys.
 - W8.65 (spec) The `args` of a route is a template with the variables `{url}`, `{number}`,
   `{title}`, and `{branch}`. The harness adapter gets the args as one argument.
@@ -474,7 +474,7 @@ design spec that the user approved.
   `pr_file` of a phase in `workflow.theirs`, in the folder of the phase. The config key
   `artifacts.root` has this folder, by default `~/.ai/{repo}`. `{repo}` in the value is the repo
   slug (W6.30), and a leading `~/` is the home folder. The scripts get the folder from
-  `watchd artifacts-root` (W11.17).
+  `kamaji artifacts-root` (W11.17).
 
 ## W9 Pending items
 
@@ -507,7 +507,7 @@ design spec that the user approved.
   each cell. The user never sees the id.
 - W9.19 (spec) Each pending item keeps the time of its first event, and a report shows
   `Since <HH:MM>:` for an item from an earlier forge round.
-- W9.20 (spec) The session can add its assessment to a pending item through `watchd report`, and the
+- W9.20 (spec) The session can add its assessment to a pending item through `kamaji report`, and the
   assessment stays until the item goes away.
 - W9.21 The report, the notification, and the sidebar use the same GitLab state, and they never show
   different states of one item.
@@ -526,27 +526,27 @@ design spec that the user approved.
 - W10.5 The daemon keys the role, the work kind, the stage, and the phase by worktree path and keeps
   no herdr workspace IDs.
 - W10.6 The daemon keeps only states, and the display picks the glyphs.
-- W10.7 When the `watchd` binary changes, the daemon completes the current forge round, writes its
+- W10.7 When the `kamaji` binary changes, the daemon completes the current forge round, writes its
   state, and starts the new binary in the same process.
 - W10.8 An update of the code takes effect by itself, with no manual restart of the daemon or the
   clients, and with no lost state.
 - W10.9 (spec) The upgrade keeps the lock and the socket open, and it stops no running watch.
 - W10.10 A restart of Ghostty, herdr, or Claude Code does not stop the watches, also with
   `claude-upgrade`.
-- W10.11 `watchd` has no knowledge of `claude-upgrade`.
+- W10.11 `kamaji` has no knowledge of `claude-upgrade`.
 - W10.12 After any restart, each session that had a watch has the watch again, with no user input
   and no agent turn, except for a watch that a format change cannot keep (W10.13).
 - W10.13 An upgrade has no migrations: at a change of the format version, the daemon deletes all
   state, except the watches that the new format can read. A first check fetches the PR state again.
 - W10.14 After a format change deletes a watch, the next `wait` of its session gets the upgrade
-  error of W10.17, and the agent runs `watchd watch` again.
+  error of W10.17, and the agent runs `kamaji watch` again.
 - W10.15 A change of the client API keeps no old path for old clients, and the skills change to the
   new names.
 - W10.16 After a change of the client API, an old watch client gets an error from the daemon, and
   the user starts each old watch again one time.
 - W10.17 At a change of the state format version, the new daemon deletes all state at its first
   start, except the watches that the new format can read. The next `wait` of each session with a
-  deleted watch then gets an error that tells the agent to run `watchd watch` again.
+  deleted watch then gets an error that tells the agent to run `kamaji watch` again.
 - W10.18 The event log has one line for each event with the key, repo, PR title, time, and a sound
   class, and any program can read it.
 - W10.19 (spec) The event log keeps 7 days of events.
@@ -554,7 +554,7 @@ design spec that the user approved.
 - W10.21 (spec) The daemon log has one line for each forge round, error, start, stop, watch change,
   and handled event, with the time, repo, and key.
 - W10.22 At start, the daemon cuts a log of over 10000 lines to its last 5000 lines.
-- W10.23 The error texts of the client, the daemon, and the forge checks start with `watchd: `.
+- W10.23 The error texts of the client, the daemon, and the forge checks start with `kamaji: `.
 - W10.24 The error text of an ended watch contains its key, except the upgrade error of W10.17.
 - W10.25 (spec) The first event line of a row with an agent start of the hub has a `route` field
   with the action and the `notify` value of the route. The other event lines have no `route` field.
@@ -569,64 +569,64 @@ design spec that the user approved.
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
   `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `pipeline`,
   `submit-after-turn`, `config`, and `follow`.
-- W11.2 `watchd status` prints the daemon PID, the last round time of each repo, and one line for
+- W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
-- W11.3 `live` in `watchd status` and in the sidebar JSON means that the session is not away.
-- W11.4 (spec) `watchd debug state` prints all state as JSON, also the parts in memory only, and
+- W11.3 `live` in `kamaji status` and in the sidebar JSON means that the session is not away.
+- W11.4 (spec) `kamaji debug state` prints all state as JSON, also the parts in memory only, and
   with no daemon it reads the disk.
-- W11.5 (spec) The role skills set the role of their worktree with `watchd role` at start, and
+- W11.5 (spec) The role skills set the role of their worktree with `kamaji role` at start, and
   `work-start.sh` sets `mine` for new and stack work. `hub` runs
-  `watchd role hub --session <id> [--manual]` (W30.4).
-- W11.6 (spec) `watchd role` goes through the daemon and starts a stopped daemon.
-- W11.7 `watchd follow` sends the full sidebar state and then a stream of event log lines and
+  `kamaji role hub --session <id> [--manual]` (W30.4).
+- W11.6 (spec) `kamaji role` goes through the daemon and starts a stopped daemon.
+- W11.7 `kamaji follow` sends the full sidebar state and then a stream of event log lines and
   sidebar changes, with no forge checks.
 - W11.8 Each `follow` event line has an id, a new connection with `--after <last id>` loses no
   event, and a new connection first gets the full sidebar.
-- W11.9 (spec) The sidebar state of `watchd follow` has the state of each worktree, keyed by
+- W11.9 (spec) The sidebar state of `kamaji follow` has the state of each worktree, keyed by
   worktree path.
-- W11.10 `watchd watches --session ID` prints one line for each watch of the session, with its role,
+- W11.10 `kamaji watches --session ID` prints one line for each watch of the session, with its role,
   repo, and PRs. It reads the state files and starts no daemon. A session with no watch gives no
   output.
-- W11.11 (spec) `watchd config get <key> [--repo PATH]` prints one merged config value, or nothing
+- W11.11 (spec) `kamaji config get <key> [--repo PATH]` prints one merged config value, or nothing
   for an unset key. It needs no daemon. With an invalid file or an unknown key, it prints the error
   and exits with code 1.
 - W11.12 (spec) The `[skills]` table of the config maps a skill name to the skill that runs in its
-  place, for example a wrapper with local conventions. `watchd config get skills.<name>` prints the
+  place, for example a wrapper with local conventions. `kamaji config get skills.<name>` prints the
   mapped skill, or `<name>` with no entry. A key or a value that is not a skill name (`a-z`, `0-9`,
   `-`, with an optional `plugin:` prefix) is a config error that names `skills.<name>`.
-- W11.13 (spec) `watchd config get phases.<phase> [--repo PATH]` prints `phases.<phase>.skill`
+- W11.13 (spec) `kamaji config get phases.<phase> [--repo PATH]` prints `phases.<phase>.skill`
   resolved with `[skills]`. A phase with no skill is an error with the config key, exit code 1.
-- W11.14 (spec) `watchd root` prints the watchd folder, with no daemon and also outside a git repo.
-  `build.sh` compiles the path into the program. `WATCHD_ROOT`, if it is not empty, overrides it.
-- W11.15 (spec) `watchd config get kinds` prints one line for each kind: its name, then its phases.
-  `watchd config get phases.<phase>.approval` prints `true` or `false`. watchd does not enforce the
+- W11.14 (spec) `kamaji root` prints the kamaji folder, with no daemon and also outside a git repo.
+  `build.sh` compiles the path into the program. `KAMAJI_ROOT`, if it is not empty, overrides it.
+- W11.15 (spec) `kamaji config get kinds` prints one line for each kind: its name, then its phases.
+  `kamaji config get phases.<phase>.approval` prints `true` or `false`. kamaji does not enforce the
   approval.
 - W11.16 (spec) These are config errors with the file and the key: a list with an unknown phase, an
   empty kind, two phases with `starts_on` in one list, a phase with the name of a PR phase, a phase
   or an artifact with the name `handoff`, an artifact with the name of a phase, a `folder` that is
   not the name of one folder, two entries with one folder, only one of `task` and `done_task`, and
   an invalid pattern.
-- W11.17 (spec) `watchd artifacts-root [<repo-name>]` prints the absolute folder of `artifacts.root`
-  for the given name, by default for the repo of the current folder. `watchd repo-name [<folder>]`
+- W11.17 (spec) `kamaji artifacts-root [<repo-name>]` prints the absolute folder of `artifacts.root`
+  for the given name, by default for the repo of the current folder. `kamaji repo-name [<folder>]`
   prints the repo slug (W6.30) of the folder, by default of the current folder. Both need no daemon
   and work outside git. An invalid file of the config or a folder that does not exist is an error,
   exit code 1.
-- W11.18 (spec) `watchd pr show <URL | number | branch>` prints a PR as JSON: `iid`, `title`,
+- W11.18 (spec) `kamaji pr show <URL | number | branch>` prints a PR as JSON: `iid`, `title`,
   `project_path`, `source_branch`, `target_branch`, `web_url`, `state`, `draft`, `labels`, `author`,
   `assignees`, `pipeline_status`, and `description`. A URL of a pipeline or a job gives the open PR
   of its branch, and the ref of a PR pipeline gives its PR. The exit code is `2` with
   `no open MR for branch '<ref>'` for no open PR, `3` for more than one, `4` for no glab or no
   permission, `5` for a network error, and else `1`.
-- W11.19 (spec) `watchd pr fetch <branch>` moves the local branch to the tip of the remote and
+- W11.19 (spec) `kamaji pr fetch <branch>` moves the local branch to the tip of the remote and
   creates it if it is missing. In a worktree that has the branch, it also moves the files. Local
   commits on top of the tip stay. A diverged branch does not move, and the error has the word
   `diverged`.
-- W11.20 (spec) `watchd pipeline failed-logs <pipeline id>` prints the failed jobs of a pipeline of
+- W11.20 (spec) `kamaji pipeline failed-logs <pipeline id>` prints the failed jobs of a pipeline of
   the repo as JSON, with a verdict and an action from the failure reason. For each job whose reason
   does not show the cause, it prints the end of the trace, the lines with error words, and the
   commands. A job with no trace does not hide the other jobs. The three GitLab commands need no
   daemon and only read GitLab.
-- W11.21 (spec) `watchd submit-after-turn <pane> [--clear <title>] [<action>...]` gives the actions
+- W11.21 (spec) `kamaji submit-after-turn <pane> [--clear <title>] [<action>...]` gives the actions
   and the prompt on stdin to the daemon, then exits. The daemon waits until the agent in the pane
   ends its turn, at most 10 minutes. Then it submits each action and the prompt, with all lines of
   the prompt. `--clear <title>` is the action `clear <title>` before the others.
@@ -644,7 +644,7 @@ design spec that the user approved.
 ## W12 Reports
 
 - W12.1 The agent writes reports as Markdown tables, not as a code block.
-- W12.2 (spec) `watchd report` saves the report from the JSON cells of the agent and prints nothing
+- W12.2 (spec) `kamaji report` saves the report from the JSON cells of the agent and prints nothing
   on success. `--print` prints the Markdown report, for debugging. The agent does not print the
   report.
 - W12.3 The daemon keeps only report data and no text layout.
@@ -670,7 +670,7 @@ design spec that the user approved.
 - W12.16 Reports show a merged PR but do not suggest to remove the worktree.
 - W12.17 (spec) After a report, the agent writes one short line in the chat, or nothing. A row that
   needs a decision or a conversation goes to Needs you, and the agent writes to the user.
-- W12.18 (spec) `watchd rows` prints the view of the watch as text, in the layout of the band
+- W12.18 (spec) `kamaji rows` prints the view of the watch as text, in the layout of the band
   (W13.10): the ticket, the stack, each work, and each branch with its rows and artifacts. A row has
   its id, kind, text, result, and URL. With no view, it prints nothing. The agent reads it to find a
   row that the user names in a prompt.
@@ -684,7 +684,7 @@ design spec that the user approved.
 
 - W13.1 (spec) A hooks module of the Claude Code plugin draws the view of the watch in a band above
   the prompt.
-- W13.2 (spec) `watchd follow` sends a view line for each worktree and for the hub after each change
+- W13.2 (spec) `kamaji follow` sends a view line for each worktree and for the hub after each change
   of that view, and `{"type": "view", "key": K, "removed": true}` for a removed view. Two ticks with
   no change send no line.
 - W13.3 (spec) A view has the key, the worktree path, whether the path is the main worktree, the
@@ -711,7 +711,7 @@ design spec that the user approved.
 - W13.7 (spec) The PR status of a PR is `merged` or `closed`. Else it is the draft state,
   `ready to merge`, the approvers (3 names, then `+N`), a local conflict, and `pipeline running`.
   The local conflict shows on the branch whose conflict test found it (W2.20).
-- W13.8 (spec) At session start, the mod runs `watchd follow` and keeps the view of the session
+- W13.8 (spec) At session start, the mod runs `kamaji follow` and keeps the view of the session
   folder: the view with the longest path that contains it, and the hub view at the same path. If the
   stream ends, the mod starts it again after 2 seconds and keeps the last view until the first new
   line. The first lines of a new stream replace all views.
@@ -735,14 +735,14 @@ design spec that the user approved.
 - W13.13 (spec) A long text or target wraps and is never cut. A target that does not fit beside its
   label goes on its own line under the label, so that `herdr-pluck` sees more of it on one line.
 - W13.14 (spec) The band says `PR`, never `MR`, and shows no row ids.
-- W13.15 (spec) With no `watchd` binary, or a `follow` that fails or exits with a code other than 0,
+- W13.15 (spec) With no `kamaji` binary, or a `follow` that fails or exits with a code other than 0,
   the band draws nothing, and the mod writes the error to the debug log.
 
 ## W14 Notifications
 
-- W14.1 The herdr `watchd` plugin sends all watch notifications from the daemon data, and the agent
+- W14.1 The herdr `kamaji` plugin sends all watch notifications from the daemon data, and the agent
   sessions and the hub send none.
-- W14.2 (spec) The `watchd` plugin makes the notification and sidebar decisions, and it stays a Bash
+- W14.2 (spec) The `kamaji` plugin makes the notification and sidebar decisions, and it stays a Bash
   plugin.
 - W14.3 A notification shows as soon as the events come, with one notification for each PR in each
   forge round.
@@ -889,7 +889,7 @@ design spec that the user approved.
   events from the `Stop` hook feedback as JSON lines, to follow the role file of a `watch-started`
   line, and not to start the watch again after a result. The manual watch command runs with
   `--session` in the Bash tool.
-- W18.11 The `hub` skill allows `Bash(watchd *)`, and it runs `watchd` with no permission prompt.
+- W18.11 The `hub` skill allows `Bash(kamaji *)`, and it runs `kamaji` with no permission prompt.
 - W18.12 (spec) The forge file documents the optional `--events <kinds>` flag.
 
 ## W19 herdr display states
@@ -979,10 +979,10 @@ design spec that the user approved.
   The sidebar shows the kind and the phase of the newest open work, and `done` only when all works
   ended. An older work is open while it has a local branch with no ended PR and is not `done`.
 
-- W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the
+- W19.34 (spec) `kamaji work [--title <ticket title>]` starts a new work in the worktree of the
   current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
-  the work that had it. `watchd kind <kind>` sets the kind of the active work, the newest work of
-  the worktree. With no work, it starts one, as `watchd work` with no title does. Outside a git
+  the work that had it. `kamaji kind <kind>` sets the kind of the active work, the newest work of
+  the worktree. With no work, it starts one, as `kamaji work` with no title does. Outside a git
   worktree, both do nothing and exit 0. A kind that is not in the config exits 1 with an error that
   has the value and lists the kinds. Each local round puts each stack branch that is in no work into
   the work of the nearest branch below it in the git-spice tree that has a work, else of the nearest
@@ -991,7 +991,7 @@ design spec that the user approved.
 - W19.35 (spec) If the config of a phase has the patterns `task` and `done_task`, the daemon counts
   the lines of its newest file that match each pattern. `N` done tasks of `M` give `N/M` after the
   phase with `starts_on`. A file with no task gives no counter.
-- W19.36 (spec) The config defines the kinds and the workflow phases. watchd has no name of a kind
+- W19.36 (spec) The config defines the kinds and the workflow phases. kamaji has no name of a kind
   or a workflow phase. With no workflow config, it shows only the PR phases, and `/work` tells the
   agent nothing about a workflow. The sidebar gets the name of the kind.
 - W19.37 (spec) `references/workflow.md` tells an agent how to follow the config: pick and record
@@ -1038,14 +1038,14 @@ design spec that the user approved.
 
 ## W21 herdr plugins
 
-- W21.1 A separate herdr plugin `watchd` (id `local.watchd`) follows the daemon and writes the
+- W21.1 A separate herdr plugin `kamaji` (id `local.kamaji`) follows the daemon and writes the
   sidebar values.
-- W21.2 The `watchd` plugin gets the daemon state through `watchd follow`, not from the state files.
-- W21.3 The `watchd` plugin joins the herdr workspaces with the worktree state of the daemon.
+- W21.2 The `kamaji` plugin gets the daemon state through `kamaji follow`, not from the state files.
+- W21.3 The `kamaji` plugin joins the herdr workspaces with the worktree state of the daemon.
 - W21.4 (spec) The plugin finds the folder of a workspace from its checkout path or else from the
   focused pane of the active tab, and it maps the folder to the worktree with the longest path
   prefix, with no git call.
-- W21.5 (spec) The `watchd` plugin starts a separate follower at herdr startup, and a herdr event
+- W21.5 (spec) The `kamaji` plugin starts a separate follower at herdr startup, and a herdr event
   starts a dead follower again.
 - W21.6 (spec) At herdr startup the plugin writes all sidebar values again, and it keeps the last
   role and phase of each workspace until the workspace closes.
@@ -1055,17 +1055,17 @@ design spec that the user approved.
 - W21.9 (spec) A follower writes and clears only the workspaces of its own daemon, and two followers
   can run together.
 - W21.10 The `labels` plugin shows the watch data and reads only herdr workspace metadata, no
-  `watchd` files.
+  `kamaji` files.
 - W21.11 The `labels` plugin watcher keeps running and updates the glyph of each workspace each time
   the watch state changes.
 - W21.12 One command restarts the running herdr watchers, for use when the watcher files change.
-- W21.13 The restart covers the `watchd`, `labels`, and `caffeinate` watchers, and a watcher that
+- W21.13 The restart covers the `kamaji`, `labels`, and `caffeinate` watchers, and a watcher that
   does not run stays stopped.
-- W21.14 A setup script of the user's dotfiles links the herdr `watchd` plugin.
+- W21.14 A setup script of the user's dotfiles links the herdr `kamaji` plugin.
 
 ## W22 herdr workspace order
 
-- W22.1 The `watchd` plugin sorts the workspaces of a repo by role and then by label.
+- W22.1 The `kamaji` plugin sorts the workspaces of a repo by role and then by label.
 - W22.2 The sort moves only the linked workspaces inside a repo group, and repo workspaces do not
   move.
 - W22.3 The role order is own work (`mine`), bots (`bot`), code reviews (`theirs`), and then other
@@ -1080,11 +1080,11 @@ design spec that the user approved.
 
 ## W23 Claude Code plugin
 
-- W23.1 One Claude Code plugin holds all Claude Code logic of `watchd`.
+- W23.1 One Claude Code plugin holds all Claude Code logic of `kamaji`.
 - W23.2 The plugin is in `integrations/claude-code/`, in the marketplace `integrations/`.
 - W23.3 Claude Code reads the plugin live through its symlink, with no version pins, and a plugin
   change takes effect at the next session start or after `/reload-plugins`.
-- W23.4 The plugin runs `watchd wait` from hooks and wakes Claude with the events, with no `Monitor`
+- W23.4 The plugin runs `kamaji wait` from hooks and wakes Claude with the events, with no `Monitor`
   tool and no `/exit` dialog.
 - W23.5 (spec) The plugin gives events as exit 2 with the events on stderr, and the `Stop` hook
   after each turn starts the next waiter.
@@ -1098,10 +1098,10 @@ design spec that the user approved.
   again gives no wake. The upgrade error is not in this rule: the daemon gives it one time for each
   format change, and each one wakes Claude.
 - W23.10 While a watch runs, the user can use the same session for other prompts.
-- W23.11 `integrations/claude-code/install.sh` installs only the plugin `watchd` and no other
+- W23.11 `integrations/claude-code/install.sh` installs only the plugin `kamaji` and no other
   plugin.
 - W23.12 After a compaction, the plugin gives Claude the watches of the session, the path of the
-  harness file, and the rule to not start a watch again after a `watchd error:` text. The upgrade
+  harness file, and the rule to not start a watch again after a `kamaji error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
 - W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13) and
   records artifacts (W27).
@@ -1114,12 +1114,12 @@ design spec that the user approved.
 - W24.2 The sample runs in the real herdr session of the user, not in a separate herdr server.
 - W24.3 A test daemon is only for the sample repo and runs next to the real daemon, independent of
   it.
-- W24.4 The local git key `watchd.stateHome` selects the test daemon, and all worktrees of the
+- W24.4 The local git key `kamaji.stateHome` selects the test daemon, and all worktrees of the
   sample share it.
-- W24.5 (spec) A client in a repo with `watchd.stateHome` uses that folder for the socket and the
+- W24.5 (spec) A client in a repo with `kamaji.stateHome` uses that folder for the socket and the
   state, and a client in a repo with no key does not change.
-- W24.6 (spec) A client with `watchd.stateHome` never starts a daemon, and with no daemon it fails
-  with `no watchd daemon in <folder>, run: watchd/sample/sample start`.
+- W24.6 (spec) A client with `kamaji.stateHome` never starts a daemon, and with no daemon it fails
+  with `no kamaji daemon in <folder>, run: kamaji/sample/sample start`.
 - W24.7 The test daemon has its own state, a fake forge, and a fake `git-spice`, starts no Claude
   agents, and moves between fixture states.
 - W24.8 (spec) The test daemon does a forge round every 2 s.
@@ -1129,7 +1129,7 @@ design spec that the user approved.
   single branch, a review worktree, the watching state, a daemon restart, and an old state format.
 - W24.12 The sample also covers a removed worktree, 5 failed checks, a hub job retry, a merged
   bottom PR, and an own PR with no worktree.
-- W24.13 (spec) The sample tests the daemon core, the `watchd` plugin, and the `labels` plugin, and
+- W24.13 (spec) The sample tests the daemon core, the `kamaji` plugin, and the `labels` plugin, and
   not the GitLab checks or the skills.
 - W24.14 The sample has separate scenarios, each a short chain of steps from a reset, and a problem
   in one scenario does not block the others.
@@ -1138,21 +1138,21 @@ design spec that the user approved.
 - W24.17 (spec) The `sample` CLI has `start`, `stop`, `run`, `next`, `back`, `status`, `list`, `ui`,
   and `check`.
 - W24.18 `sample check` is a command that the user runs by hand, and it is not a part of
-  `watchd/test.sh`.
+  `kamaji/test.sh`.
 - W24.19 (spec) `sample check` runs the scenarios with no herdr and fails a step on a daemon error
   line, a stopped daemon, or a failed settle.
 - W24.20 (spec) `sample` makes the sample repo with a local bare repo as `origin`, and the fetch
   stays real with no network.
 - W24.21 (spec) `sample start` copies the test binary with a new name, and a running test daemon
   restarts with it.
-- W24.22 (spec) `sample start` starts a second `watchd` plugin follower for the test daemon, with
+- W24.22 (spec) `sample start` starts a second `kamaji` plugin follower for the test daemon, with
   its own plugin state.
 - W24.23 (spec) Each step has a change script and an `expect.md` list of what the sidebar, the
-  output of `watchd rows`, and the agent panes show.
+  output of `kamaji rows`, and the agent panes show.
 - W24.24 (spec) After each step, `sample` waits until the daemon takes all fake events, and after 15
   s it fails with the keys that have events.
 - W24.25 (spec) A step stops at its first failed command, prints the step and the path of
-  `watchd.log`, and does not move the current step.
+  `kamaji.log`, and does not move the current step.
 - W24.26 (spec) A reset stops the sample agents, workspaces, and test daemon, deletes the sample
   state and repo, and starts again from a new repo.
 - W24.27 (spec) The current step is in a file, and `sample status` and `sample ui` show the same
@@ -1161,8 +1161,8 @@ design spec that the user approved.
   and `stop` stops with an error that names `sample start`, and `stop` exits 0.
 - W24.29 (spec) `SAMPLE_ROOT` and `SAMPLE_STATE` change the two base folders of the sample, for the
   tests of `sample`.
-- W24.30 (spec) The sample `agent-loop` runs one `watchd watch --session $$` and then a loop of
-  `watchd wait`, which shows that an agent other than Claude can use `watchd`.
+- W24.30 (spec) The sample `agent-loop` runs one `kamaji watch --session $$` and then a loop of
+  `kamaji wait`, which shows that an agent other than Claude can use `kamaji`.
 - W24.31 `sample ui` draws again only when the status text changes, with no screen clear and no
   blank frame.
 - W24.32 `sample ui` shows one flat list of all steps on its main screen at start, under a header
@@ -1186,7 +1186,7 @@ design spec that the user approved.
 - W25.8 The build can assume Homebrew.
 - W25.9 (spec) `dot_brewfile` installs the Rust toolchain.
 - W25.10 The old Bash watch scripts are deleted.
-- W25.11 The Bash scripts of `watchd` need Bash 5 or later, and macOS `/bin/bash` 3.2 is not
+- W25.11 The Bash scripts of `kamaji` need Bash 5 or later, and macOS `/bin/bash` 3.2 is not
   supported.
 
 ## W26 Tests
@@ -1197,13 +1197,13 @@ design spec that the user approved.
   run on macOS `/bin/bash` 3.2.
 - W26.4 The daemon tests are in separate test files by topic, and each file has its own temp folder
   and daemon.
-- W26.5 `watchd/test.sh` runs all test binaries in parallel, and the tests of one binary run one at
+- W26.5 `kamaji/test.sh` runs all test binaries in parallel, and the tests of one binary run one at
   a time.
 - W26.6 A test that checks for no change waits for daemon rounds that start after the action, not
   for a fixed sleep, except a wait that tests a wall-clock limit.
-- W26.7 `WATCHD_TICK` and `WATCHD_MANAGED_SECONDS` accept fractions of a second, and the tests run
+- W26.7 `KAMAJI_TICK` and `KAMAJI_MANAGED_SECONDS` accept fractions of a second, and the tests run
   with 0.2 s rounds.
-- W26.8 (spec) `WATCHD_GRACE_SECONDS` sets the grace period.
+- W26.8 (spec) `KAMAJI_GRACE_SECONDS` sets the grace period.
 - W26.9 The tests cover a daemon run with the network down and a kill of the daemon together with
   its loops.
 - W26.10 (spec) The tests cover more than 5 network errors and then a success, a check at once after
@@ -1219,7 +1219,7 @@ design spec that the user approved.
 - W26.16 (spec) The tests cover liveness, inherit, replace, an old state format, and the scenarios
   of the sample with the new `agent-loop`.
 - W26.17 (spec) A shell test checks the exit code table of the plugin `wait.sh` with a fake
-  `watchd`.
+  `kamaji`.
 - W26.18 The tests of the plugin and the daemon cover the wake, `/clear`, `/exit`, and a resume with
   no Claude Code session, and the install script fails if the installed plugin path is not the
   source folder.
@@ -1230,16 +1230,16 @@ design spec that the user approved.
   outside the role list.
 - W26.21 (spec) The router tests cover each decision rule with no fakes, the agent starts and the 6
   retry results with fakes.
-- W26.22 (spec) The tests cover the `watchd.stateHome` client, followers that do not touch unknown
+- W26.22 (spec) The tests cover the `kamaji.stateHome` client, followers that do not touch unknown
   workspaces, and a sort that skips groups with no tokens.
 - W26.23 A herdr-agnostic end-to-end test runs the watch in a test repo with a worktree, the real
-  forge, and a fake `glab`, and checks the `watchd follow` output, and a separate test checks the
+  forge, and a fake `glab`, and checks the `kamaji follow` output, and a separate test checks the
   herdr glyphs.
 - W26.24 An automated test starts a watch, stops it, and checks that the sidebar glyph changes each
   time.
 - W26.25 The `review-pr` and `bump` evals work with the daemon client, and each eval run uses its
   own state folder, not the real daemon of the user.
-- W26.26 The skill evals expect no `watchd watch` call after a watch result, allow no `Monitor` or
+- W26.26 The skill evals expect no `kamaji watch` call after a watch result, allow no `Monitor` or
   `TaskStop`, and stop no watch clients.
 - W26.27 (spec) The `draft-pr` evals use a fake watch command with fixture events and check that the
   agent never replies, resolves, approves, merges, or marks a PR ready.
@@ -1259,9 +1259,9 @@ design spec that the user approved.
 
 - W27.1 (spec) An artifact is a file of a work in `<folder>/` of the artifact folder (W8.69), with a
   target. Its kind is the name of the phase or of the `[artifacts]` entry with the folder. A link is
-  a URL that watchd derives: PR, pipeline, and ticket. A client never sends a link, and its scope is
+  a URL that kamaji derives: PR, pipeline, and ticket. A client never sends a link, and its scope is
   a branch.
-- W27.2 (spec) watchd adds the PR link, and the pipeline link of an open PR while it runs and after
+- W27.2 (spec) kamaji adds the PR link, and the pipeline link of an open PR while it runs and after
   it fails. A passed pipeline has no link.
 - W27.3 (spec) The ticket id of a branch name is the first match of `[A-Z][A-Z0-9]+-[0-9]+`. The
   view has the ticket at the highest level that all branches below that level share: the view, the
@@ -1269,11 +1269,11 @@ design spec that the user approved.
   the ticket title of the work whose first branch has that id. The ticket text links to the URL of
   `ticket.url` of the config of the repo, a URL with `{id}`. With no value, it is plain text. Each
   build of the views uses the config of the repo, which the daemon reads again after a change.
-- W27.4 (spec) `watchd artifact <path>` records an artifact for the active work of the worktree of
+- W27.4 (spec) `kamaji artifact <path>` records an artifact for the active work of the worktree of
   the current folder, with the branch that `git branch --show-current` gives at the time of the
   call, never a cached branch. A path in no artifact folder of the config records nothing, exit
   code 0. The same target again adds nothing: the file time gives the change. Outside a git
-  worktree, the command exits 1 with the folder in the error. `watchd artifact --folders` prints the
+  worktree, the command exits 1 with the folder in the error. `kamaji artifact --folders` prints the
   folder names, one for each line.
 - W27.5 (spec) The config gives the folder of the files of a phase, `[phases.<name>]`, and of the
   files that belong to no phase, `[artifacts.<name>]`. Their rules:
@@ -1298,12 +1298,12 @@ design spec that the user approved.
   scope.
 - W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in a folder of the
   config (W27.5) below the artifact folder (W8.69). A `Read` records only a handoff. A failed call
-  does not block the tool call. A skill can record a path with `watchd artifact` before the file
+  does not block the tool call. A skill can record a path with `kamaji artifact` before the file
   exists, so the tool that writes the file does not matter. After the first record of a file of a
   phase by a `Write` or an `Edit`, the main session reads the text of W27.12 with the result of the
   tool. A subagent gets no text.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with
-  `watchd config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder,
+  `kamaji config get ticket.placeholder` and `kamaji config get ticket.url`. With no placeholder,
   there is no ticket id. A tracker URL in the message still gives the ticket and its site. A repo
   with no `ticket.url` gets a hint to add the ticket config in two cases: `/work` gets a ticket id
   from the message or the branch name, or a branch name has a ticket id when `/hub` starts.
@@ -1311,12 +1311,12 @@ design spec that the user approved.
   newer than the last change of the PR title or description, it shows. Else it hides. The forge
   state of a PR has the time of that change, and the time of the first check for a new PR. Such a
   file of a branch that is not in the view does not show.
-- W27.11 (spec) watchd keeps the ended PRs of a worktree. Each merged or closed PR has its branch,
+- W27.11 (spec) kamaji keeps the ended PRs of a worktree. Each merged or closed PR has its branch,
   number, title, URL, end state, and the stack of the worktree at its end. They stay after the last
-  PR ends and while HEAD is detached. If the worktree has other work, watchd removes them. Other
+  PR ends and while HEAD is detached. If the worktree has other work, kamaji removes them. Other
   work is a branch or stack with no ended branch and no branch of those stacks. An ended branch is
   one line with its PR link (W13.10). An ended work keeps its files with `keep_after_end`.
-- W27.12 (spec) `watchd kind` and `watchd artifact` print one text about the next phases of the
+- W27.12 (spec) `kamaji kind` and `kamaji artifact` print one text about the next phases of the
   active work, from its kind or `workflow.theirs`. It has the name, the skill (mapped with `[skills]`),
   and the approval of each phase up to and with the next one that has a folder:
 
@@ -1327,7 +1327,7 @@ design spec that the user approved.
 
   If the saved phase has `approval`, its text says to stop and wait after the phase is done. The
   last phase, a phase that is not in the list, a work with no kind, and a file of no phase give no
-  text. In `theirs` work, `watchd kind` gives no text. `watchd artifact --new <path>` prints the text
+  text. In `theirs` work, `kamaji kind` gives no text. `kamaji artifact --new <path>` prints the text
   only if the file was not recorded before.
 
 ## W28 Routes
@@ -1346,7 +1346,7 @@ design spec that the user approved.
   and `{note}`. `{note}` is the note of the answer to the ask, else empty. An unknown variable is a
   config error.
 - W28.5 (spec) The built-in route `debug` has an `ask` and `notify = false`. The user file gives its
-  `prompt`, the debug prompt of the hub. The prompt starts with `watchd kind problem`, and the
+  `prompt`, the debug prompt of the hub. The prompt starts with `kamaji kind problem`, and the
   worktree gets the role `mine` from `work-start.sh`. A failed trunk job that is not a runner
   failure starts this route, with the title `debug <branch> pipeline <id>` and a new branch from
   `ticket.placeholder`, if no custom route takes the pipeline (W28.15).
@@ -1355,9 +1355,9 @@ design spec that the user approved.
   branches of the open `*/debug-*` workspaces. If the list of workspaces failed, `ask` has `error`
   with the error text in place of the branches.
 - W28.7 (spec)
-  `watchd route --row <row> --action start|skip [--note <text>] [--reset-local] [--repo PATH]`
+  `kamaji route --row <row> --action start|skip [--note <text>] [--reset-local] [--repo PATH]`
   answers an ask. `--pr` and `--row` exclude each other.
-  `watchd route --pr <number> --action bump|review|none` sets the route of a PR.
+  `kamaji route --pr <number> --action bump|review|none` sets the route of a PR.
 - W28.8 (spec) `start` makes the daemon start the agent of the route, with the note as `{note}`. The
   command prints the cell (`Route debug: agent started`) and exits 0. If the start fails, it prints
   the cell on stderr and exits 1, and the ask stays for a retry.
@@ -1365,10 +1365,10 @@ design spec that the user approved.
 - W28.10 (spec) An unknown row, a row that is resolved, or a row with an answer exits 1, and the
   error text has the row number.
 - W28.11 (spec) With no `ticket.placeholder`, the daemon asks no question. The row is a handled row
-  with the cell `No placeholder id in the watchd config, no <name> agent`, and the hub agent gets no
+  with the cell `No placeholder id in the kamaji config, no <name> agent`, and the hub agent gets no
   event. If the config loses the placeholder id before the answer to a route that starts a new
   branch, the daemon starts no agent and writes no `start-failed` line. The command prints the cell
-  `No placeholder id in the watchd config, no <name> agent` on stderr and exits 1, and the ask
+  `No placeholder id in the kamaji config, no <name> agent` on stderr and exits 1, and the ask
   stays.
 - W28.12 (spec) A failed start, or exit code 5, writes a `start-failed` line (W10.26). The cell is
   the stderr text, and the row stays pending (W8.25).
@@ -1410,7 +1410,7 @@ design spec that the user approved.
   event goes to the watch, and a `labels` event is an Info row of the watch. A failed start on a
   watch row is an ask in the hub inbox (W28.25).
 - W28.20 (spec) An asked row with no hub item gets the daemon item `ask:<route>:<number>`.
-  `watchd route --row` finds it by this item, and a new hub session gets it again. `skip` and a
+  `kamaji route --row` finds it by this item, and a new hub session gets it again. `skip` and a
   successful `start` remove the item.
 - W28.21 (spec) In manual mode, a matched route starts no agent and asks no question. The cell of
   the row is `Route <name> matched`.
@@ -1453,48 +1453,48 @@ design spec that the user approved.
   The events are Info rows and do not wake the agent.
 - W29.7 (spec) The role changes in the forge round of the event, before the wake filter and the
   router. The same round uses the new role.
-- W29.8 (spec) watchd and the skills never assign the user. Assignment is a manual action of the
+- W29.8 (spec) kamaji and the skills never assign the user. Assignment is a manual action of the
   user on the forge.
 - W29.9 (spec) `work-start.sh --skill` gets `--role ROLE` from the daemon and runs
-  `watchd role ROLE` in the new worktree. `theirs` work has no kind. With the role `mine` or `bot`,
+  `kamaji role ROLE` in the new worktree. `theirs` work has no kind. With the role `mine` or `bot`,
   also with no `--skill`, the first prompt has a line that tells the agent to read
   `references/workflow.md`, run `classify`, and record the kind. With no kind in the config, it has
   no such line. The prompt has no line about the watch: the daemon starts it (W30.2).
 - W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from the author of the open
   PR of the branch. The glab user gives `mine`. An author that matches a line of
-  `watchd config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore
+  `kamaji config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore
   case. No PR or a glab error gives `mine`. The client has no forge data and does not decide this.
-- W29.11 (spec) `watchd config get bots.authors` prints one author substring on each line. An empty
+- W29.11 (spec) `kamaji config get bots.authors` prints one author substring on each line. An empty
   list prints nothing.
 
 ## W30 Start and end of watches
 
-- W30.1 (spec) `watchd wait --dir <path>` links the session to the managed worktree of the folder
+- W30.1 (spec) `kamaji wait --dir <path>` links the session to the managed worktree of the folder
   and to the active work of the worktree. Each wait with `--dir` updates the link. A folder in no
   managed worktree gives no link, and the session gets no watch from the daemon. A session with a
   link and no watch waits: it gets no empty delivery.
 - W30.2 (spec) At each local round and at each wait, the daemon starts the watch of each live
   session with a link when the start rule of the worktree role applies:
   - `mine`: a work with no stop mark has an open PR, and the active work has no stop mark. The watch
-    has the author key and no PR list, as `watchd watch` in the worktree. If the active work has
+    has the author key and no PR list, as `kamaji watch` in the worktree. If the active work has
     only a PR with a review link, the watch has the review key, also when an older work has an open
     PR.
   - `bot`: the active work has an open PR. The watch has the review key of the PR.
   - `theirs`: the active work has an open PR. The watch has the review key of the PR. The first
     start for the work deletes the earlier forge state of the key, as `--reset` does.
-  - `hub`: the session ran `watchd role hub --session <id>` (W30.4). No PR, no watch: a `mine` work
+  - `hub`: the session ran `kamaji role hub --session <id>` (W30.4). No PR, no watch: a `mine` work
     in `design` or `implement` with no PR has no watch.
 - W30.3 (spec) The next delivery after a start has one line for each started watch:
   `{"kind":"watch-started","key":"<key>","role":"<role>","role_file":"<path>"}`. The role files are
-  `author.md` for `mine`, `review.md`, `bot.md`, and `hub.md`, in `references/` of the watchd
-  folder, and the path is absolute. A start alone gives a delivery. A watch of a `watchd watch` call
+  `author.md` for `mine`, `review.md`, `bot.md`, and `hub.md`, in `references/` of the kamaji
+  folder, and the path is absolute. A start alone gives a delivery. A watch of a `kamaji watch` call
   gives no line.
-- W30.4 (spec) `watchd role hub --session <id> [--manual]` sets the role and makes the session the
+- W30.4 (spec) `kamaji role hub --session <id> [--manual]` sets the role and makes the session the
   hub session of the worktree. Only that session gets the hub watch, and `--manual` gives the manual
   mode. Other sessions in the main worktree get no hub watch. `--session` and `--manual` with
   another role exit 1.
-- W30.5 (spec) `watchd unwatch` ends the watch and sets a stop mark on the active work. The daemon
-  starts no watch for a work with a stop mark, also after a restart. `watchd watch` starts the watch
+- W30.5 (spec) `kamaji unwatch` ends the watch and sets a stop mark on the active work. The daemon
+  starts no watch for a work with a stop mark, also after a restart. `kamaji watch` starts the watch
   and removes the stop mark. For the hub, the unwatch takes the hub session away, and a hub watch
   makes its session the hub session.
 - W30.6 (spec) When all PRs of a watch end, the daemon ends the watch, and the next wait of the
@@ -1510,7 +1510,7 @@ design spec that the user approved.
   known PR and no lookup, the daemon starts a forge round of the repo at once. The lookup of the
   round finds the PR, and the watch starts without the idle interval of the repo. A wait that keeps
   the link of the session starts no forge round.
-- W30.11 A plain `watchd unwatch --session <id>` in a worktree ends each watch of the session in the
+- W30.11 A plain `kamaji unwatch --session <id>` in a worktree ends each watch of the session in the
   worktree, with the author key or a review key. With `--review --pr <number>`, it ends only the
   watch of that review key.
 

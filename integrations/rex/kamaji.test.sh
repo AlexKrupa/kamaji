@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks watchd.sh with a fake watchd and the shared notification rules.
+# Checks kamaji.sh with a fake kamaji and the shared notification rules.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,9 +38,9 @@ line() { # line <kind> <actor> <detail>: one event line of the log
 # Written while the pane had no connection: only `follow --after 7` gives it.
 line comment carol 'Missed?' | jq -c '. + {id: 8}' >"$tmp/missed"
 
-# Fake watchd: logs each call. The first `follow` prints the lines and ends, as the follow of a
+# Fake kamaji: logs each call. The first `follow` prints the lines and ends, as the follow of a
 # daemon that restarts. A later `follow --after 7` prints the missed line.
-cat >"$tmp/watchd" <<'EOF'
+cat >"$tmp/kamaji" <<'EOF'
 #!/bin/sh
 [ "$1" = follow ] || exit 2
 echo "$*" >>"$MOCK_CALLS"
@@ -48,10 +48,10 @@ if [ ! -e "$MOCK_DONE" ]; then cat "$MOCK_LINES"; : >"$MOCK_DONE"; exit 0; fi
 if [ "$*" = "follow --after 7" ]; then cat "$MOCK_MISSED"; fi
 exec sleep 30
 EOF
-chmod +x "$tmp/watchd"
+chmod +x "$tmp/kamaji"
 
-HOME=$tmp WATCHD=$tmp/watchd MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
-  MOCK_CALLS=$tmp/calls "$here/watchd.sh" >"$tmp/out" 2>&1 &
+HOME=$tmp KAMAJI=$tmp/kamaji MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
+  MOCK_CALLS=$tmp/calls "$here/kamaji.sh" >"$tmp/out" 2>&1 &
 pid=$!
 for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 7 ] && break; sleep 0.1; done
 

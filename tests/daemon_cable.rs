@@ -2,7 +2,7 @@ mod support;
 
 use serde_json::{Value, json};
 use support::cable::FakeCable;
-use support::daemon::{Watchd, sleep, wait_for};
+use support::daemon::{Kamaji, sleep, wait_for};
 
 const STATUS: &str = "GraphqlChannel";
 const NOTES: &str = "Noteable::NotesChannel";
@@ -22,9 +22,9 @@ fn summary(mrs: &[(u64, u64)]) -> String {
 }
 
 /// The daemon of `w` uses the fake cable, the `glab` token `token-1`, and the id 1005 for MR 5.
-fn with_cable(mut w: Watchd) -> (Watchd, FakeCable) {
+fn with_cable(mut w: Kamaji) -> (Kamaji, FakeCable) {
     let cable = FakeCable::start();
-    w.env.set_env("WATCHD_FAKE_CABLE", &cable.url);
+    w.env.set_env("KAMAJI_FAKE_CABLE", &cable.url);
     std::fs::write(w.env.mock.join("token"), "token-1\n").unwrap();
     std::fs::write(w.events.join("summary.json"), summary(&[(5, 1005)])).unwrap();
     (w, cable)
@@ -35,7 +35,7 @@ fn subscribed(cable: &FakeCable, connection: usize, count: usize) -> bool {
 }
 
 /// Waits for the subscriptions of MR 5 and the forge round of the `welcome`. Returns the rounds.
-fn watch_pr_5(w: &Watchd, cable: &FakeCable) -> u64 {
+fn watch_pr_5(w: &Kamaji, cable: &FakeCable) -> u64 {
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let key = w.author_key();
     let ready = wait_for(10, || subscribed(cable, 0, 2) && w.rounds_of(&key) >= 2);
@@ -46,7 +46,7 @@ fn watch_pr_5(w: &Watchd, cable: &FakeCable) -> u64 {
 
 #[test]
 fn watched_mr_gets_both_subscriptions_with_its_database_ids() {
-    let (w, cable) = with_cable(Watchd::new());
+    let (w, cable) = with_cable(Kamaji::new());
 
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
 
@@ -83,7 +83,7 @@ fn watched_mr_gets_both_subscriptions_with_its_database_ids() {
 
 #[test]
 fn welcome_starts_a_forge_round() {
-    let (w, cable) = with_cable(Watchd::with_real_wait());
+    let (w, cable) = with_cable(Kamaji::with_real_wait());
 
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
 
@@ -97,7 +97,7 @@ fn welcome_starts_a_forge_round() {
 
 #[test]
 fn event_on_a_subscription_starts_a_forge_round() {
-    let (w, cable) = with_cable(Watchd::with_real_wait());
+    let (w, cable) = with_cable(Kamaji::with_real_wait());
     let rounds = watch_pr_5(&w, &cable);
 
     let identifier = cable.identifier_of(0, NOTES);
@@ -109,7 +109,7 @@ fn event_on_a_subscription_starts_a_forge_round() {
 
 #[test]
 fn silent_socket_gives_a_reconnect_new_subscriptions_and_a_forge_round() {
-    let (w, cable) = with_cable(Watchd::with_real_wait());
+    let (w, cable) = with_cable(Kamaji::with_real_wait());
     let rounds = watch_pr_5(&w, &cable);
 
     cable.silence(0);
@@ -127,7 +127,7 @@ fn silent_socket_gives_a_reconnect_new_subscriptions_and_a_forge_round() {
 
 #[test]
 fn short_lived_sockets_double_the_reconnect_wait() {
-    let (w, cable) = with_cable(Watchd::with_real_wait());
+    let (w, cable) = with_cable(Kamaji::with_real_wait());
     watch_pr_5(&w, &cable);
 
     cable.silence(0);
@@ -140,7 +140,7 @@ fn short_lived_sockets_double_the_reconnect_wait() {
 
 #[test]
 fn disconnect_before_welcome_is_an_auth_failure_with_no_reconnect_loop() {
-    let (w, cable) = with_cable(Watchd::new());
+    let (w, cable) = with_cable(Kamaji::new());
     cable.deny();
 
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
@@ -155,7 +155,7 @@ fn disconnect_before_welcome_is_an_auth_failure_with_no_reconnect_loop() {
 
 #[test]
 fn rejected_subscription_is_logged_and_not_sent_again() {
-    let (w, cable) = with_cable(Watchd::new());
+    let (w, cable) = with_cable(Kamaji::new());
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     assert!(wait_for(10, || subscribed(&cable, 0, 2)), "{}", w.log());
 
@@ -178,7 +178,7 @@ fn rejected_subscription_is_logged_and_not_sent_again() {
 
 #[test]
 fn mr_that_leaves_the_watched_set_gets_unsubscribed() {
-    let (w, cable) = with_cable(Watchd::new());
+    let (w, cable) = with_cable(Kamaji::new());
     std::fs::write(w.events.join("summary.json"), summary(&[(5, 1005), (6, 1006)])).unwrap();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     assert!(wait_for(10, || subscribed(&cable, 0, 4)), "{}", w.log());
@@ -203,7 +203,7 @@ fn mr_that_leaves_the_watched_set_gets_unsubscribed() {
 
 #[test]
 fn new_glab_token_gives_a_new_connection() {
-    let (w, cable) = with_cable(Watchd::new());
+    let (w, cable) = with_cable(Kamaji::new());
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     assert!(wait_for(10, || subscribed(&cable, 0, 2)), "{}", w.log());
 

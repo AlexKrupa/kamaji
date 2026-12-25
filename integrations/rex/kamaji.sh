@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Usage: watchd.sh
-# The Rex watch pane. Follows the daemon `watchd` and prints an OSC 9 notification for each
+# Usage: kamaji.sh
+# The Rex watch pane. Follows the daemon `kamaji` and prints an OSC 9 notification for each
 # event, `stopped`, `start-failed`, and `submit-failed` line of its log, with the notification rules
-# that the herdr `watchd` plugin also uses. Rex shows OSC 9 as a macOS notification. The pane also prints each
+# that the herdr `kamaji` plugin also uses. Rex shows OSC 9 as a macOS notification. The pane also prints each
 # notification as a plain line. When the daemon closes the socket, the pane connects again and gets
 # the log lines after the last one that it read.
 set -u
 
 notify_dir=$(dirname "$0")/../../lib/notify
-watchd=${WATCHD:-$HOME/.local/bin/watchd}
+kamaji=${KAMAJI:-$HOME/.local/bin/kamaji}
 
 show() {
   local note title body
@@ -33,6 +33,6 @@ while :; do
     esac
     id=$(jq -r '.id // empty' <<<"$line" 2>/dev/null)
     if [[ -n $id ]]; then last_id=$id; fi
-  done < <("$watchd" "${args[@]}" 2>/dev/null)
+  done < <("$kamaji" "${args[@]}" 2>/dev/null)
   sleep 1
 done

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A fake agent session of `sample`: one `watchd watch --session`, then `watchd wait --session` again
+# A fake agent session of `sample`: one `kamaji watch --session`, then `kamaji wait --session` again
 # and again, until a wait fails, the session has no watch, or a new watch replaces it. An agent
-# with no plugin can use watchd in this way.
+# with no plugin can use kamaji in this way.
 # Usage: agent-loop <worktree> <pid file> [<watch argument>...]
 set -u
 
@@ -12,22 +12,22 @@ shift 2
 echo "$$" >"$pid_file"
 trap 'rm -f "$pid_file"' EXIT
 cd "$worktree" || exit 1
-echo "agent loop in $worktree: watchd watch --session $$ $*"
-"$watchd" watch --session "$$" "$@" || { echo "watchd watch: exit $?, the agent loop stops"; exit 1; }
+echo "agent loop in $worktree: kamaji watch --session $$ $*"
+"$kamaji" watch --session "$$" "$@" || { echo "kamaji watch: exit $?, the agent loop stops"; exit 1; }
 while true; do
-  events=$("$watchd" wait --session "$$" --harness-pid "$$")
+  events=$("$kamaji" wait --session "$$" --harness-pid "$$")
   code=$?
   [ -z "$events" ] || echo "$events"
   if [ "$code" != 0 ]; then
-    echo "watchd wait: exit $code, the agent loop stops"
+    echo "kamaji wait: exit $code, the agent loop stops"
     exit 1
   fi
   if [ -z "$events" ]; then
-    echo "watchd wait: no events and no error, the session has no watch, the agent loop stops"
+    echo "kamaji wait: no events and no error, the session has no watch, the agent loop stops"
     exit 0
   fi
   if jq -e 'select(.kind == "replaced")' <<<"$events" >/dev/null; then
-    echo "watchd wait: a new watch replaced this one, the agent loop stops"
+    echo "kamaji wait: a new watch replaced this one, the agent loop stops"
     exit 0
   fi
 done

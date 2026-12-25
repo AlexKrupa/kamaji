@@ -49,10 +49,10 @@ pub struct WorktreeState {
     pub deleted_branches: Vec<String>,
     #[serde(default)]
     pub lookup_branch: Option<String>,
-    /// From `watchd role` or the first agent.
+    /// From `kamaji role` or the first agent.
     #[serde(default)]
     pub role: Option<Role>,
-    /// From `watchd role`. An assignment changes `role` but not this role: a new watch after a
+    /// From `kamaji role`. An assignment changes `role` but not this role: a new watch after a
     /// switch to `mine` gets the role to go back to.
     #[serde(default)]
     pub first_role: Option<Role>,
@@ -91,14 +91,14 @@ pub struct Work {
     /// The title of the ticket id of the first branch.
     #[serde(default)]
     pub ticket_title: Option<String>,
-    /// A kind of the config at the time of `watchd kind`.
+    /// A kind of the config at the time of `kamaji kind`.
     #[serde(default)]
     pub kind: Option<String>,
     /// The last computed phase.
     #[serde(default)]
     pub phase: Option<Phase>,
     /// The user stopped the watch of the work. The daemon starts no watch for the work until a
-    /// `watchd watch` removes the mark.
+    /// `kamaji watch` removes the mark.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stop_mark: bool,
     /// A watch of the work started: a later start keeps the forge state of its key.
@@ -117,7 +117,7 @@ pub struct PhaseSource {
     pub kind: Option<String>,
 }
 
-/// The session of the last `watchd role hub --session`, the only session that gets the hub watch
+/// The session of the last `kamaji role hub --session`, the only session that gets the hub watch
 /// of the worktree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HubSession {
@@ -409,7 +409,7 @@ impl WorktreeState {
     }
 
     /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
-    /// a worktree that `watchd work` did not start.
+    /// a worktree that `kamaji work` did not start.
     pub fn ensure_work(&mut self, now: i64) {
         if self.works.is_empty() {
             self.start_work(None, None, now);

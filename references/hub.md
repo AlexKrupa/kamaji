@@ -7,7 +7,7 @@ does not apply.
 
 ## Start
 
-No steps. `watchd role hub --session <id>` of the `hub` skill starts the watch, with `--manual` in
+No steps. `kamaji role hub --session <id>` of the `hub` skill starts the watch, with `--manual` in
 manual mode. Only the session of that command gets the hub watch.
 
 ## Events
@@ -124,8 +124,8 @@ the view shows the results. The runner reasons are `runner_system_failure`,
 the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a new
 `trunk-failed` event with only that job. With a placeholder id in the config (`ticket.placeholder`),
 the event has `ask`. The daemon starts the debug agent in its own herdr workspace when you answer
-with `watchd route`. With no placeholder id, the daemon gives the row the cell
-`No placeholder id in the watchd config, no debug agent`, and the watch gives no event. Do these
+with `kamaji route`. With no placeholder id, the daemon gives the row the cell
+`No placeholder id in the kamaji config, no debug agent`, and the watch gives no event. Do these
 steps for each `trunk-failed` event. The pipeline id is the last part of `url`. The row is the row
 of the event. Do not put it in `agent` before the answer, because the answer needs the pending item
 of the row. Each result below is its cell, or an `agent` row with `number` null if it comes after
@@ -171,14 +171,14 @@ also asks if one of its workspaces is open, or if `error` is set (then `workspac
 
 Run the command "Answer an ask" of the forge file, in the repo:
 
-- A new incident: `watchd route --row <row> --action start --note "<triage lines>"`. The note is the
+- A new incident: `kamaji route --row <row> --action start --note "<triage lines>"`. The note is the
   triage lines of all jobs. The daemon starts the debug agent and gives it the note. Exit `0`: the
   command prints the cell, for example `Route debug: agent started`. Use it as the cell. An error:
   exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can answer it
   again.
-- The same incident: `watchd route --row <row> --action skip`. It prints nothing. The cell is
+- The same incident: `kamaji route --row <row> --action skip`. It prints nothing. The cell is
   `A debug agent has this incident`.
 
 If the config loses the placeholder id before the answer, the daemon starts no agent. The command
-exits `1` and prints `No placeholder id in the watchd config, no debug agent` on stderr, with no
+exits `1` and prints `No placeholder id in the kamaji config, no debug agent` on stderr, with no
 `start-failed` line. That text is the cell. The ask stays.

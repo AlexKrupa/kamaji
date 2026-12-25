@@ -1,4 +1,4 @@
-# The notification of one group of event log lines of the daemon `watchd`.
+# The notification of one group of event log lines of the daemon `kamaji`.
 #
 #   in:  an array of log lines: the events of one PR in one round, one `stopped` line, one
 #        `start-failed` line, or one `submit-failed` line

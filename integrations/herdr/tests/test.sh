@@ -7,7 +7,7 @@ tmp=$(cd "$(mktemp -d)" && pwd -P) || exit 1
 # The sweep checks start one test daemon for each state folder.
 stop_daemons() {
   local dir
-  for dir in "$tmp"/state*/watchd; do
+  for dir in "$tmp"/state*/kamaji; do
     if [ -s "$dir/daemon.pid" ]; then kill "$(cat "$dir/daemon.pid")" 2>/dev/null; fi
   done
 }
@@ -102,9 +102,9 @@ check "own-comment only: no notification" '' \
 check "own merge: no notification" '' \
   "$(notify "$(line r1 merged me merged '.event.own = true')")"
 check "stopped" \
-  '{"title":"Hub","body":"Watch stopped: watchd: HTTP 403 on todos","sound":"request"}' \
+  '{"title":"Hub","body":"Watch stopped: kamaji: HTTP 403 on todos","sound":"request"}' \
   "$(notify '{"time": 1000, "type": "stopped", "slug": "app", "key": "app", "role": "hub",
-    "title": null, "error": "watchd: HTTP 403 on todos"}')"
+    "title": null, "error": "kamaji: HTTP 403 on todos"}')"
 
 # sidebar <input>: the output of sidebar.jq.
 sidebar() { jq -c -f ../sidebar.jq <<<"$1"; }
@@ -220,10 +220,10 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/lockf.log"\n' "$tmp" >"$tmp/bin/lo
 # Fake nc: logs the request and sends no reply.
 printf '#!/bin/sh\ncat >>"%s/nc.log"\n' "$tmp" >"$tmp/bin/nc"
 chmod +x "$tmp/bin/herdr" "$tmp/bin/lockf" "$tmp/bin/nc"
-export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" WATCHD_TICK=1
-watchd=$tmp/state/watchd
-plugin=$tmp/state/herdr-watchd
-mkdir -p "$watchd/watches" "$watchd/forge"
+export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" KAMAJI_TICK=1
+kamaji=$tmp/state/kamaji
+plugin=$tmp/state/herdr-kamaji
+mkdir -p "$kamaji/watches" "$kamaji/forge"
 snapshot() {
   jq -nc '[$ARGS.positional[] | split(":") | {id: .[0], cwd: .[1]}]
     | {result: {snapshot: {
@@ -233,7 +233,7 @@ snapshot() {
     --args "$@" >"$tmp/snapshot.json"
 }
 repo() { git init -q "$tmp/$1"; }
-client() { (cd "$1" && shift && "${WATCHD:-$HOME/.local/bin/watchd}" "$@"); } # client <folder> <args>
+client() { (cd "$1" && shift && "${KAMAJI:-$HOME/.local/bin/kamaji}" "$@"); } # client <folder> <args>
 with_id() { jq -c --argjson id "$1" '{id: $id} + .'; } # stdin: one log line
 sweep() { : >"$tmp/herdr.log"; ../watch.sh sweep; }
 notes() { grep '^notification show' "$tmp/herdr.log"; }
@@ -241,10 +241,10 @@ metadata() { grep '^workspace report-metadata' "$tmp/herdr.log"; }
 repo t
 snapshot "wT:$tmp/t"
 
-line r0 comment bob Old | with_id 1 >"$watchd/events.jsonl"
+line r0 comment bob Old | with_id 1 >"$kamaji/events.jsonl"
 sweep
 check "first run: starts at the end of the log" '' "$(notes)"
-line r1 comment bob 'Can we reuse?' | with_id 2 >>"$watchd/events.jsonl"
+line r1 comment bob 'Can we reuse?' | with_id 2 >>"$kamaji/events.jsonl"
 sweep
 check "new line: one notification" \
   'notification show Add retry banner to login --body @bob commented: "Can we reuse?" --sound request' \
@@ -252,8 +252,8 @@ check "new line: one notification" \
 sweep
 check "a line gives one notification: none at the next sweep" '' "$(notes)"
 
-tail -n 1 "$watchd/events.jsonl" >"$watchd/events.tmp" && mv "$watchd/events.tmp" "$watchd/events.jsonl"
-line r3 comment anna Later | with_id 3 >>"$watchd/events.jsonl"
+tail -n 1 "$kamaji/events.jsonl" >"$kamaji/events.tmp" && mv "$kamaji/events.tmp" "$kamaji/events.jsonl"
+line r3 comment anna Later | with_id 3 >>"$kamaji/events.jsonl"
 sweep
 check "pruned log: no repeat, new line read" \
   'notification show Add retry banner to login --body @anna commented: "Later" --sound request' \
@@ -264,7 +264,7 @@ check "pruned log: no repeat, new line read" \
   route 5 review | with_id 5
   start_failed review 'An agent works on the branch' | with_id 6
   submit_failed 'no new session' null | with_id 7
-} >>"$watchd/events.jsonl"
+} >>"$kamaji/events.jsonl"
 sweep
 check "event with a route, its route line, a start-failed and a submit-failed line: three notifications" \
   'notification show Add retry banner to login --body Review agent started --sound request
@@ -274,11 +274,11 @@ notification show Prompt not submitted --body no new session --sound request' \
 
 client "$tmp/t" role mine
 jq -n --arg repo "$tmp/t" '{version: 5, key: "app-x", slug: "app", repo: $repo, role: "mine", first_role: "mine",
-  prs: [5], max_interval_seconds: 600, session: "s1", ended_prs: []}' >"$watchd/watches/app-x.json"
-mkdir -p "$watchd/sessions"
-jq -n --argjson pid $$ '{version: 5, harness_pid: $pid, harness_gone_at: null}' >"$watchd/sessions/s1.json"
-mkdir -p "$watchd/forge"
-echo '{"version": 5, "status": ["pipeline-failed", "unaddressed"]}' >"$watchd/forge/app-x.json"
+  prs: [5], max_interval_seconds: 600, session: "s1", ended_prs: []}' >"$kamaji/watches/app-x.json"
+mkdir -p "$kamaji/sessions"
+jq -n --argjson pid $$ '{version: 5, harness_pid: $pid, harness_gone_at: null}' >"$kamaji/sessions/s1.json"
+mkdir -p "$kamaji/forge"
+echo '{"version": 5, "status": ["pipeline-failed", "unaddressed"]}' >"$kamaji/forge/app-x.json"
 for _ in $(seq 100); do
   [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].works[-1].phase // empty')" = watching ] \
     && break
@@ -311,8 +311,8 @@ check "a workspace in the cache: cleared when its worktree goes away" \
   "$(metadata)"
 snapshot "wT:$tmp/t"
 
-mv "$watchd/watches/app-x.json" "$tmp/app-x.json"
-state=$(ls "$watchd"/worktrees/*.json)
+mv "$kamaji/watches/app-x.json" "$tmp/app-x.json"
+state=$(ls "$kamaji"/worktrees/*.json)
 jq '.stage = "done"' "$state" >"$state.tmp" && mv "$state.tmp" "$state"
 for _ in $(seq 100); do
   [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].works[-1].phase // empty')" = done ] \
@@ -364,30 +364,30 @@ sweep
 check "no herdr: the written tokens stay" true "$(jq 'has("wU")' "$plugin/tokens.json")"
 
 mv "$tmp/snapshot.off" "$tmp/snapshot.json"
-mkdir -p "$tmp/state2/watchd"
+mkdir -p "$tmp/state2/kamaji"
 XDG_STATE_HOME=$tmp/state2 ../watch.sh sweep
-line r9 comment bob Hi | with_id 1 >"$tmp/state2/watchd/events.jsonl"
+line r9 comment bob Hi | with_id 1 >"$tmp/state2/kamaji/events.jsonl"
 : >"$tmp/herdr.log"
 XDG_STATE_HOME=$tmp/state2 ../watch.sh sweep
 check "no log at the first sweep: the first lines of a new log are read" 1 "$(notes | wc -l | tr -d ' ')"
 
-mkdir -p "$tmp/state3/watchd"
+mkdir -p "$tmp/state3/kamaji"
 XDG_STATE_HOME=$tmp/state3 ../watch.sh watch &
 follower=$!
-for _ in $(seq 50); do [ -s "$tmp/state3/herdr-watchd/reader" ] || sleep 0.1; done
-rm "$tmp/state3/herdr-watchd/tokens.json"
-line r9 comment bob Again | with_id 1 >"$tmp/state3/watchd/events.jsonl"
+for _ in $(seq 50); do [ -s "$tmp/state3/herdr-kamaji/reader" ] || sleep 0.1; done
+rm "$tmp/state3/herdr-kamaji/tokens.json"
+line r9 comment bob Again | with_id 1 >"$tmp/state3/kamaji/events.jsonl"
 for _ in $(seq 80); do grep -q Again "$tmp/herdr.log" || sleep 0.1; done
 kill "$follower"
 check "state files removed while the follower runs: the next line gives the notification" 1 \
   "$(grep -c Again "$tmp/herdr.log")"
 
-cat >"$tmp/bin/fake-watchd" <<'EOF'
+cat >"$tmp/bin/fake-kamaji" <<'EOF'
 #!/bin/sh
 echo '{"type": "sidebar", "last_id": 0, "watches": [], "forge_status": {}, "worktrees": {"/r/.wt/x": {"stack": ["a", "b"]}}}'
 exec sleep 20
 EOF
-chmod +x "$tmp/bin/fake-watchd"
+chmod +x "$tmp/bin/fake-kamaji"
 folder() { # folder <cwd of the focused pane of workspace wF>
   jq -nc --arg cwd "$1" '{result: {snapshot: {
     workspaces: [{workspace_id: "wF", active_tab_id: "wF:t1"}],
@@ -396,8 +396,8 @@ folder() { # folder <cwd of the focused pane of workspace wF>
 }
 folder /elsewhere
 : >"$tmp/herdr.log"
-mkdir -p "$tmp/state4/watchd"
-XDG_STATE_HOME=$tmp/state4 WATCHD=$tmp/bin/fake-watchd ../watch.sh watch &
+mkdir -p "$tmp/state4/kamaji"
+XDG_STATE_HOME=$tmp/state4 KAMAJI=$tmp/bin/fake-kamaji ../watch.sh watch &
 follower=$!
 for _ in $(seq 50); do grep -q '^api snapshot' "$tmp/herdr.log" || sleep 0.1; done
 sleep 1
@@ -407,23 +407,23 @@ kill "$follower"
 check "a cd into a stacked worktree shows with no new sidebar line" 1 \
   "$(grep -c 'wF.*watch_stack=1' "$tmp/herdr.log")"
 
-# A daemon that restarts closes the socket, and `watchd follow` then fails at once.
-printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/gone-watchd"
-chmod +x "$tmp/bin/gone-watchd"
-mkdir -p "$tmp/state5/watchd"
-XDG_STATE_HOME=$tmp/state5 WATCHD=$tmp/bin/gone-watchd ../watch.sh watch 2>"$tmp/follower.err" &
+# A daemon that restarts closes the socket, and `kamaji follow` then fails at once.
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/gone-kamaji"
+chmod +x "$tmp/bin/gone-kamaji"
+mkdir -p "$tmp/state5/kamaji"
+XDG_STATE_HOME=$tmp/state5 KAMAJI=$tmp/bin/gone-kamaji ../watch.sh watch 2>"$tmp/follower.err" &
 follower=$!
 sleep 3
-check "watchd follow that fails at once: the follower lives" alive \
+check "kamaji follow that fails at once: the follower lives" alive \
   "$(kill -0 "$follower" 2>/dev/null && echo alive || cat "$tmp/follower.err")"
 kill "$follower" 2>/dev/null
 
 # A copy of the plugin that logs each start of the script.
-mkdir -p "$tmp/plugin" "$tmp/state6/watchd"
+mkdir -p "$tmp/plugin" "$tmp/state6/kamaji"
 cp ../sidebar.jq ../order.jq "$tmp/plugin/"
 sed 's/^set -u$/set -u; echo start >>"$STARTS"/' ../watch.sh >"$tmp/plugin/watch.sh"
 chmod +x "$tmp/plugin/watch.sh"
-STARTS=$tmp/starts XDG_STATE_HOME=$tmp/state6 WATCHD=$tmp/bin/fake-watchd \
+STARTS=$tmp/starts XDG_STATE_HOME=$tmp/state6 KAMAJI=$tmp/bin/fake-kamaji \
   "$tmp/plugin/watch.sh" watch &
 follower=$!
 sleep 1

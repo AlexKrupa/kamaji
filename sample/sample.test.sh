@@ -22,15 +22,15 @@ has() { # has <text>, stdin: the text
 check "status with no daemon: exit 1" 1 "$?"
 check "status with no daemon: names sample start" yes "$(has 'sample start' <"$tmp/err")"
 
-mkdir -p "$SAMPLE_STATE/watchd"
+mkdir -p "$SAMPLE_STATE/kamaji"
 sleep 30 &
-echo "$!" >"$SAMPLE_STATE/watchd/daemon.pid"
+echo "$!" >"$SAMPLE_STATE/kamaji/daemon.pid"
 "$sample" status >/dev/null 2>"$tmp/err"
 check "status with a daemon of another binary: exit 1" 1 "$?"
 check "status with a daemon of another binary: names sample start" yes \
   "$(has 'sample start' <"$tmp/err")"
 kill "$!"
-rm "$SAMPLE_STATE/watchd/daemon.pid"
+rm "$SAMPLE_STATE/kamaji/daemon.pid"
 
 "$sample" start >"$tmp/start.log" 2>&1 || { cat "$tmp/start.log"; echo "FAIL sample start"; exit 1; }
 
@@ -67,7 +67,7 @@ done
 live_watch() {
   local key pid
   key=$(source "$here/lib.sh" && key_of "$1")
-  pid=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/watchd" debug state \
+  pid=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/kamaji" debug state \
     | jq -r --arg key "$key" '.watches[$key].session // empty')
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo yes; else echo no; fi
 }
@@ -77,7 +77,7 @@ check "branch-watching: a live watch" yes "$(live_watch branch)"
 check "check-error: no live watch" no "$(live_watch branch)"
 "$sample" run daemon >/dev/null && "$sample" next >/dev/null
 check "old format: the step runs" 0 "$?"
-state=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/watchd" debug state)
+state=$(cd "$SAMPLE_ROOT/repo" && "$SAMPLE_ROOT/bin/kamaji" debug state)
 check "old format: debug state: exit 0" 0 "$?"
 check "old format: the version 1 worktree state is dropped" no \
   "$(jq -r --arg path "$SAMPLE_ROOT/repo-branch" \
@@ -92,8 +92,8 @@ check "events of a key with no target: names the key" yes \
 
 # A fake follower with the process tree of `watch.sh ensure`: lockf, its child shell, and a child of
 # that shell.
-mkdir -p "$SAMPLE_STATE/herdr-watchd"
-lockf -s -k -t 0 "$SAMPLE_STATE/herdr-watchd/watch.lock" bash -c 'sleep 4321 & wait' &
+mkdir -p "$SAMPLE_STATE/herdr-kamaji"
+lockf -s -k -t 0 "$SAMPLE_STATE/herdr-kamaji/watch.lock" bash -c 'sleep 4321 & wait' &
 for _ in $(seq 20); do pgrep -f 'sleep 4321' >/dev/null && break; sleep 0.1; done
 "$sample" stop >/dev/null 2>&1
 check "stop: no process of the follower stays" '' "$(pgrep -f 'sleep 4321')"

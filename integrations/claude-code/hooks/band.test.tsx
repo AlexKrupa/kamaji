@@ -8,7 +8,7 @@ const PR = 'https://g/a/b/-/merge_requests/410'
 const SESSION = 's1'
 
 const BAND = {
-  plugin: 'watchd',
+  plugin: 'kamaji',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
@@ -80,7 +80,7 @@ function line(view: View): string {
 }
 
 /**
- * Each `watchd follow` writes the text of its turn, then ends. A `null` turn exits 1.
+ * Each `kamaji follow` writes the text of its turn, then ends. A `null` turn exits 1.
  * Returns the count of starts. Also answers the session start, the session ID, the debug log,
  * and `HOME`.
  */
@@ -88,7 +88,7 @@ function follow(on: On, texts: (string | null)[]): { starts: number } {
   const calls = { starts: 0 }
   mock.env(on, { HOME: '/home/u' })
   on('process.spawn', async function* (_, e) {
-    expect(e.argv).toEqual(['watchd', 'follow'])
+    expect(e.argv).toEqual(['kamaji', 'follow'])
     const text = calls.starts < texts.length ? texts[calls.starts]! : ''
     calls.starts += 1
     if (text === null) {
@@ -384,7 +384,7 @@ test('shows_the_view_again_after_a_state_reset', async ($, on) => {
 })
 
 /**
- * The argument vectors of the `watchd` calls. `folders` are the artifact folders of the config.
+ * The argument vectors of the `kamaji` calls. `folders` are the artifact folders of the config.
  * With `fails`, each record call rejects. `text` is the stdout of a record call, and `context` is
  * the context that the tool result has already.
  */
@@ -403,7 +403,7 @@ function runs(
     calls.push(e.argv)
     const isFolders = e.argv[2] === '--folders'
     if (fails && !isFolders) {
-      throw new Error('watchd: no such file')
+      throw new Error('kamaji: no such file')
     }
     const stdout = isFolders ? `${folders.join('\n')}\n` : text
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -413,7 +413,7 @@ function runs(
   return calls
 }
 
-const FOLDERS = ['watchd', 'artifact', '--folders']
+const FOLDERS = ['kamaji', 'artifact', '--folders']
 
 test('records_a_write_and_an_edit_in_a_folder_of_the_config', async ($, on) => {
   const calls = runs(on)
@@ -423,8 +423,8 @@ test('records_a_write_and_an_edit_in_a_folder_of_the_config', async ($, on) => {
 
   expect(calls).toEqual([
     FOLDERS,
-    ['watchd', 'artifact', '--new', '/ai/app/thoughts/a.md'],
-    ['watchd', 'artifact', '--new', '/ai/app/thoughts/b.md'],
+    ['kamaji', 'artifact', '--new', '/ai/app/thoughts/a.md'],
+    ['kamaji', 'artifact', '--new', '/ai/app/thoughts/b.md'],
   ])
 })
 
@@ -434,7 +434,7 @@ test('records_a_read_handoff_only', async ($, on) => {
   await $.tool.call({ tool: 'Read', file_path: '/ai/app/thoughts/a.md' })
   await $.tool.call({ tool: 'Read', file_path: '/ai/app/handoffs/h.md' })
 
-  expect(calls).toEqual([['watchd', 'artifact', '/ai/app/handoffs/h.md']])
+  expect(calls).toEqual([['kamaji', 'artifact', '/ai/app/handoffs/h.md']])
 })
 
 test('ignores_a_write_outside_the_folders_of_the_config', async ($, on) => {
@@ -451,7 +451,7 @@ test('a_failed_call_does_not_block_the_tool', async ($, on) => {
 
   const result = await $.tool.call({ tool: 'Write', file_path: '/ai/app/thoughts/p.md', content: '# P' })
 
-  expect(calls).toEqual([FOLDERS, ['watchd', 'artifact', '--new', '/ai/app/thoughts/p.md']])
+  expect(calls).toEqual([FOLDERS, ['kamaji', 'artifact', '--new', '/ai/app/thoughts/p.md']])
   expect(result.deny).toBeUndefined()
   expect(result.isError ?? false).toBe(false)
   expect(result.context).toBeUndefined()
@@ -475,7 +475,7 @@ test('records_the_file_of_a_subagent_with_no_text', async ($, on) => {
 
   const result = await $.tool.call({ ...THOUGHT, agentId: 'a1' })
 
-  expect(calls).toEqual([FOLDERS, ['watchd', 'artifact', '--new', '/ai/app/thoughts/a.md']])
+  expect(calls).toEqual([FOLDERS, ['kamaji', 'artifact', '--new', '/ai/app/thoughts/a.md']])
   expect(result.context).toBeUndefined()
 })
 

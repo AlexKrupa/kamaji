@@ -277,13 +277,13 @@ mod tests {
             forge_dir: dir.join("forge"),
         };
         std::fs::write(dir.join("events/app.exit"), "5\n4\n").unwrap();
-        std::fs::write(dir.join("events/app.err"), "watchd: HTTP 403\n").unwrap();
+        std::fs::write(dir.join("events/app.err"), "kamaji: HTTP 403\n").unwrap();
 
         let first = forge.check(hub(&repo), cache(&dir)).await;
         let second = forge.check(hub(&repo), cache(&dir)).await;
         let third = forge.check(hub(&repo), cache(&dir)).await;
 
-        assert!(matches!(first, Err(ForgeError::Permanent(text)) if text == "watchd: HTTP 403\n"));
+        assert!(matches!(first, Err(ForgeError::Permanent(text)) if text == "kamaji: HTTP 403\n"));
         assert!(matches!(second, Err(ForgeError::Network(_))));
         assert!(matches!(third, Ok(events) if events.is_empty()));
     }

@@ -23,13 +23,13 @@ echo "$*" >>"$FAKE_LOG"
 if [ "$1 $2" = "plugin install" ]; then
   [ -z "${FAKE_FAIL-}" ] || exit 1
   [ -n "${FAKE_STALE-}" ] || { rm -rf "$COPY" && cp -R "$SOURCE" "$COPY"; }
-  jq -n --arg path "$COPY" '[{id: "watchd@agents", scope: "user", installPath: $path}]' >"$FIXTURE"
+  jq -n --arg path "$COPY" '[{id: "kamaji@agents", scope: "user", installPath: $path}]' >"$FIXTURE"
 fi
 FAKE
 chmod +x "$tmp/bin/claude"
 
 export CLAUDE_CONFIG_DIR="$tmp/config" FIXTURE="$tmp/fixture.json" FAKE_LOG="$tmp/calls.log"
-export SOURCE="$here" COPY="$tmp/cache/watchd"
+export SOURCE="$here" COPY="$tmp/cache/kamaji"
 export PATH="$tmp/bin:$PATH"
 skills="$CLAUDE_CONFIG_DIR/skills"
 mkdir -p "$tmp/cache"
@@ -46,9 +46,9 @@ run
 check "first run: exit 0" 0 "$code"
 check "first run: adds the marketplace and installs the plugin" \
   "plugin marketplace add $root/integrations --scope user
-plugin install watchd@agents --scope user" "$(cat "$FAKE_LOG")"
-check "first run: NEW plugin" "plugins/watchd@agents NEW" "$(plugin_line)"
-check "first run: links a skill" "$root/skills/watchd/" "$(readlink "$skills/watchd")"
+plugin install kamaji@agents --scope user" "$(cat "$FAKE_LOG")"
+check "first run: NEW plugin" "plugins/kamaji@agents NEW" "$(plugin_line)"
+check "first run: links a skill" "$root/skills/kamaji/" "$(readlink "$skills/kamaji")"
 check "first run: links only the skills of the folder" "$(ls "$root/skills")" "$(ls "$skills")"
 
 run
@@ -73,19 +73,19 @@ echo '{"hooks":{"old":[]}}' >"$COPY/hooks/hooks.json"
 run
 check "a copy that differs from the source: exit 0" 0 "$code"
 check "a copy that differs from the source: one reinstall" \
-  $'plugin uninstall watchd@agents --scope user\nplugin install watchd@agents --scope user' \
+  $'plugin uninstall kamaji@agents --scope user\nplugin install kamaji@agents --scope user' \
   "$(grep '^plugin \(un\)\?install' "$FAKE_LOG")"
 
 echo '{"hooks":{"old":[]}}' >"$COPY/hooks/hooks.json"
 FAKE_STALE=1 run
 check "a reinstall that does not fix the copy: exit 1" 1 "$code"
-check "a reinstall that does not fix the copy: STALE line" "plugins/watchd@agents STALE -> $COPY" \
+check "a reinstall that does not fix the copy: STALE line" "plugins/kamaji@agents STALE -> $COPY" \
   "$(plugin_line)"
 
 echo '[]' >"$FIXTURE"
 FAKE_FAIL=1 run
 check "a failed install: exit 1" 1 "$code"
-check "a failed install: FAILED line" "plugins/watchd@agents FAILED" \
+check "a failed install: FAILED line" "plugins/kamaji@agents FAILED" \
   "$(plugin_line | sed 's/ $//')"
 
 exit $fail

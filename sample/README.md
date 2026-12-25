@@ -1,23 +1,23 @@
-# watchd sample
+# kamaji sample
 
 `sample` moves a test daemon and a generated sample repo through fixed scenarios, one step at a
-time. You see the `watchd` states live in the herdr sidebar, the output of `watchd rows`, and the
+time. You see the `kamaji` states live in the herdr sidebar, the output of `kamaji rows`, and the
 agent panes, with no GitLab and no Claude. The test daemon runs next to your real daemon and does
 not change it.
 
 ## How it works
 
-- `sample start` builds `watchd` with the `test-support` feature and copies it to
-  `~/.local/share/watchd-sample/bin/watchd`. The test daemon uses the fake forge
+- `sample start` builds `kamaji` with the `test-support` feature and copies it to
+  `~/.local/share/kamaji-sample/bin/kamaji`. The test daemon uses the fake forge
   (`src/forge/fake.rs`), the fake workspaces, and the fake `bin/git-spice`. Its state is in
-  `~/.local/state/watchd-sample`.
-- The sample repo is `~/.local/share/watchd-sample/repo`, with the bare repo `origin.git` as
-  `origin`. Its git configuration key `watchd.stateHome` sends all clients in the repo and its
+  `~/.local/state/kamaji-sample`.
+- The sample repo is `~/.local/share/kamaji-sample/repo`, with the bare repo `origin.git` as
+  `origin`. Its git configuration key `kamaji.stateHome` sends all clients in the repo and its
   worktrees to the test daemon.
 - A second `watch.sh` follower shows the sample workspaces in the herdr sidebar.
-- An agent session is `agent-loop` in the root pane of the workspace: one `watchd watch --session`,
-  then `watchd wait --session` again and again.
-- The test daemon ends the watch of an away session after 3 seconds (`WATCHD_GRACE_SECONDS`).
+- An agent session is `agent-loop` in the root pane of the workspace: one `kamaji watch --session`,
+  then `kamaji wait --session` again and again.
+- The test daemon ends the watch of an away session after 3 seconds (`KAMAJI_GRACE_SECONDS`).
 - `SAMPLE_ROOT` and `SAMPLE_STATE` change the two base folders.
 
 Requirements: herdr, cargo, jq, and bash 5. The script is `sample` in this folder.
@@ -44,7 +44,7 @@ its state and the sample repo, makes the repo again, and starts the daemon.
 Each step is a folder `scenarios/<scenario>/NN-<step>/`:
 
 - `step.sh`: the change from the step before, with the helpers of `lib.sh`.
-- `expect.md`: what you see in the sidebar, the output of `watchd rows`, and the agent panes.
+- `expect.md`: what you see in the sidebar, the output of `kamaji rows`, and the agent panes.
 - `errors` (optional): the patterns of the error lines that `sample check` expects.
 
 | Scenario | Steps                                                                                  |

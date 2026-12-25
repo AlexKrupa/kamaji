@@ -5,10 +5,10 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
-use support::daemon::{Watchd, end, norow, session, wait_for};
+use support::daemon::{Kamaji, end, norow, session, wait_for};
 use support::{Checks, URL, counted, hub_mrs, hub_notes_gql, todos};
 
-fn gql(w: &Watchd, number: u64, change: impl FnOnce(&mut Value)) {
+fn gql(w: &Kamaji, number: u64, change: impl FnOnce(&mut Value)) {
     let mut pr = json!({"iid": number.to_string(), "title": "Add foo", "webUrl": format!("{URL}/{number}"),
         "sourceBranch": "ABC-1/foo", "state": "opened", "draft": false, "mergeUser": null, "headPipeline": null,
         "approvedBy": {"nodes": []}, "detailedMergeStatus": "NOT_APPROVED", "conflicts": false, "mergeable": false,
@@ -22,7 +22,7 @@ fn anna_note(id: u64) -> Value {
         "resolvable": true, "resolved": false, "resolved_by": null})
 }
 
-fn commented(w: &Watchd, updated_at: &str, notes: u64) {
+fn commented(w: &Kamaji, updated_at: &str, notes: u64) {
     let mr = json!({"iid": 5, "title": "Add foo", "state": "opened", "updated_at": updated_at,
         "source_branch": "ABC-1/foo", "web_url": format!("{URL}/5"), "author": {"username": "bob"}});
     hub_mrs(&w.env, &[counted(mr, notes, 0)], &[]);
@@ -36,7 +36,7 @@ fn fields(out: &str, keys: &[&str]) -> String {
         .join(" ")
 }
 
-fn follow_lines(w: &Watchd) -> Vec<Value> {
+fn follow_lines(w: &Kamaji) -> Vec<Value> {
     let text = std::fs::read_to_string(w.env.dir.join("follow.out")).unwrap_or_default();
     text.lines()
         .filter_map(|line| serde_json::from_str(line).ok())
@@ -45,7 +45,7 @@ fn follow_lines(w: &Watchd) -> Vec<Value> {
 
 /// The branch and the stage of the worktree, and the `live` value of its watch, in the last sidebar
 /// line.
-fn worktree_in_sidebar(w: &Watchd, worktree: &Path) -> String {
+fn worktree_in_sidebar(w: &Kamaji, worktree: &Path) -> String {
     let lines = follow_lines(w);
     let Some(sidebar) = lines.iter().rfind(|line| line["type"] == "sidebar") else {
         return String::new();
@@ -64,7 +64,7 @@ fn worktree_in_sidebar(w: &Watchd, worktree: &Path) -> String {
 fn hub_todo() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_gitlab_forge();
+        let w = Kamaji::with_gitlab_forge();
         let mut c = Checks::default();
         w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
         todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
@@ -82,7 +82,7 @@ fn hub_todo() -> &'static Checks {
 fn hub_manual_todo() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_gitlab_forge();
+        let w = Kamaji::with_gitlab_forge();
         let mut c = Checks::default();
         w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
         todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
@@ -108,7 +108,7 @@ fn hub_manual_todo() -> &'static Checks {
 fn review_and_hub() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_gitlab_forge();
+        let w = Kamaji::with_gitlab_forge();
         let mut c = Checks::default();
         let review_key = format!("{}-review-5", w.author_key());
         gql(&w, 5, |_| {});
@@ -161,8 +161,8 @@ fn review_and_hub() -> &'static Checks {
 fn shared_fetch() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let mut w = Watchd::with_gitlab_forge();
-        w.env.remove_env("WATCHD_MANAGED_SECONDS");
+        let mut w = Kamaji::with_gitlab_forge();
+        w.env.remove_env("KAMAJI_MANAGED_SECONDS");
         let mut c = Checks::default();
         gql(&w, 5, |_| {});
         w.env.fixture(
@@ -217,7 +217,7 @@ fn shared_fetch() -> &'static Checks {
 fn author_pipeline() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::with_gitlab_forge();
+        let w = Kamaji::with_gitlab_forge();
         let mut c = Checks::default();
         gql(&w, 5, |_| {});
         w.watch(&["--pr", "5"]);
@@ -273,8 +273,8 @@ fn e2e_author_real_forge_gives_a_pipeline_event() {
 
 #[test]
 fn e2e_worktree_watch_with_the_real_forge_shows_in_follow() {
-    let mut w = Watchd::with_gitlab_forge();
-    w.env.set_env("WATCHD_GRACE_SECONDS", "2");
+    let mut w = Kamaji::with_gitlab_forge();
+    w.env.set_env("KAMAJI_GRACE_SECONDS", "2");
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     w.env.git(

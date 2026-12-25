@@ -15,18 +15,18 @@ check() {
 # has <text> <part>: prints yes if the text has the part.
 has() { [[ $1 == *"$2"* ]] && echo yes || echo no; }
 
-# Fake watchd: logs its arguments, then answers from FAKE_OUT (stdout), FAKE_ERR (stderr),
+# Fake kamaji: logs its arguments, then answers from FAKE_OUT (stdout), FAKE_ERR (stderr),
 # and FAKE_CODE (exit code).
 mkdir -p "$tmp/bin"
-cat >"$tmp/bin/watchd" <<'FAKE'
+cat >"$tmp/bin/kamaji" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_LOG"
 [ -z "${FAKE_OUT:-}" ] || printf '%s\n' "$FAKE_OUT"
 [ -z "${FAKE_ERR:-}" ] || printf '%s\n' "$FAKE_ERR" >&2
 exit "${FAKE_CODE:-0}"
 FAKE
-chmod +x "$tmp/bin/watchd"
-export WATCHD="$tmp/bin/watchd" FAKE_LOG="$tmp/calls.log"
+chmod +x "$tmp/bin/kamaji"
+export KAMAJI="$tmp/bin/kamaji" FAKE_LOG="$tmp/calls.log"
 export CLAUDE_CODE_SESSION_ID=session-1
 
 # run <env assignments...>: runs context.sh with a SessionStart compact input, sets code, stdout,
@@ -53,7 +53,7 @@ check "watches: SessionStart output" SessionStart \
 check "watches: the context has the watches" yes "$(has "$context" "$watches")"
 check "watches: the context has the harness file" yes \
   "$(has "$context" "$here/watch-harness.md")"
-check "watches: the context has the error rule" yes "$(has "$context" 'watchd error:')"
+check "watches: the context has the error rule" yes "$(has "$context" 'kamaji error:')"
 
 fresh
 run
@@ -61,15 +61,15 @@ check "no watches: exit 0" 0 "$code"
 check "no watches: no stdout" "" "$stdout"
 
 fresh
-run FAKE_CODE=1 FAKE_ERR="watchd: watches needs --session"
-check "watchd fails: exit 0" 0 "$code"
-check "watchd fails: no stdout" "" "$stdout"
-check "watchd fails: no stderr" "" "$stderr"
+run FAKE_CODE=1 FAKE_ERR="kamaji: watches needs --session"
+check "kamaji fails: exit 0" 0 "$code"
+check "kamaji fails: no stdout" "" "$stdout"
+check "kamaji fails: no stderr" "" "$stderr"
 
 fresh
 run -u CLAUDE_CODE_SESSION_ID
 check "no CLAUDE_CODE_SESSION_ID: exit 0" 0 "$code"
 check "no CLAUDE_CODE_SESSION_ID: no stdout" "" "$stdout"
-check "no CLAUDE_CODE_SESSION_ID: watchd not started" "" "$(cat "$FAKE_LOG")"
+check "no CLAUDE_CODE_SESSION_ID: kamaji not started" "" "$(cat "$FAKE_LOG")"
 
 exit "$fail"

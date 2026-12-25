@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::sync::OnceLock;
 
 use support::Checks;
-use support::daemon::{Watchd, alive, end, ev, is_daemon, norow, session, wait_for};
+use support::daemon::{Kamaji, alive, end, ev, is_daemon, norow, session, wait_for};
 
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
@@ -13,7 +13,7 @@ fn yes_no(value: bool) -> &'static str {
 fn hub_client() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         w.events("app", &[ev("todo", 5)]);
         let run = w.watch_wait(&[]);
@@ -84,7 +84,7 @@ fn hub_client() -> &'static Checks {
 fn errors() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         c.check(
             "no daemon: status",
@@ -114,7 +114,7 @@ fn errors() -> &'static Checks {
         // lsof on the lock file: pgrep also finds the daemon of a real session.
         let holders = std::process::Command::new("lsof")
             .arg("-t")
-            .arg(w.watchd.join("daemon.lock"))
+            .arg(w.kamaji.join("daemon.lock"))
             .output()
             .unwrap();
         c.check(
@@ -139,11 +139,11 @@ fn errors() -> &'static Checks {
         );
 
         w.fake("app", "exit", "5\n");
-        w.fake("app", "err", "watchd: HTTP 403 on todos\n");
+        w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
         let run = w.watch_wait(&[]);
         c.check(
             "HTTP 403: client exit 1 with the text",
-            "1 watchd: hub watch app: HTTP 403 on todos",
+            "1 kamaji: hub watch app: HTTP 403 on todos",
             format!("{} {}", run.code, run.err),
         );
         c.check("HTTP 403: no watch", "yes", w.watch_gone("app"));
@@ -155,17 +155,17 @@ fn errors() -> &'static Checks {
         let run = w.wait();
         c.check(
             "HTTP 403 with no client: next client exit 1, no watch",
-            "1 watchd: hub watch app: HTTP 403 on todos yes",
+            "1 kamaji: hub watch app: HTTP 403 on todos yes",
             format!("{} {} {}", run.code, run.err, w.watch_gone("app")),
         );
 
         w.fake("app", "exit", "1\n1\n1\n1\n1\n");
-        w.fake("app", "err", "watchd: boom\n");
+        w.fake("app", "err", "kamaji: boom\n");
         w.clear_args();
         let run = w.watch_wait(&[]);
         c.check(
             "5 other errors: exit 1",
-            "1 watchd: hub watch app: boom",
+            "1 kamaji: hub watch app: boom",
             format!("{} {}", run.code, run.err),
         );
         let repo_args = format!("--repo {}", w.env.repo.display());
@@ -181,11 +181,11 @@ fn errors() -> &'static Checks {
 fn idle_stop() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         w.events("app", &[ev("todo", 5)]);
         let mut command = w.watch_command(&[]);
-        command.env("WATCHD_IDLE_SECONDS", "2");
+        command.env("KAMAJI_IDLE_SECONDS", "2");
         w.run(command);
         let pid = w.daemon_pid().unwrap_or(0);
         w.unwatch(&["--repo", w.env.repo.to_str().unwrap()]);
@@ -196,7 +196,7 @@ fn idle_stop() -> &'static Checks {
             format!(
                 "{} {}",
                 yes_no(alive(pid)),
-                yes_no(!w.watchd.join("daemon.pid").exists())
+                yes_no(!w.kamaji.join("daemon.pid").exists())
             ),
         );
         c
@@ -206,7 +206,7 @@ fn idle_stop() -> &'static Checks {
 fn process_group() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         // Claude Code TaskStop stops the process group of the client.
         assert_eq!(w.watch(&[]).code, 0);
@@ -338,7 +338,7 @@ fn check_5_other_errors_5_tries() {
 
 #[test]
 fn six_network_errors_then_a_success_give_the_event() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.fake("app", "exit", "4\n4\n4\n4\n4\n4\n");
     w.events("app", &[ev("todo", 7)]);
 
@@ -356,13 +356,13 @@ fn six_network_errors_then_a_success_give_the_event() {
 
 #[test]
 fn permanent_error_with_the_host_unreachable_is_a_network_error() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     std::fs::write(w.env.dir.join("bin/nc"), "#!/bin/sh\nexit 1\n").unwrap();
     w.fake("app", "exit", "5\n");
     w.fake(
         "app",
         "err",
-        "watchd: glab is not authenticated, run: glab auth login\n",
+        "kamaji: glab is not authenticated, run: glab auth login\n",
     );
 
     let watch = w.watch(&[]);
@@ -387,18 +387,18 @@ const PULL_BLOCKED: &str = r#"{"kind":"pull-blocked","number":null,"title":null,
 const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main"}"#;
 
 /// A hub watch with no waiting client.
-fn live_hub(w: &Watchd) {
+fn live_hub(w: &Kamaji) {
     w.events("app", &[ev("todo", 5)]);
     assert_eq!(w.watch_wait(&[]).code, 0);
 }
 
-fn rows(w: &Watchd) -> String {
-    std::fs::read_to_string(w.watchd.join("items/app.rows")).unwrap_or_default()
+fn rows(w: &Kamaji) -> String {
+    std::fs::read_to_string(w.kamaji.join("items/app.rows")).unwrap_or_default()
 }
 
 #[test]
 fn handled_round_wakes_no_hub() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     live_hub(&w);
 
     w.events("app", &[PULL_BLOCKED.to_string()]);
@@ -413,7 +413,7 @@ fn handled_round_wakes_no_hub() {
 
 #[test]
 fn mixed_round_gives_the_model_only_its_events() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     live_hub(&w);
     let hub = w.start(w.wait_command());
     wait_for(5, || w.waiting(&w.session_id()));
@@ -436,7 +436,7 @@ const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":
 
 #[test]
 fn trunk_failure_asks_the_hub_with_the_debug_route() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env.write_config("[ticket]\nplaceholder = \"ABC-0\"\n");
     std::fs::write(w.workspaces().join("branches"), "ABC-0/debug-main-pipeline-80\n").unwrap();
     live_hub(&w);
@@ -453,23 +453,23 @@ fn trunk_failure_asks_the_hub_with_the_debug_route() {
         serde_json::json!(["ABC-0/debug-main-pipeline-80"])
     );
     assert_eq!(event["ask"].get("error"), None, "{}", run.out);
-    let asks = std::fs::read_to_string(w.watchd.join("asks/app.json")).unwrap_or_default();
+    let asks = std::fs::read_to_string(w.kamaji.join("asks/app.json")).unwrap_or_default();
     assert!(asks.contains("debug main pipeline 88"), "{asks}");
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
     assert!(!calls.contains("start_new"), "{calls}");
 }
 
 /// A live hub with no waiting client, a placeholder id, and the config text.
-fn hub_with_config(config: &str) -> Watchd {
-    let w = Watchd::new();
+fn hub_with_config(config: &str) -> Kamaji {
+    let w = Kamaji::new();
     w.env
         .write_config(&format!("[ticket]\nplaceholder = \"ABC-0\"\n{config}"));
     live_hub(&w);
     w
 }
 
-fn trunk_failed_routes(w: &Watchd) -> Vec<String> {
-    let text = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+fn trunk_failed_routes(w: &Kamaji) -> Vec<String> {
+    let text = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
     text.lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter(|line| line["event"]["kind"] == "trunk-failed")
@@ -480,10 +480,10 @@ fn trunk_failed_routes(w: &Watchd) -> Vec<String> {
 #[test]
 fn asked_row_has_no_route_in_the_event_log() {
     let w = hub_with_config("");
-    std::fs::write(w.env.repo.join(".watchd.toml"), "[routes.debug]\nnotify = true\n").unwrap();
+    std::fs::write(w.env.repo.join(".kamaji.toml"), "[routes.debug]\nnotify = true\n").unwrap();
 
     w.events("app", &[TRUNK_TEST_FAILED.to_string()]);
-    let asked = wait_for(10, || w.watchd.join("asks/app.json").exists());
+    let asked = wait_for(10, || w.kamaji.join("asks/app.json").exists());
 
     assert!(asked, "{}", w.log());
     assert!(wait_for(5, || !trunk_failed_routes(&w).is_empty()), "{}", w.log());
@@ -513,7 +513,7 @@ fn pending_ask_reaches_a_new_hub_session() {
     );
 }
 
-fn asked_row(w: &Watchd) -> String {
+fn asked_row(w: &Kamaji) -> String {
     let first = w.wait();
     let event: serde_json::Value = serde_json::from_str(first.out.lines().next().unwrap_or_default()).unwrap();
     assert_eq!(event["ask"]["route"], "debug", "{}", first.out);
@@ -548,7 +548,7 @@ fn answer_skip_removes_the_ask() {
     assert_eq!(skipped.out, "");
     assert_eq!(again.code, 1);
     assert!(again.err.contains(&format!("row {row}")), "{}", again.err);
-    assert!(!w.watchd.join("asks/app.json").exists());
+    assert!(!w.kamaji.join("asks/app.json").exists());
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
     assert!(!calls.contains("start_new"), "{calls}");
 }
@@ -558,13 +558,13 @@ fn answer_for_a_resolved_row_fails() {
     let w = hub_with_config("");
     w.events("app", &[TRUNK_TEST_FAILED.to_string()]);
     let row = asked_row(&w);
-    std::fs::write(w.watchd.join("items/app.json"), r#"{"next":99,"items":[]}"#).unwrap();
+    std::fs::write(w.kamaji.join("items/app.json"), r#"{"next":99,"items":[]}"#).unwrap();
 
     let run = w.client(&["route", "--row", &row, "--action", "start"]);
 
     assert_eq!(run.code, 1);
     assert!(run.err.contains(&format!("row {row}")), "{}", run.err);
-    assert!(!w.watchd.join("asks/app.json").exists());
+    assert!(!w.kamaji.join("asks/app.json").exists());
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
     assert!(!calls.contains("start_new"), "{calls}");
 }
@@ -581,7 +581,7 @@ fn answer_after_a_failed_start_can_start_again() {
     let again = w.client(&["route", "--row", &row, "--action", "start"]);
 
     assert_eq!(failed.code, 1);
-    assert!(!failed.err.starts_with("watchd:"), "{}", failed.err);
+    assert!(!failed.err.starts_with("kamaji:"), "{}", failed.err);
     assert!(!failed.err.trim().is_empty());
     assert_eq!(again.code, 0, "{}", again.err);
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
@@ -600,13 +600,13 @@ fn answer_with_no_placeholder_gives_the_cell_and_no_start_failed_line() {
     assert_eq!(run.code, 1);
     assert!(
         run.err
-            .contains("No placeholder id in the watchd config, no debug agent"),
+            .contains("No placeholder id in the kamaji config, no debug agent"),
         "{}",
         run.err
     );
-    let log = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+    let log = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
     assert!(!log.contains("start-failed"), "{log}");
-    assert!(w.watchd.join("asks/app.json").exists());
+    assert!(w.kamaji.join("asks/app.json").exists());
 }
 
 #[test]
@@ -646,12 +646,12 @@ fn answer_after_a_daemon_restart_starts() {
 /// A new bump PR of a bot. The user has no to-do item of it.
 const BUMP_OPENED: &str = r#"{"kind":"opened","number":21,"title":"Update bar to v3","url":"u/21","actor":"renovate-bot","detail":"opened","branch":"renovate/bar-3.x","author":"renovate-bot"}"#;
 
-const DIVERGED: &str = "work-start: cannot update renovate/bar-3.x: watchd: local renovate/bar-3.x \
+const DIVERGED: &str = "work-start: cannot update renovate/bar-3.x: kamaji: local renovate/bar-3.x \
 and origin/renovate/bar-3.x diverged, reconcile them and re-run";
 
 /// A live hub with a waiting client gets the bump PR, and the bump agent does not start. Returns
 /// the first event of the client.
-fn failed_bump_start(w: &Watchd) -> serde_json::Value {
+fn failed_bump_start(w: &Kamaji) -> serde_json::Value {
     live_hub(w);
     std::fs::write(w.workspaces().join("start"), DIVERGED).unwrap();
     let hub = w.start(w.wait_command());
@@ -665,7 +665,7 @@ fn failed_bump_start(w: &Watchd) -> serde_json::Value {
 
 #[test]
 fn failed_bump_start_wakes_the_hub_with_the_error_and_stays_in_needs_you() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let event = failed_bump_start(&w);
     let report = w.report("{}", &["--print"]);
@@ -679,13 +679,13 @@ fn failed_bump_start_wakes_the_hub_with_the_error_and_stays_in_needs_you() {
         .find(|line| line.contains("Update bar to v3"))
         .unwrap_or_default();
     assert!(row.contains("Needs you") && row.contains("diverged"), "{}", report.out);
-    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
     assert!(items.contains("ask:bump:21"), "{items}");
 }
 
 #[test]
 fn answer_start_with_reset_local_starts_the_bump_agent_with_no_placeholder() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let row = failed_bump_start(&w)["row"].to_string();
     std::fs::write(w.workspaces().join("start"), "ok").unwrap();
 
@@ -698,13 +698,13 @@ fn answer_start_with_reset_local_starts_the_bump_agent_with_no_placeholder() {
         calls.contains("start_agent renovate/bar-3.x --reset-local bump u/21"),
         "{calls}"
     );
-    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
     assert!(!items.contains("ask:bump:21"), "{items}");
 }
 
 #[test]
 fn answer_start_of_a_bump_reports_the_stale_bump_agent() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let row = failed_bump_start(&w)["row"].to_string();
     std::fs::write(w.workspaces().join("start"), "ok").unwrap();
     std::fs::write(w.workspaces().join("branches"), "renovate/bar-2.x\nrenovate/foo-1.x\n").unwrap();
@@ -727,8 +727,8 @@ const REVIEW_REQUEST: &str = r#"{"kind":"todo","number":6,"title":"Add bar","url
 const UNADDRESSED: &str = r#"{"kind":"unaddressed","number":6,"title":"Add bar","url":"u/6","actor":"","detail":"d","branch":"ABC-2/bar","item":"todo:12"}"#;
 
 /// The type and the route of each event log line of PR 6.
-fn pr_6_lines(w: &Watchd) -> Vec<String> {
-    let text = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+fn pr_6_lines(w: &Kamaji) -> Vec<String> {
+    let text = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
     text.lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter(|line| line["event"]["number"] == 6 || line["number"] == 6)
@@ -736,7 +736,7 @@ fn pr_6_lines(w: &Watchd) -> Vec<String> {
         .collect()
 }
 
-fn review_request_lines(w: &Watchd) -> Vec<String> {
+fn review_request_lines(w: &Kamaji) -> Vec<String> {
     live_hub(w);
     w.events("app", &[REVIEW_REQUEST.to_string(), UNADDRESSED.to_string()]);
     let routed = wait_for(10, || pr_6_lines(w).iter().any(|line| line.starts_with(r#""route""#)));
@@ -746,7 +746,7 @@ fn review_request_lines(w: &Watchd) -> Vec<String> {
 
 #[test]
 fn review_request_event_line_has_route() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let lines = review_request_lines(&w);
 
@@ -762,7 +762,7 @@ fn review_request_event_line_has_route() {
 
 #[test]
 fn review_request_of_a_pr_with_a_file_in_the_reviews_folder_starts_no_agent() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     let reviews = w.env.dir.join("ai/app/reviews");
     std::fs::create_dir_all(&reviews).unwrap();
     std::fs::write(reviews.join("2026-10-01-pr-6-x.md"), "").unwrap();
@@ -780,8 +780,8 @@ fn review_request_of_a_pr_with_a_file_in_the_reviews_folder_starts_no_agent() {
 
 #[test]
 fn review_request_event_line_has_the_notify_value_of_the_project_file() {
-    let w = Watchd::new();
-    std::fs::write(w.env.repo.join(".watchd.toml"), "[routes.review]\nnotify = false\n").unwrap();
+    let w = Kamaji::new();
+    std::fs::write(w.env.repo.join(".kamaji.toml"), "[routes.review]\nnotify = false\n").unwrap();
 
     let lines = review_request_lines(&w);
 
@@ -790,8 +790,8 @@ fn review_request_event_line_has_the_notify_value_of_the_project_file() {
 
 #[test]
 fn an_invalid_project_file_gives_one_log_line_with_its_path() {
-    let w = Watchd::new();
-    let file = w.env.repo.join(".watchd.toml");
+    let w = Kamaji::new();
+    let file = w.env.repo.join(".kamaji.toml");
     std::fs::write(&file, "[routes.review]\nskil = \"x\"\n").unwrap();
 
     let lines = review_request_lines(&w);
@@ -805,13 +805,13 @@ fn an_invalid_project_file_gives_one_log_line_with_its_path() {
 
 #[test]
 fn the_daemon_creates_its_state_folder_and_log() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     std::fs::remove_dir_all(&w.env.state).unwrap();
     w.events("app", &[ev("todo", 5)]);
 
     assert_eq!(w.watch(&[]).code, 0);
 
-    assert!(w.watchd.is_dir());
+    assert!(w.kamaji.is_dir());
     let pid = w.daemon_pid().expect("a daemon PID");
     let log = w.log();
     let first = log.lines().next().unwrap_or_default();
@@ -820,7 +820,7 @@ fn the_daemon_creates_its_state_folder_and_log() {
 
 #[test]
 fn a_daemon_with_no_state_folder_gives_a_client_error_with_the_folder() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     // A file in the place of the state home: the daemon cannot make its folder or its log.
     std::fs::remove_dir_all(&w.env.state).unwrap();
     std::fs::write(&w.env.state, "").unwrap();
@@ -829,15 +829,15 @@ fn a_daemon_with_no_state_folder_gives_a_client_error_with_the_folder() {
 
     assert_eq!(run.code, 1, "{}", run.out);
     let error = format!(
-        "watchd: the daemon did not start, and it has no log in {}",
-        w.watchd.display()
+        "kamaji: the daemon did not start, and it has no log in {}",
+        w.kamaji.display()
     );
     assert_eq!(run.err, error);
 }
 
 #[test]
 fn the_stderr_of_the_daemon_goes_to_its_log() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     // A file in the place of a folder of the state: the daemon writes the error to stderr.
     w.write_state("watches", "");
     let mut command = w.command();
@@ -847,7 +847,7 @@ fn the_stderr_of_the_daemon_goes_to_its_log() {
 
     assert_eq!(run.code, 1);
     assert_eq!(run.err, "");
-    let error = format!("watchd: {}: File exists (os error 17)", w.watchd.display());
+    let error = format!("kamaji: {}: File exists (os error 17)", w.kamaji.display());
     assert!(w.log().lines().any(|line| line == error), "{}", w.log());
 }
 
@@ -860,7 +860,7 @@ fn flaky_label(number: u64) -> String {
     )
 }
 
-fn new_starts(w: &Watchd) -> Vec<String> {
+fn new_starts(w: &Kamaji) -> Vec<String> {
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
     calls
         .lines()
@@ -922,7 +922,7 @@ fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
     let starts = new_starts(&w);
     assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(
-        starts[0].starts_with("start_new debug main pipeline 88 prompt Run `watchd kind problem` first."),
+        starts[0].starts_with("start_new debug main pipeline 88 prompt Run `kamaji kind problem` first."),
         "{starts:?}"
     );
 }
@@ -964,12 +964,12 @@ fn opened_pr_on_a_matching_branch_starts_the_route_and_no_bump() {
     assert_eq!(starts(), ["start_agent renovate/bar-3.x major-bump u/21"]);
 }
 
-fn hub_inbox(w: &Watchd) -> Vec<serde_json::Value> {
+fn hub_inbox(w: &Kamaji) -> Vec<serde_json::Value> {
     w.state()["inbox"]["app"].as_array().cloned().unwrap_or_default()
 }
 
 /// A `mine` watch of PR 5 in a linked worktree. Returns the key and the worktree.
-fn watched_worktree(w: &Watchd) -> (String, std::path::PathBuf) {
+fn watched_worktree(w: &Kamaji) -> (String, std::path::PathBuf) {
     let worktree = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");
     w.env.git(
@@ -1048,12 +1048,12 @@ fn label_on_a_watched_mr_and_on_the_hub_starts_one_agent() {
 
 #[test]
 fn label_on_a_watched_mr_with_no_hub_waits_for_the_next_hub_session() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     w.env
         .write_config(&format!("[ticket]\nplaceholder = \"ABC-0\"\n{FLAKY_ROUTE}"));
     let author = w.author_key();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
-    let items = || std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = || std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
 
     w.events(&author, &[flaky_label(5)]);
     let queued = wait_for(10, || items().contains("ask:flaky:5"));
@@ -1095,7 +1095,7 @@ fn ask_of_a_watched_mr_goes_to_the_hub_inbox() {
         serde_json::json!(["ABC-0/route-flaky-mr-12"])
     );
     let asks: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(w.watchd.join("asks/app.json")).unwrap_or_default())
+        serde_json::from_str(&std::fs::read_to_string(w.kamaji.join("asks/app.json")).unwrap_or_default())
             .unwrap_or_default();
     assert!(!asks[inbox[0]["row"].to_string()].is_null(), "{asks}");
     assert_eq!(w.inbox_of(&author), "");
@@ -1130,12 +1130,12 @@ fn pending_ask_of_a_watched_mr_reaches_a_new_hub_session_and_starts_at_the_answe
     assert_eq!(answer.code, 0, "{}", answer.err);
     assert_eq!(answer.out.trim(), "Route flaky: agent started");
     assert_eq!(new_starts(&w), ["start_new route flaky mr 5 fix-flaky u/5"]);
-    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
     assert!(!items.contains("ask:flaky:5"), "{items}");
 }
 
 /// The row of the ask of a label route on a hub event: PR 13, with PR 12 started.
-fn hub_label_ask(w: &Watchd) -> String {
+fn hub_label_ask(w: &Kamaji) -> String {
     let hub = w.start(w.wait_command());
     wait_for(5, || w.waiting(&w.session_id()));
     w.events("app", &[flaky_label(12), flaky_label(13)]);
@@ -1153,7 +1153,7 @@ fn label_ask_of_a_hub_event_starts_at_the_answer() {
     assert_eq!(answer.code, 0, "{}", answer.err);
     assert_eq!(answer.out.trim(), "Route flaky: agent started");
     assert_eq!(new_starts(&w).len(), 2, "{:?}", new_starts(&w));
-    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
     assert!(!items.contains("ask:flaky:13"), "{items}");
 }
 
@@ -1165,7 +1165,7 @@ fn answer_skip_removes_the_ask_item() {
     let answer = w.client(&["route", "--row", &row, "--action", "skip"]);
 
     assert_eq!(answer.code, 0, "{}", answer.err);
-    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
     assert!(!items.contains("ask:flaky:13"), "{items}");
 }
 
@@ -1178,9 +1178,9 @@ fn failed_start_keeps_the_ask_item_and_the_ask() {
     let answer = w.client(&["route", "--row", &row, "--action", "start"]);
 
     assert_eq!(answer.code, 1);
-    let items = std::fs::read_to_string(w.watchd.join("items/app.json")).unwrap_or_default();
+    let items = std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();
     assert!(items.contains("ask:flaky:13"), "{items}");
-    let asks = std::fs::read_to_string(w.watchd.join("asks/app.json")).unwrap_or_default();
+    let asks = std::fs::read_to_string(w.kamaji.join("asks/app.json")).unwrap_or_default();
     assert!(asks.contains("route flaky mr 13"), "{asks}");
 }
 
@@ -1188,7 +1188,7 @@ fn failed_start_keeps_the_ask_item_and_the_ask() {
 const SUMMARY_JSON: &str = r#"{"me":"me","project_ref":"p","prs":{},"opened":[]}"#;
 
 /// The calls of each summary round: the summary line, then the lines of its checks.
-fn summary_rounds(w: &Watchd) -> Vec<Vec<String>> {
+fn summary_rounds(w: &Kamaji) -> Vec<Vec<String>> {
     let mut rounds: Vec<Vec<String>> = Vec::new();
     for line in w.args().lines() {
         match (line.starts_with("summary"), rounds.last_mut()) {
@@ -1200,7 +1200,7 @@ fn summary_rounds(w: &Watchd) -> Vec<Vec<String>> {
     rounds
 }
 
-fn summary_lines(w: &Watchd) -> Vec<String> {
+fn summary_lines(w: &Kamaji) -> Vec<String> {
     w.args()
         .lines()
         .filter(|line| line.starts_with("summary"))
@@ -1210,7 +1210,7 @@ fn summary_lines(w: &Watchd) -> Vec<String> {
 
 #[test]
 fn round_calls_summary_once() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     live_hub(&w);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     w.managed_rounds(1);
@@ -1227,7 +1227,7 @@ fn round_calls_summary_once() {
 
 #[test]
 fn first_and_each_fifth_round_is_full() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     live_hub(&w);
 
     w.managed_rounds(7);
@@ -1242,7 +1242,7 @@ fn first_and_each_fifth_round_is_full() {
 
 #[test]
 fn failed_summary_fails_the_round_and_the_next_round_tries_again() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     live_hub(&w);
     w.managed_rounds(2);
     w.clear_args();
@@ -1271,10 +1271,10 @@ fn failed_summary_fails_the_round_and_the_next_round_tries_again() {
 
 #[test]
 fn pr_in_no_target_loses_its_detail_file() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     std::fs::write(w.events.join("summary.json"), SUMMARY_JSON).unwrap();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
-    let details = w.watchd.join("details");
+    let details = w.kamaji.join("details");
     std::fs::create_dir_all(&details).unwrap();
     for name in ["p-5.json", "p-9.json", "q-9.json", "p-9.txt"] {
         std::fs::write(details.join(name), "{}").unwrap();
@@ -1292,7 +1292,7 @@ fn pr_in_no_target_loses_its_detail_file() {
 
 #[test]
 fn notice_of_a_round_is_sent_once() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
     live_hub(&w);
     let notice = w.events.join("notice");
     std::fs::write(&notice, "No notes.\nNo notes.\n").unwrap();
@@ -1307,7 +1307,7 @@ fn notice_of_a_round_is_sent_once() {
     );
     w.managed_rounds(2);
 
-    let log = std::fs::read_to_string(w.watchd.join("events.jsonl")).unwrap_or_default();
+    let log = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
     let events = log.lines().filter(|line| line.contains(r#""kind":"notice""#)).count();
     assert_eq!(events, 1, "{log}");
     assert_eq!(w.log_count("notice: No notes."), 1, "{}", w.log());

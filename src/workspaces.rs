@@ -251,7 +251,7 @@ impl Workspaces for FakeWorkspaces {
 
 pub fn workspaces_of() -> Box<dyn Workspaces> {
     #[cfg(feature = "test-support")]
-    if let Some(dir) = std::env::var_os("WATCHD_FAKE_WORKSPACES").filter(|value| !value.is_empty()) {
+    if let Some(dir) = std::env::var_os("KAMAJI_FAKE_WORKSPACES").filter(|value| !value.is_empty()) {
         return Box::new(FakeWorkspaces { dir: dir.into() });
     }
     Box::new(ScriptWorkspaces {

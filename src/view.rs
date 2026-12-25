@@ -1,5 +1,5 @@
 //! The view of a watch key: its works, their branches and rows, and the artifacts of each work.
-//! `watchd follow` sends it to clients.
+//! `kamaji follow` sends it to clients.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

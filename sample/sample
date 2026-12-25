@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 scenarios=${SAMPLE_SCENARIOS:-$sample_dir/scenarios}
 step_file=$SAMPLE_STATE/step
-log=$SAMPLE_STATE/watchd/watchd.log
+log=$SAMPLE_STATE/kamaji/kamaji.log
 
 die() { echo "sample: $*" >&2; exit 1; }
 
@@ -27,39 +27,39 @@ EOF
   exit 2
 }
 
-daemon_pid() { cat "$SAMPLE_STATE/watchd/daemon.pid" 2>/dev/null; }
+daemon_pid() { cat "$SAMPLE_STATE/kamaji/daemon.pid" 2>/dev/null; }
 
 # A daemon of another binary has the real forge and the real workspaces.
 test_daemon() {
   local pid
-  pid=$(daemon_pid) && [ "$(ps -o comm= -p "$pid" 2>/dev/null)" = "$watchd" ]
+  pid=$(daemon_pid) && [ "$(ps -o comm= -p "$pid" 2>/dev/null)" = "$kamaji" ]
 }
 
 require_daemon() {
   if test_daemon; then return 0; fi
-  die "no test daemon in $SAMPLE_STATE, run: watchd/sample/sample start"
+  die "no test daemon in $SAMPLE_STATE, run: kamaji/sample/sample start"
 }
 
 build() {
   cargo build -q --release --features test-support --manifest-path "$sample_dir/../Cargo.toml"
   mkdir -p "$SAMPLE_ROOT/bin"
-  # The rename gives a running daemon a new inode, as watchd/build.sh does.
-  cp "$sample_dir/../target/release/watchd" "$SAMPLE_ROOT/bin/.watchd.tmp"
-  mv "$SAMPLE_ROOT/bin/.watchd.tmp" "$watchd"
+  # The rename gives a running daemon a new inode, as kamaji/build.sh does.
+  cp "$sample_dir/../target/release/kamaji" "$SAMPLE_ROOT/bin/.kamaji.tmp"
+  mv "$SAMPLE_ROOT/bin/.kamaji.tmp" "$kamaji"
 }
 
 # The daemon gets its own session, so that a Ctrl-C in the terminal of `sample` does not stop it.
 start_daemon() {
   mkdir -p "$forge" "$SAMPLE_STATE/workspaces" "$SAMPLE_STATE/spice"
-  XDG_STATE_HOME=$SAMPLE_STATE WATCHD_FAKE_FORGE=$forge \
-    WATCHD_FAKE_WORKSPACES=$SAMPLE_STATE/workspaces PATH=$sample_dir/bin:$PATH \
+  XDG_STATE_HOME=$SAMPLE_STATE KAMAJI_FAKE_FORGE=$forge \
+    KAMAJI_FAKE_WORKSPACES=$SAMPLE_STATE/workspaces PATH=$sample_dir/bin:$PATH \
     MOCK_DIR=$SAMPLE_STATE/spice MOCK_LOG=$SAMPLE_STATE/spice.log \
-    WATCHD_TICK=1 WATCHD_MANAGED_SECONDS=2 WATCHD_RETRY_INTERVAL=2 WATCHD_GRACE_SECONDS=3 \
-    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$watchd" daemon </dev/null &
+    KAMAJI_TICK=1 KAMAJI_MANAGED_SECONDS=2 KAMAJI_RETRY_INTERVAL=2 KAMAJI_GRACE_SECONDS=3 \
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$kamaji" daemon </dev/null &
   wait_until "the test daemon starts" daemon_ready || die "see $log"
 }
 
-daemon_ready() { test_daemon && [ -S "$SAMPLE_STATE/watchd/daemon.sock" ]; }
+daemon_ready() { test_daemon && [ -S "$SAMPLE_STATE/kamaji/daemon.sock" ]; }
 
 gone() { # gone <pid>
   ! kill -0 "$1" 2>/dev/null
@@ -74,11 +74,11 @@ stop_daemon() {
 }
 
 # The plugin state of the sample follower is apart from the state of the real follower.
-plugin_state=$SAMPLE_STATE/herdr-watchd
+plugin_state=$SAMPLE_STATE/herdr-kamaji
 
 start_follower() {
   if [ "${SAMPLE_NO_MUX:-}" = 1 ]; then return 0; fi
-  XDG_STATE_HOME=$SAMPLE_STATE WATCHD=$watchd "$sample_dir/../integrations/herdr/watch.sh" ensure
+  XDG_STATE_HOME=$SAMPLE_STATE KAMAJI=$kamaji "$sample_dir/../integrations/herdr/watch.sh" ensure
 }
 
 # The follower and its child processes hold the lock file while they live.
@@ -97,14 +97,14 @@ stop_follower() {
   wait_until "the sample follower stops" follower_gone || die "the sample follower $pids did not stop"
 }
 
-# The follower stops first: with no daemon, its `watchd follow` starts one with no fake forge. The
+# The follower stops first: with no daemon, its `kamaji follow` starts one with no fake forge. The
 # step file stays, so a failed `back` keeps the last step that ran. The new event log starts at 1.
 reset() {
   close_agents
   stop_follower
   stop_daemon
   if [ -d "$SAMPLE_STATE" ]; then
-    find "$SAMPLE_STATE" -mindepth 1 -maxdepth 1 ! -name step ! -name herdr-watchd -exec rm -rf {} +
+    find "$SAMPLE_STATE" -mindepth 1 -maxdepth 1 ! -name step ! -name herdr-kamaji -exec rm -rf {} +
   fi
   rm -f "$plugin_state/reader"
   rm -rf "$repo" "$origin" "$SAMPLE_ROOT"/repo-*
@@ -114,11 +114,11 @@ reset() {
   git -C "$repo" remote add origin "$origin"
   git -C "$repo" push -q -u origin main
   git -C "$repo" remote set-head origin main
-  git -C "$repo" config watchd.stateHome "$SAMPLE_STATE"
+  git -C "$repo" config kamaji.stateHome "$SAMPLE_STATE"
   start_daemon
   start_follower
   # A client request adds the repo of its folder to the managed set.
-  (cd "$repo" && "$watchd" status >/dev/null)
+  (cd "$repo" && "$kamaji" status >/dev/null)
 }
 
 steps_of() { # steps_of <scenario>: the step folders in order
@@ -151,7 +151,7 @@ status() {
   echo "$scenario $number/$(steps_of "$scenario" | wc -l | tr -d ' '): $(basename "$folder" | cut -d- -f2-)"
   echo
   if [ -f "$folder/expect.md" ]; then cat "$folder/expect.md"; echo; fi
-  echo "daemon $(daemon_pid): $watchd"
+  echo "daemon $(daemon_pid): $kamaji"
   echo "log: $log"
 }
 
@@ -305,7 +305,7 @@ case ${1:-} in
     build
     if ! test_daemon; then start_daemon; fi
     start_follower
-    echo "daemon $(daemon_pid): $watchd"
+    echo "daemon $(daemon_pid): $kamaji"
     ;;
   stop) close_agents; stop_follower; stop_daemon ;;
   run) [ $# = 2 ] || [ $# = 3 ] || usage; require_daemon; run_scenario "$2" "${3:-1}"; status ;;

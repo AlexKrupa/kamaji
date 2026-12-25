@@ -141,7 +141,7 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, ForgeError> {
         Some(Load::Current(state)) => Ok(Some(state)),
         Some(Load::Dropped(reason)) => {
             let _ = std::fs::remove_file(path);
-            eprintln!("watchd: {}: {reason}, record removed", path.display());
+            eprintln!("kamaji: {}: {reason}, record removed", path.display());
             Ok(None)
         }
     }

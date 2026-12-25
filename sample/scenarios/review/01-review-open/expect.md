@@ -1,3 +1,3 @@
 - Sidebar: a `review-7` workspace below `repo`, with the role `theirs` and the phase "watching".
-- Agent pane: `agent loop in .../repo-review: watchd watch --session <PID> --review --pr 7`.
-- `watchd status` in the repo: one live watch with the role `theirs` and PR 7.
+- Agent pane: `agent loop in .../repo-review: kamaji watch --session <PID> --review --pr 7`.
+- `kamaji status` in the repo: one live watch with the role `theirs` and PR 7.

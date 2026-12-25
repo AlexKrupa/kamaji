@@ -3,7 +3,7 @@ mod support;
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
-use support::daemon::{Watchd, ev, norm, wait_for};
+use support::daemon::{Kamaji, ev, norm, wait_for};
 use support::{Checks, Run};
 
 const PR_URL: &str = "https://gitlab.example.com/app/-/merge_requests";
@@ -40,7 +40,7 @@ fn gone(items: &Value) -> &'static str {
     if items.is_null() { "yes" } else { "no" }
 }
 
-fn write_items(w: &Watchd, key: &str, json: &str) {
+fn write_items(w: &Kamaji, key: &str, json: &str) {
     w.write_state(&format!("items/{key}.json"), &format!("{json}\n"));
 }
 
@@ -76,7 +76,7 @@ fn rows_of(out: &str, prefix: &str) -> Vec<String> {
 fn hub_items() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         w.fake("app", "state", r#"{"version": 5, "present": ["todo:11"]}"#);
         w.events("app", &[iev("todo", 5, "todo:11")]);
@@ -128,7 +128,7 @@ fn hub_items() -> &'static Checks {
 fn review_moves() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let review = format!("{}-review-5", w.author_key());
         write_items(
@@ -170,7 +170,7 @@ fn review_moves() -> &'static Checks {
 fn review_unwatch() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let review = format!("{}-review-5", w.author_key());
         write_items(
@@ -197,7 +197,7 @@ fn review_unwatch() -> &'static Checks {
 fn author_rows() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
         w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
@@ -226,7 +226,7 @@ fn author_rows() -> &'static Checks {
 fn hub_report() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         w.fake("app", "state", r#"{"version": 5, "present": ["todo:11", "trunk-failed:develop"]}"#);
         w.events("app", &[
@@ -303,7 +303,7 @@ fn hub_report() -> &'static Checks {
 fn empty_report() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let run = w.report("{}", &["--print"]);
         let only_time = run.out.lines().count() == 1 && is_time(&run.out);
@@ -352,7 +352,7 @@ fn local_time(seconds: i64) -> String {
 fn work_report() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
         let prs = ["--pr", "123", "--pr", "124"];
@@ -396,7 +396,7 @@ Fix rotation test (!124) {PR_URL}/124
 fn pr_with_no_rows() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
         w.fake(
@@ -427,7 +427,7 @@ Add bar (!6)",
 fn hub_items_stay() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         write_items(
             &w,
@@ -454,7 +454,7 @@ fn hub_items_stay() -> &'static Checks {
 fn old_thread_since() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
         w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
@@ -483,7 +483,7 @@ fn old_thread_since() -> &'static Checks {
 fn items_not_json() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Watchd::new();
+        let w = Kamaji::new();
         let mut c = Checks::default();
         write_items(&w, "app", "not json");
         w.events("app", &[ev("todo", 5)]);
@@ -635,13 +635,13 @@ fn items_file_not_json_the_events_come_with_a_log_line() {
 
 #[test]
 fn report_with_the_old_field_close_exits_1_and_names_the_field() {
-    let w = Watchd::new();
+    let w = Kamaji::new();
 
     let run = w.report(r#"{"close": ["1"]}"#, &[]);
 
     assert_eq!(run.code, 1, "{}", run.out);
     assert!(
-        run.out.starts_with("watchd: report: could not read the input: "),
+        run.out.starts_with("kamaji: report: could not read the input: "),
         "{}",
         run.out
     );

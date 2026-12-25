@@ -149,7 +149,7 @@ fn cable_url(host: &str) -> Option<String> {
 /// A test daemon opens a socket only to the fake server.
 #[cfg(feature = "test-support")]
 fn cable_url(_host: &str) -> Option<String> {
-    std::env::var("WATCHD_FAKE_CABLE").ok().filter(|url| !url.is_empty())
+    std::env::var("KAMAJI_FAKE_CABLE").ok().filter(|url| !url.is_empty())
 }
 
 /// `None` if `glab` has no token for the host.

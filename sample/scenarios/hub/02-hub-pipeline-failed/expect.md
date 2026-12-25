@@ -1,3 +1,3 @@
 - Sidebar: the `repo` workspace shows the status `pipeline-failed`.
 - Notification: "Pipeline failed: unit-tests" for `main`.
-- `watchd debug state` in the repo: one open hub item `trunk-failed:main`.
+- `kamaji debug state` in the repo: one open hub item `trunk-failed:main`.

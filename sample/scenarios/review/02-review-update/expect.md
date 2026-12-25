@@ -1,2 +1,2 @@
 - Sidebar: the `review-7` workspace shows the status `new-commits,unaddressed`.
-- Agent pane: the `pushed` and `comment` event lines. Then the loop runs `watchd wait` again.
+- Agent pane: the `pushed` and `comment` event lines. Then the loop runs `kamaji wait` again.

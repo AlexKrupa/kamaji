@@ -1,3 +1,3 @@
 - Notification: "Pull blocked: cannot fast-forward main to origin/main".
-- `watchd.log`: a line `pull blocked: cannot fast-forward main to origin/main`.
-- `watchd debug state` in the repo: an open hub item `pull:main`, next to `trunk-failed:main`.
+- `kamaji.log`: a line `pull blocked: cannot fast-forward main to origin/main`.
+- `kamaji debug state` in the repo: an open hub item `pull:main`, next to `trunk-failed:main`.
