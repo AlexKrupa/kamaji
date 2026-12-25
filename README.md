@@ -10,11 +10,20 @@ The terms of this README are in the [glossary](GLOSSARY.md).
 
 ## Install
 
-The folder depends on no file outside it, and it works from any path. The programs that it needs are
-cargo, bash 5, jq, git, git-spice, and glab, and herdr or Rex for the workspaces of the agents.
+watchd runs on macOS. It needs cargo, bash 5, jq, git, git-spice, and glab, and herdr or Rex for the
+workspaces of the agents. `~/.local/bin` must be on `PATH`. The repo depends on no file outside it,
+and the clone can be in any folder.
 
-1. `./build.sh` builds the program and installs it to `~/.local/bin/watchd`. It compiles the path of
-   the folder into the program. After a move of the folder, run it again.
+```sh
+git clone https://github.com/AlexKrupa/watchd.git
+cd watchd
+./build.sh
+integrations/claude-code/install.sh
+herdr plugin link "$PWD/integrations/herdr"  # Only with herdr
+```
+
+1. `build.sh` builds the program and installs it to `~/.local/bin/watchd`. It compiles the path of
+   the clone into the program, so keep the clone. If you move it, do the update steps again.
 2. `integrations/claude-code/install.sh` links the skills of `skills/` into `~/.claude/skills/`,
    adds the marketplace `integrations/`, and installs the plugin. It prints a status for each entry:
    `linked`, `relinked`, `NEW`, `local` (a file of the user, not changed), `removed` (a stale link),
@@ -22,9 +31,22 @@ cargo, bash 5, jq, git, git-spice, and glab, and herdr or Rex for the workspaces
 3. In `~/.config/watchd/config.toml`, set the skills of the routes, the kinds, and the phases (see
    "Config"). watchd has no skills of the phases and no method: `workflow.instructions` is the path
    of your own file.
+4. With Rex, run `integrations/rex/watchd.sh` in a pane for the notifications.
 
-`watchd root` prints the folder. The daemon and the skills find `skills/`, `references/`, and `bin/`
-below it. `WATCHD_ROOT`, if it is not empty, overrides the compiled path.
+`watchd root` prints the folder of the clone. The daemon and the skills find `skills/`,
+`references/`, and `bin/` below it. `WATCHD_ROOT`, if it is not empty, overrides the compiled path.
+
+### Update
+
+```sh
+git pull
+./build.sh
+integrations/claude-code/install.sh
+```
+
+The skills and the scripts run from the clone, so always build after a pull. A running daemon
+restarts with the new program (see "Single instance and restart"). An update can delete old state
+(see "Migration").
 
 ## Overview
 
@@ -723,8 +745,8 @@ the `Store` of the state files is in the locked `Memory`. After each change, the
 | `src/cable.rs`                                                                  | The GitLab Action Cable socket of each host, which pokes the managed loops                                                                                                                                                                                                                                                          |
 | `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls                                                                                                                                                                                                                                      |
 | `integrations/claude-code/`                                                     | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file. Also `install.sh`, `agent.sh` (the actions of an agent as text or commands), and `start-claude` (the start of Claude Code in a nono sandbox).                                                                                |
-| `integrations/herdr/`                                                           | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it.                                                                                                                                             |
-| `integrations/rex/`                                                             | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, `start-failed`, and `submit-failed` line. `~/.config/rex/init.lua` opens it.                                                                                                                                         |
+| `integrations/herdr/`                                                           | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `herdr plugin link` installs it.                                                                                                                                                 |
+| `integrations/rex/`                                                             | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, `start-failed`, and `submit-failed` line. Run it in a Rex pane.                                                                                                                                                      |
 | `skills/`                                                                       | The `watchd` skill, and the `hub` and `work` skills, whose scripts the daemon runs (see "Inside the daemon"). `integrations/claude-code/install.sh` links them into `~/.claude/skills/`.                                                                                                                                            |
 | `lib/notify/`                                                                   | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it.                                                                                                                                                                                                                        |
 | `bin/`                                                                          | The shared scripts: the multiplexer (`mux.sh`), the harness (`agent-lib.sh`), and helpers (`git-lib.sh`, `watch-lib.sh`). Each script has a header comment about its use.                                                                                                                                                           |
@@ -815,15 +837,14 @@ The test of a shell script is `<script>.test.sh` next to it: run `bash <file>`. 
 from their folders: `bash tests/test.sh` in `integrations/herdr/`, and
 `claude plugin test integrations/claude-code` for the band.
 
-`standalone.test.sh` proves that the folder depends on no file outside it. It copies the folder to a
-temporary folder, sets an empty home folder, and runs all shell tests there. It also fails if a file
-of the folder has a path of the setup around it, or uses a name of the setup outside the tests:
+`standalone.test.sh` proves that the repo depends on no file outside it. It copies the repo to a
+temporary folder, sets an empty home folder, and runs all shell tests there. watchd contains no
+workflow, so the script also fails if a file has a path of the personal configuration that uses
+watchd, or uses one of these names outside the tests:
 
-- A phase or a kind in `src/`, `integrations/`, or `defaults.toml`. `review` is an exception,
-  because it is also a route.
-- A skill in these places, `references/`, or `skills/`.
-
-After you add a skill to the setup, add its name to the list in the script.
+- A phase or a kind of `tests/support/workflow.toml`, in `src/`, `integrations/`, or
+  `defaults.toml`. `review` is an exception, because it is also a route.
+- A skill of that file or of the list in the script, in these places, `references/`, or `skills/`.
 
 Exit codes: 0 ok, 1 error. Exceptions:
 

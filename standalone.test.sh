@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Proves that the folder depends on no file outside it: copies it to a temporary folder, sets an empty
-# home folder, and runs all shell tests there. Also fails if a file has a path of the setup that the
-# folder is a part of, or uses a workflow phase, a kind, or a skill of the setup by its name. The herdr
-# test and the `/work` test need the program, so this script builds it.
+# Proves that the repo depends on no file outside it: copies it to a temporary folder, sets an empty
+# home folder, and runs all shell tests there. Also fails if a file has a path of the setup, or uses a
+# workflow phase, a kind, or a skill of the setup by its name. The setup is the personal configuration
+# that uses watchd. The herdr test and the `/work` test need the program, so this script builds it.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
