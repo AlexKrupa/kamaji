@@ -2,7 +2,7 @@
 # Usage: integrations/claude-code/install.sh
 # Links the skills of the kamaji folder, skills/*/, into ~/.claude/skills/.
 # Adds the marketplace integrations/ and installs its kamaji plugin. Prints the status of each entry
-# (see README.md, section "Install"). If claude is not on PATH, prints a skip line and does nothing.
+# (see README.md in this folder). If claude is not on PATH, prints a skip line and does nothing.
 # Exit codes: 0 ok or skipped, 1 error or a failed plugin install.
 set -euo pipefail
 
