@@ -31,7 +31,7 @@ use crate::core::worktrees::{
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
 use crate::forge::summary::{Summary, SummaryArgs, prune_details};
-use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_host};
+use crate::forge::{CheckArgs, Forge, ForgeError, PrCache, forge_of, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
@@ -63,17 +63,6 @@ fn env_seconds(name: &str, default: u64) -> u64 {
 fn env_duration(name: &str) -> Option<Duration> {
     let seconds: f64 = std::env::var(name).ok()?.parse().ok()?;
     Duration::try_from_secs_f64(seconds).ok()
-}
-
-fn forge_of(dirs: &StateDirs) -> Box<dyn Forge> {
-    #[cfg(feature = "test-support")]
-    if let Some(dir) = std::env::var_os("KAMAJI_FAKE_FORGE").filter(|value| !value.is_empty()) {
-        return Box::new(crate::forge::fake::FakeForge {
-            dir: dir.into(),
-            forge_dir: dirs.forge.clone(),
-        });
-    }
-    Box::new(Gitlab { dirs: dirs.clone() })
 }
 
 type Views = Arc<BTreeMap<String, View>>;

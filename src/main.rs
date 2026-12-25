@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use kamaji::{client, daemon, forge};
+use kamaji::{client, daemon, forge, job};
 
 #[derive(Parser)]
 #[command(name = "kamaji", about = "The daemon, the forge checks, and the clients of kamaji")]
@@ -85,6 +85,11 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Retry a job of the repo of the current folder, wait until the new job finishes, and print it as one JSON line: retry JOB_ID [--interval SECONDS] [--timeout SECONDS].
+    Job {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// After the turn of the agent in PANE, submit each action and then the prompt: PANE [--clear TITLE] [ACTION]... <PROMPT.
     SubmitAfterTurn {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -147,6 +152,7 @@ async fn main() {
         Commands::RepoName { args } => client::repo_name(args),
         Commands::Pr { args } => forge::commands::pr(args).await,
         Commands::Pipeline { args } => forge::commands::pipeline(args).await,
+        Commands::Job { args } => job::main(args).await,
         Commands::SubmitAfterTurn { args } => client::submit_after_turn(args).await,
         Commands::Report { args } => client::report(args).await,
         Commands::Rows { args } => client::rows(args).await,

@@ -35,6 +35,7 @@ commands, and the code that wakes an agent:
 | ---------------------------------- | --------------------------------------------------------------------------------- |
 | `kamaji check`                     | 4 network, 5 permanent error                                                      |
 | `kamaji pr`, `kamaji pipeline`     | 2 no open PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network |
+| `kamaji job retry`                 | 4 no forge CLI or no permission, 5 network error of the retry call, 6 timeout     |
 | `integrations/claude-code/wait.sh` | 2 wakes the agent                                                                 |
 
 ## Format changes

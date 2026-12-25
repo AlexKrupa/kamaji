@@ -11,60 +11,17 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::failure::{Failure, NETWORK, finish};
 use super::lookup::{OpenPr, open_prs};
 use super::{
-    Call, ForgeError, api_json, api_pages, args, failed_jobs_path, on_path, project_ref_of, remote_name, uri_encode,
+    Call, ForgeError, api_json, api_pages, args, failed_jobs_path, need_glab, project_ref_of, remote_name, uri_encode,
 };
 use crate::glab;
 use crate::key::digits;
 use crate::local::{FETCH_TIMEOUT, FetchError, fetch, git, list_worktrees};
 
-const OTHER: i32 = 1;
 const NO_PR: i32 = 2;
 const SEVERAL_PRS: i32 = 3;
-const NO_ACCESS: i32 = 4;
-const NETWORK: i32 = 5;
-
-struct Failure {
-    code: i32,
-    message: String,
-}
-
-impl Failure {
-    fn new(code: i32, message: impl Into<String>) -> Failure {
-        Failure {
-            code,
-            message: message.into(),
-        }
-    }
-
-    fn other(message: impl Into<String>) -> Failure {
-        Failure::new(OTHER, message)
-    }
-}
-
-impl From<ForgeError> for Failure {
-    fn from(error: ForgeError) -> Failure {
-        match error {
-            ForgeError::Permanent(message) => Failure::new(NO_ACCESS, message),
-            ForgeError::Network(message) => Failure::new(NETWORK, message),
-            ForgeError::Other(message) => Failure::other(message),
-        }
-    }
-}
-
-fn finish(result: Result<String, Failure>) -> i32 {
-    match result {
-        Ok(text) => {
-            println!("{text}");
-            0
-        }
-        Err(failure) => {
-            eprintln!("kamaji: {}", failure.message);
-            failure.code
-        }
-    }
-}
 
 pub async fn pr(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -83,13 +40,6 @@ pub async fn pipeline(args: Vec<String>) -> i32 {
         ["failed-logs", id] if digits(id) => failed_logs(Path::new("."), id).await,
         _ => Err(Failure::other("usage: kamaji pipeline failed-logs <pipeline id>")),
     })
-}
-
-fn need_glab() -> Result<(), Failure> {
-    match on_path("glab") {
-        true => Ok(()),
-        false => Err(Failure::new(NO_ACCESS, "glab not installed")),
-    }
 }
 
 fn call(repo: &Path, path: &str) -> Call {

@@ -1,11 +1,122 @@
-//! The wait for a job that the forge started again.
+//! `kamaji job retry`, which needs no daemon, and the wait for a retried job.
+//! Exit codes: 0 the new job finished with any status, 1 other error, 4 no forge CLI or no
+//! permission, 5 network error of the retry call, 6 timeout.
 
 use std::path::Path;
 use std::time::Duration;
 
-use crate::forge::{Forge, ForgeError, JobState, JobStatus};
+use crate::forge::failure::{Failure, finish};
+use crate::forge::{Forge, ForgeError, JobState, JobStatus, forge_of, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
-use crate::platform::{full_wake, now_seconds};
+use crate::key::digits;
+use crate::paths::StateDirs;
+use crate::platform::{full_wake, now_seconds, online};
+
+const TIMEOUT: i32 = 6;
+const USAGE: &str = "usage: kamaji job retry <job id> [--interval SECONDS] [--timeout SECONDS]";
+
+#[derive(serde::Serialize)]
+struct RetriedJob {
+    job_id: u64,
+    new_job_id: u64,
+    name: String,
+    status: JobState,
+    failure_reason: Option<String>,
+    url: String,
+}
+
+pub async fn main(args: Vec<String>) -> i32 {
+    finish(match retry_args(&args) {
+        Some((job_id, times)) => retry(job_id, times).await,
+        None => Err(Failure::other(USAGE)),
+    })
+}
+
+fn retry_args(args: &[String]) -> Option<(u64, Wait)> {
+    let number = |text: &String| digits(text).then(|| text.parse::<u64>().ok()).flatten();
+    let mut args = args.iter();
+    if args.next()? != "retry" {
+        return None;
+    }
+    let (mut job_id, mut interval, mut timeout) = (None, 30, 3600);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            // With 0, the wait never reaches the timeout.
+            "--interval" => interval = args.next().and_then(number).filter(|seconds| *seconds > 0)?,
+            "--timeout" => timeout = args.next().and_then(number)?,
+            _ if job_id.is_none() => job_id = Some(number(arg)?),
+            _ => return None,
+        }
+    }
+    let times = Wait {
+        interval: Duration::from_secs(interval),
+        timeout: Duration::from_secs(timeout),
+    };
+    Some((job_id?, times))
+}
+
+async fn retry(job_id: u64, times: Wait) -> Result<String, Failure> {
+    let repo = std::env::current_dir().map_err(|error| Failure::other(format!("the current folder: {error}")))?;
+    let forge = forge_of(&StateDirs::from_env());
+    if let Some(reason) = tokio::task::block_in_place(|| forge.unsupported(&repo)) {
+        let text = format!("no supported forge for {} ({reason})", repo.display());
+        return Err(Failure::other(text));
+    }
+    let new = forge
+        .retry_job(repo.clone(), job_id)
+        .await
+        .map_err(|error| failure(&format!("retry of job {job_id}"), error))?;
+    let timeout_seconds = times.timeout.as_secs();
+    let context = CommandWait {
+        host: remote_host(&repo),
+    };
+    match wait(&*forge, &repo, &new, times, &context).await {
+        WaitEnd::Finished(job) => {
+            let retried = RetriedJob {
+                job_id,
+                new_job_id: job.id,
+                name: job.name,
+                status: job.status,
+                failure_reason: job.failure_reason.filter(|_| job.status != JobState::Passed),
+                url: job.url,
+            };
+            Ok(serde_json::to_string(&retried).expect("a job serializes"))
+        }
+        WaitEnd::Timeout(last) => {
+            let (id, last) = (new.id, last.as_str());
+            let text = format!("job {id} did not finish in {timeout_seconds} seconds, last status: {last}");
+            Err(Failure::new(TIMEOUT, text))
+        }
+        WaitEnd::Failed(error) => Err(failure(&format!("status of job {}", new.id), error)),
+        WaitEnd::Stopped => unreachable!("the command never stops the wait"),
+    }
+}
+
+fn failure(action: &str, error: ForgeError) -> Failure {
+    let Failure { code, message } = error.into();
+    Failure::new(code, format!("{action}: {message}"))
+}
+
+struct CommandWait {
+    host: Option<String>,
+}
+
+impl WaitContext for CommandWait {
+    fn stopping(&self) -> bool {
+        false
+    }
+
+    async fn online(&self) -> bool {
+        online(self.host.as_deref()).await
+    }
+
+    async fn wait_network(&self) -> bool {
+        while !self.online().await {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+        true
+    }
+}
 
 pub(crate) trait WaitContext {
     fn now(&self) -> i64 {

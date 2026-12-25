@@ -100,6 +100,7 @@
 
 pub mod commands;
 pub mod event;
+pub mod failure;
 #[cfg(feature = "test-support")]
 pub mod fake;
 pub mod hub;
@@ -288,6 +289,17 @@ pub trait Forge: Send + Sync {
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_>;
+}
+
+pub fn forge_of(dirs: &StateDirs) -> Box<dyn Forge> {
+    #[cfg(feature = "test-support")]
+    if let Some(dir) = std::env::var_os("KAMAJI_FAKE_FORGE").filter(|value| !value.is_empty()) {
+        return Box::new(fake::FakeForge {
+            dir: dir.into(),
+            forge_dir: dirs.forge.clone(),
+        });
+    }
+    Box::new(Gitlab { dirs: dirs.clone() })
 }
 
 async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {

@@ -127,7 +127,6 @@ GitLab-specific files use GitLab words.
 | router       | The daemon part that selects an action for each hub event                                                                                                                                      |
 | route        | A rule of the hub: an event match and the agent that it starts. Built-in: `review`, `bump`, `debug`. Others are custom routes. The agent of a route has its name, for example the debug agent. |
 | route action | The route of an `opened` PR: `review`, `bump`, or `none`                                                                                                                                       |
-| retry        | The router starts a failed trunk job again after a runner failure                                                                                                                              |
 | triage       | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent                                                                                                      |
 
 ## Workflow model

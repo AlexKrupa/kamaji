@@ -578,7 +578,7 @@ design spec that the user approved.
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
   `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `pipeline`,
-  `submit-after-turn`, `config`, and `follow`.
+  `job`, `submit-after-turn`, `config`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `kamaji status` and in the sidebar JSON means that the session is not away.
@@ -650,6 +650,20 @@ design spec that the user approved.
   days.
 - W11.25 (spec) A request survives a restart of the daemon, and no text is submitted two times.
 - W11.26 The requests for one pane run one after the other, in the order of the calls.
+- W11.27 (spec) `kamaji job retry <job id> [--interval SECONDS] [--timeout SECONDS]` retries a job of
+  the repo and reads the status of the new job at each interval, by default 30 s, until it finishes.
+  It needs no daemon and works with each supported forge. It prints one JSON line: `job_id`,
+  `new_job_id`, `name`, `status` (`passed`, `failed`, `canceled`, or `skipped`), `failure_reason`
+  (the text of the forge, null for a passed job), and `url`.
+- W11.28 (spec) The timeout of `kamaji job retry` is 3600 s by default. Sleep time and network
+  outages do not count, and the command reads the status at once after them. A network error while
+  the host answers, for example HTTP 502, does not stop the wait, and its interval counts. Each
+  other error of a status call stops the wait, except an error with an unknown text during an
+  outage.
+- W11.29 (spec) `kamaji job retry` calls the retry only one time, also after a network error, because
+  the forge can have started the job. The exit code is `0` for a finished job with any status, `4`
+  for no forge CLI or no permission, `5` for a network error of the retry call, `6` for a timeout,
+  and else `1`.
 
 ## W12 Reports
 

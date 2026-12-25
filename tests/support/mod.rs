@@ -97,6 +97,7 @@ case "$2" in
   projects/*/pipelines/*/jobs\?*) f=jobs_$(echo "$2" | cut -d/ -f4) ;;
   projects/7/pipelines\?*) f=pipelines ;;
   projects/*/pipelines/*) f=pipeline_$iid ;;
+  projects/*/jobs/*/retry) f=retry_$iid ;;
   projects/*/jobs/*) f=job_$iid ;;
   projects/7/merge_requests/*) f=pr_$iid ;;
   *) echo "unexpected glab api path: $2" >&2; exit 2 ;;

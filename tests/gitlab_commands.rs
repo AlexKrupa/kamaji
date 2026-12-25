@@ -3,7 +3,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use support::{PIPELINES, Run, TestEnv, URL};
+use support::{PIPELINES, Run, TestEnv, URL, executable};
 
 fn kamaji(env: &TestEnv, args: &[&str]) -> Run {
     Run::of(env.command().env("TMPDIR", &env.dir).args(args).output().unwrap())
@@ -373,6 +373,208 @@ fn failed_logs_retries_after_a_network_error() {
 
     assert_eq!((once.code, once.out.as_str()), (0, "[]"), "{}", once.err);
     assert_eq!(always.code, 5, "{}", always.err);
+}
+
+/// The new job 12 of a retry of job 11.
+fn add_retried_job(env: &TestEnv, status: &str, reason: Option<&str>) {
+    let job = |status: &str, reason: Option<&str>| json!({"id": 12, "name": "build", "status": status, "failure_reason": reason, "web_url": format!("{JOBS}/12")});
+    env.fixture("retry_11", &job("pending", None).to_string());
+    env.fixture("job_12", &job(status, reason).to_string());
+}
+
+fn retry_job(env: &TestEnv, flags: &[&str]) -> Run {
+    kamaji(env, &[&["job", "retry", "11", "--interval", "1"], flags].concat())
+}
+
+#[test]
+fn job_retry_prints_the_passed_job_with_no_failure_reason() {
+    let env = TestEnv::new();
+    add_retried_job(&env, "success", Some("script_failure"));
+
+    let run = retry_job(&env, &[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    let expected = format!(
+        r#"{{"job_id":11,"new_job_id":12,"name":"build","status":"passed","failure_reason":null,"url":"{JOBS}/12"}}"#
+    );
+    assert_eq!(run.out, expected);
+    assert_eq!(
+        env.calls(),
+        "api projects/group%2Fsub%2Fapp/jobs/11/retry --method POST\napi projects/group%2Fsub%2Fapp/jobs/12\n"
+    );
+}
+
+#[test]
+fn job_retry_exits_0_for_each_end_of_the_job() {
+    for (status, reason) in [
+        ("failed", Some("runner_system_failure")),
+        ("canceled", None),
+        ("skipped", None),
+    ] {
+        let env = TestEnv::new();
+        add_retried_job(&env, status, reason);
+
+        let run = retry_job(&env, &[]);
+
+        assert_eq!(run.code, 0, "{}", run.err);
+        let shown: Value = serde_json::from_str(&run.out).unwrap();
+        assert_eq!(
+            (&shown["status"], &shown["failure_reason"]),
+            (&json!(status), &json!(reason))
+        );
+    }
+}
+
+#[test]
+fn job_retry_does_not_repeat_a_failed_retry_call() {
+    for (message, code) in [
+        ("glab: 403 Forbidden (HTTP 403)", 4),
+        ("dial tcp: no such host", 5),
+        ("glab: 404 Not Found (HTTP 404)", 1),
+    ] {
+        let mut env = TestEnv::new();
+        add_retried_job(&env, "success", None);
+        env.set_env("MOCK_FAIL", "projects/*/jobs/11/retry");
+        env.set_env("MOCK_FAIL_MSG", message);
+
+        let run = retry_job(&env, &[]);
+
+        assert_eq!(run.code, code, "{}", run.err);
+        assert!(run.err.starts_with("kamaji: retry of job 11: "), "{}", run.err);
+        assert_eq!(env.calls().lines().count(), 1, "{}", env.calls());
+    }
+}
+
+#[test]
+fn job_retry_polls_again_after_network_errors() {
+    let mut env = TestEnv::new();
+    add_retried_job(&env, "success", None);
+    env.set_env("MOCK_FAIL", "projects/*/jobs/12");
+    env.set_env("MOCK_FAIL_MSG", "glab: 502 Bad Gateway (HTTP 502)");
+    env.set_env("MOCK_FAIL_TIMES", "2");
+
+    let run = retry_job(&env, &[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(run.out.contains(r#""status":"passed""#), "{}", run.out);
+}
+
+#[test]
+fn job_retry_does_not_count_a_network_outage() {
+    let mut env = TestEnv::new();
+    add_retried_job(&env, "success", None);
+    env.set_env("MOCK_FAIL", "projects/*/jobs/12");
+    env.set_env("MOCK_FAIL_MSG", "dial tcp: no such host");
+    env.set_env("MOCK_FAIL_TIMES", "1");
+    // The network comes back after the first network test: the remote host and its SSH host.
+    let nc = "#!/bin/sh\necho x >>\"$MOCK_DIR/nc\"\n[ \"$(wc -l <\"$MOCK_DIR/nc\")\" -gt 2 ]\n";
+    executable(&env.dir.join("bin/nc"), nc);
+    executable(&env.dir.join("bin/ssh"), "#!/bin/sh\necho \"hostname $2\"\n");
+
+    let run = retry_job(&env, &["--timeout", "1"]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(env.calls().lines().count(), 3, "{}", env.calls());
+}
+
+#[test]
+fn job_retry_stops_at_another_error_of_a_status_call() {
+    for (message, code) in [
+        ("glab: 403 Forbidden (HTTP 403)", 4),
+        ("glab: 404 Not Found (HTTP 404)", 1),
+    ] {
+        let mut env = TestEnv::new();
+        add_retried_job(&env, "success", None);
+        env.set_env("MOCK_FAIL", "projects/*/jobs/12");
+        env.set_env("MOCK_FAIL_MSG", message);
+
+        let run = retry_job(&env, &[]);
+
+        assert_eq!(run.code, code, "{}", run.err);
+        assert!(run.err.starts_with("kamaji: status of job 12: "), "{}", run.err);
+    }
+}
+
+#[test]
+fn job_retry_exits_6_with_the_id_and_the_last_status_after_the_timeout() {
+    for (status, shown) in [
+        ("running", "running"),
+        ("canceling", "running"),
+        ("manual", "pending"),
+        ("a_new_status", "pending"),
+    ] {
+        let env = TestEnv::new();
+        add_retried_job(&env, status, None);
+
+        let run = retry_job(&env, &["--timeout", "1"]);
+
+        let text = format!("kamaji: job 12 did not finish in 1 seconds, last status: {shown}");
+        assert_eq!((run.code, run.err), (6, text));
+    }
+}
+
+#[test]
+fn job_retry_needs_a_supported_forge_and_its_cli() {
+    let env = TestEnv::new();
+    let no_cli = Run::of(
+        env.command()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["job", "retry", "11"])
+            .output()
+            .unwrap(),
+    );
+    env.git(
+        &env.repo,
+        &["remote", "set-url", "origin", "https://github.com/me/app.git"],
+    );
+    let no_forge = retry_job(&env, &[]);
+
+    assert_eq!(
+        (no_cli.code, no_cli.err.as_str()),
+        (4, "kamaji: retry of job 11: glab not installed")
+    );
+    assert_eq!(no_forge.code, 1);
+    assert!(no_forge.err.contains("(github.com)"), "{}", no_forge.err);
+    assert_eq!(env.calls(), "");
+}
+
+#[test]
+fn job_retry_uses_any_forge() {
+    let mut env = TestEnv::new();
+    let forge = env.dir.join("forge");
+    std::fs::create_dir_all(&forge).unwrap();
+    let job = |status: &str| json!({"id": 12, "name": "build", "status": status, "url": "https://f/12"});
+    std::fs::write(forge.join("retry-11.json"), job("pending").to_string()).unwrap();
+    let polls = format!("{}\n{}\n", job("running"), job("passed"));
+    std::fs::write(forge.join("job-12.json"), polls).unwrap();
+    env.set_env("KAMAJI_FAKE_FORGE", forge.to_str().unwrap());
+
+    let run = retry_job(&env, &[]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(run.out.contains(r#""status":"passed""#), "{}", run.out);
+    assert_eq!(env.calls(), "");
+}
+
+#[test]
+fn job_retry_prints_the_usage_for_wrong_arguments() {
+    let env = TestEnv::new();
+
+    for args in [
+        &["job"][..],
+        &["job", "retry"],
+        &["job", "retry", "x"],
+        &["job", "retry", "11", "12"],
+        &["job", "retry", "11", "--interval"],
+        &["job", "retry", "11", "--interval", "0"],
+        &["job", "retry", "11", "--timeout", "1h"],
+    ] {
+        let run = kamaji(&env, args);
+
+        assert_eq!(run.code, 1, "{args:?}");
+        assert!(run.err.contains("usage: kamaji job retry <job id>"), "{}", run.err);
+    }
+    assert_eq!(env.calls(), "");
 }
 
 #[test]
