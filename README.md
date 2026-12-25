@@ -1,12 +1,12 @@
 # kamaji
 
-kamaji is a macOS daemon that watches your git repos and their GitLab merge requests, and wakes your
-Claude Code sessions when something happens: a comment, a failed pipeline, an approval, a conflict.
+kamaji is a macOS daemon that watches your git repos and their pull requests, and wakes your Claude
+Code sessions when something happens: a comment, a failed pipeline, an approval, a conflict.
 In a hub session, it also starts agents, for example for a review request or a failed trunk job.
 
 ```mermaid
 flowchart LR
-  daemon["kamaji daemon"] -->|"reads"| gitlab[("GitLab")]
+  daemon["kamaji daemon"] -->|"reads"| forge[("Forge")]
   daemon -->|"reads"| repos[("Repos and worktrees")]
   daemon -->|"wakes"| sessions["Claude Code sessions"]
   daemon -->|"starts"| agents["Agents in herdr or Rex"]
@@ -15,8 +15,13 @@ flowchart LR
 
 ## Install
 
-You need cargo, bash 5, jq, git, git-spice, glab, and herdr or Rex. `~/.local/bin` must be on
-`PATH`.
+You need cargo, bash 5, jq, git, git-spice, herdr or Rex, and the CLI of your forge. `~/.local/bin`
+must be on `PATH`.
+
+| Forge  | CLI    | Status    |
+| ------ | ------ | --------- |
+| GitLab | `glab` | Supported |
+| GitHub |        | Planned   |
 
 ```sh
 git clone https://github.com/AlexKrupa/kamaji.git
@@ -52,14 +57,14 @@ prompt = "Find why the pipeline {url} fails. Triage: {note}"
 placeholder = "ABC-0"     # The ticket id of work with no ticket. The debug agent needs it.
 ```
 
-[docs/config.md](docs/config.md) has all keys and the permissions of the GitLab token.
+[docs/config.md](docs/config.md) has all keys and the permissions of the forge token.
 
 ## Use
 
 In Claude Code:
 
 - `/work <ticket, branch, or PR>` starts work in its own worktree with its own agent.
-- `/hub` in the main worktree shows GitLab events of the repo and starts agents. `/hub manual`
+- `/hub` in the main worktree shows the forge events of the repo and starts agents. `/hub manual`
   starts none.
 - Say "stop watch" or "watch" to stop or start the watch of a session.
 
@@ -82,9 +87,9 @@ kamaji --help            # All commands
 
 ## Docs
 
-- [Config](docs/config.md): keys, routes, kinds and phases, GitLab token
+- [Config](docs/config.md): keys, routes, kinds and phases, forge token
 - [Watches](docs/watches.md): why a watch started, stopped, or did not start, and what the hub does
 - [Architecture](docs/architecture.md): the daemon, its rounds, and its state files
 - [Development](docs/development.md): build, tests, exit codes
 - [Glossary](GLOSSARY.md) and [requirements](REQUIREMENTS.md)
-- [Sample](sample/README.md): a test daemon with a fake GitLab
+- [Sample](sample/README.md): a test daemon with a fake forge

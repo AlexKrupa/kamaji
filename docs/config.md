@@ -160,9 +160,13 @@ Most errors tell the file and the key. These need an explanation:
   entries cannot share one. The folder `handoffs` is built in.
 - `unknown variable: {...}`: only the listed variables work, also in a `prompt`.
 
-## GitLab token
+## Forge token
 
-kamaji uses the token of `glab`. A fine-grained token needs these Read permissions:
+kamaji uses the token of the forge CLI.
+
+### GitLab
+
+The CLI is `glab`. A fine-grained token needs these Read permissions:
 
 | Permission    | Used for                          |
 | ------------- | --------------------------------- |

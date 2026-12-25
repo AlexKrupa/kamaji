@@ -14,7 +14,7 @@ A session gets its watch when the rule of its worktree role applies:
 | `bot`    | `/work` on a bot PR, or the `bump` route                       | The PR is open                 |
 | `hub`    | `/hub` in the main worktree                                    | At once, only for that session |
 
-The daemon finds a PR through git-spice. For a branch with no git-spice PR, it asks GitLab one time.
+The daemon finds a PR through git-spice. For a branch with no git-spice PR, it asks the forge one time.
 
 If you become an assignee of a `theirs` or `bot` PR, its role changes to `mine`, until you are no
 longer one.
@@ -69,7 +69,7 @@ A watch ends in these cases:
 - The session does not come back, or the worktree is gone.
 - You say "stop watch". This sets a stop mark on the work: the daemon starts no watch for it until
   you say "watch".
-- GitLab gives a permanent error, or 5 other errors in a row. This also sets the stop mark. Network
+- The forge gives a permanent error, or 5 other errors in a row. This also sets the stop mark. Network
   errors do not count.
 - Another session takes the watch. The first session gets a `replaced` event.
 

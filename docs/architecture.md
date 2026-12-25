@@ -5,7 +5,8 @@ kamaji is one binary with three parts:
 - Client: each command except `daemon` is a short process. Most send one JSON line to the daemon on
   a Unix socket and print the answer. The first client starts the daemon.
 - Daemon: one process for each user. It is the only writer of the state files.
-- Forge: the GitLab checks behind the `Forge` trait. They run `glab api` child processes.
+- Forge: the checks of the forge, behind the `Forge` trait. Each forge has its own implementation,
+  which runs the CLI of the forge, for example `glab`.
 
 ```mermaid
 flowchart LR
@@ -14,7 +15,7 @@ flowchart LR
   wait <-->|"socket"| daemon["kamaji daemon"]
   follow <-->|"socket"| daemon
   daemon -->|"runs"| git["git, git-spice"]
-  daemon -->|"runs"| glab["glab"]
+  daemon -->|"runs"| cli["Forge CLI"]
   daemon -->|"writes"| files[("State files")]
   daemon -->|"runs"| scripts["work-start.sh, mux.sh"]
 ```
@@ -73,7 +74,7 @@ the hub, plus a hash of the worktree for other watches, plus `-review-<number>` 
 | `asks/KEY.json`                            | The asks with no answer                                        |
 | `routes/KEY.json`                          | The custom routes that started, with their PRs                 |
 | `submits/ID.*`                             | The `submit-after-turn` requests that wait, and failed prompts |
-| `forge/KEY.json`                           | What GitLab showed at the last check                           |
+| `forge/KEY.json`                           | What the forge showed at the last check                        |
 | `details/PROJECT-NUMBER.json`              | The cached description and discussions of one PR               |
 | `rounds/`                                  | Scratch files of the running forge rounds                      |
 

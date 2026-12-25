@@ -34,7 +34,7 @@ commands, and the code that wakes Claude:
 | Command                            | Codes                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
 | `kamaji check`                     | 4 network, 5 permanent error                                                   |
-| `kamaji pr`, `kamaji pipeline`     | 2 no open PR, 3 more than one open PR, 4 no `glab` or no permission, 5 network |
+| `kamaji pr`, `kamaji pipeline`     | 2 no open PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network |
 | `integrations/claude-code/wait.sh` | 2 wakes Claude                                                                 |
 
 ## Format changes

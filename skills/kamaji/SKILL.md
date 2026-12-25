@@ -1,7 +1,7 @@
 ---
 name: kamaji
 description: >-
-  Gives the first commands and the doc map for kamaji, the daemon that watches git and GitLab and
+  Gives the first commands and the doc map for kamaji, the daemon that watches git and the forge and
   wakes agent sessions. Use it whenever the user asks about kamaji itself: a missed or late wake-up,
   a watch that stopped or did not start, the daemon state or a restart, the event log, the band or
   the sidebar, or a config value. Also use it for a "kamaji error:" text. The hub and work flows do
@@ -27,7 +27,7 @@ Read only the file for the question.
 
 | File                                 | Answers                                                                    |
 | ------------------------------------ | -------------------------------------------------------------------------- |
-| `docs/config.md`                     | The config files, the keys and their defaults, the GitLab token            |
+| `docs/config.md`                     | The config files, the keys and their defaults, the forge token             |
 | `docs/watches.md`                    | Why a watch started, ended, or did not start, and what the hub does itself |
 | `docs/architecture.md`               | The rounds, the state files, the logs, and the restart of the daemon       |
 | `docs/development.md`                | The build, the tests, the exit codes, and a change of the state format     |
