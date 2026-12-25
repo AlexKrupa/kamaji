@@ -1289,3 +1289,113 @@ fn a_work_whose_branch_is_deleted_with_no_pr_loses_its_phase() {
         "{state}"
     );
 }
+
+/// A linked worktree with branch `a`, a work of kind `change`, a review, and an own commit.
+fn reviewed_worktree(w: &Kamaji) -> (PathBuf, PathBuf) {
+    let (_, main) = origin(w);
+    let wt = w.env.dir.join("wt");
+    w.env
+        .git(&main, &["worktree", "add", "-q", "-b", "a", wt.to_str().unwrap()]);
+    let review = w.env.write_artifact("reviews/r.md", "# Review\n");
+    for args in [&["work"][..], &["kind", "change"], &["artifact", &review]] {
+        let run = w.client_in(&wt, args);
+        assert_eq!(run.code, 0, "{}", run.err);
+    }
+    w.env.commit(&wt, "own");
+    (main, wt)
+}
+
+fn wait_phase(w: &Kamaji, wt: &Path, phase: &str) {
+    let has_phase = || {
+        let state = w.worktree_state(wt);
+        let works = state["works"].as_array().cloned().unwrap_or_default();
+        works.last().is_some_and(|work| work["phase"] == phase)
+    };
+    assert!(wait_for(5, has_phase), "no phase {phase}: {}", w.worktree_state(wt));
+}
+
+fn merge(w: &Kamaji, main: &Path) {
+    w.env.git(main, &["merge", "-q", "--ff-only", "a"]);
+}
+
+fn push_main(w: &Kamaji, main: &Path) {
+    w.env.git(main, &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn a_work_with_no_pr_is_done_while_its_branch_is_merged_on_origin() {
+    let w = Kamaji::new();
+    let (main, wt) = reviewed_worktree(&w);
+
+    wait_phase(&w, &wt, "review");
+    merge(&w, &main);
+    w.local_rounds(2);
+    wait_phase(&w, &wt, "review");
+    push_main(&w, &main);
+    wait_phase(&w, &wt, "done");
+
+    w.env.commit(&wt, "new");
+    wait_phase(&w, &wt, "review");
+    merge(&w, &main);
+    push_main(&w, &main);
+    wait_phase(&w, &wt, "done");
+
+    w.env.git(&wt, &["checkout", "-q", "--detach"]);
+    w.env.git(&main, &["branch", "-D", "a"]);
+    let deleted = wait_for(5, || w.worktree_state(&wt)["deleted_branches"] == json!(["a"]));
+    w.local_rounds(2);
+    assert!(deleted, "{}", w.worktree_state(&wt));
+    wait_phase(&w, &wt, "done");
+}
+
+#[test]
+fn a_new_work_on_a_merged_branch_is_done_only_after_its_own_commit() {
+    let w = Kamaji::new();
+    let (main, wt) = reviewed_worktree(&w);
+    merge(&w, &main);
+    push_main(&w, &main);
+    wait_phase(&w, &wt, "done");
+    // The times of the reflog and of a work are in seconds.
+    sleep(1);
+
+    w.client_in(&wt, &["work"]);
+    w.client_in(&wt, &["kind", "change"]);
+    wait_phase(&w, &wt, "design");
+    let pusher = w.env.dir.join("pusher");
+    w.env.git(&pusher, &["pull", "-q"]);
+    push(&w, &pusher, "trunk");
+    let key = w.worktree_state(&wt)["key"].clone();
+    w.env.git(&main, &["fetch", "-q"]);
+    assert!(wait_for(5, || w.worktree_state(&wt)["key"] != key));
+    w.local_rounds(2);
+    wait_phase(&w, &wt, "design");
+
+    w.env.git(&main, &["merge", "-q", "--ff-only", "origin/main"]);
+    w.env.git(&wt, &["rebase", "-q", "main"]);
+    w.env.commit(&wt, "new");
+    merge(&w, &main);
+    push_main(&w, &main);
+    wait_phase(&w, &wt, "done");
+}
+
+#[test]
+fn a_state_file_of_a_merged_branch_from_an_older_version_becomes_done_with_no_git_change() {
+    let w = Kamaji::new();
+    let (main, wt) = reviewed_worktree(&w);
+    merge(&w, &main);
+    push_main(&w, &main);
+    wait_phase(&w, &wt, "done");
+    w.stop_daemon();
+    let mut state = w.worktree_state(&wt);
+    let head = head(&w, &wt);
+    state.as_object_mut().unwrap().remove("merged_branches");
+    state["key"] = json!(format!("{head} a  {head} {} a", support::hash12(Path::new("a\nmain"))));
+    state["works"][0]["phase"] = json!("review");
+    let file = format!("worktrees/{}.json", support::hash12(&wt));
+    w.write_state(&file, &state.to_string());
+
+    let follow = w.follower(&w.env.dir);
+
+    wait_phase(&w, &wt, "done");
+    end(follow);
+}

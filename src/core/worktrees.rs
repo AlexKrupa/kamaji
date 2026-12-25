@@ -45,6 +45,10 @@ pub struct WorktreeState {
     /// The branches of works that had no local branch at the last read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deleted_branches: Vec<String>,
+    /// The branches of works that are merged into the trunk of `origin` with an own commit. The PR
+    /// of a branch comes before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged_branches: Vec<String>,
     #[serde(default)]
     pub lookup_branch: Option<String>,
     /// From `kamaji role` or the first agent.
@@ -298,6 +302,7 @@ impl WorktreeState {
             ended: Vec::new(),
             ended_branches: Vec::new(),
             deleted_branches: Vec::new(),
+            merged_branches: Vec::new(),
             lookup_branch: None,
             role: None,
             first_role: None,
@@ -344,9 +349,14 @@ impl WorktreeState {
         // A branch can get a new PR after its PR ended.
         let has_ended = match self.branch_prs.get(branch) {
             Some(number) => is_ended(self, *number),
-            None => self.ended_branches.contains(branch),
+            None => self.ended_branches.contains(branch) || self.is_merged(branch),
         };
         !has_ended && !self.deleted_branches.contains(branch)
+    }
+
+    /// If the branch has a PR, the PR decides.
+    pub fn is_merged(&self, branch: &String) -> bool {
+        self.merged_branches.contains(branch) && !self.branch_prs.contains_key(branch)
     }
 
     pub fn has_open_branch(&self, work: &Work) -> bool {
@@ -375,12 +385,13 @@ impl WorktreeState {
             .or(Some(active))
     }
 
-    /// `first` leaves the work that has it: a branch is in one work.
+    /// `first` leaves the work that has it: a branch is in one work. Its merge was of that work.
     pub fn start_work(&mut self, first: Option<String>, ticket_title: Option<String>, now: i64) {
         if let Some(first) = &first {
             for work in &mut self.works {
                 work.branches.retain(|branch| branch != first);
             }
+            self.merged_branches.retain(|branch| branch != first);
         }
         let id = self.works.last().map_or(1, |work| work.id + 1);
         self.works.push(Work {
@@ -481,7 +492,21 @@ impl WorktreeState {
         }
     }
 
-    fn own_branches(&self) -> Vec<String> {
+    /// `commit_times` has the result of `merged_commit_time` for each merged local branch. A deleted
+    /// branch has no reflog: it keeps its last result.
+    pub fn set_merged(&mut self, commit_times: &BTreeMap<String, i64>) {
+        let is_merged = |work: &Work, branch: &String| match commit_times.get(branch) {
+            Some(time) => *time >= work.started_at,
+            None => self.deleted_branches.contains(branch) && self.merged_branches.contains(branch),
+        };
+        let merged = |work: &Work| -> Vec<String> {
+            let branches = work.branches.iter().filter(|branch| is_merged(work, branch));
+            branches.cloned().collect()
+        };
+        self.merged_branches = self.works.iter().flat_map(merged).collect();
+    }
+
+    pub fn own_branches(&self) -> Vec<String> {
         let untracked = self.branch.iter().filter(|branch| !self.stack.contains(branch));
         self.stack.iter().chain(untracked).cloned().collect()
     }
@@ -1212,6 +1237,8 @@ mod tests {
         state.start_work(Some("3a".into()), None, 2);
         state.start_work(Some("x".into()), None, 3);
         state.start_work(Some("gone".into()), None, 4);
+        state.start_work(Some("merged".into()), None, 5);
+        state.merged_branches = strings(&["merged"]);
         state.ended_branches = strings(&["5"]);
         state.deleted_branches = strings(&["gone"]);
 
@@ -1371,6 +1398,43 @@ mod tests {
             [(1, strings(&[])), (2, strings(&[])), (3, strings(&["a"]))]
         );
         assert_eq!(state.works[0].ticket_title.as_deref(), Some("Add login"));
+    }
+
+    #[test]
+    fn a_merged_branch_has_an_own_commit_after_the_start_of_its_work() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("a".into()), None, 5);
+        state.start_work(Some("b".into()), None, 9);
+        let times = |list: &[(&str, i64)]| list.iter().map(|(name, time)| (name.to_string(), *time)).collect();
+
+        state.set_merged(&times(&[("a", 5), ("b", 8), ("in-no-work", 20)]));
+        assert_eq!(state.merged_branches, ["a"]);
+        state.set_merged(&times(&[("b", 9)]));
+        assert_eq!(state.merged_branches, ["b"], "a has a new commit");
+    }
+
+    #[test]
+    fn a_deleted_branch_stays_merged_only_if_it_was_merged() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("a".into()), None, 1);
+        state.start_work(Some("b".into()), None, 1);
+        state.merged_branches = strings(&["a"]);
+        state.deleted_branches = strings(&["a", "b"]);
+
+        state.set_merged(&BTreeMap::new());
+
+        assert_eq!(state.merged_branches, ["a"]);
+    }
+
+    #[test]
+    fn a_new_work_on_a_merged_branch_has_no_merged_branch() {
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(Some("a".into()), None, 1);
+        state.merged_branches = strings(&["a", "b"]);
+
+        state.start_work(Some("a".into()), None, 5);
+
+        assert_eq!(state.merged_branches, ["b"]);
     }
 
     #[test]

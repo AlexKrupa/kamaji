@@ -40,6 +40,7 @@ GitLab-specific files use GitLab words.
 | workspace, tab, pane | Multiplexer parts. The hub has the workspace of the main worktree. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
 | work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, and maybe a ticket.                                          |
 | active work          | The newest work of a worktree                                                                                                                                        |
+| merged branch        | A local branch of a work with an own commit after the start of the work, whose head is on `origin/<trunk>`. It has no PR.                                            |
 | tree                 | The lowest git-spice branch above the trunk and all branches above it, also the other branches of a fork                                                             |
 | stack                | The tree of the checked-out branch, then the trees of the open work branches of the worktree                                                                         |
 
@@ -144,7 +145,7 @@ here.
 | phase                         | Where the work is now: a workflow phase or a PR phase. The agent never reports it. A hub has no phase.                                                                                |
 | workflow phase                | A phase that the config defines, in `[phases.<name>]`                                                                                                                                 |
 | PR phase                      | `watching`, `stopped`, or `done`. kamaji defines it.                                                                                                                                  |
-| `watching`, `stopped`, `done` | The PR phases: a watch runs, the watch ended while PRs are open, all PRs ended                                                                                                        |
+| `watching`, `stopped`, `done` | A watch runs, the watch ended while PRs are open, and each branch of the work ended: its PR ended, or it is a merged branch                                                           |
 | task counter                  | The patterns `task` and `done_task` of a phase. They count the tasks of its newest file.                                                                                              |
 | progress                      | The result of a task counter: the done and total tasks (`N/M`)                                                                                                                        |
 | method                        | How the agent does the work. It is not in this folder: `workflow.instructions` of the config has the path of its file. `references/workflow.md` tells the agent to read it.           |

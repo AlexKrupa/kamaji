@@ -56,8 +56,8 @@ design spec that the user approved.
 - W2.8 The stack of a worktree is the full git-spice tree of its current branch, then the trees of
   the open branches of its works that are not checked out in another worktree. A tree is the lowest
   branch above the trunk and all branches above it, also the other branches of a fork. A branch is
-  open while it exists and has no ended PR. A tree with no branch in a work of the worktree is not
-  in the stack.
+  open while it exists, has no ended PR, and is not a merged branch (W19.33). A tree with no branch
+  in a work of the worktree is not in the stack.
 - W2.9 A stack is 2 or more own branches above the trunk, all in one worktree.
 - W2.10 The daemon reads the stack from the worktree itself, and it also finds stacks made by hand
   and stacks with no watch or PR. On trunk or a detached HEAD, the stack is only the trees of the
@@ -910,8 +910,9 @@ design spec that the user approved.
   entry phase of its kind, and a worktree with no kind shows no phase.
 - W19.10 (spec) A space never looks like `watching` while no watch runs, and the sidebar shows no
   glyph with no cause.
-- W19.11 The `done` phase shows when all PRs are merged or closed, and it stays while the workspace
-  is open.
+- W19.11 The `done` phase shows when all PRs are merged or closed, or the branches with no PR are
+  merged into the trunk of `origin`. It stays while the workspace is open, until a branch gets a new
+  commit or a new PR.
 - W19.12 A stack in which only some branches are merged is not `done`, also when the open branches
   have no PR, are on another side of a fork, or are not in the stack of the checked-out branch.
 - W19.13 A merged worktree shows `done` and no conflict glyph.
@@ -953,11 +954,10 @@ design spec that the user approved.
   watch of the worktree whose PRs are of the work. A watch with no PR list is of each work with an
   open PR in the stack. If no work has one of its PRs, a watch is of the active work, and so is a
   review link. The active work gets the phase of the first matching rule:
-  1. The work has one or more branches, none of its branches has an open or ended PR, and none of
-     them exists as a local branch: no phase. After the deletion, the daemon cannot tell a merged
-     branch from an abandoned one.
-  2. All PRs of the work ended: `done`. A local branch of the work with no ended PR keeps the work
-     open, also outside the stack.
+  1. The work has one or more branches, none of its branches has an open or ended PR or is a merged
+     branch, and none of them exists as a local branch: no phase.
+  2. The work has an ended PR or a merged branch, and no open PR: `done`. A local branch of the work
+     that has no ended PR and is not merged keeps the work open, also outside the stack.
   3. The watch ended and PRs are open: `stopped`.
   4. The role is `theirs`, and the last phase of `workflow.theirs` has no file: the phase of rules 6
      to 8 for that list. With an empty list, this rule does not apply.
@@ -970,14 +970,23 @@ design spec that the user approved.
   8. No file and no commit: the entry phase of the kind.
   9. No kind and no file: no phase. A kind that is not in the config counts as no kind.
 
+  A merged branch has no PR, its head is on `origin/HEAD`, and its reflog has an own commit since
+  the start of the work: a commit, an amend, a cherry-pick, a revert, or `git am`. The commit of
+  `git-spice branch create` and the commits of `git-spice branch split` are also own commits. A new
+  branch, a restack, a reset, and a fast-forward give no own commit, and a commit that a reset
+  dropped does not count. If the branch has a PR, only the PR counts. A branch that the daemon saw
+  as merged stays merged after its deletion. A new commit opens the work again, also when the branch
+  is not checked out. With no `origin/HEAD`, no branch is merged.
+
   A file of a phase that is not in the list gives its phase, and commits do not change it.
 
-  An older work gets no phase from rule 1, else the phase of rules 2, 3, and 5 from its own PRs,
-  else it keeps its last phase. A last phase `watching` with no live watch, or `done` with an open
-  branch, becomes `stopped` while PRs are open, else no phase. The task counter and the commit check
-  run only for the active work. A worktree with no work gets a work if the rules give it a phase.
-  The sidebar shows the kind and the phase of the newest open work, and `done` only when all works
-  ended. An older work is open while it has a local branch with no ended PR and is not `done`.
+  An older work gets no phase from rule 1, else the phase of rules 2, 3, and 5 from its own PRs and
+  branches, else it keeps its last phase. A last phase `watching` with no live watch, or `done` with
+  an open branch, becomes `stopped` while PRs are open, else no phase. The task counter and the
+  commit check run only for the active work. A worktree with no work gets a work if the rules give it
+  a phase. The sidebar shows the kind and the phase of the newest open work, and `done` only when all
+  works ended. An older work is open while it is not `done` and has a local branch that has no ended
+  PR and is not merged.
 
 - W19.34 (spec) `kamaji work [--title <ticket title>]` starts a new work in the worktree of the
   current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves

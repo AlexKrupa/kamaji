@@ -2,7 +2,7 @@
 
 pub mod store;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, file_time, follow_head,
-    has_commits_since, list_worktrees, repo_of, shared_refs, spice_log, worktree_key,
+    has_commits_since, list_worktrees, merged_commit_time, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::StateDirs;
 use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
@@ -153,6 +153,13 @@ struct ManagedTask {
     handle: JoinHandle<()>,
     wake: Arc<Notify>,
     slug: String,
+}
+
+struct LocalRead {
+    state: WorktreeState,
+    trunk: Option<String>,
+    /// For `WorktreeState::set_merged`.
+    merged: BTreeMap<String, i64>,
 }
 
 impl Memory {
@@ -889,9 +896,10 @@ impl Daemon {
         if moved {
             // The git calls ran with no lock: other writers can have changed the state since then.
             let memory = self.lock().await;
-            for (state, trunk) in changed {
-                memory.store.update_worktree(&state.path.clone(), |current| {
-                    current.set_local(state, trunk.as_deref());
+            for read in changed {
+                memory.store.update_worktree(&read.state.path.clone(), |current| {
+                    current.set_local(read.state, read.trunk.as_deref());
+                    current.set_merged(&read.merged);
                 });
             }
             for path in gone {
@@ -1014,7 +1022,7 @@ impl Daemon {
         &self,
         known: &HashMap<PathBuf, WorktreeState>,
         repos: Vec<PathBuf>,
-    ) -> (Vec<(WorktreeState, Option<String>)>, HashSet<PathBuf>) {
+    ) -> (Vec<LocalRead>, HashSet<PathBuf>) {
         let mut seen = HashSet::new();
         let mut changed = Vec::new();
         for repo in repos {
@@ -1041,7 +1049,10 @@ impl Daemon {
                     refs.trunk.as_deref(),
                     &checkouts,
                 );
-                let key = worktree_key(&worktree, &refs, &stack_branches);
+                let merged_branches = known
+                    .get(&worktree.path)
+                    .map_or(&[][..], |state| &state.merged_branches);
+                let key = worktree_key(&worktree, &refs, &stack_branches, merged_branches);
                 if known.get(&worktree.path).is_some_and(|state| state.key == key) {
                     continue;
                 }
@@ -1060,16 +1071,24 @@ impl Daemon {
                 let ended_branches = known
                     .get(&worktree.path)
                     .map_or_else(Vec::new, |state| state.ended_branches.clone());
-                let deleted_branches = known.get(&worktree.path).map_or_else(Vec::new, |state| {
-                    let work_branches = state.works.iter().flat_map(|work| &work.branches);
-                    work_branches
-                        .filter(|branch| !refs.heads.contains(branch))
-                        .cloned()
-                        .collect()
-                });
+                let works = known.get(&worktree.path).map_or(&[][..], |state| &state.works);
+                let (local_branches, deleted_branches): (Vec<String>, Vec<String>) = works
+                    .iter()
+                    .flat_map(|work| work.branches.iter().cloned())
+                    .partition(|branch| refs.heads.contains_key(branch));
                 let mut state = WorktreeState::new(worktree.path, repo.clone(), worktree.branch, key, &branches);
                 state.ended_branches = ended_branches;
                 state.deleted_branches = deleted_branches;
+                // A new branch goes to a work only after this read.
+                let candidates: BTreeSet<String> = local_branches.into_iter().chain(state.own_branches()).collect();
+                let merged = candidates
+                    .into_iter()
+                    .filter(|branch| Some(branch) != refs.trunk.as_ref())
+                    .filter_map(|branch| {
+                        let time = merged_commit_time(&state.path, &branch)?;
+                        Some((branch, time))
+                    })
+                    .collect();
                 if let Some(trunk) = &refs.trunk {
                     for test in conflict_tests(state.branch.as_deref(), trunk, &branches, &state.ended_branches) {
                         match conflict(&state.path, trunk, test.base.as_deref(), &test.tip) {
@@ -1084,7 +1103,11 @@ impl Daemon {
                     state.conflict.sort();
                     state.conflict.dedup();
                 }
-                changed.push((state, refs.trunk.clone()));
+                changed.push(LocalRead {
+                    state,
+                    trunk: refs.trunk.clone(),
+                    merged,
+                });
             }
         }
         (changed, seen)

@@ -1,5 +1,6 @@
 //! Thin `git` and `git-spice` calls, and pure parsers.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -21,7 +22,8 @@ pub struct SharedRefs {
     pub spice: Option<String>,
     pub trunk: Option<String>,
     pub origin_trunk: Option<String>,
-    pub heads: Vec<String>,
+    /// The commit of each local branch.
+    pub heads: BTreeMap<String, String>,
 }
 
 pub fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
@@ -79,18 +81,32 @@ pub fn repo_of(folder: &Path) -> Option<PathBuf> {
     worktrees.into_iter().next().map(|worktree| worktree.path)
 }
 
-/// A new HEAD, branch, git-spice data, `origin/HEAD`, local branch name, or branch of
-/// `stack_branches` changes the key.
-pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs, stack_branches: &[String]) -> String {
+/// Increase it for a new field of the read: each worktree then gets one new read.
+const READ_VERSION: u32 = 2;
+
+/// A new HEAD, branch, git-spice data, `origin/HEAD`, local branch name, branch of `stack_branches`,
+/// or head of a branch of `merged_branches` changes the key.
+pub fn worktree_key(
+    worktree: &Worktree,
+    refs: &SharedRefs,
+    stack_branches: &[String],
+    merged_branches: &[String],
+) -> String {
     let text = |value: &Option<String>| value.clone().unwrap_or_default();
+    let names: Vec<&str> = refs.heads.keys().map(String::as_str).collect();
+    let merged_heads: Vec<&str> = merged_branches
+        .iter()
+        .filter_map(|branch| refs.heads.get(branch).map(String::as_str))
+        .collect();
     format!(
-        "{} {} {} {} {} {}",
+        "{READ_VERSION} {} {} {} {} {} {} {}",
         text(&worktree.head),
         text(&worktree.branch),
         text(&refs.spice),
         text(&refs.origin_trunk),
-        shasum12(&refs.heads.join("\n")),
-        stack_branches.join(" ")
+        shasum12(&names.join("\n")),
+        stack_branches.join(" "),
+        merged_heads.join(" ")
     )
 }
 
@@ -136,7 +152,11 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
                     .and_then(|target| target.strip_prefix("refs/remotes/origin/"))
                     .map(str::to_string);
             }
-            _ => refs.heads.extend(name.strip_prefix("refs/heads/").map(str::to_string)),
+            _ => {
+                let branch = name.strip_prefix("refs/heads/");
+                refs.heads
+                    .extend(branch.map(|branch| (branch.to_string(), object.to_string())));
+            }
         }
     }
     refs
@@ -340,6 +360,92 @@ pub fn has_commits_since(worktree: &Path, time: i64) -> bool {
             .filter_map(|line| line.trim().parse::<i64>().ok())
             .any(|author_time| author_time >= time)
     })
+}
+
+/// The time of the newest own commit of a branch whose head is on the trunk of `origin`. A new
+/// branch with no commits also has its head there, but its reflog has no own commit.
+pub fn merged_commit_time(worktree: &Path, branch: &str) -> Option<i64> {
+    let is_on_trunk = |commit: &str| is_ancestor(worktree, commit, "refs/remotes/origin/HEAD");
+    let reference = format!("refs/heads/{branch}");
+    if !is_on_trunk(&reference) {
+        return None;
+    }
+    let entries = reflog(worktree, &reference);
+    let mut has_dropped = false;
+    for (index, entry) in entries.iter().enumerate() {
+        let time = match entry.is_creation() {
+            true => detached_commit_time(worktree, branch, &entry.commit),
+            false => entry.own_commit_time(),
+        };
+        // A commit that a reset dropped is not on the trunk. The old commit of a restack is also not there,
+        // but it counts.
+        if time.is_some() && (!has_dropped || is_on_trunk(&entry.commit)) {
+            return time;
+        }
+        if !has_dropped && entry.is_reset() {
+            has_dropped = entries.get(index + 1).is_some_and(|older| !is_on_trunk(&older.commit));
+        }
+    }
+    None
+}
+
+/// `git-spice branch create` commits on a detached HEAD, creates the branch there, and checks it
+/// out. Only the reflog of HEAD has this commit.
+fn detached_commit_time(worktree: &Path, branch: &str, commit: &str) -> Option<i64> {
+    let checkout = format!("checkout: moving from {commit} to {branch}");
+    let entries = reflog(worktree, "HEAD");
+    entries.windows(2).find_map(|pair| {
+        let [entry, older] = pair else { return None };
+        older.own_commit_time().filter(|_| entry.message == checkout)
+    })
+}
+
+struct ReflogEntry {
+    /// The head after the action.
+    commit: String,
+    time: i64,
+    message: String,
+}
+
+impl ReflogEntry {
+    /// `line` is `<commit> <reference>@{<time>} <message>`.
+    fn parse(line: &str) -> Option<ReflogEntry> {
+        let (commit, rest) = line.split_once(' ')?;
+        let (time, message) = rest.split_once("@{")?.1.split_once('}')?;
+        Some(ReflogEntry {
+            commit: commit.to_string(),
+            time: time.parse().ok()?,
+            message: message.trim_start().to_string(),
+        })
+    }
+
+    /// The actions `branch`, `rebase`, `reset`, `merge`, and `pull` can move a branch with no own
+    /// commit.
+    fn own_commit_time(&self) -> Option<i64> {
+        let action = self.message.split([' ', ':']).next()?;
+        let is_own = matches!(action, "commit" | "cherry-pick" | "am" | "revert") || self.is_split();
+        is_own.then_some(self.time)
+    }
+
+    /// `git-spice branch split` creates a branch only at a commit of the split branch.
+    fn is_split(&self) -> bool {
+        self.message.ends_with(": create new branch")
+    }
+
+    fn is_creation(&self) -> bool {
+        self.message.starts_with("branch: Created from ")
+    }
+
+    fn is_reset(&self) -> bool {
+        self.message.starts_with("reset: ") || self.message.starts_with("branch: Reset to ")
+    }
+}
+
+/// Newest first.
+fn reflog(folder: &Path, reference: &str) -> Vec<ReflogEntry> {
+    let args = ["log", "--walk-reflogs", "--date=unix", "--format=%H %gd %gs", reference];
+    let text = git(folder, &args).unwrap_or_default();
+    text.lines().filter_map(ReflogEntry::parse).collect()
 }
 
 #[cfg(test)]
@@ -738,7 +844,7 @@ mod tests {
         let repo = repo_with_commit(&dir);
         let head = git(&repo, &["rev-parse", "HEAD"]);
         let main_only = SharedRefs {
-            heads: vec!["main".to_string()],
+            heads: BTreeMap::from([("main".to_string(), head.clone())]),
             ..SharedRefs::default()
         };
         assert_eq!(shared_refs(&repo), main_only);
@@ -754,8 +860,8 @@ mod tests {
         let expected = SharedRefs {
             spice: Some(head.clone()),
             trunk: Some("dev/x".to_string()),
-            origin_trunk: Some(head),
-            heads: vec!["a/b".to_string(), "main".to_string()],
+            origin_trunk: Some(head.clone()),
+            heads: BTreeMap::from([("a/b".to_string(), head.clone()), ("main".to_string(), head)]),
         };
         assert_eq!(shared_refs(&repo), expected);
     }
@@ -766,11 +872,27 @@ mod tests {
         let repo = repo_with_commit(&dir);
         git(&repo, &["branch", "a"]);
         let worktree = list_worktrees(&repo).unwrap().remove(0);
-        let before = worktree_key(&worktree, &shared_refs(&repo), &[]);
+        let before = worktree_key(&worktree, &shared_refs(&repo), &[], &[]);
 
         git(&repo, &["branch", "-D", "a"]);
 
-        assert_ne!(worktree_key(&worktree, &shared_refs(&repo), &[]), before);
+        assert_ne!(worktree_key(&worktree, &shared_refs(&repo), &[], &[]), before);
+    }
+
+    #[test]
+    fn a_new_commit_on_a_merged_branch_changes_the_worktree_key() {
+        let dir = scratch("key-merged");
+        let repo = repo_with_commit(&dir);
+        git(&repo, &["worktree", "add", "-q", "../wt", "-b", "a"]);
+        let worktree = list_worktrees(&repo).unwrap().remove(0);
+        let key = |merged: &[String]| worktree_key(&worktree, &shared_refs(&repo), &[], merged);
+        let merged = ["a".to_string()];
+        let before = (key(&[]), key(&merged));
+
+        commit_f(&dir.join("wt"), "new\n");
+
+        assert_eq!(key(&[]), before.0);
+        assert_ne!(key(&merged), before.1);
     }
 
     #[test]
@@ -800,6 +922,184 @@ mod tests {
         assert!(has_commits_since(&clone, time));
         assert!(!has_commits_since(&clone, time + 1));
         assert!(!has_commits_since(&repo_with_commit(&scratch("commits-no-origin")), 0));
+    }
+
+    fn newest_entry_time(repo: &Path, branch: &str) -> i64 {
+        let entry = git(repo, &["log", "-g", "-1", "--date=unix", "--format=%gd", branch]);
+        let time = entry.split_once("@{").unwrap().1;
+        time.trim_end_matches('}').parse().unwrap()
+    }
+
+    #[test]
+    fn merged_commit_time_needs_the_merge_on_origin() {
+        let (_scratch, _, clone) = origin_and_clones("merged-pushed");
+        git(&clone, &["switch", "-q", "-c", "a"]);
+        commit_f(&clone, "own\n");
+        let time = newest_entry_time(&clone, "a");
+        let before_merge = merged_commit_time(&clone, "a");
+        git(&clone, &["switch", "-q", "main"]);
+        git(&clone, &["merge", "-q", "--ff-only", "a"]);
+        let before_push = merged_commit_time(&clone, "a");
+        git(&clone, &["push", "-q", "origin", "main"]);
+        let after_push = merged_commit_time(&clone, "a");
+        git(&clone, &["switch", "-q", "a"]);
+        commit_f(&clone, "new\n");
+
+        assert_eq!((before_merge, before_push), (None, None));
+        assert_eq!(after_push, Some(time));
+        assert_eq!(merged_commit_time(&clone, "a"), None, "a new commit");
+        assert_eq!(merged_commit_time(&clone, "missing"), None);
+    }
+
+    #[test]
+    fn merged_commit_time_skips_a_branch_with_no_own_commit() {
+        let (_scratch, pusher, clone) = origin_and_clones("merged-new");
+        git(&clone, &["branch", "new"]);
+        for branch in ["restacked", "reset", "forwarded"] {
+            git(&clone, &["branch", branch]);
+        }
+        push(&pusher, "g");
+        fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
+        for (branch, args) in [
+            ("restacked", ["rebase", "-q", "origin/main"]),
+            ("reset", ["reset", "--hard", "origin/main"]),
+            ("forwarded", ["merge", "--ff-only", "origin/main"]),
+        ] {
+            git(&clone, &["switch", "-q", branch]);
+            git(&clone, &args);
+            assert_eq!(
+                git(&clone, &["rev-parse", branch]),
+                git(&clone, &["rev-parse", "origin/main"])
+            );
+        }
+
+        for branch in ["new", "restacked", "reset", "forwarded"] {
+            assert_eq!(merged_commit_time(&clone, branch), None, "{branch}");
+        }
+    }
+
+    #[test]
+    fn merged_commit_time_counts_each_way_to_make_a_commit() {
+        let (_scratch, _, clone) = origin_and_clones("merged-ways");
+        git(&clone, &["switch", "-q", "-c", "source"]);
+        std::fs::write(clone.join("g"), "picked\n").unwrap();
+        git(&clone, &["add", "g"]);
+        git(&clone, &["commit", "-q", "-m", "picked"]);
+        git(&clone, &["format-patch", "-1", "-o", "../patch"]);
+        let patch = std::fs::read_dir(clone.join("../patch")).unwrap().next().unwrap();
+        let patch = patch.unwrap().path().display().to_string();
+        let ways: [(&str, &[&str]); 4] = [
+            ("picked", &["cherry-pick", "source"]),
+            ("mailed", &["am", "-q", &patch]),
+            ("amended", &["commit", "-q", "--amend", "-m", "amended"]),
+            ("reverted", &["revert", "--no-edit", "HEAD"]),
+        ];
+
+        for (branch, args) in ways {
+            git(&clone, &["switch", "-q", "-c", branch, "main"]);
+            git(&clone, args);
+            let time = newest_entry_time(&clone, branch);
+            git(&clone, &["push", "-q", "-f", "origin", "HEAD:main"]);
+
+            assert_eq!(merged_commit_time(&clone, branch), Some(time), "{branch}");
+        }
+    }
+
+    #[test]
+    fn merged_commit_time_gives_the_newest_own_commit_and_not_the_restack() {
+        let (_scratch, pusher, clone) = origin_and_clones("merged-restack");
+        let at = |time: &str, args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args(args)
+                .env("GIT_COMMITTER_NAME", "T")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_DATE", format!("{time} +0000"))
+                .env("GIT_AUTHOR_NAME", "T")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        at("1000000000", &["switch", "-q", "-c", "a"]);
+        at("1000000001", &["commit", "-q", "--allow-empty", "-m", "first"]);
+        at("1000000002", &["commit", "-q", "--allow-empty", "-m", "second"]);
+        push(&pusher, "g");
+        fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
+        at("1000000003", &["rebase", "-q", "origin/main"]);
+        git(&clone, &["branch", "-f", "main", "a"]);
+        git(&clone, &["push", "-q", "origin", "main"]);
+
+        assert_eq!(newest_entry_time(&clone, "a"), 1_000_000_003);
+        assert_eq!(merged_commit_time(&clone, "a"), Some(1_000_000_002));
+    }
+
+    #[test]
+    fn merged_commit_time_counts_the_commit_that_git_spice_makes_before_the_branch() {
+        let (_scratch, _, clone) = origin_and_clones("merged-spice");
+        git(&clone, &["switch", "-q", "--detach"]);
+        commit_f(&clone, "own\n");
+        let time = newest_entry_time(&clone, "HEAD");
+        git(&clone, &["branch", "a"]);
+        git(&clone, &["switch", "-q", "a"]);
+        git(&clone, &["switch", "-q", "--detach"]);
+        git(&clone, &["switch", "-q", "a"]);
+        git(&clone, &["switch", "-q", "-c", "empty"]);
+        let reason = "git-spice: create new branch";
+        git(&clone, &["update-ref", "-m", reason, "refs/heads/split", "a"]);
+        git(&clone, &["push", "-q", "origin", "a:main"]);
+
+        assert_eq!(merged_commit_time(&clone, "a"), Some(time));
+        assert_eq!(merged_commit_time(&clone, "empty"), None);
+        assert!(merged_commit_time(&clone, "split").is_some());
+    }
+
+    #[test]
+    fn merged_commit_time_skips_a_commit_that_a_reset_dropped() {
+        let (_scratch, _, clone) = origin_and_clones("merged-dropped");
+        for branch in ["dropped", "moved", "kept"] {
+            git(&clone, &["switch", "-q", "-c", branch, "main"]);
+            commit_f(&clone, branch);
+        }
+        let time = newest_entry_time(&clone, "kept");
+        git(&clone, &["push", "-q", "origin", "kept:main"]);
+        commit_f(&clone, "dropped\n");
+        git(&clone, &["reset", "-q", "--keep", "HEAD^"]);
+        git(&clone, &["branch", "-f", "moved", "main"]);
+        git(&clone, &["switch", "-q", "dropped"]);
+        git(&clone, &["reset", "-q", "--soft", "HEAD^"]);
+
+        assert_eq!(merged_commit_time(&clone, "dropped"), None);
+        assert_eq!(merged_commit_time(&clone, "moved"), None);
+        assert_eq!(merged_commit_time(&clone, "kept"), Some(time));
+    }
+
+    #[test]
+    fn merged_commit_time_stays_after_a_reset_to_a_newer_trunk() {
+        let (_scratch, pusher, clone) = origin_and_clones("merged-reset");
+        git(&clone, &["switch", "-q", "-c", "a"]);
+        commit_f(&clone, "own\n");
+        let time = newest_entry_time(&clone, "a");
+        git(&clone, &["push", "-q", "origin", "a:main"]);
+        git(&pusher, &["pull", "-q", "--ff-only"]);
+        push(&pusher, "g");
+        fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
+
+        git(&clone, &["reset", "-q", "--keep", "origin/main"]);
+
+        assert_eq!(merged_commit_time(&clone, "a"), Some(time));
+    }
+
+    #[test]
+    fn merged_commit_time_needs_the_trunk_of_origin() {
+        let dir = scratch("merged-no-origin");
+        let repo = repo_with_commit(&dir);
+        git(&repo, &["switch", "-q", "-c", "a"]);
+        commit_f(&repo, "own\n");
+        git(&repo, &["branch", "-f", "main", "a"]);
+
+        assert_eq!(merged_commit_time(&repo, "a"), None);
     }
 
     #[test]

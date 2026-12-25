@@ -49,12 +49,12 @@ pub struct PhaseFacts {
     /// The work is `theirs`, and the last phase of its list has no file.
     pub needs_feedback: bool,
     pub prs_open: bool,
-    /// The work had PRs, and none of its PRs and branches is open.
+    /// The work had PRs or has a merged branch, and none of its PRs and branches is open.
     pub all_ended: bool,
-    /// The work has branches and no PR, and none of its branches is a local branch or the branch of
-    /// an ended PR.
+    /// The work has branches and no PR, and none of its branches is a local branch, a merged branch,
+    /// or the branch of an ended PR.
     pub branches_deleted: bool,
-    /// A local branch of the work has no ended PR.
+    /// A local branch of the work has no ended PR and is not merged.
     pub branches_open: bool,
     pub watch_live: bool,
     /// The last watch of the worktree ended before all PRs ended.
@@ -101,9 +101,9 @@ fn workflow_phase(facts: &PhaseFacts, has_commits: bool) -> Option<String> {
     }
 }
 
-/// An older work gets a phase only from its PRs and their watch: its artifacts and commits are of
-/// the past. With no such phase, it keeps `stored`, but a `watching` with no live watch stops, and a
-/// `done` with an open branch does not stay.
+/// An older work gets a phase only from its PRs, their watch, and its merged branches: its artifacts
+/// and commits are of the past. With no such phase, it keeps `stored`, but a `watching` with no live
+/// watch stops, and a `done` with an open branch does not stay.
 pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     if facts.branches_deleted {
         return None;
@@ -154,7 +154,7 @@ pub(crate) fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a 
             None => artifact.work == work.id,
             Some(branch) => {
                 let owner = state.work_of(branch).map_or(artifact.work, |owner| owner.id);
-                owner == work.id && !state.ended_branches.contains(branch)
+                owner == work.id && !state.ended_branches.contains(branch) && !state.is_merged(branch)
             }
         })
         .collect()
@@ -227,6 +227,7 @@ pub fn phase_facts(
             .iter()
             .any(|watch| watch.prs.iter().any(|number| !watch.ended_prs.contains(number)));
     let had_prs = (active && state.stage == Some(Stage::Done)) || !prs.is_empty();
+    let has_merged = work.branches.iter().any(|branch| state.is_merged(branch));
     let branches_open = state.has_open_branch(work);
     let newest = newest_file(state, work, dated, |_| true);
     let needs_feedback = state.role == Some(Role::Theirs)
@@ -241,8 +242,9 @@ pub fn phase_facts(
         newest: newest.map(|file| file.folder.name.clone()),
         needs_feedback,
         prs_open,
-        all_ended: had_prs && !prs_open && !branches_open,
+        all_ended: (had_prs || has_merged) && !prs_open && !branches_open,
         branches_deleted: !had_prs
+            && !has_merged
             && !work.branches.is_empty()
             && work
                 .branches
@@ -598,12 +600,14 @@ mod tests {
         let stacked = WorktreeState {
             stack: vec!["a".to_string(), "b".to_string(), "c".to_string()],
             ended_branches: vec!["a".to_string()],
-            works: vec![work(1, &["a", "b"], None), work(2, &["c"], None)],
+            merged_branches: vec!["m".to_string()],
+            works: vec![work(1, &["a", "b", "m"], None), work(2, &["c"], None)],
             ..state(&[], &[], None)
         };
         let recorded = [
             dated("specs/s.md", 1, None, 1),
             dated("prs/a.md", 1, Some("a"), 5),
+            dated("prs/m.md", 1, Some("m"), 6),
             dated("prs/c.md", 1, Some("c"), 8),
             dated("plans/p.md", 2, None, 7),
             dated("reviews/r.md", 1, None, 4),
@@ -937,6 +941,70 @@ mod tests {
             let facts = facts_of(&state, &state.works[0], &review, &[], &[]);
             assert_eq!(phase(&facts, false), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn a_work_with_merged_branches_is_done_after_all_its_branches_ended() {
+        let review = [dated("reviews/r.md", 1, None, 4)];
+        // The branches of the work, the merged ones, the deleted ones, the open PR, the ended PR,
+        // and the phase.
+        type Case<'a> = (
+            &'a [&'a str],
+            &'a [&'a str],
+            &'a [&'a str],
+            Option<&'a str>,
+            Option<&'a str>,
+            &'a str,
+        );
+        let cases: [Case; 9] = [
+            (&["a"], &["a"], &[], None, None, "done"),
+            (&["a"], &["a"], &["a"], None, None, "done"),
+            (&["a", "b"], &["a", "b"], &[], None, None, "done"),
+            (&["a", "b"], &["a"], &[], None, None, "review"),
+            (&["a", "b"], &["a"], &["b"], None, None, "done"),
+            (&["a", "b"], &["a"], &[], None, Some("b"), "done"),
+            (&["a"], &["a"], &[], Some("a"), None, "review"),
+            (&["a", "b"], &["a"], &[], Some("b"), None, "review"),
+            (&["a"], &["a"], &[], None, Some("a"), "done"),
+        ];
+
+        for (branches, merged, deleted, open_pr, ended_pr, expected) in cases {
+            let strings = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+            let mut state = WorktreeState {
+                merged_branches: strings(merged),
+                deleted_branches: strings(deleted),
+                branch_prs: open_pr.map(|branch| (branch.to_string(), 12)).into_iter().collect(),
+                works: vec![work(1, branches, Some("change"))],
+                ..state(&[], &[], None)
+            };
+            end_prs(
+                &mut state,
+                &ended_pr.map(|branch| (branch, 13)).into_iter().collect::<Vec<_>>(),
+            );
+            let facts = facts_of(&state, &state.works[0], &review, &[], &[]);
+            let name = format!("{branches:?}, merged {merged:?}, deleted {deleted:?}, PRs {open_pr:?} {ended_pr:?}");
+            let expected = Phase::from(expected.to_string());
+            let is_done = expected == Phase::Done;
+
+            assert_eq!(phase(&facts, false), Some(expected), "{name}");
+            assert_eq!(
+                older_phase(&facts, workflow("plan")),
+                if is_done { Some(Phase::Done) } else { workflow("plan") },
+                "older work: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_done_older_work_with_a_new_commit_on_its_merged_branch_does_not_stay_done() {
+        let state = WorktreeState {
+            works: vec![work(1, &["e"], None), work(2, &["c", "d"], None)],
+            ..two_works(&[])
+        };
+
+        let facts = facts_of(&state, &state.works[0], &[], &[], &[]);
+
+        assert_eq!(older_phase(&facts, Some(Phase::Done)), None);
     }
 
     #[test]
