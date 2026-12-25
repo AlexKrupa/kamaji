@@ -31,6 +31,7 @@ waiting events. If your watch is not there, look for the cause:
 | git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12", with the number of the PR.                           |
 | You stopped the watch, or an error ended it                            | Say "watch". It removes the stop mark.                                |
 | The worktree has no role, because `/work` did not make it              | Say "watch". The worktree gets its role from the watch.               |
+| The repo has no [supported forge](../README.md#supported-tools)        | None: only the hub watch works there, with git events.                |
 | The daemon does not know the repo                                      | Run `kamaji rows` in the repo, then start a new turn.                 |
 | Another live session has a watch in the worktree                       | Use that session, or say "watch" here to take the watch.              |
 | The session is in a different folder                                   | Start the session in the worktree.                                    |

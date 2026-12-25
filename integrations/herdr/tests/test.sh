@@ -204,7 +204,7 @@ check "order: worktrees with no open parent stay" '[]' \
 check "order: a group with no tokens: no move" '[]' \
   "$(order '{}' wP:app:r:parent wB:b:r wA:a:r)"
 
-# The test repos have no remote: each check fails before a glab call.
+# `kamaji watch` fails in a repo with no remote. The fake glab fails each check.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/herdr" <<EOF
 #!/bin/sh
@@ -218,7 +218,8 @@ EOF
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/lockf.log"\n' "$tmp" >"$tmp/bin/lockf"
 # Fake nc: logs the request and sends no reply.
 printf '#!/bin/sh\ncat >>"%s/nc.log"\n' "$tmp" >"$tmp/bin/nc"
-chmod +x "$tmp/bin/herdr" "$tmp/bin/lockf" "$tmp/bin/nc"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/glab"
+chmod +x "$tmp/bin/herdr" "$tmp/bin/lockf" "$tmp/bin/nc" "$tmp/bin/glab"
 export PATH="$tmp/bin:$PATH" XDG_STATE_HOME="$tmp/state" KAMAJI_TICK=1
 kamaji=$tmp/state/kamaji
 plugin=$tmp/state/herdr-kamaji
@@ -231,7 +232,10 @@ snapshot() {
         panes: map({pane_id: "\(.id):p1", tab_id: "\(.id):t1", cwd: .cwd})}}}' \
     --args "$@" >"$tmp/snapshot.json"
 }
-repo() { git init -q "$tmp/$1"; }
+repo() {
+  git init -q "$tmp/$1"
+  git -C "$tmp/$1" remote add origin https://gitlab.example.com/group/app.git
+}
 client() { (cd "$1" && shift && "${KAMAJI:-$HOME/.local/bin/kamaji}" "$@"); } # client <folder> <args>
 with_id() { jq -c --argjson id "$1" '{id: $id} + .'; } # stdin: one log line
 sweep() { : >"$tmp/herdr.log"; ../watch.sh sweep; }

@@ -1446,3 +1446,21 @@ fn a_repo_on_github_gets_no_glab_call() {
     assert_eq!(w.log_count("no supported forge (github.com): git only"), 1);
     end(follow);
 }
+
+#[test]
+fn a_watch_of_prs_fails_with_no_supported_forge() {
+    let w = Kamaji::new();
+    w.no_forge("github.com");
+    let wt = review_worktree(&w, "b");
+    let text = format!("kamaji: no supported forge for {} (github.com)", w.env.repo.display());
+
+    for args in [&["--pr", "20"][..], &["--review", "--pr", "20"], &[]] {
+        let mut watch = w.watch_command(args);
+        watch.current_dir(&wt);
+        let run = w.run(watch);
+        assert_eq!((run.code, run.err), (1, text.clone()), "{args:?}");
+    }
+
+    assert_eq!(w.state()["watches"], json!({}));
+    assert_eq!(reviews(&w), json!([]));
+}

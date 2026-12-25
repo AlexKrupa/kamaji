@@ -304,6 +304,13 @@ fn session_of(request: &Request) -> Option<&str> {
 async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
     // `--repo` can name a repo other than the folder of the client.
     let repo = block_in_place(|| repo_of(&request.repo));
+    if request.role != Role::Hub
+        && let Some(reason) = block_in_place(|| daemon.forge.unsupported(&request.repo))
+    {
+        let shown = repo.as_deref().unwrap_or(&request.repo).display();
+        let text = format!("no supported forge for {shown} ({reason})");
+        return Response::Error { text };
+    }
     {
         let mut memory = daemon.lock().await;
         daemon.start_watch(&mut memory, request, repo);
