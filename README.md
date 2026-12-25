@@ -23,7 +23,7 @@ herdr plugin link "$PWD/integrations/herdr"  # Only with herdr
 ```
 
 1. `build.sh` builds the program and installs it to `~/.local/bin/watchd`. It compiles the path of
-   the clone into the program, so keep the clone. If you move it, do the update steps again.
+   the clone into the program, so keep the clone. If you move it, do the update steps again, and link the herdr plugin again.
 2. `integrations/claude-code/install.sh` links the skills of `skills/` into `~/.claude/skills/`,
    adds the marketplace `integrations/`, and installs the plugin. It prints a status for each entry:
    `linked`, `relinked`, `NEW`, `local` (a file of the user, not changed), `removed` (a stale link),
