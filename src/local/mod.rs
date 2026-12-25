@@ -151,11 +151,7 @@ pub enum FetchError {
 /// A connection that a system sleep broke can hang for hours.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub async fn fetch(repo: &Path, branch: &str, timeout: Duration) -> Result<(), FetchError> {
-    fetch_from(repo, "origin", branch, timeout).await
-}
-
-pub async fn fetch_from(repo: &Path, remote: &str, branch: &str, timeout: Duration) -> Result<(), FetchError> {
+pub async fn fetch(repo: &Path, remote: &str, branch: &str, timeout: Duration) -> Result<(), FetchError> {
     git_fetch(repo, &[remote, branch], timeout).await
 }
 
@@ -410,7 +406,7 @@ mod tests {
     }
 
     fn fetch_now(repo: &Path, branch: &str, timeout: Duration) -> Result<(), FetchError> {
-        block_on(fetch(repo, branch, timeout))
+        block_on(fetch(repo, "origin", branch, timeout))
     }
 
     fn push(pusher: &Path, file: &str) {

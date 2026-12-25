@@ -75,12 +75,11 @@ case "$1 $2" in
   "log short") printf '%s\n' "${MOCK_SPICE_LOG:-}" ;;
 esac
 EOF
-# Fake glab.
+# Fake glab, for the user and the MRs of a commit.
 # MOCK_GLAB_COMMIT_MRS is the MR list of each commit (default: none).
 cat >"$tmp/bin/glab" <<'EOF'
 #!/bin/sh
 printf 'glab %s\n' "$*" >>"$MOCK_LOG"
-if [ "$1 $2" = "mr list" ] && [ -n "${MOCK_GLAB_MRS:-}" ]; then echo "$MOCK_GLAB_MRS"; exit 0; fi
 case "$1 $2" in
   "api projects/:id/repository/commits/"*/merge_requests) echo "${MOCK_GLAB_COMMIT_MRS:-[]}"; exit 0 ;;
 esac
@@ -98,7 +97,8 @@ echo >>"$MOCK_LOG"
 EOF
 # Fake watchd: the real program runs `pr fetch`, which needs no daemon. `submit-after-turn` writes
 # its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of
-# `config get kinds` (default: one kind).
+# `config get kinds` (default: one kind), and MOCK_CONFIG_FAIL is its error. MOCK_PR is the output of
+# `pr show` (default: no open PR).
 REAL_WATCHD=${WATCHD:-$HOME/.local/bin/watchd}
 export REAL_WATCHD
 cat >"$tmp/bin/watchd" <<'EOF'
@@ -110,8 +110,17 @@ if [ "$1" = submit-after-turn ]; then
   { printf '%s\n' "$@"; cat; } >"$MOCK_SUBMIT"
   exit 0
 fi
+if [ "$1 $2" = "pr show" ]; then
+  printf 'pr show %s\n' "$3" >>"$MOCK_LOG"
+  [ -n "${MOCK_PR:-}" ] || exit 2
+  echo "$MOCK_PR"; exit 0
+fi
+if [ "$*" = "artifact --folders" ]; then printf 'specs\nplans\nreviews\n'; exit 0; fi
 if [ "$*" = artifacts-root ]; then echo "$HOME/.ai/work"; exit 0; fi
-if [ "$*" = "config get kinds" ]; then printf '%s' "${MOCK_KINDS-fix design build}"; exit 0; fi
+if [ "$*" = "config get kinds" ]; then
+  if [ -n "${MOCK_CONFIG_FAIL:-}" ]; then echo "watchd: $MOCK_CONFIG_FAIL" >&2; exit 1; fi
+  printf '%s' "${MOCK_KINDS-fix design build}"; exit 0
+fi
 printf 'watchd %s\n' "$*" >>"$MOCK_LOG"
 if [ "$*" = "config get bots.authors" ]; then printf 'renovate\ndependabot\n'; exit 0; fi
 pwd -P >"$MOCK_LOG.folder"
@@ -515,21 +524,20 @@ Handoff from the previous session in this worktree:
 Summary of the previous session:
 Done: foo.
 Open: bar." "$(cat "$MOCK_SUBMIT" | tail -n +5)"
-check "stack handoff: no glab call with --pr" "" "$(grep '^glab' "$MOCK_LOG")"
+check "stack handoff: no PR lookup with --pr" "" "$(grep '^pr show' "$MOCK_LOG")"
 
-# Stack mode: PR from glab, no related files.
+# Stack mode: PR from watchd, no related files.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
-MOCK_GLAB_MRS='[{"iid":7,"web_url":"https://gl/x/-/merge_requests/7"}]' HOME="$tmp/home$n" \
+MOCK_PR='{"iid":7,"web_url":"https://gl/x/-/merge_requests/7"}' HOME="$tmp/home$n" \
   summary=s cwd="$d/linked" run p ABC-2 'Second part'
-check "stack glab: exit 0" 0 "$code"
-check "stack glab: PR line, no related files" \
+check "stack PR: exit 0" 0 "$code"
+check "stack PR: PR line, no related files" \
   $'- PR of `ABC-1/old`: https://gl/x/-/merge_requests/7\n\nSummary of the previous session:\ns' \
   "$(cat "$MOCK_SUBMIT" | tail -n4)"
-check "stack glab: glab lists the PRs of the old branch" \
-  "glab mr list --source-branch ABC-1/old --output json" "$(grep '^glab' "$MOCK_LOG")"
+check "stack PR: the PR is of the old branch" "pr show ABC-1/old" "$(grep '^pr show' "$MOCK_LOG")"
 
-# Stack mode: glab fails, placeholder ticket.
+# Stack mode: no PR, placeholder ticket.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-0/old
 ai="$tmp/home$n/.ai/work"
@@ -1086,20 +1094,20 @@ check "role bot, stdin: exit 0" 0 "$code"
 check "role bot, stdin: the prompt has the classify line, no watch line" \
   $'/bump https://g/mr/5\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 
-mrs_of() { printf '[{"iid":5,"author":{"username":"%s"}}]' "$1"; }
+pr_of() { printf '{"iid":5,"author":"%s"}' "$1"; }
 fresh_repo
 push_branch ABC-5/own
-MOCK_GLAB_MRS=$(mrs_of tester) MOCK_GLAB_USER=Tester run 'task' 'Own' --branch ABC-5/own --no-track
+MOCK_PR=$(pr_of tester) MOCK_GLAB_USER=Tester run 'task' 'Own' --branch ABC-5/own --no-track
 check "PR of the user: exit 0" 0 "$code"
 check "PR of the user: sets the role mine, case-insensitive" "watchd work
 watchd role mine" \
   "$(grep '^watchd' "$MOCK_LOG")"
 check "PR of the user: looks up the PR of the branch" \
-  "glab mr list --source-branch ABC-5/own --output json" "$(grep '^glab mr' "$MOCK_LOG")"
+  "pr show ABC-5/own" "$(grep '^pr show' "$MOCK_LOG")"
 check "PR of the user: the classify line, no watch line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/bump
-MOCK_GLAB_MRS=$(mrs_of Renovate-Bot) MOCK_GLAB_USER=tester run 'task' 'Bump' --branch ABC-5/bump \
+MOCK_PR=$(pr_of Renovate-Bot) MOCK_GLAB_USER=tester run 'task' 'Bump' --branch ABC-5/bump \
   --no-track
 check "PR of a bot: exit 0" 0 "$code"
 check "PR of a bot: sets the role bot, no kind" "watchd role bot" \
@@ -1108,7 +1116,7 @@ check "PR of a bot: the prompt has the classify line, no watch line" \
   $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review
-MOCK_GLAB_MRS=$(mrs_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/review \
+MOCK_PR=$(pr_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/review \
   --no-track --skill review-pr https://g/mr/5
 check "PR of another person: exit 0" 0 "$code"
 check "PR of another person: sets the role theirs, no kind" \
@@ -1117,7 +1125,7 @@ check "PR of another person: the prompt has no watch line" \
   'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/no-user
-MOCK_GLAB_MRS=$(mrs_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track
+MOCK_PR=$(pr_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track
 check "PR with no glab user: sets the role mine" "watchd work
 watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 fresh_repo
@@ -1159,6 +1167,14 @@ git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_KINDS='' summary=s cwd="$d/linked" run 'task' ABC-2 'Next part'
 check "no kinds in the config, stack mode: no line about a workflow" 0 \
   "$(grep -c 'entry phase' "$MOCK_SUBMIT")"
+fresh_repo
+MOCK_CONFIG_FAIL='bad key' run 'task' ABC-2 'Fix typo'
+check "invalid config: exit 1 with its error" "1 work-start: watchd: bad key" "$code $err"
+check "invalid config: no branch" no "$(has_branch ABC-2/fix-typo)"
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+MOCK_CONFIG_FAIL='bad key' summary=s cwd="$d/linked" run 'task' ABC-2 'Next part'
+check "invalid config, stack mode: exit 1" 1 "$code"
+check "invalid config, stack mode: no branch" no "$(has_branch ABC-2/next-part)"
 fresh_repo
 run 'task' 'Fix typo two' --role foo
 check "role foo: exit 1" 1 "$code"

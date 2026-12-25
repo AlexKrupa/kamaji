@@ -50,12 +50,14 @@ Handle a `pushed` event first. Then the other events read the new code.
 ## Pushes
 
 1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch> <target_branch>`.
-   Do not use `watchd pr fetch`. After a force push, it stops. Do not move the local
-   branch: the daemon moves it.
+   Do not use `watchd pr fetch`. After a force push, it stops. Do not move the local branch: the
+   daemon moves it.
 2. If `new_head` is the last reviewed head, you reviewed this push already. Put its row in `agent`.
    Stop here.
 3. Compare the old version of the PR (`old_base`, `old_head`) with the new version (`new_base`,
-   `new_head`), as the session's skill tells.
+   `new_head`), as the session's skill tells. If no skill tells it, run
+   `git range-diff <old_base>..<old_head> <new_base>..<new_head>`. A commit pair with `=` did not
+   change.
    - If the old version is not in the local repo, put it under Needs you, and propose a full review
      of the PR. Stop here.
    - If the content did not change, put "Rebased, no content change." under Info. Stop here.

@@ -1399,7 +1399,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
             Some(trunk) if has_agent => {
                 no_trunk_logged = false;
-                match fetch(&repo, &trunk, FETCH_TIMEOUT).await {
+                match fetch(&repo, "origin", &trunk, FETCH_TIMEOUT).await {
                     Ok(()) => moved = daemon.pull(&slug, &repo, &trunk).await,
                     Err(FetchError::Network(text)) if !online(host.as_deref()).await => {
                         daemon.log(&slug, "", &format!("network down: {}", first_line(&text)));

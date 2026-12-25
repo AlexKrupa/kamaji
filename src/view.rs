@@ -1086,6 +1086,21 @@ mod tests {
     }
 
     #[test]
+    fn an_ended_work_shows_a_kept_file_of_its_branch() {
+        let worktree = WorktreeState {
+            ended_watches: vec![ended("APP-1-x", 410)],
+            works: vec![work(1, &["APP-1-x"], None), work(2, &["APP-2-y"], None)],
+            ..worktree(&["APP-2-y"], &[])
+        };
+        let mut kept = dated("/ai/app/prs/draft.md", 1, Some("APP-1-x"), 4);
+        std::sync::Arc::make_mut(&mut kept.folder).keep_after_end = true;
+
+        let view = compose("app", &worktree, &[kept], &PrsState::default(), &[], &no_drafts(), None);
+
+        assert_eq!(view.works[0].artifacts, [artifact("pr-draft", "/ai/app/prs/draft.md")]);
+    }
+
+    #[test]
     fn a_done_work_with_no_branch_left_keeps_only_its_kept_kinds() {
         let worktree = WorktreeState {
             works: vec![

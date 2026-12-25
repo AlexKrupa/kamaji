@@ -11,12 +11,13 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::lookup::{OpenPr, open_prs};
 use super::{
-    Call, ForgeError, api_json, api_pages, args, on_path, project_of_url, remote_name, remote_url, uri_encode,
+    Call, ForgeError, api_json, api_pages, args, failed_jobs_path, on_path, project_ref_of, remote_name, uri_encode,
 };
 use crate::glab;
 use crate::key::digits;
-use crate::local::{FETCH_TIMEOUT, FetchError, fetch_from, git, list_worktrees};
+use crate::local::{FETCH_TIMEOUT, FetchError, fetch, git, list_worktrees};
 
 const OTHER: i32 = 1;
 const NO_PR: i32 = 2;
@@ -70,7 +71,7 @@ pub async fn pr(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish(match args[..] {
         ["show", target] if !target.is_empty() => show(Path::new("."), target).await,
-        ["fetch", branch] if !branch.is_empty() => fetch(Path::new("."), branch).await,
+        ["fetch", branch] if !branch.is_empty() => move_to_remote(Path::new("."), branch).await,
         _ => Err(Failure::other(
             "usage: watchd pr show <URL | number | branch>, or watchd pr fetch <branch>",
         )),
@@ -91,12 +92,6 @@ fn need_glab() -> Result<(), Failure> {
         true => Ok(()),
         false => Err(Failure::new(NO_ACCESS, "glab not installed")),
     }
-}
-
-/// The project of the repo, as a part of an API path.
-fn project_of(repo: &Path) -> Result<String, Failure> {
-    let remote = remote_url(repo).ok_or_else(|| Failure::other("no git remote in the current folder"))?;
-    Ok(uri_encode(&project_of_url(&remote)))
 }
 
 fn call(repo: &Path, path: &str) -> Call {
@@ -194,7 +189,7 @@ async fn show(repo: &Path, target: &str) -> Result<String, Failure> {
             "could not parse the MR, pipeline, or job URL: {target}"
         )));
     } else {
-        let project = project_of(repo)?;
+        let project = project_ref_of(repo)?;
         let number = target.strip_prefix('!').unwrap_or(target);
         let iid = match digits(number) {
             true => number.to_string(),
@@ -221,17 +216,7 @@ async fn iid_of_run(repo: &Path, project: &str, kind: &str, id: &str) -> Result<
 }
 
 async fn iid_of_branch(repo: &Path, project: &str, branch: &str) -> Result<String, Failure> {
-    #[derive(Deserialize)]
-    struct OpenPr {
-        iid: u64,
-        title: String,
-        web_url: String,
-    }
-    let path = format!(
-        "projects/{project}/merge_requests?source_branch={}&state=opened",
-        uri_encode(branch)
-    );
-    let open: Vec<OpenPr> = api_pages(call(repo, &path)).await?;
+    let open: Vec<OpenPr> = open_prs(repo, project, branch).await?;
     match &open[..] {
         [] => Err(Failure::new(NO_PR, format!("no open MR for branch '{branch}'"))),
         [pr] => Ok(pr.iid.to_string()),
@@ -248,10 +233,10 @@ async fn iid_of_branch(repo: &Path, project: &str, branch: &str) -> Result<Strin
 
 /// Moves the local branch to the remote tip, with no checkout in the current worktree. Local commits
 /// that are not on the remote stay.
-async fn fetch(repo: &Path, branch: &str) -> Result<String, Failure> {
+async fn move_to_remote(repo: &Path, branch: &str) -> Result<String, Failure> {
     git(repo, &["rev-parse", "--git-dir"]).map_err(|_| Failure::other("not in a git repo"))?;
     let remote = remote_name(repo).ok_or_else(|| Failure::other("no git remote in the current folder"))?;
-    fetch_from(repo, &remote, branch, FETCH_TIMEOUT)
+    fetch(repo, &remote, branch, FETCH_TIMEOUT)
         .await
         .map_err(|error| match error {
             FetchError::Network(text) => Failure::new(NETWORK, text),
@@ -264,7 +249,14 @@ async fn fetch(repo: &Path, branch: &str) -> Result<String, Failure> {
     let is_ancestor = |old: &str, new: &str| git(repo, &["merge-base", "--is-ancestor", old, new]).is_ok();
     if git(repo, &["show-ref", "--verify", "--quiet", &local_ref]).is_err() {
         git(repo, &["branch", "--quiet", "--track", branch, &tip]).map_err(Failure::other)?;
-    } else if is_ancestor(&local_ref, &remote_ref) {
+    } else if !is_ancestor(&remote_ref, &local_ref) {
+        // Only for new remote commits: git refuses even a move to the same commit, for example during
+        // a rebase of the branch.
+        if !is_ancestor(&local_ref, &remote_ref) {
+            return Err(Failure::other(format!(
+                "local {branch} and {tip} diverged, reconcile them and re-run"
+            )));
+        }
         match checkout_of(repo, branch)? {
             Some(checkout) => {
                 git(&checkout, &["merge", "--ff-only", "--quiet", &tip]).map_err(|error| {
@@ -278,10 +270,6 @@ async fn fetch(repo: &Path, branch: &str) -> Result<String, Failure> {
                 git(repo, &["branch", "--quiet", "--force", branch, &tip]).map_err(Failure::other)?;
             }
         }
-    } else if !is_ancestor(&remote_ref, &local_ref) {
-        return Err(Failure::other(format!(
-            "local {branch} and {tip} diverged, reconcile them and re-run"
-        )));
     }
     Ok(serde_json::json!({ "remote": remote, "source_branch": branch }).to_string())
 }
@@ -294,7 +282,7 @@ fn checkout_of(repo: &Path, branch: &str) -> Result<Option<PathBuf>, Failure> {
     Ok(checkout.map(|worktree| worktree.path))
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Job {
     id: u64,
     name: String,
@@ -309,35 +297,17 @@ struct Job {
 
 #[derive(Serialize)]
 struct FailedJob {
-    id: u64,
-    name: String,
-    stage: Option<String>,
-    failure_reason: Option<String>,
-    allow_failure: Option<bool>,
-    web_url: Option<String>,
-    started_at: Option<String>,
-    finished_at: Option<String>,
-    duration: f64,
+    #[serde(flatten)]
+    job: Job,
     verdict: &'static str,
     action: &'static str,
 }
 
 impl From<Job> for FailedJob {
-    fn from(job: Job) -> FailedJob {
+    fn from(mut job: Job) -> FailedJob {
         let (verdict, action) = verdict_of(job.failure_reason.as_deref());
-        FailedJob {
-            id: job.id,
-            name: job.name,
-            stage: job.stage,
-            failure_reason: job.failure_reason,
-            allow_failure: job.allow_failure,
-            web_url: job.web_url,
-            started_at: job.started_at,
-            finished_at: job.finished_at,
-            duration: job.duration.unwrap_or_default(),
-            verdict,
-            action,
-        }
+        job.duration.get_or_insert_default();
+        FailedJob { job, verdict, action }
     }
 }
 
@@ -364,20 +334,20 @@ fn verdict_of(failure_reason: Option<&str>) -> (&'static str, &'static str) {
 /// show the cause.
 async fn failed_logs(repo: &Path, pipeline: &str) -> Result<String, Failure> {
     need_glab()?;
-    let project = project_of(repo)?;
+    let project = project_ref_of(repo)?;
     let jobs = failed_jobs(repo, &project, pipeline).await?;
     let jobs: Vec<FailedJob> = jobs.into_iter().map(FailedJob::from).collect();
     let unclear: Vec<&FailedJob> = jobs.iter().filter(|job| job.needs_trace()).collect();
     let traces = unclear
         .iter()
         .map(|job| {
-            let (repo, project, id) = (repo.to_path_buf(), project.clone(), job.id);
+            let (repo, project, id) = (repo.to_path_buf(), project.clone(), job.job.id);
             Box::pin(async move { save_trace(&repo, &project, id).await }) as glab::Task<Trace>
         })
         .collect();
     let mut text = serde_json::to_string_pretty(&jobs).expect("the jobs serialize");
     for (job, trace) in unclear.iter().zip(glab::parallel(traces).await) {
-        text += &format!("\n\n== job {} {} ==\n", job.id, job.name);
+        text += &format!("\n\n== job {} {} ==\n", job.job.id, job.job.name);
         // A missing trace must not hide the other jobs.
         text += &match trace {
             Ok((path, trace)) => format!("== trace: {} ==\n\n{}", path.display(), signals(&trace)),
@@ -389,7 +359,7 @@ async fn failed_logs(repo: &Path, pipeline: &str) -> Result<String, Failure> {
 
 /// Network errors of GitLab are often short.
 async fn failed_jobs(repo: &Path, project: &str, pipeline: &str) -> Result<Vec<Job>, ForgeError> {
-    let path = format!("projects/{project}/pipelines/{pipeline}/jobs?scope[]=failed&per_page=100");
+    let path = failed_jobs_path(project, pipeline);
     for _ in 0..2 {
         match api_pages(call(repo, &path)).await {
             Err(ForgeError::Network(_)) => tokio::time::sleep(Duration::from_secs(1)).await,

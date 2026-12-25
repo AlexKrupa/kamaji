@@ -567,7 +567,8 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `route`, `report`, `rows`, `artifact`, `submit-after-turn`, `config`, and `follow`.
+  `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `pipeline`,
+  `submit-after-turn`, `config`, and `follow`.
 - W11.2 `watchd status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `watchd status` and in the sidebar JSON means that the session is not away.
@@ -600,9 +601,11 @@ design spec that the user approved.
 - W11.15 (spec) `watchd config get kinds` prints one line for each kind: its name, then its phases.
   `watchd config get phases.<phase>.approval` prints `true` or `false`. watchd does not enforce the
   approval.
-- W11.16 (spec) These are config errors with the file and the key: a list with an unknown phase, a
-  phase with the name of a PR phase, an empty kind, two phases with `starts_on` in one list, two
-  entries with one folder, and an invalid pattern.
+- W11.16 (spec) These are config errors with the file and the key: a list with an unknown phase, an
+  empty kind, two phases with `starts_on` in one list, a phase with the name of a PR phase, a phase
+  or an artifact with the name `handoff`, an artifact with the name of a phase, a `folder` that is
+  not the name of one folder, two entries with one folder, only one of `task` and `done_task`, and
+  an invalid pattern.
 - W11.17 (spec) `watchd artifacts-root [<repo-name>]` prints the absolute folder of `artifacts.root`
   for the given name, by default for the repo of the current folder. `watchd repo-name [<folder>]`
   prints the repo slug (W6.30) of the folder, by default of the current folder. Both need no daemon
@@ -636,6 +639,7 @@ design spec that the user approved.
   with the pane, the error, and the file of the prompt in the state folder. The file stays for 7
   days.
 - W11.25 (spec) A request survives a restart of the daemon, and no text is submitted two times.
+- W11.26 The requests for one pane run one after the other, in the order of the calls.
 
 ## W12 Reports
 
@@ -774,13 +778,13 @@ design spec that the user approved.
   runner failure.
 - W15.6 A failure that needs a decision of the user goes under "Needs you" with the cause and a
   proposed fix.
-- W15.7 `roles.mine.skill` of the config names the skill that tells the agent how to do a fix, a
-  conflict, a restack after a merge, and a missing pipeline. With no value, the agent makes a normal
-  commit for a fix, pushes the branch, and does not restack.
+- W15.7 `roles.mine.skill` of the config is the name of the skill that tells the agent how to do a
+  fix, a conflict, a restack after a merge, and a missing pipeline. With no value, the agent makes a
+  normal commit for a fix, pushes the branch, and does not restack.
 - W15.8 The agent pushes fixes with the assumption that a push does not remove approvals.
 - W15.11 With no skill, a conflict and a restack go under "Needs you".
-- W15.12 On a merge conflict, the idle agent restacks the stack and pushes it, as the skill tells. If
-  the skill stops, its reason goes under "Needs you".
+- W15.12 On a merge conflict, the idle agent restacks the stack and pushes it, as the skill tells.
+  If the skill stops, its reason goes under "Needs you".
 - W15.13 After a `merged` event, the agent restacks and pushes, as the skill tells, only when it is
   idle and a branch of the stack is above, also on a side of a fork, with or without a PR.
 - W15.14 The agent does auto-fixes only when the session is idle: a clean working tree, no rebase in
@@ -1030,7 +1034,7 @@ design spec that the user approved.
   for `mergeable`, `git_pull_request_draft` for `draft`, and `bell` for `todo`.
 - W20.21 The `stack` glyph is `oct-stack`.
 - W20.22 (spec) A row shows these glyphs in this order: ownership or hub, the phase, the first
-  status, `stack`, and the `problem` kind. A glyph with no value shows nothing.
+  status, `stack`, and the kind if the glyph table has it. A glyph with no value shows nothing.
 
 ## W21 herdr plugins
 
@@ -1094,7 +1098,8 @@ design spec that the user approved.
   again gives no wake. The upgrade error is not in this rule: the daemon gives it one time for each
   format change, and each one wakes Claude.
 - W23.10 While a watch runs, the user can use the same session for other prompts.
-- W23.11 `integrations/claude-code/install.sh` installs only the plugin `watchd` and no other plugin.
+- W23.11 `integrations/claude-code/install.sh` installs only the plugin `watchd` and no other
+  plugin.
 - W23.12 After a compaction, the plugin gives Claude the watches of the session, the path of the
   harness file, and the rule to not start a watch again after a `watchd error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
@@ -1245,8 +1250,10 @@ design spec that the user approved.
   "fix waits" and no fix.
 - W26.30 (spec) The reviewer evals cover a small amend, a rebase with no content change, a reply and
   a comment from a different reviewer, a resolve with no fix, and no retry or reply on a failed job.
-- W26.31 (spec) `standalone.test.sh` fails if the folder has a path of the setup around it, or uses
-  the name of a workflow phase, a kind, or a skill of the setup outside tests and examples.
+- W26.31 (spec) `standalone.test.sh` fails if the folder has a path of the setup around it, or if
+  the code, the integrations, or the defaults use the name of a workflow phase, a kind, or a skill
+  of the setup outside tests. For a skill, it also reads the role files and the skills of the
+  folder.
 
 ## W27 Artifacts
 

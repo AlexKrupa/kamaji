@@ -19,17 +19,15 @@ tilde_path() {
   echo "${1/$home/\~}"
 }
 
-# link_skills <root> <glob>...: links the skill folders <root>/<glob> into ~/.claude/skills/ with no
-# group folder. A match with no SKILL.md is a group folder and gets no link. A link into
-# <root>/skills/ with no source folder is stale, and the function removes it.
+# link_skills <root>: links the skill folders <root>/skills/*/ into ~/.claude/skills/. A folder with
+# no SKILL.md gets no link. A link into <root>/skills/ with no source folder is stale, and the
+# function removes it.
 link_skills() {
   local root="$1" target_dir="$CLAUDE_DIR/skills"
-  shift
-  local globs=("${@/#/$root/}")
   local src base target link_target entry
   mkdir -p "$target_dir"
 
-  for src in ${globs[@]}; do
+  for src in "$root"/skills/*/; do
     [ -f "$src/SKILL.md" ] || continue
     base="$(basename "$src")"
     target="$target_dir/$base"
@@ -77,10 +75,10 @@ copy_matches() {
   [ "$(cd "$path" && pwd -P)" = "$2" ] || diff -r "$path" "$2" >/dev/null
 }
 
-# install_plugin <plugin>@<marketplace> [<source folder>]: with a source folder, installs a copy
-# that differs from it again, one time.
+# install_plugin <plugin>@<marketplace> <source folder>: installs a copy that differs from the source
+# folder again, one time.
 install_plugin() {
-  local plugin="$1" source_folder="${2-}" status
+  local plugin="$1" source_folder="$2" status
   if [ -n "$(install_path "$plugin")" ]; then
     status="installed"
   elif claude plugin install "$plugin" --scope user >/dev/null; then
@@ -91,7 +89,7 @@ install_plugin() {
     return
   fi
 
-  if [ -z "$source_folder" ] || copy_matches "$plugin" "$source_folder"; then
+  if copy_matches "$plugin" "$source_folder"; then
     add_entry "plugins/$plugin" "$status"
   elif claude plugin uninstall "$plugin" --scope user >/dev/null \
     && claude plugin install "$plugin" --scope user >/dev/null; then

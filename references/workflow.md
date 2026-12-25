@@ -14,5 +14,6 @@ first prompt of the work to its last phase. The record of the kind is not the en
   `watchd config get phases.<phase>`. If a phase has no skill, do it as the method tells. If the
   method says so, skip a phase.
 - If `watchd config get phases.<phase>.approval` prints `true`, stop after the phase and wait for
-  the approval of the user. With `false`, continue with the next phase.
+  the approval of the user. With `false`, continue with the next phase, unless the method tells you
+  to stop.
 - The config overrides the skills and the hooks of workflow plugins.

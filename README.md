@@ -76,8 +76,9 @@ Two types of client stay connected:
 
 Callers:
 
-- The skills run `watchd status`, `route`, `report`, and `rows`, as `references/gitlab.md` tells
-  them. The agent runs `watchd watch` and `unwatch` only when the user says "watch" or "stop watch".
+- The skills run `watchd status`, `route`, `report`, `rows`, `pr`, and `pipeline`, as
+  `references/gitlab.md` tells them. The agent runs `watchd watch` and `unwatch` only when the user
+  says "watch" or "stop watch".
 - The Claude Code plugin (`integrations/claude-code/`) runs `watchd wait` and `watchd watches` in
   its command hooks, and `watchd follow` and `watchd artifact` in its hooks module (see "Claude Code
   plugin").
@@ -103,7 +104,7 @@ value as the base folder of the state files, and they start no daemon. The
 folder, not from the watched repo: an agent in a different folder waits on the default daemon and
 gets no event of a `watchd.stateHome` watch.
 
-The daemon makes no herdr calls.
+The daemon calls herdr and Rex only through its scripts, for example `bin/mux.sh`.
 
 ## GitLab token
 
@@ -291,18 +292,19 @@ folder = "tickets"
   in, with the folder `handoffs`: `/work` writes handoffs.
 - `watchd config get kinds` prints one line for each kind: its name and its phases.
   `watchd config get phases.<phase>.approval` prints `true` or `false`.
-- `roles.mine.skill` is the skill that tells how the agent of the role `mine` changes the branches of
-  its PRs: a fix, a conflict, a restack after a merge, and a missing pipeline. With no value,
+- `roles.mine.skill` is the skill that tells how the agent of the role `mine` changes the branches
+  of its PRs: a fix, a conflict, a restack after a merge, and a missing pipeline. With no value,
   `watchd config get roles.mine.skill` prints nothing. The agent then makes a normal commit, pushes
   the branch, and does not restack.
 - Config errors of the workflow, with the file and the key: a list with an unknown phase, an empty
-  kind, two phases with `starts_on` in one list, a phase with the name of a PR phase or `handoff`,
-  an artifact with the name of a phase, two entries with one folder, only one of `task` and
-  `done_task`, and an invalid pattern.
+  kind, two phases with `starts_on` in one list, a phase with the name of a PR phase, a phase or an
+  artifact with the name `handoff`, an artifact with the name of a phase, a `folder` that is not the
+  name of one folder, two entries with one folder, only one of `task` and `done_task`, and an
+  invalid pattern.
 - `[skills]` maps a skill name to the skill that runs in its place, for example a wrapper with local
   conventions: `draft-pr = "mr"`. `watchd config get skills.draft-pr` prints `mr`, and a name with
   no entry prints the same name. `watchd config get phases.<phase>` prints the skill of a phase,
-  resolved this way. A phase with no skill is an error that names the config key, exit code 1.
+  resolved this way. A phase with no skill is an error with the config key, exit code 1.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo. With no valid config of the repo yet, it
@@ -606,8 +608,9 @@ flowchart TB
   end of the turn, at most 10 minutes, and submits each action and the prompt. After `clear`, it
   waits until the multiplexer reports a new session, at most 30 s. After each other action, and in a
   multiplexer that reports no sessions, it waits 2 s. The request is in `submits/ID.json` of the
-  state folder until its end, so a new daemon continues it. An error writes a `submit-failed` line
-  to the event log, with the error and the file of the prompt. For tests, `WATCHD_TURN_SECONDS`,
+  state folder until its end, so a new daemon continues it. A second request for the same pane
+  starts after the end of the first one. An error writes a `submit-failed` line to the event log,
+  with the error and the file of the prompt. For tests, `WATCHD_TURN_SECONDS`,
   `WATCHD_SESSION_SECONDS`, and `WATCHD_SUBMIT_PAUSE` set the times.
 - Ask: a failed trunk job gives a `RetryJob` for a runner failure, else a start of the `debug`
   route. With `ticket.placeholder` in the config, `debug` always asks. With no placeholder id, the
@@ -814,13 +817,19 @@ from their folders: `bash tests/test.sh` in `integrations/herdr/`, and
 
 `standalone.test.sh` proves that the folder depends on no file outside it. It copies the folder to a
 temporary folder, sets an empty home folder, and runs all shell tests there. It also fails if a file
-of the folder has a path of the setup around it, or uses a workflow phase, a kind, or a skill of the
-setup by its name. Tests and the examples in this README can use these names. After you add a skill
-to the setup, add its name to the list in the script.
+of the folder has a path of the setup around it, or uses a name of the setup outside the tests:
+
+- A phase or a kind in `src/`, `integrations/`, or `defaults.toml`. `review` is an exception,
+  because it is also a route.
+- A skill in these places, `references/`, or `skills/`.
+
+After you add a skill to the setup, add its name to the list in the script.
 
 Exit codes: 0 ok, 1 error. Exceptions:
 
 - `watchd check`: 4 network, 5 permanent error.
+- `watchd pr` and `watchd pipeline`: 2 no open PR, 3 more than one open PR, 4 no `glab` or no
+  permission, 5 network.
 - `integrations/claude-code/wait.sh`: 2 wake Claude (the `asyncRewake` code).
 
 ## Migration

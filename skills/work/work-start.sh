@@ -36,10 +36,10 @@
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
-# glab), the files in {specs,plans,reviews}/ of the artifact folder with the ticket id of the
-# current branch (no search for the placeholder ID), and the summary on fd 3. Then calls
-# `watchd submit-after-turn`: after the turn, watchd clears this agent session, renames it, and
-# submits the prompt.
+# `watchd pr show`), the files with the ticket id of the current branch in the folders that
+# `watchd artifact --folders` prints (no search for the placeholder ID), and the summary on fd 3.
+# Then calls `watchd submit-after-turn`: after the turn, watchd clears this agent session, renames
+# it, and submits the prompt.
 # Mode "existing" (--branch, from any worktree): fast-forwards the local branch NAME to origin, or
 # creates it from origin. Then the same as "new" mode. --no-track skips the git-spice tracking, for
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
@@ -52,10 +52,10 @@
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
 # --role, existing mode gets the role from the author of the open PR of the branch. The glab user
 # gives mine. An author that contains a line of `watchd config get bots.authors` gives bot. Another
-# author gives theirs. No PR or a glab error gives mine. Other modes default to mine. For mine and
-# bot, the first prompt gets a line after its first text: read references/workflow.md and classify
-# the work before the entry phase. Theirs work has no kind. If `watchd config get kinds` prints
-# nothing, there is no such line.
+# author gives theirs. No PR or an error of the lookup gives mine. Other modes default to mine. For
+# mine and bot, the first prompt gets a line after its first text: read references/workflow.md and
+# classify the work before the entry phase. Theirs work has no kind. If `watchd config get kinds`
+# prints nothing, there is no such line.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -112,15 +112,14 @@ register_work() {
 }
 
 add_role_lines() {
-  if [[ $role != theirs && -n $("$watch_client" config get kinds) ]]; then
+  if [[ $role != theirs && -n $kinds ]]; then
     prompt+=$'\n'"Before the entry phase, read \`$watchd_root/references/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
   fi
 }
 
 pr_role() {
   local author me bot
-  author=$(glab mr list --source-branch "$branch" --output json 2>/dev/null \
-    | jq -r 'if length == 1 then .[0].author.username else empty end') || author=""
+  author=$("$watch_client" pr show "$branch" 2>/dev/null | jq -r '.author // empty') || author=""
   if [[ -z $author ]]; then echo mine; return; fi
   me=$(glab api user 2>/dev/null | jq -r '.username // empty') || me=""
   if [[ -z $me || ${author,,} == "${me,,}" ]]; then echo mine; return; fi
@@ -204,6 +203,8 @@ else
   else branch="$ticket/$slug" title="[$ticket] $text"; fi
 fi
 git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "not a valid branch name: $branch"
+# An invalid config stops the script before the first change.
+kinds=$("$watch_client" config get kinds 2>&1) || die "$kinds"
 start_effort=""
 if [[ -n ${NONO_CAP_FILE:-} ]] && ((${#agent_args[@]})); then
   [[ ${#agent_args[@]} -eq 2 && ${agent_args[0]} == --effort ]] \
@@ -282,15 +283,16 @@ Handoff from the previous session in this worktree:
 trunk."
   handoff+=$'\n'"- Previous session: \"$old\"${session:+, id $session}"
   if [[ -z $pr ]]; then
-    pr=$(glab mr list --source-branch "$old" --output json 2>/dev/null \
-      | jq -r 'if length == 1 then .[0].web_url else empty end') || pr=""
+    pr=$("$watch_client" pr show "$old" 2>/dev/null | jq -r .web_url) || pr=""
   fi
   [[ -z $pr ]] || handoff+=$'\n'"- PR of \`$old\`: $pr"
   key=${old%%/*}
   if [[ $old == */* && $key != "$placeholder" ]]; then
     ai=$("$watch_client" artifacts-root)
     files=()
-    for f in "$ai"/{specs,plans,reviews}/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
+    while IFS= read -r folder; do
+      for f in "$ai/$folder"/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
+    done < <("$watch_client" artifact --folders)
     if ((${#files[@]})); then
       handoff+=$'\n- Related files:'
       for f in "${files[@]}"; do handoff+=$'\n'"  - $f"; done

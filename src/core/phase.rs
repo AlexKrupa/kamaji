@@ -40,24 +40,26 @@ impl From<Phase> for String {
     }
 }
 
-/// `newest` is the workflow phase of the newest file. `has_tasks`: that file has a task of the task
-/// counter. `needs_feedback`: the work is `theirs`, and the last phase of its list has no file.
-/// `all_ended`: the work had PRs, and none of its PRs and branches is open. `watch_stopped`: the last
-/// watch of the worktree ended before all PRs ended. `branches_deleted`: the work has branches and no
-/// PR, and none of its branches is a local branch or the branch of an ended PR. `branches_open`: a
-/// local branch of the work has no ended PR.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseFacts {
     pub role: Option<Role>,
     pub list: PhaseList,
+    /// The workflow phase of the newest file.
     pub newest: Option<String>,
+    /// The newest file has a task of the task counter.
     pub has_tasks: bool,
+    /// The work is `theirs`, and the last phase of its list has no file.
     pub needs_feedback: bool,
     pub prs_open: bool,
+    /// The work had PRs, and none of its PRs and branches is open.
     pub all_ended: bool,
+    /// The work has branches and no PR, and none of its branches is a local branch or the branch of
+    /// an ended PR.
     pub branches_deleted: bool,
+    /// A local branch of the work has no ended PR.
     pub branches_open: bool,
     pub watch_live: bool,
+    /// The last watch of the worktree ended before all PRs ended.
     pub watch_stopped: bool,
 }
 
@@ -79,13 +81,15 @@ fn has_no_phase(facts: &PhaseFacts) -> bool {
 }
 
 fn pr_phase(facts: &PhaseFacts) -> Option<Phase> {
+    ended_phase(facts).or((facts.watch_live && !facts.needs_feedback).then_some(Phase::Watching))
+}
+
+/// The phase after the end of all PRs or of the watch.
+fn ended_phase(facts: &PhaseFacts) -> Option<Phase> {
     if facts.all_ended {
         return Some(Phase::Done);
     }
-    if facts.watch_stopped && !facts.watch_live && facts.prs_open {
-        return Some(Phase::Stopped);
-    }
-    (facts.watch_live && !facts.needs_feedback).then_some(Phase::Watching)
+    (facts.watch_stopped && !facts.watch_live && facts.prs_open).then_some(Phase::Stopped)
 }
 
 fn workflow_phase(facts: &PhaseFacts, has_commits: bool) -> Option<String> {
@@ -107,18 +111,12 @@ pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     if facts.branches_deleted {
         return None;
     }
-    if facts.all_ended {
-        return Some(Phase::Done);
-    }
-    if facts.watch_stopped && !facts.watch_live && facts.prs_open {
-        return Some(Phase::Stopped);
-    }
-    match stored {
+    ended_phase(facts).or_else(|| match stored {
         _ if facts.watch_live => Some(Phase::Watching),
         Some(Phase::Done) if !facts.branches_open => stored,
         Some(Phase::Watching | Phase::Done) => facts.prs_open.then_some(Phase::Stopped),
         Some(Phase::Stopped | Phase::Workflow(_)) | None => stored,
-    }
+    })
 }
 
 pub(crate) fn is_ended(state: &WorktreeState, number: u64) -> bool {

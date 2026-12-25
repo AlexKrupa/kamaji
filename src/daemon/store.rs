@@ -1320,12 +1320,20 @@ impl Store {
 
     /// Removes the request and keeps its prompt in a file. Returns the file.
     pub fn fail_submit(&self, id: &str, prompt: &str) -> Option<PathBuf> {
-        let file = (!prompt.is_empty()).then(|| self.submit_file(id, "md"));
-        if let Some(file) = &file {
-            self.write_text(file, &format!("{prompt}\n"));
+        if prompt.is_empty() {
+            self.remove_submit(id);
+            return None;
         }
-        self.remove_submit(id);
-        file
+        let file = self.submit_file(id, "md");
+        match write_atomic(&file, &format!("{prompt}\n")) {
+            Ok(()) => self.remove_submit(id),
+            Err(error) => {
+                self.log("", "", &format!("{}: not written: {error}", file.display()));
+                // The request also has the prompt, and a rename needs no space on a full disk.
+                std::fs::rename(self.submit_file(id, "json"), &file).ok()?;
+            }
+        }
+        Some(file)
     }
 
     fn submit_file(&self, id: &str, extension: &str) -> PathBuf {
@@ -1796,6 +1804,21 @@ mod tests {
             store.dirs.watch("app").display()
         );
         assert!(log.ends_with(&expected), "{log}");
+    }
+
+    #[test]
+    fn a_failed_request_keeps_its_prompt_when_the_prompt_file_cannot_be_written() {
+        let base = Scratch::new("store", "submit");
+        let store = Store::new(StateDirs::from_base(&base));
+        store.ensure_dirs().unwrap();
+        std::fs::write(store.submit_file("1", "json"), r#"{"prompt": "go on"}"#).unwrap();
+        // A folder with the name of the temp file makes the write fail.
+        std::fs::create_dir(store.dirs.submits().join("1.md.tmp")).unwrap();
+
+        let file = store.fail_submit("1", "go on").unwrap();
+
+        assert!(std::fs::read_to_string(file).unwrap().contains("go on"));
+        assert!(!store.submit_file("1", "json").exists());
     }
 
     #[test]

@@ -145,7 +145,8 @@ here.
 | workflow phase                | A phase that the config defines, in `[phases.<name>]`                                                                                                                                 |
 | PR phase                      | `watching`, `stopped`, or `done`. watchd defines it.                                                                                                                                  |
 | `watching`, `stopped`, `done` | The PR phases: a watch runs, the watch ended while PRs are open, all PRs ended                                                                                                        |
-| progress                      | The done and total tasks of a file (`N/M`). The patterns `task` and `done_task` of its phase count them.                                                                              |
+| task counter                  | The patterns `task` and `done_task` of a phase. They count the tasks of its newest file.                                                                                              |
+| progress                      | The result of a task counter: the done and total tasks (`N/M`)                                                                                                                        |
 | method                        | How the agent does the work. It is not in this folder: `workflow.instructions` of the config has the path of its file. `references/workflow.md` tells the agent to read it.           |
 
 ## Tickets

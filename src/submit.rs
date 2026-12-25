@@ -24,7 +24,8 @@ pub struct Submit {
     pane: String,
     multiplexer: BTreeMap<String, String>,
     created_at: i64,
-    stage: Stage,
+    #[serde(rename = "stage")]
+    wait_for: WaitFor,
     actions: Vec<Action>,
     prompt: String,
 }
@@ -39,7 +40,7 @@ struct Action {
 /// What the next text waits for.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Stage {
+enum WaitFor {
     Turn,
     /// The terminal reports a session other than `old`.
     Session {
@@ -57,6 +58,8 @@ pub struct SubmitTimes {
 
 /// For a script that waits for nothing.
 const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 /// The text of each action, before anything is typed.
 pub async fn prepare(request: SubmitRequest) -> Result<Submit, String> {
@@ -80,7 +83,7 @@ pub async fn prepare(request: SubmitRequest) -> Result<Submit, String> {
         pane,
         multiplexer: request.multiplexer,
         created_at: now_seconds(),
-        stage: Stage::Turn,
+        wait_for: WaitFor::Turn,
         actions,
         prompt: request.prompt,
     })
@@ -141,14 +144,18 @@ pub async fn run(daemon: Arc<Daemon>, id: String, mut submit: Submit) {
 }
 
 async fn submit_texts(daemon: &Daemon, id: &str, submit: &mut Submit) -> Result<(), String> {
+    // Texts of two requests at the same time can join in the input box of the agent.
+    while has_earlier_request(daemon, id, submit).await {
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
     loop {
         wait(daemon, submit).await?;
         // A restart or a stop waits until the state file shows the submitted text.
         let _delivery = daemon.delivering.read().await;
         let action = submit.actions.first().cloned();
-        let stage = match &action {
-            Some(Action { clears: true, .. }) => session_stage(submit).await,
-            Some(Action { clears: false, .. }) | None => Stage::Pause,
+        let wait_for = match &action {
+            Some(Action { clears: true, .. }) => new_session_or_pause(submit).await,
+            Some(Action { clears: false, .. }) | None => WaitFor::Pause,
         };
         let text = action.as_ref().map_or(&submit.prompt, |action| &action.text);
         if !text.is_empty() {
@@ -161,21 +168,30 @@ async fn submit_texts(daemon: &Daemon, id: &str, submit: &mut Submit) -> Result<
             return Ok(());
         }
         submit.actions.remove(0);
-        submit.stage = stage;
+        submit.wait_for = wait_for;
         if let Err(error) = memory.store.write_submit(id, submit) {
             return Err(format!("the state is not saved: {error}"));
         }
     }
 }
 
+/// The ids of the requests are in the order of their creation.
+async fn has_earlier_request(daemon: &Daemon, id: &str, submit: &Submit) -> bool {
+    let requests = daemon.lock().await.store.submits();
+    requests
+        .iter()
+        .take_while(|(other, _)| other.as_str() < id)
+        .any(|(_, other)| other.pane == submit.pane && other.multiplexer == submit.multiplexer)
+}
+
 /// For an integration that reports no sessions, a pause.
-async fn session_stage(submit: &Submit) -> Stage {
+async fn new_session_or_pause(submit: &Submit) -> WaitFor {
     match session_of(submit).await {
-        Some(old) => Stage::Session {
+        Some(old) => WaitFor::Session {
             old,
             since: now_seconds(),
         },
-        None => Stage::Pause,
+        None => WaitFor::Pause,
     }
 }
 
@@ -187,21 +203,21 @@ async fn session_of(submit: &Submit) -> Option<String> {
 
 async fn wait(daemon: &Daemon, submit: &Submit) -> Result<(), String> {
     let pane = &submit.pane;
-    match &submit.stage {
-        Stage::Turn => {
+    match &submit.wait_for {
+        WaitFor::Turn => {
             let left = left_of(daemon.submit_times.turn, submit.created_at);
             mux(&submit.multiplexer, &["agent-wait", pane], left)
                 .await
                 .map(|_| ())
                 .map_err(|error| format!("the agent in {pane} did not end its turn: {error}"))
         }
-        Stage::Session { old, since } => {
+        WaitFor::Session { old, since } => {
             let left = left_of(daemon.submit_times.session, *since);
             tokio::time::timeout(left, new_session(submit, old))
                 .await
                 .map_err(|_| format!("no new session in {pane} after the clear"))
         }
-        Stage::Pause => {
+        WaitFor::Pause => {
             tokio::time::sleep(daemon.submit_times.pause).await;
             Ok(())
         }
@@ -215,6 +231,6 @@ fn left_of(limit: Duration, since: i64) -> Duration {
 
 async fn new_session(submit: &Submit, old: &str) {
     while session_of(submit).await.is_none_or(|session| session == old) {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(POLL_INTERVAL).await;
     }
 }

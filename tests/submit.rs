@@ -132,6 +132,22 @@ fn submits_the_actions_and_then_the_full_prompt_after_the_turn() {
 }
 
 #[test]
+fn submits_the_requests_of_one_pane_in_their_order() {
+    let pane = Pane::new();
+    pane.write("idle", "");
+    pane.write("session", "old\n");
+    assert_eq!(pane.submit(&["--clear", "old"], "first").code, 0);
+    pane.wait_for_prompts(1);
+    assert_eq!(pane.submit(&["rename x"], "second").code, 0);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!(pane.prompts(), ["/clear old"]);
+
+    pane.write("session", "new\n");
+
+    assert_eq!(pane.wait_for_prompts(4), ["/clear old", "first", "/rename x", "second"]);
+}
+
+#[test]
 fn submits_the_actions_with_no_prompt() {
     let pane = Pane::new();
     pane.write("idle", "");

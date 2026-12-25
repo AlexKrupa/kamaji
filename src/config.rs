@@ -785,7 +785,7 @@ impl Config {
         parse(merge(defaults_table(), file), Path::new("")).unwrap()
     }
 
-    /// The defaults with the workflow of the README.
+    /// The defaults with the workflow of the tests.
     pub fn with_workflow() -> Config {
         let file: toml::Table = include_str!("../tests/support/workflow.toml").parse().unwrap();
         parse(merge(defaults_table(), file), Path::new("")).unwrap()

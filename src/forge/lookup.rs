@@ -5,16 +5,21 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{Call, ForgeError, api_pages, args, project_of_url, remote_url, uri_encode};
+use super::{Call, ForgeError, api_pages, args, project_ref_of, uri_encode};
 
 #[derive(Deserialize)]
-struct Iid {
-    iid: u64,
+pub struct OpenPr {
+    pub iid: u64,
+    pub title: String,
+    pub web_url: String,
 }
 
 pub async fn lookup_pr(repo: &Path, branch: &str) -> Result<Option<u64>, ForgeError> {
-    let remote = remote_url(repo).ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
-    let project = uri_encode(&project_of_url(&remote));
+    let prs = open_prs(repo, &project_ref_of(repo)?, branch).await?;
+    Ok(prs.first().map(|pr| pr.iid))
+}
+
+pub async fn open_prs(repo: &Path, project: &str, branch: &str) -> Result<Vec<OpenPr>, ForgeError> {
     let path = format!(
         "projects/{project}/merge_requests?source_branch={}&state=opened",
         uri_encode(branch)
@@ -23,6 +28,5 @@ pub async fn lookup_pr(repo: &Path, branch: &str) -> Result<Option<u64>, ForgeEr
         dir: repo.to_path_buf(),
         args: args(&[&path]),
     };
-    let prs: Vec<Iid> = api_pages(call).await?;
-    Ok(prs.first().map(|pr| pr.iid))
+    api_pages(call).await
 }

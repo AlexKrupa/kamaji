@@ -32,7 +32,7 @@ Findings of a first triage:
 {note}"""
 "#;
 
-/// The kinds and phases of the README.
+/// Kinds and phases with each property of a phase.
 pub const WORKFLOW: &str = include_str!("workflow.toml");
 
 const FAKE_GLAB: &str = r##"#!/bin/sh

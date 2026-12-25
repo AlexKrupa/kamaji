@@ -271,6 +271,7 @@ async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {
     summary::fetch_summary(&project, &uri_encode(&project), &args).await
 }
 
+/// The project of the repo, as a part of an API path.
 fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
     let remote = tokio::task::block_in_place(|| remote_url(repo))
         .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
@@ -566,6 +567,10 @@ struct Job {
     failure_reason: Option<String>,
 }
 
+fn failed_jobs_path(project: &str, pipeline: &str) -> String {
+    format!("projects/{project}/pipelines/{pipeline}/jobs?scope[]=failed&per_page=100")
+}
+
 /// Call this before the state is saved, so that a failed call gives the events again.
 pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> Result<Vec<Event>, ForgeError> {
     let mut calls = Vec::new();
@@ -575,8 +580,7 @@ pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>)
             _ => None,
         };
         if let Some(id) = failed {
-            let path = format!("projects/{project}/pipelines/{id}/jobs?scope[]=failed&per_page=100");
-            calls.push((index, path));
+            calls.push((index, failed_jobs_path(project, id)));
         }
     }
     let tasks = calls

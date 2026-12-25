@@ -216,6 +216,22 @@ fn pr_fetch_moves_the_files_of_the_worktree_that_has_the_branch() {
 }
 
 #[test]
+fn pr_fetch_changes_nothing_when_the_branch_is_at_the_remote_tip() {
+    let (env, other) = fetch_env();
+    let linked = env.dir.join("linked");
+    env.git(&env.repo, &["worktree", "add", "-q", "../linked", "ABC-1/foo"]);
+    let tip = push_commit(&env, &other);
+    env.git(&linked, &["pull", "-q", "--ff-only", "origin", "ABC-1/foo"]);
+    // git refuses to move a branch whose worktree folder is gone.
+    std::fs::remove_dir_all(&linked).unwrap();
+
+    let run = watchd(&env, &["pr", "fetch", "ABC-1/foo"]);
+
+    assert_eq!((run.code, run.err.as_str()), (0, ""));
+    assert_eq!(head_of(&env, "ABC-1/foo"), tip);
+}
+
+#[test]
 fn pr_fetch_keeps_local_commits_on_top_of_the_remote_tip() {
     let (env, _) = fetch_env();
     env.git(&env.repo, &["switch", "-q", "ABC-1/foo"]);

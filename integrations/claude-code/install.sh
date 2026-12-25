@@ -16,7 +16,7 @@ fi
 
 source "$here/install-lib.sh"
 
-link_skills "$root" "skills/*/"
+link_skills "$root"
 
 marketplace="$(jq -r .name "$root/integrations/.claude-plugin/marketplace.json")"
 add_marketplace "$marketplace" "$root/integrations"
