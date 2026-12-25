@@ -9,12 +9,12 @@ GitLab-specific files use GitLab words.
 
 ## Program
 
-| Term     | Definition                                                                                   |
-| -------- | -------------------------------------------------------------------------------------------- |
-| `kamaji` | The program. One binary with the daemon, the forge checks, and the client commands.          |
-| daemon   | The one long-running `kamaji daemon` process for each user. It does all the work.            |
-| client   | A process of any other `kamaji` command. It sends one request to the daemon. Code-only term. |
-| forge    | The server that hosts the repo, its pull requests, and its CI. GitLab now.                   |
+| Term     | Definition                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kamaji` | The program. One binary with the daemon, the forge checks, and the client commands.                                                        |
+| daemon   | The one long-running `kamaji daemon` process for each user. It does all the work.                                                          |
+| client   | A process of any other `kamaji` command. It sends one request to the daemon. Code-only term.                                               |
+| forge    | The server that hosts the repo, its pull requests, and its CI. GitLab is the one supported forge now. A repo on another one uses only git. |
 
 ## Agents and sessions
 

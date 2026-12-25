@@ -6,7 +6,7 @@ kamaji is one binary with three parts:
   a Unix socket and print the answer. The first client starts the daemon.
 - Daemon: one process for each user. It is the only writer of the state files.
 - Forge: the checks of the forge, behind the `Forge` trait. Each forge has its own implementation,
-  which runs the CLI of the forge, for example `glab`.
+  which runs the CLI of the forge, for example `glab`, and tells which repos it can serve.
 
 ```mermaid
 flowchart LR
@@ -34,7 +34,8 @@ and no multiplexer.
   for conflicts with the trunk, computes the phases, and starts watches.
 - Forge round, one loop for each repo: fetches origin, fast-forwards the main worktree, finds the
   PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
-  live agent, because a fetch can ask to unlock the SSH key.
+  live agent, because a fetch can ask to unlock the SSH key. For a repo with no supported forge, the
+  round does only the git part.
 - Realtime socket: an event of a watched PR only starts a forge round. The rounds are the one source
   of events.
 

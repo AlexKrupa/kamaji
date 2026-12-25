@@ -148,6 +148,13 @@ design spec that the user approved.
   with no notes for that MR and writes one `notice` event:
   `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.` The MR keeps
   its saved state, and the next check fetches its notes again.
+- W3.24 (spec) Each managed repo has a supported forge or none. It has none if its remote (`origin`,
+  else the first remote) has no host, or if the host has `github` in its name, in any case. Each
+  other host is GitLab.
+- W3.25 (spec) For a repo with no supported forge, the daemon uses only git and makes no GitLab call.
+  The fetch, the fast-forward, and the conflict test go on, and a hub watch stays live and gets their
+  events. Each start of the managed loop logs `no supported forge (<reason>): git only`. The reason
+  is the host or `no remote host`. A changed remote URL counts from the next forge round.
 
 ## W4 Errors, sleep, and network
 

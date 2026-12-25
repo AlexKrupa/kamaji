@@ -1314,8 +1314,7 @@ impl Daemon {
         self.notice(slug, repo, text).await;
     }
 
-    async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str) -> CheckEnd {
-        let (targets, skip) = self.round_targets(repo, slug).await;
+    async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str, targets: Vec<Target>, skip: Vec<u64>) -> CheckEnd {
         let round = self.dirs.rounds().join(format!("{slug}-{}", now_seconds()));
         let _ = std::fs::create_dir_all(&round);
         let cache = Arc::new(self.round_cache(repo, slug, &targets, round.clone()).await);
@@ -1395,6 +1394,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
     daemon.log(&slug, "", &format!("managed loop start: {}", repo.display()));
     let host = host(&repo);
     let mut no_trunk_logged = false;
+    let mut logged_reason = None;
     loop {
         if daemon.stopping() || !daemon.is_managed(&repo).await {
             break;
@@ -1427,8 +1427,21 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
             Some(_) => no_trunk_logged = false,
         }
-        daemon.lookups(&repo, &slug, trunk.as_deref()).await;
-        let mut round = daemon.forge_round(&repo, &slug).await;
+        let unsupported = block_in_place(|| daemon.forge.unsupported(&repo));
+        if unsupported != logged_reason {
+            if let Some(reason) = &unsupported {
+                daemon.log(&slug, "", &format!("no supported forge ({reason}): git only"));
+            }
+            logged_reason = unsupported.clone();
+        }
+        let (targets, skip) = match unsupported {
+            None => {
+                daemon.lookups(&repo, &slug, trunk.as_deref()).await;
+                daemon.round_targets(&repo, &slug).await
+            }
+            Some(_) => Default::default(),
+        };
+        let mut round = daemon.forge_round(&repo, &slug, targets, skip).await;
         round.active |= moved;
         if daemon.stopping() {
             break;

@@ -363,6 +363,11 @@ impl Kamaji {
         std::fs::write(self.events.join(format!("{key}.{suffix}")), text).unwrap();
     }
 
+    /// `reason` is the host, or another reason, as in the texts of the daemon.
+    pub fn no_forge(&self, reason: &str) {
+        std::fs::write(self.events.join("no-forge"), reason).unwrap();
+    }
+
     pub fn args(&self) -> String {
         std::fs::read_to_string(self.events.join("args")).unwrap_or_default()
     }

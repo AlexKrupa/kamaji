@@ -249,6 +249,10 @@ pub struct JobStatus {
 }
 
 pub trait Forge: Send + Sync {
+    /// None if the forge can serve the repo, else the reason, for example the host of the remote.
+    /// It runs git.
+    fn unsupported(&self, repo: &Path) -> Option<String>;
+
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_>;
 
     fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_>;
@@ -279,6 +283,12 @@ pub struct Gitlab {
 }
 
 impl Forge for Gitlab {
+    fn unsupported(&self, repo: &Path) -> Option<String> {
+        // A repo that git cannot read counts as supported: the check gives its error.
+        git(repo, &["remote"])?;
+        unsupported_remote(remote_url(repo).as_deref())
+    }
+
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
         Box::pin(async move {
             let result = match preflight(args, &self.dirs, cache).await {
@@ -492,6 +502,20 @@ pub fn split_remote(url: &str) -> Option<(&str, &str)> {
     }
     let (host, path) = rest.split_once(':')?;
     (!host.is_empty()).then_some((host, path))
+}
+
+/// A self-managed GitLab can have any host. The `github` rule also covers GitHub Enterprise and the
+/// SSH aliases of GitHub.
+fn unsupported_remote(url: Option<&str>) -> Option<String> {
+    let host = url
+        .filter(|url| !url.starts_with("file://"))
+        .and_then(split_remote)
+        .map(|(host, _)| host);
+    match host {
+        Some(host) if host.to_ascii_lowercase().contains("github") => Some(host.to_string()),
+        Some(_) => None,
+        None => Some("no remote host".to_string()),
+    }
 }
 
 pub fn project_of_url(url: &str) -> String {
@@ -743,6 +767,30 @@ mod tests {
             Some(("gitlab.example.com", "g/a.git"))
         );
         assert_eq!(split_remote("/tmp/repo"), None);
+    }
+
+    #[test]
+    fn a_remote_on_github_or_with_no_host_is_unsupported() {
+        let no_host = Some("no remote host");
+        for (url, reason) in [
+            (Some("https://gitlab.com/g/a.git"), None),
+            (Some("ssh://git@gitlab.com:22/g/a.git"), None),
+            (Some("git@gitlab.com:g/a.git"), None),
+            (Some("https://code.example.com/g/a.git"), None),
+            (Some("git@code.example.com:github/a.git"), None),
+            (Some("https://github.com/me/a.git"), Some("github.com")),
+            (Some("ssh://git@github.com/me/a.git"), Some("github.com")),
+            (Some("git@GitHub.com:me/a.git"), Some("GitHub.com")),
+            (Some("https://github.example.com/me/a.git"), Some("github.example.com")),
+            (Some("git@github.com-work:me/a.git"), Some("github.com-work")),
+            (Some("/x/a.git"), no_host),
+            (Some("../a.git"), no_host),
+            (Some("file:///x/a.git"), no_host),
+            (Some("file://localhost/x/a.git"), no_host),
+            (None, no_host),
+        ] {
+            assert_eq!(unsupported_remote(url).as_deref(), reason, "{url:?}");
+        }
     }
 
     #[test]

@@ -18,6 +18,9 @@
 //!
 //! The file `notice` gives notice texts: a check takes its first line and records it in the round.
 //!
+//! The file `no-forge` has the reason why the forge serves no repo. With no such file, it serves each
+//! repo.
+//!
 //! In a full round, a check adds a `full` line to `args` before its own line.
 
 use std::path::{Path, PathBuf};
@@ -136,6 +139,10 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
+    fn unsupported(&self, _repo: &Path) -> Option<String> {
+        std::fs::read_to_string(self.dir.join("no-forge")).ok()
+    }
+
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
         Box::pin(async move {
             cache.summary()?;

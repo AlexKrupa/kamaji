@@ -1399,3 +1399,50 @@ fn a_state_file_of_a_merged_branch_from_an_older_version_becomes_done_with_no_gi
     wait_phase(&w, &wt, "done");
     end(follow);
 }
+
+#[test]
+fn a_hub_with_no_supported_forge_stays_live_and_gets_the_trunk_with_no_forge_call() {
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
+    w.no_forge("github.com");
+    std::fs::write(w.events.join("summary.err"), "other\n404 Project Not Found\n").unwrap();
+    let (pusher, work) = origin(&w);
+    let wt = w.env.dir.join("wt");
+    w.env
+        .git(&work, &["worktree", "add", "-q", "-b", "a", wt.to_str().unwrap()]);
+    let follow = w.follower(&w.env.dir);
+    watch_in(&w, &work);
+
+    w.managed_rounds(7);
+    push(&w, &pusher, "two");
+    let pulled = wait_for(10, || head(&w, &work) == head(&w, &pusher));
+
+    assert!(pulled, "{}", w.log());
+    assert_eq!(w.args(), "", "no forge call");
+    assert!(w.has_watch("work"), "{}", w.log());
+    assert_eq!(
+        w.log_count("no supported forge (github.com): git only"),
+        1,
+        "{}",
+        w.log()
+    );
+    end(follow);
+}
+
+#[test]
+fn a_repo_on_github_gets_no_glab_call() {
+    let mut w = Kamaji::with_gitlab_forge();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
+    let url = "git@github.com:me/app.git";
+    w.env.git(&w.env.repo, &["remote", "set-url", "origin", url]);
+    let wt = review_worktree(&w, "b");
+    let follow = w.follower(&w.env.dir);
+    w.client_in(&wt, &["status"]);
+
+    assert!(wait_for(5, || !w.worktree_state(&wt).is_null()), "{}", w.log());
+    w.managed_rounds(3);
+
+    assert_eq!(w.env.calls(), "");
+    assert_eq!(w.log_count("no supported forge (github.com): git only"), 1);
+    end(follow);
+}
