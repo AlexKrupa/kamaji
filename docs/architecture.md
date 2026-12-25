@@ -10,8 +10,8 @@ kamaji is one binary with three parts:
 
 ```mermaid
 flowchart LR
-  hooks["Claude Code hooks"] -->|"run"| wait["kamaji wait"]
-  followers["Band, herdr, Rex"] -->|"run"| follow["kamaji follow"]
+  hooks["Harness hooks"] -->|"run"| wait["kamaji wait"]
+  followers["Band, sidebar, notifications"] -->|"run"| follow["kamaji follow"]
   wait <-->|"socket"| daemon["kamaji daemon"]
   follow <-->|"socket"| daemon
   daemon -->|"runs"| git["git, git-spice"]

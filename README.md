@@ -1,40 +1,45 @@
 # kamaji
 
-kamaji is a macOS daemon that watches your git repos and their pull requests, and wakes your Claude
-Code sessions when something happens: a comment, a failed pipeline, an approval, a conflict.
+kamaji is a macOS daemon that watches your git repos and their pull requests, and wakes your agent
+sessions when something happens: a comment, a failed pipeline, an approval, a conflict.
 In a hub session, it also starts agents, for example for a review request or a failed trunk job.
 
 ```mermaid
 flowchart LR
   daemon["kamaji daemon"] -->|"reads"| forge[("Forge")]
   daemon -->|"reads"| repos[("Repos and worktrees")]
-  daemon -->|"wakes"| sessions["Claude Code sessions"]
-  daemon -->|"starts"| agents["Agents in herdr or Rex"]
+  daemon -->|"wakes"| sessions["Agent sessions"]
+  daemon -->|"starts"| agents["New agents"]
   daemon -->|"notifies"| you["You"]
 ```
 
 ## Install
 
-You need cargo, bash 5, jq, git, git-spice, herdr or Rex, and the CLI of your forge. `~/.local/bin`
-must be on `PATH`.
-
-| Forge  | CLI    | Status    |
-| ------ | ------ | --------- |
-| GitLab | `glab` | Supported |
-| GitHub |        | Planned   |
+You need cargo, bash 5, jq, git, git-spice, and a forge, a harness, and a multiplexer of the table
+below. `~/.local/bin` must be on `PATH`.
 
 ```sh
 git clone https://github.com/AlexKrupa/kamaji.git
 cd kamaji
-./build.sh                                   # Installs ~/.local/bin/kamaji
-integrations/claude-code/install.sh          # Installs the skills and the Claude Code plugin
-herdr plugin link "$PWD/integrations/herdr"  # Only with herdr
+./build.sh  # Installs ~/.local/bin/kamaji
 ```
+
+Then install the integrations of your harness and your multiplexer. Their READMEs have the steps.
 
 Keep the clone: the program uses its scripts and skills. If you move it, do all the steps again.
 
-To update, run `git pull`, `./build.sh`, and `integrations/claude-code/install.sh`. A running daemon
+To update, run `git pull`, `./build.sh`, and the install step of your harness. A running daemon
 restarts with the new program.
+
+## Supported tools
+
+| Type        | Tool                                              | Use                                                  |
+| ----------- | ------------------------------------------------- | ---------------------------------------------------- |
+| Forge       | GitLab                                            | PRs and pipelines, through `glab`                    |
+| Forge       | GitHub                                            | Planned                                              |
+| Harness     | [Claude Code](integrations/claude-code/README.md) | Wakes sessions, and shows the watch above the prompt |
+| Multiplexer | [herdr](integrations/herdr/README.md)             | Workspaces of agents, notifications, sidebar         |
+| Multiplexer | [Rex](integrations/rex/README.md)                 | Workspaces of agents, notifications                  |
 
 ## Configure
 
@@ -61,7 +66,7 @@ placeholder = "ABC-0"     # The ticket id of work with no ticket. The debug agen
 
 ## Use
 
-In Claude Code:
+In an agent session:
 
 - `/work <ticket, branch, or PR>` starts work in its own worktree with its own agent.
 - `/hub` in the main worktree shows the forge events of the repo and starts agents. `/hub manual`
@@ -76,14 +81,6 @@ kamaji rows              # What the watch of this worktree shows
 kamaji config get <key>  # One config value
 kamaji --help            # All commands
 ```
-
-## Integrations
-
-- [Claude Code](integrations/claude-code/README.md): wakes sessions and draws the watch above the
-  prompt.
-- [herdr](integrations/herdr/README.md): notifications, and the state of each workspace in the
-  sidebar.
-- [Rex](integrations/rex/README.md): notifications.
 
 ## Docs
 

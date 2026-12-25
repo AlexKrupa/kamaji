@@ -29,13 +29,13 @@ list of names.
 ## Exit codes
 
 0 is success and 1 is an error. The header of a script has its other codes. The exceptions of the
-commands, and the code that wakes Claude:
+commands, and the code that wakes an agent:
 
-| Command                            | Codes                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------ |
-| `kamaji check`                     | 4 network, 5 permanent error                                                   |
+| Command                            | Codes                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `kamaji check`                     | 4 network, 5 permanent error                                                      |
 | `kamaji pr`, `kamaji pipeline`     | 2 no open PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network |
-| `integrations/claude-code/wait.sh` | 2 wakes Claude                                                                 |
+| `integrations/claude-code/wait.sh` | 2 wakes the agent                                                                 |
 
 ## Format changes
 

@@ -14,7 +14,8 @@ A session gets its watch when the rule of its worktree role applies:
 | `bot`    | `/work` on a bot PR, or the `bump` route                       | The PR is open                 |
 | `hub`    | `/hub` in the main worktree                                    | At once, only for that session |
 
-The daemon finds a PR through git-spice. For a branch with no git-spice PR, it asks the forge one time.
+The daemon finds a PR through git-spice. For a branch with no git-spice PR, it asks the forge one
+time.
 
 If you become an assignee of a `theirs` or `bot` PR, its role changes to `mine`, until you are no
 longer one.
@@ -24,16 +25,16 @@ longer one.
 `kamaji status` prints one line for each watch: key, role, PRs, `live` or `away`, and the count of
 waiting events. If your watch is not there, look for the cause:
 
-| Cause                                                                  | Fix                                                            |
-| ---------------------------------------------------------------------- | -------------------------------------------------------------- |
-| The work has no open PR                                                | Open one.                                                      |
-| git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12", with the number of the PR.                    |
-| You stopped the watch, or an error ended it                            | Say "watch". It removes the stop mark.                         |
-| The worktree has no role, because `/work` did not make it              | Say "watch". The worktree gets its role from the watch.        |
-| The daemon does not know the repo                                      | Run `kamaji rows` in the repo, then start a new turn.          |
-| Another live session has a watch in the worktree                       | Use that session, or say "watch" here to take the watch.       |
-| The session is in a different folder                                   | Start the session in the worktree.                             |
-| The plugin is not installed                                            | Run `integrations/claude-code/install.sh`, then a new session. |
+| Cause                                                                  | Fix                                                                   |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| The work has no open PR                                                | Open one.                                                             |
+| git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12", with the number of the PR.                           |
+| You stopped the watch, or an error ended it                            | Say "watch". It removes the stop mark.                                |
+| The worktree has no role, because `/work` did not make it              | Say "watch". The worktree gets its role from the watch.               |
+| The daemon does not know the repo                                      | Run `kamaji rows` in the repo, then start a new turn.                 |
+| Another live session has a watch in the worktree                       | Use that session, or say "watch" here to take the watch.              |
+| The session is in a different folder                                   | Start the session in the worktree.                                    |
+| The integration of your harness is not installed                       | [Install it](../README.md#supported-tools), then start a new session. |
 
 The daemon log is `~/.local/state/kamaji/kamaji.log`.
 
@@ -42,7 +43,7 @@ The daemon log is `~/.local/state/kamaji/kamaji.log`.
 ```mermaid
 sequenceDiagram
   participant Session
-  participant Hook as Plugin hook
+  participant Hook as Harness hook
   participant Daemon
   Session->>Hook: the turn ends
   Hook->>Daemon: kamaji wait
@@ -69,8 +70,8 @@ A watch ends in these cases:
 - The session does not come back, or the worktree is gone.
 - You say "stop watch". This sets a stop mark on the work: the daemon starts no watch for it until
   you say "watch".
-- The forge gives a permanent error, or 5 other errors in a row. This also sets the stop mark. Network
-  errors do not count.
+- The forge gives a permanent error, or 5 other errors in a row. This also sets the stop mark.
+  Network errors do not count.
 - Another session takes the watch. The first session gets a `replaced` event.
 
 ## Automatic actions of the hub
