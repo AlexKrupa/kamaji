@@ -496,11 +496,12 @@ pub fn split_remote(url: &str) -> Option<(&str, &str)> {
         let host = host.split(':').next().unwrap_or_default();
         return (!host.is_empty()).then_some((host, path));
     }
-    let (user, rest) = url.split_once('@')?;
-    if user.is_empty() || user.contains(['/', ':']) {
-        return None;
-    }
-    let (host, path) = rest.split_once(':')?;
+    // As in git, a slash before the first colon makes it a local path, and `helper::address` has no
+    // host.
+    let (authority, path) = url
+        .split_once(':')
+        .filter(|(start, path)| !start.contains('/') && !path.starts_with(':'))?;
+    let host = authority.split_once('@').map_or(authority, |(_, host)| host);
     (!host.is_empty()).then_some((host, path))
 }
 
@@ -766,7 +767,10 @@ mod tests {
             split_remote("git@gitlab.example.com:g/a.git"),
             Some(("gitlab.example.com", "g/a.git"))
         );
-        assert_eq!(split_remote("/tmp/repo"), None);
+        assert_eq!(split_remote("gitlab-work:g/a.git"), Some(("gitlab-work", "g/a.git")));
+        for url in ["/tmp/repo", "../repo", "./a:b", "/tmp/me@x:y", "helper::region://a"] {
+            assert_eq!(split_remote(url), None, "{url}");
+        }
     }
 
     #[test]
@@ -776,6 +780,7 @@ mod tests {
             (Some("https://gitlab.com/g/a.git"), None),
             (Some("ssh://git@gitlab.com:22/g/a.git"), None),
             (Some("git@gitlab.com:g/a.git"), None),
+            (Some("gitlab-work:g/a.git"), None),
             (Some("https://code.example.com/g/a.git"), None),
             (Some("git@code.example.com:github/a.git"), None),
             (Some("https://github.com/me/a.git"), Some("github.com")),
