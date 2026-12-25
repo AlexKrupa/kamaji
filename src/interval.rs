@@ -31,6 +31,9 @@ pub fn is_network_error(stderr: &str) -> bool {
     NETWORK_ERRORS.iter().any(|pattern| stderr.contains(pattern))
 }
 
+/// Short, so that a caller can end a wait in seconds.
+pub const INTERVAL_STEP: Duration = Duration::from_secs(2);
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum IntervalEnd {
     Done,

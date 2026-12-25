@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod forge;
 mod glab;
 mod interval;
+mod job;
 mod key;
 mod local;
 mod next_phase;

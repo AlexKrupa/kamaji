@@ -31,8 +31,8 @@ use crate::core::worktrees::{
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
 use crate::forge::summary::{Summary, SummaryArgs, prune_details};
-use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, split_remote};
-use crate::interval::{IntervalEnd, elapse};
+use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_host};
+use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, file_time, follow_head,
@@ -51,8 +51,6 @@ use crate::workspaces::{Workspaces, workspaces_of};
 
 const LOCK_FD: &str = "KAMAJI_LOCK_FD";
 const SOCKET_FD: &str = "KAMAJI_SOCKET_FD";
-/// Short, so that a poke or a stop gets an answer in seconds.
-pub(crate) const INTERVAL_STEP: Duration = Duration::from_secs(2);
 
 fn env_seconds(name: &str, default: u64) -> u64 {
     std::env::var(name)
@@ -508,7 +506,7 @@ impl Daemon {
             Ok(events) => Ok(self.mark_pushes(&target, events).await),
             Err(ForgeError::Network(text)) => Err(ForgeError::Network(text)),
             // Some errors of an outage have no network text, for example a failed `glab auth status`.
-            Err(error) => match online(host(&target.repo).as_deref()).await {
+            Err(error) => match online(remote_host(&target.repo).as_deref()).await {
                 true => Err(error),
                 false => Err(ForgeError::Network(error.message().to_string())),
             },
@@ -1360,7 +1358,7 @@ impl Daemon {
 impl Daemon {
     /// A failed summary keeps the subscriptions of the last round.
     async fn follow_cable(&self, repo: &Path, slug: &str, cache: &PrCache) {
-        let (Ok(summary), Some(host)) = (cache.summary(), host(repo)) else {
+        let (Ok(summary), Some(host)) = (cache.summary(), remote_host(repo)) else {
             return;
         };
         self.cables.update(repo, &host, slug, summary).await;
@@ -1383,16 +1381,9 @@ fn hub_target(slug: &str, repo: &Path) -> Target {
     }
 }
 
-fn host(repo: &Path) -> Option<String> {
-    block_in_place(|| remote_url(repo))
-        .as_deref()
-        .and_then(split_remote)
-        .map(|(host, _)| host.to_string())
-}
-
 async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Arc<Notify>) {
     daemon.log(&slug, "", &format!("managed loop start: {}", repo.display()));
-    let host = host(&repo);
+    let host = remote_host(&repo);
     let mut no_trunk_logged = false;
     let mut logged_reason = None;
     loop {

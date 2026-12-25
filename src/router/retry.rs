@@ -1,16 +1,16 @@
 //! The retry count is in the hub state, so that it stays after a daemon restart.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use super::{Routing, is_runner_failure};
 use crate::core::worktrees::Target;
-use crate::daemon::{Daemon, INTERVAL_STEP};
+use crate::daemon::Daemon;
 use crate::forge::event::{Event, EventKind, FailedJob};
-use crate::forge::{ForgeError, JobState, JobStatus, remote_url, split_remote};
-use crate::interval::{IntervalEnd, elapse};
-use crate::platform::{full_wake, now_seconds, online};
+use crate::forge::{JobState, remote_host};
+use crate::job::{Wait, WaitContext, WaitEnd, wait};
+use crate::platform::{now_seconds, online};
 use crate::report::{Add, AddSection, ReportInput};
 
 pub struct Retry {
@@ -56,9 +56,18 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             .set_retry_count(&target.slug, &count_key, count + 1);
         let text = format!("{branch}: job {name} retried (runner failure), {} of 2", count + 1);
         add_row(&daemon, &target, text, &url).await;
-        let status = match wait(&daemon, &target, new.id).await {
+        let context = DaemonWait {
+            daemon: &daemon,
+            repo: &target.repo,
+            host: remote_host(&target.repo),
+        };
+        let times = Wait {
+            interval: daemon.retry_interval,
+            timeout: daemon.retry_timeout,
+        };
+        let status = match wait(&*daemon.forge, &target.repo, &new, times, &context).await {
             WaitEnd::Finished(status) => status,
-            WaitEnd::Timeout => {
+            WaitEnd::Timeout(_) => {
                 return add_row(
                     &daemon,
                     &target,
@@ -67,7 +76,8 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
                 )
                 .await;
             }
-            WaitEnd::Failed(text) => {
+            WaitEnd::Failed(error) => {
+                let text = error.message().trim_end();
                 return add_row(&daemon, &target, format!("{branch}: job {name}: {text}"), &url).await;
             }
             WaitEnd::Stopped => {
@@ -105,55 +115,23 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
     }
 }
 
-enum WaitEnd {
-    Finished(JobStatus),
-    Timeout,
-    Failed(String),
-    Stopped,
+struct DaemonWait<'a> {
+    daemon: &'a Daemon,
+    repo: &'a Path,
+    host: Option<String>,
 }
 
-async fn wait(daemon: &Daemon, target: &Target, job_id: u64) -> WaitEnd {
-    let remote = tokio::task::block_in_place(|| remote_url(&target.repo));
-    let host = remote.as_deref().and_then(split_remote).map(|(host, _)| host);
-    let mut waited = Duration::ZERO;
-    loop {
-        let end = elapse(daemon.retry_interval, INTERVAL_STEP, now_seconds, |step| async move {
-            tokio::time::sleep(step).await;
-            // A stop ends the interval: the stop of the daemon waits for this task.
-            (daemon.stopping(), full_wake().await)
-        })
-        .await;
-        if daemon.stopping() {
-            return WaitEnd::Stopped;
-        }
-        // Sleep time does not count.
-        if end == IntervalEnd::Asleep {
-            if !daemon.wait_network(&target.repo, host).await {
-                return WaitEnd::Stopped;
-            }
-            continue;
-        }
-        match daemon.forge.job(target.repo.clone(), job_id).await {
-            Ok(status) => match status.status {
-                JobState::Passed | JobState::Failed | JobState::Canceled | JobState::Skipped => {
-                    return WaitEnd::Finished(status);
-                }
-                JobState::Pending | JobState::Running => {}
-            },
-            // A network outage does not count, but an error with the network up does, as for HTTP 502.
-            Err(ForgeError::Network(_)) if !online(host).await => {
-                if !daemon.wait_network(&target.repo, host).await {
-                    return WaitEnd::Stopped;
-                }
-                continue;
-            }
-            Err(ForgeError::Network(_)) => {}
-            Err(error) => return WaitEnd::Failed(error.message().trim_end().to_string()),
-        }
-        waited += daemon.retry_interval;
-        if waited >= daemon.retry_timeout {
-            return WaitEnd::Timeout;
-        }
+impl WaitContext for DaemonWait<'_> {
+    fn stopping(&self) -> bool {
+        self.daemon.stopping()
+    }
+
+    async fn online(&self) -> bool {
+        online(self.host.as_deref()).await
+    }
+
+    async fn wait_network(&self) -> bool {
+        self.daemon.wait_network(self.repo, self.host.as_deref()).await
     }
 }
 

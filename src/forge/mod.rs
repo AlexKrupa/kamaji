@@ -532,7 +532,7 @@ fn git_ok(repo: &Path, args: &[&str]) -> bool {
     git(repo, args).is_some()
 }
 
-pub fn remote_url(repo: &Path) -> Option<String> {
+fn remote_url(repo: &Path) -> Option<String> {
     git(repo, &["remote", "get-url", &remote_name(repo)?])
 }
 
@@ -543,7 +543,13 @@ fn remote_name(repo: &Path) -> Option<String> {
     origin.or_else(|| remotes.lines().next()).map(str::to_string)
 }
 
-pub fn split_remote(url: &str) -> Option<(&str, &str)> {
+/// None for a local remote.
+pub fn remote_host(repo: &Path) -> Option<String> {
+    let url = tokio::task::block_in_place(|| remote_url(repo))?;
+    split_remote(&url).map(|(host, _)| host.to_string())
+}
+
+fn split_remote(url: &str) -> Option<(&str, &str)> {
     if let Some((scheme, rest)) = url.split_once("://")
         && !scheme.is_empty()
         && scheme.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'+')

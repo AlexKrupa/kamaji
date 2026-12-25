@@ -8,7 +8,8 @@
 //! Each check adds its arguments as one line to `args`.
 //!
 //! A job retry reads the new job from `retry-<id>.json` and adds `retry <id>` to `args`. A job
-//! status call takes the first line of `job-<id>.json`, and the last line stays.
+//! status call takes the first line of `job-<id>.json`, and the last line stays. A line
+//! `network <text>` gives a network error.
 //!
 //! A summary fetch reads the `Summary` of `summary.json`, also the MR ids and the project id of
 //! the realtime socket. Else, `summary.err` gives an error: its first line is `network` or `other`,
@@ -88,6 +89,9 @@ impl FakeForge {
         let first = lines.first().copied().unwrap_or_default();
         if lines.len() > 1 {
             let _ = std::fs::write(&path, lines[1..].join("\n"));
+        }
+        if let Some(text) = first.strip_prefix("network ") {
+            return Err(ForgeError::Network(text.to_string()));
         }
         serde_json::from_str(first).map_err(|error| ForgeError::Other(format!("{file}: {error}")))
     }
