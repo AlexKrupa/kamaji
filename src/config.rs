@@ -779,7 +779,7 @@ fn defaults_table() -> toml::Table {
 
 #[cfg(test)]
 impl Config {
-    /// The defaults with an agent for each built-in route, as in the user file of the README.
+    /// The defaults with an agent for each built-in route, as in the user file of `docs/config.md`.
     pub fn with_agents() -> Config {
         let file: toml::Table = tests::AGENTS.parse().unwrap();
         parse(merge(defaults_table(), file), Path::new("")).unwrap()

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 pub const URL: &str = "https://gitlab.example.com/group/sub/app/-/merge_requests";
 pub const PIPELINES: &str = "https://gitlab.example.com/group/sub/app/-/pipelines";
 
-/// The agent of each built-in route, as in the user file of the README.
+/// The agent of each built-in route, as in the user file of `docs/config.md`.
 pub const ROUTES: &str = r#"[routes.review]
 skill = "review-pr"
 args = "{url}"

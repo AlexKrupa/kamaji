@@ -1,0 +1,48 @@
+# Development
+
+Read [REQUIREMENTS.md](../REQUIREMENTS.md) for the behaviors, and use the terms of
+[GLOSSARY.md](../GLOSSARY.md).
+
+## Build
+
+`build.sh` installs the release binary to `~/.local/bin/kamaji`, and your running daemon restarts
+with it. The binary contains the path of the clone and `defaults.toml`. `KAMAJI_ROOT` overrides the
+path. The [sample](../sample/README.md) tries a change with no effect on your real daemon.
+
+## Tests
+
+| Command                                       | Runs                                          |
+| --------------------------------------------- | --------------------------------------------- |
+| `make check`                                  | Format, clippy, and all Rust tests            |
+| `./test.sh <filter>`                          | The Rust tests with a matching name           |
+| `bash <script>.test.sh`                       | The test of one shell script                  |
+| `cd integrations/herdr && bash tests/test.sh` | The tests of the herdr plugin                 |
+| `claude plugin test integrations/claude-code` | The tests of the band                         |
+| `./standalone.test.sh`                        | All shell tests, in a copy with an empty home |
+
+The daemon tests in `tests/` start real daemons with a fake forge and real git repos.
+
+`standalone.test.sh` also fails if a file depends on one personal setup. Outside the tests, do not
+write a path, a phase, a kind, or a skill of a setup: these come from the config. The script has the
+list of names.
+
+## Exit codes
+
+0 is success and 1 is an error. The header of a script has its other codes. The exceptions of the
+commands, and the code that wakes Claude:
+
+| Command                            | Codes                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| `kamaji check`                     | 4 network, 5 permanent error                                                   |
+| `kamaji pr`, `kamaji pipeline`     | 2 no open PR, 3 more than one open PR, 4 no `glab` or no permission, 5 network |
+| `integrations/claude-code/wait.sh` | 2 wakes Claude                                                                 |
+
+## Format changes
+
+There are no migrations and no second code path for an old format.
+
+- State files: if you change their format, increase `FORMAT_VERSION` in `src/persist.rs`. The new
+  daemon then deletes the state at its start. It keeps the forge state and the watches that it can
+  still read. A session with a deleted watch gets an error that tells it to run `kamaji watch`
+  again.
+- Socket and commands: the daemon answers an old client with an error.

@@ -1,0 +1,179 @@
+# Config
+
+kamaji merges three layers. A later layer replaces single keys of an earlier one:
+
+1. The built-in defaults: [defaults.toml](../defaults.toml)
+2. The user file: `~/.config/kamaji/config.toml`
+3. The project file: `.kamaji.toml` in the main checkout of the repo. Keep it out of git. A bare
+   repo has none.
+
+A custom route is the exception: the project file replaces the whole route.
+
+`kamaji config get <key> [--repo PATH]` prints one merged value, for example
+`kamaji config get routes.review.skill`. The daemon uses a changed file with no restart. If a file
+has an error, the daemon writes it to its log and keeps the last valid config.
+
+## Example
+
+```toml
+[routes.review]
+skill = "my-review"
+args = "{url}"
+
+[routes.debug]
+prompt = "Find why the trunk pipeline {url} fails. Triage: {note}"
+
+[routes.flaky]
+skill = "fix-flaky"
+args = "{url}"
+match = { label = "flaky" }
+
+[ticket]
+url = "https://acme.atlassian.net/browse/{id}"
+placeholder = "ABC-0"
+
+[workflow]
+instructions = "~/my-workflow/rules.md"
+theirs = ["review"]
+
+[kinds]
+change = ["design", "implement", "review"]
+problem = ["diagnose", "implement", "review"]
+
+[phases.design]
+skill = "my-design"
+approval = true
+folder = "specs"
+keep_after_end = true
+
+[phases.diagnose]
+approval = true
+
+[phases.implement]
+starts_on = "commit"
+
+[phases.review]
+skill = "my-review"
+folder = "reviews"
+newest_only = true
+pr_file = "*-pr-{number}-*.md"
+
+[artifacts.ticket-draft]
+folder = "tickets"
+```
+
+## General keys
+
+| Key                  | Default                      | Effect                                                                                                      |
+| -------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `artifacts.root`     | `~/.ai/{repo}`               | The folder of specs, reviews, and other files. `kamaji repo-name` prints `{repo}`.                          |
+| `bots.authors`       | `["renovate", "dependabot"]` | A PR is a bot PR if its author name contains one of these texts, in any case.                               |
+| `ticket.url`         | none                         | The link of a ticket id in a branch name. Variable: `{id}`.                                                 |
+| `ticket.placeholder` | none                         | The ticket id of work with no ticket. An agent that starts on a new branch needs it.                        |
+| `roles.mine.skill`   | none                         | The skill that fixes, restacks, and pushes your PRs. With none, the agent makes a normal commit and pushes. |
+| `skills.<name>`      | `<name>`                     | The skill that runs in place of the skill of a phase, for example a wrapper.                                |
+
+## Routes
+
+A route is a rule of the hub: an event, and the agent that it starts.
+
+| Route    | Starts when                                | Role     | Branch    |
+| -------- | ------------------------------------------ | -------- | --------- |
+| `review` | A person requests your review              | `theirs` | The PR    |
+| `bump`   | A bot opens a PR or requests your review   | `bot`    | The PR    |
+| `debug`  | A trunk job fails, not because of a runner | `mine`   | A new one |
+| Other    | Its `match` applies                        | `mine`   | A new one |
+
+A built-in route with no `skill` and no `prompt` is off.
+
+| Key      | Default                        | Effect                                                                                                      |
+| -------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `skill`  | none                           | The skill that the agent runs                                                                               |
+| `args`   | empty                          | The arguments of the skill                                                                                  |
+| `prompt` | none                           | The first prompt of the agent, in place of `skill` and `args`                                               |
+| `role`   | see above                      | `mine` or `bot`. A custom route with `bot` and a PR starts on the PR branch. Not allowed on `review`.       |
+| `ask`    | only for `debug`               | A question for the hub agent before the start (see [Asks](watches.md#asks)). `review` and `bump` ignore it. |
+| `notify` | `true` for `review` and `bump` | Shows "agent started" in place of the notification of the event                                             |
+| `match`  | none                           | The event of a custom route. Not allowed on a built-in route.                                               |
+
+Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, and `{note}`, the note
+of the answer to an ask. For a trunk job, `{url}` is the pipeline, `{branch}` is the trunk, and
+`{number}` and `{title}` are empty.
+
+### Match
+
+Use exactly one form:
+
+| Form                                               | Matches                                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `{ label = "flaky" }`                              | An open PR gets the label                                                         |
+| `{ comment = "^/fix", author = "anna" }`           | A regex in a comment. `author` is optional and exact.                             |
+| `{ trunk-job = "detekt*" }`                        | A failed trunk job. All failed jobs must match, else the `debug` route gets them. |
+| `{ branch = "renovate/major-*", author = "ren*" }` | A new PR of another person. One of the two is enough.                             |
+
+- In a glob, `*` matches any text, also `/`. Case counts.
+- Custom routes come before the built-in ones. If two match, the first name in the alphabet wins.
+- A route starts one time for each PR. A new route starts nothing for labels and PRs that the hub
+  already knows.
+- A `branch` or `author` route takes the whole PR: no `review` or `bump` agent starts for it.
+- With no `author`, each person who can comment can start the agent. A branch name also does not
+  prove who opened the PR.
+- The hub sees comments only on watched PRs and on PRs that you commented on in the last 14 days.
+
+## Kinds and phases
+
+A kind is a type of work with its phases in order. kamaji shows the current phase and tells the
+agent which phases come next. It does not enforce them. With no kinds, it shows only its own phases:
+`watching`, `stopped`, and `done`.
+
+| Key                     | Effect                                                                 |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `kinds.<kind>`          | The list of phases. The agent sets the kind with `kamaji kind <kind>`. |
+| `workflow.instructions` | The file with your method. The agent reads it before the first phase.  |
+| `workflow.theirs`       | The phases of a review of another person's PR, which has no kind       |
+
+Keys of `[phases.<name>]`, all optional:
+
+| Key                 | Effect                                                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `skill`             | The skill of the phase                                                                                                                    |
+| `approval`          | `true`: the agent stops after the phase and waits for you                                                                                 |
+| `starts_on`         | `"commit"`: your first commit starts the phase. One phase at most in each list.                                                           |
+| `folder`            | The folder below `artifacts.root`. The newest file gives the current phase.                                                               |
+| `scope`             | `"work"` (default) or `"branch"`: what a file belongs to                                                                                  |
+| `newest_only`       | `true`: only the newest file shows                                                                                                        |
+| `keep_after_end`    | `true`: the files still show after the work ends                                                                                          |
+| `task`, `done_task` | Regexes for the lines of tasks and done tasks. They give the progress, for example `3/7`.                                                 |
+| `pr_file`           | The file name of a review of PR `{number}`, a glob. Only for the phases of `workflow.theirs`. If the file exists, no review agent starts. |
+
+`[artifacts.<name>]` is a folder that belongs to no phase. It has `folder` (required), `scope`,
+`newest_only`, and `keep_after_end`.
+
+## Errors
+
+Most errors tell the file and the key. These need an explanation:
+
+- `needs exactly one of label, comment, ...`: a `match` has no form or two forms. Make two routes.
+- `kamaji has a built-in entry with this name`: `watching`, `stopped`, `done`, and `handoff` are
+  names of kamaji.
+- `<folder> is also the folder of <name>`: kamaji finds the phase of a file from its folder, so two
+  entries cannot share one. The folder `handoffs` is built in.
+- `unknown variable: {...}`: only the listed variables work, also in a `prompt`.
+
+## GitLab token
+
+kamaji uses the token of `glab`. A fine-grained token needs these Read permissions:
+
+| Permission    | Used for                          |
+| ------------- | --------------------------------- |
+| User          | Current user, to-dos, user events |
+| Project       | Project id, default branch        |
+| Merge Request | PR lists, summaries, counts       |
+| Work Item     | Comments, discussions, reactions  |
+| Todo          | To-dos                            |
+| Event         | User events                       |
+| Pipeline      | Pipelines and jobs                |
+| Label         | Labels                            |
+
+The realtime socket needs the scope `api` or `read_api`. Without it, kamaji still works, but events
+come only with the forge rounds.

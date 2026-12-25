@@ -2,10 +2,10 @@
 name: kamaji
 description: >-
   Gives the first commands and the doc map for kamaji, the daemon that watches git and GitLab and
-  wakes agent sessions. Use it whenever the user asks about kamaji itself: a missed or late
-  wake-up, a watch that stopped or did not start, the daemon state or a restart, the event log, the
-  band or the sidebar, or a config value. Also use it for a "kamaji error:" text. The hub and
-  work flows do not need it: they get the kamaji context from their own skills.
+  wakes agent sessions. Use it whenever the user asks about kamaji itself: a missed or late wake-up,
+  a watch that stopped or did not start, the daemon state or a restart, the event log, the band or
+  the sidebar, or a config value. Also use it for a "kamaji error:" text. The hub and work flows do
+  not need it: they get the kamaji context from their own skills.
 ---
 
 # kamaji
@@ -23,19 +23,20 @@ description: >-
 
 ## Where to read
 
-Read only the section of `README.md` for the question. The README has more than 700 lines, and one
-section answers most questions.
+Read only the file for the question.
 
-| Section                       | Answers                                                                |
-| ----------------------------- | ---------------------------------------------------------------------- |
-| "Config"                      | The config files, the keys, and their defaults                         |
-| "Start and end of watches"    | Why a watch started, ended, or did not start                           |
-| "One watch"                   | How `watch` and `wait` deliver the events of a session                 |
-| "State files"                 | The files of each watch and session, the event log, and the daemon log |
-| "Single instance and restart" | The daemon lock, and the restart after a new build                     |
-| "Claude Code plugin"          | The hooks that run `kamaji wait`, and the watch band                   |
+| File                                 | Answers                                                                    |
+| ------------------------------------ | -------------------------------------------------------------------------- |
+| `docs/config.md`                     | The config files, the keys and their defaults, the GitLab token            |
+| `docs/watches.md`                    | Why a watch started, ended, or did not start, and what the hub does itself |
+| `docs/architecture.md`               | The rounds, the state files, the logs, and the restart of the daemon       |
+| `docs/development.md`                | The build, the tests, the exit codes, and a change of the state format     |
+| `integrations/claude-code/README.md` | The hooks that run `kamaji wait`, the band, and the install of the plugin  |
+| `integrations/herdr/README.md`       | The sidebar and the notifications of herdr                                 |
+| `integrations/rex/README.md`         | The notifications of Rex                                                   |
 
 `GLOSSARY.md` has the terms. The watch rules are in `references/common.md` and the role files in
 `references/`. During a watch, the `watch-started` event gives them.
 
-To change the kamaji source, read `README.md` and `REQUIREMENTS.md` first. Then run `build.sh`.
+To change the kamaji source, read `docs/development.md` and `REQUIREMENTS.md` first. Then run
+`build.sh`.

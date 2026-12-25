@@ -1,0 +1,105 @@
+# Watches
+
+A watch connects a session to the events of its PRs. The daemon starts and ends it: you do not run a
+command. The [glossary](../GLOSSARY.md) has the terms.
+
+## Start
+
+A session gets its watch when the rule of its worktree role applies:
+
+| Role     | Set by                                                         | The watch starts when          |
+| -------- | -------------------------------------------------------------- | ------------------------------ |
+| `mine`   | `/work` on your branch or a new one, or a route with this role | A PR of the worktree is open   |
+| `theirs` | `/work` on the PR of another person, or the `review` route     | The PR is open                 |
+| `bot`    | `/work` on a bot PR, or the `bump` route                       | The PR is open                 |
+| `hub`    | `/hub` in the main worktree                                    | At once, only for that session |
+
+The daemon finds a PR through git-spice. For a branch with no git-spice PR, it asks GitLab one time.
+
+If you become an assignee of a `theirs` or `bot` PR, its role changes to `mine`, until you are no
+longer one.
+
+## Why did my watch not start?
+
+`kamaji status` prints one line for each watch: key, role, PRs, `live` or `away`, and the count of
+waiting events. If your watch is not there, look for the cause:
+
+| Cause                                                                  | Fix                                                            |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------- |
+| The work has no open PR                                                | Open one.                                                      |
+| git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12", with the number of the PR.                    |
+| You stopped the watch, or an error ended it                            | Say "watch". It removes the stop mark.                         |
+| The worktree has no role, because `/work` did not make it              | Say "watch". The worktree gets its role from the watch.        |
+| The daemon does not know the repo                                      | Run `kamaji rows` in the repo, then start a new turn.          |
+| Another live session has a watch in the worktree                       | Use that session, or say "watch" here to take the watch.       |
+| The session is in a different folder                                   | Start the session in the worktree.                             |
+| The plugin is not installed                                            | Run `integrations/claude-code/install.sh`, then a new session. |
+
+The daemon log is `~/.local/state/kamaji/kamaji.log`.
+
+## Delivery
+
+```mermaid
+sequenceDiagram
+  participant Session
+  participant Hook as Plugin hook
+  participant Daemon
+  Session->>Hook: the turn ends
+  Hook->>Daemon: kamaji wait
+  Daemon->>Daemon: a forge round finds events
+  Daemon-->>Hook: the events
+  Hook-->>Session: wakes it
+```
+
+- Only events with an action for the role wake the agent. The others are Info rows in the view.
+- Events that come during a turn wait for its end.
+- If you close the session, its events wait for its return. After 30 minutes, the watch ends, and
+  its open points go to the hub.
+- After `/clear`, the new session takes the watches of the old one.
+
+A repo with a live agent gets a forge round every 2 minutes, and one within seconds after an event
+on the realtime socket. With no live agent, the pause is 15 minutes. `--max-interval <minutes>` of
+`kamaji watch` lets the pause of a quiet repo grow.
+
+## End
+
+A watch ends in these cases:
+
+- All its PRs are merged or closed.
+- The session does not come back, or the worktree is gone.
+- You say "stop watch". This sets a stop mark on the work: the daemon starts no watch for it until
+  you say "watch".
+- GitLab gives a permanent error, or 5 other errors in a row. This also sets the stop mark. Network
+  errors do not count.
+- Another session takes the watch. The first session gets a `replaced` event.
+
+## Automatic actions of the hub
+
+`/hub` runs in `auto` mode, and `/hub manual` in `manual` mode.
+
+| Event                                 | `auto`                                                       | `manual`                   |
+| ------------------------------------- | ------------------------------------------------------------ | -------------------------- |
+| A person requests your review         | `review` agent at the next check, when the PR is not a draft | Row `Review requested`     |
+| A bot opens a PR                      | `bump` agent                                                 | Nothing                    |
+| A bot requests your review            | `bump` agent                                                 | Row `Review requested`     |
+| A trunk job fails because of a runner | Retry, 2 times at most                                       | Nothing                    |
+| A trunk job fails for another reason  | `debug` agent, after an ask                                  | Nothing                    |
+| A custom route matches                | Its agent, maybe after an ask                                | Row `Route <name> matched` |
+| To-dos, comments, a blocked pull      | Row                                                          | Row                        |
+
+A route that is off starts no agent (see [Routes](config.md#routes)). In `manual` mode, a comment on
+a watched PR goes to its watch and not to the route.
+
+## Asks
+
+An ask is a question to the hub agent before a start. The agent answers with
+`kamaji route --row <row> --action start|skip`. The row stays in Needs you until then. The daemon
+asks in these cases:
+
+- `debug`: always. The hub agent finds the cause of the failure first and gives it as `{note}`.
+- A custom route with an `ask` text: only if an agent of the route is already open.
+- A custom route that matches on a watched PR while no hub runs: the next hub session gets the ask.
+- A failed start of any agent: the agent can fix the cause and start again.
+
+With no `ticket.placeholder`, `debug` and the custom routes that need a new branch start no agent,
+and the row tells it.

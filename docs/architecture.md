@@ -1,0 +1,86 @@
+# Architecture
+
+kamaji is one binary with three parts:
+
+- Client: each command except `daemon` is a short process. Most send one JSON line to the daemon on
+  a Unix socket and print the answer. The first client starts the daemon.
+- Daemon: one process for each user. It is the only writer of the state files.
+- Forge: the GitLab checks behind the `Forge` trait. They run `glab api` child processes.
+
+```mermaid
+flowchart LR
+  hooks["Claude Code hooks"] -->|"run"| wait["kamaji wait"]
+  followers["Band, herdr, Rex"] -->|"run"| follow["kamaji follow"]
+  wait <-->|"socket"| daemon["kamaji daemon"]
+  follow <-->|"socket"| daemon
+  daemon -->|"runs"| git["git, git-spice"]
+  daemon -->|"runs"| glab["glab"]
+  daemon -->|"writes"| files[("State files")]
+  daemon -->|"runs"| scripts["work-start.sh, mux.sh"]
+```
+
+`kamaji wait` and `kamaji follow` stay connected. A waiter blocks until its session has events. A
+follower gets each event, sidebar change, and view. The daemon starts agents and calls the
+multiplexer only through scripts in `skills/`, `bin/`, and `integrations/`, so it knows no harness
+and no multiplexer.
+
+## Rounds
+
+- Main loop, every 5 seconds: ends the watches of gone sessions and worktrees, restarts on a new
+  binary, and runs the local round. It stops the daemon after 10 minutes with no live session in a
+  managed worktree, no live watch, no follower, and no waiting `submit-after-turn` request.
+- Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
+  for conflicts with the trunk, computes the phases, and starts watches.
+- Forge round, one loop for each repo: fetches origin, fast-forwards the main worktree, finds the
+  PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
+  live agent, because a fetch can ask to unlock the SSH key.
+- Realtime socket: an event of a watched PR only starts a forge round. The rounds are the one source
+  of events.
+
+A check gives events. The filter keeps those of the role. The router then selects an action for each
+event of the hub: start an agent, retry a job, ask, or show a row. The rest goes to the inbox of the
+watch.
+
+All tasks share one lock on the state. No task holds it during a network call or an agent start.
+
+## Managed repos
+
+The daemon watches each repo that a client command ran in. `wait` and `follow` add no repo. A repo
+goes away when its folder is gone.
+
+If a repo sets the git config key `kamaji.stateHome`, its clients use the daemon with that state
+folder, and never start one. The [sample](../sample/README.md) uses it for its test daemon.
+`kamaji wait` selects the daemon from its working folder, not from the watched repo.
+
+## State files
+
+They are in `$XDG_STATE_HOME/kamaji`, by default `~/.local/state/kamaji`. A key is the repo name for
+the hub, plus a hash of the worktree for other watches, plus `-review-<number>` for a review.
+
+| Path                                       | Content                                                        |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| `daemon.sock`, `daemon.lock`, `daemon.pid` | The socket, the lock, and the PID of the daemon                |
+| `kamaji.log`                               | The text log                                                   |
+| `events.jsonl`                             | The event log of the last 7 days                               |
+| `format`                                   | The format version of the state                                |
+| `repos.json`                               | The managed repos                                              |
+| `reviews.json`                             | The PR that each review worktree reviews                       |
+| `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts            |
+| `watches/KEY.json`                         | One watch                                                      |
+| `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches  |
+| `inbox/KEY.*`                              | The events that wait, the last delivery, and the error         |
+| `items/KEY.*`                              | The open points, the rows, and the retry counts                |
+| `asks/KEY.json`                            | The asks with no answer                                        |
+| `routes/KEY.json`                          | The custom routes that started, with their PRs                 |
+| `submits/ID.*`                             | The `submit-after-turn` requests that wait, and failed prompts |
+| `forge/KEY.json`                           | What GitLab showed at the last check                           |
+| `details/PROJECT-NUMBER.json`              | The cached description and discussions of one PR               |
+| `rounds/`                                  | Scratch files of the running forge rounds                      |
+
+`kamaji debug state` prints the state as JSON.
+
+## One daemon, and its restart
+
+The daemon holds a `flock` on `daemon.lock`, so a second one exits at once. When `build.sh` installs
+a new binary, the daemon ends its running tasks and calls `exec` on the new file. The lock and the
+socket stay open, and the waiting clients connect again.
