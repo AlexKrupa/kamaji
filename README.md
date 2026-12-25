@@ -6,11 +6,12 @@ In a hub session, it also starts agents, for example for a review request or a f
 
 ```mermaid
 flowchart LR
-  daemon["kamaji daemon"] -->|"reads"| forge[("Forge")]
-  daemon -->|"reads"| repos[("Repos and worktrees")]
-  daemon -->|"wakes"| sessions["Agent sessions"]
-  daemon -->|"starts"| agents["New agents"]
-  daemon -->|"notifies"| you["You"]
+  forge[("Forge")] -->|"PRs, pipelines"| kamaji["kamaji"]
+  repos[("Git repos")] -->|"branches, worktrees"| kamaji
+  kamaji -->|"wakes sessions"| harness["Harness"]
+  kamaji -->|"starts agents, sends events"| mux["Multiplexer"]
+  harness -->|"shows the watch"| you["You"]
+  mux -->|"notifies"| you
 ```
 
 ## Install
