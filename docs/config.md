@@ -126,6 +126,28 @@ A kind is a type of work with its phases in order. kamaji shows the current phas
 agent which phases come next. It does not enforce them. With no kinds, it shows only its own phases:
 `watching`, `stopped`, and `done`.
 
+A work is `done` when its PRs ended or its branches are merged into the trunk of `origin`. Thus a
+work with no PR also ends. In a repo with no PRs, leave the phases for PRs out of the lists in its
+`.kamaji.toml`:
+
+```toml
+# ~/.config/kamaji/config.toml
+[kinds]
+change = ["design", "implement", "review", "pr", "merge"]
+
+[phases.pr]
+
+[phases.merge]
+```
+
+```toml
+# .kamaji.toml of a repo with no PRs
+[kinds]
+change = ["design", "implement", "review", "merge"]
+```
+
+`pr` and `merge` are examples: kamaji has no built-in phases with these names.
+
 | Key                     | Effect                                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |
 | `kinds.<kind>`          | The list of phases. The agent sets the kind with `kamaji kind <kind>`. |
