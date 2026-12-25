@@ -1,9 +1,12 @@
 # The router runs only for a live hub agent. Runner failures get retries and no agent start.
-retry 601 '{"id": 602, "name": "unit-tests", "status": "pending", "failure_reason": null}'
-job 602 '{"id": 602, "name": "unit-tests", "status": "running", "failure_reason": null}' \
-  '{"id": 602, "name": "unit-tests", "status": "failed", "failure_reason": "runner_system_failure"}'
-retry 602 '{"id": 603, "name": "unit-tests", "status": "pending", "failure_reason": null}'
-job 603 '{"id": 603, "name": "unit-tests", "status": "success", "failure_reason": null}'
+unit_tests() { # unit_tests <id> <status> <failure reason>
+  jq -nc --argjson id "$1" --arg status "$2" --argjson reason "$3" '{id: $id, name: "unit-tests",
+    status: $status, failure_reason: $reason, url: "https://gitlab.example.com/sample/repo/-/jobs/\($id)"}'
+}
+retry 601 "$(unit_tests 602 pending null)"
+job 602 "$(unit_tests 602 running null)" "$(unit_tests 602 failed '"runner_system_failure"')"
+retry 602 "$(unit_tests 603 pending null)"
+job 603 "$(unit_tests 603 passed null)"
 event hub '{"kind": "trunk-failed", "number": null, "title": null,
   "url": "https://gitlab.example.com/sample/repo/-/pipelines/92", "actor": "",
   "detail": "pipeline 92 failed", "branch": "main", "previous": "success",

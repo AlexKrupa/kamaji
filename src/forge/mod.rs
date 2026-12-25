@@ -244,8 +244,34 @@ pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus,
 pub struct JobStatus {
     pub id: u64,
     pub name: String,
-    pub status: String,
+    pub status: JobState,
     pub failure_reason: Option<String>,
+    pub url: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobState {
+    /// Also a job that waits for a person or for a resource.
+    Pending,
+    Running,
+    Passed,
+    Failed,
+    Canceled,
+    Skipped,
+}
+
+impl JobState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobState::Pending => "pending",
+            JobState::Running => "running",
+            JobState::Passed => "passed",
+            JobState::Failed => "failed",
+            JobState::Canceled => "canceled",
+            JobState::Skipped => "skipped",
+        }
+    }
 }
 
 pub trait Forge: Send + Sync {
@@ -282,6 +308,44 @@ pub struct Gitlab {
     pub dirs: StateDirs,
 }
 
+#[derive(serde::Deserialize)]
+struct GitlabJob {
+    id: u64,
+    name: String,
+    status: String,
+    failure_reason: Option<String>,
+    web_url: String,
+}
+
+impl From<GitlabJob> for JobStatus {
+    fn from(job: GitlabJob) -> JobStatus {
+        JobStatus {
+            id: job.id,
+            name: job.name,
+            status: match job.status.as_str() {
+                "success" => JobState::Passed,
+                "failed" => JobState::Failed,
+                "canceled" => JobState::Canceled,
+                "skipped" => JobState::Skipped,
+                "running" | "canceling" => JobState::Running,
+                _ => JobState::Pending,
+            },
+            failure_reason: job.failure_reason,
+            url: job.web_url,
+        }
+    }
+}
+
+async fn gitlab_job(repo: PathBuf, job_id: u64, action: &str, flags: &[&str]) -> Result<JobStatus, ForgeError> {
+    need_glab()?;
+    let path = format!("projects/{}/jobs/{job_id}{action}", project_ref_of(&repo)?);
+    let call = Call {
+        dir: repo,
+        args: args(&[&[path.as_str()], flags].concat()),
+    };
+    api_json::<GitlabJob>(call).await.map(JobStatus::from)
+}
+
 impl Forge for Gitlab {
     fn unsupported(&self, repo: &Path) -> Option<String> {
         // A repo that git cannot read counts as supported: the check gives its error.
@@ -311,25 +375,11 @@ impl Forge for Gitlab {
     }
 
     fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
-        Box::pin(async move {
-            let path = format!("projects/{}/jobs/{job_id}/retry", project_ref_of(&repo)?);
-            let call = Call {
-                dir: repo,
-                args: args(&[&path, "--method", "POST"]),
-            };
-            api_json(call).await
-        })
+        Box::pin(gitlab_job(repo, job_id, "/retry", &["--method", "POST"]))
     }
 
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
-        Box::pin(async move {
-            let path = format!("projects/{}/jobs/{job_id}", project_ref_of(&repo)?);
-            api_json(Call {
-                dir: repo,
-                args: args(&[&path]),
-            })
-            .await
-        })
+        Box::pin(gitlab_job(repo, job_id, "", &[]))
     }
 
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
@@ -463,6 +513,13 @@ fn on_path(program: &str) -> bool {
             })
         })
     })
+}
+
+fn need_glab() -> Result<(), ForgeError> {
+    match on_path("glab") {
+        true => Ok(()),
+        false => Err(ForgeError::Permanent("glab not installed".to_string())),
+    }
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {

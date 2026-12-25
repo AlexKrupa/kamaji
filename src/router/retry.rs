@@ -8,7 +8,7 @@ use super::{Routing, is_runner_failure};
 use crate::core::worktrees::Target;
 use crate::daemon::{Daemon, INTERVAL_STEP};
 use crate::forge::event::{Event, EventKind, FailedJob};
-use crate::forge::{ForgeError, JobStatus, remote_url, split_remote};
+use crate::forge::{ForgeError, JobState, JobStatus, remote_url, split_remote};
 use crate::interval::{IntervalEnd, elapse};
 use crate::platform::{full_wake, now_seconds, online};
 use crate::report::{Add, AddSection, ReportInput};
@@ -80,8 +80,8 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             name: status.name,
             failure_reason: status.failure_reason,
         };
-        match status.status.as_str() {
-            "success" => {
+        match status.status {
+            JobState::Passed => {
                 return add_row(
                     &daemon,
                     &target,
@@ -90,13 +90,13 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
                 )
                 .await;
             }
-            "failed" if is_runner_failure(&failed) => job = failed,
-            "failed" => return ask_agent(&daemon, &target, failed, &branch, pipeline, &url).await,
-            other => {
+            JobState::Failed if is_runner_failure(&failed) => job = failed,
+            JobState::Failed => return ask_agent(&daemon, &target, failed, &branch, pipeline, &url).await,
+            state @ (JobState::Canceled | JobState::Skipped | JobState::Pending | JobState::Running) => {
                 return add_row(
                     &daemon,
                     &target,
-                    format!("{branch}: job {name} {other} after retry"),
+                    format!("{branch}: job {name} {} after retry", state.as_str()),
                     &url,
                 )
                 .await;
@@ -134,9 +134,11 @@ async fn wait(daemon: &Daemon, target: &Target, job_id: u64) -> WaitEnd {
             continue;
         }
         match daemon.forge.job(target.repo.clone(), job_id).await {
-            Ok(status) => match status.status.as_str() {
-                "success" | "failed" | "canceled" | "skipped" => return WaitEnd::Finished(status),
-                _ => {}
+            Ok(status) => match status.status {
+                JobState::Passed | JobState::Failed | JobState::Canceled | JobState::Skipped => {
+                    return WaitEnd::Finished(status);
+                }
+                JobState::Pending | JobState::Running => {}
             },
             // A network outage does not count, but an error with the network up does, as for HTTP 502.
             Err(ForgeError::Network(_)) if !online(host).await => {
@@ -247,7 +249,7 @@ mod tests {
                     let fields: Vec<&str> = line.split(' ').collect();
                     let reason = fields.get(2).map_or(serde_json::Value::Null, |reason| (*reason).into());
                     serde_json::json!({"id": fields[0].parse::<u64>().unwrap(), "name": "build",
-                                       "status": fields[1], "failure_reason": reason})
+                                       "status": fields[1], "failure_reason": reason, "url": "https://g/-/jobs/1"})
                     .to_string()
                 })
                 .collect();
@@ -291,7 +293,7 @@ mod tests {
     async fn retried_job_that_passes() {
         let setup = Setup::new("passes", Duration::from_secs(3600));
         setup.job("retry-11.json", &["21 pending"]);
-        setup.job("job-21.json", &["21 running", "21 success"]);
+        setup.job("job-21.json", &["21 running", "21 passed"]);
 
         setup.run().await;
 
@@ -315,7 +317,7 @@ mod tests {
         setup.job("retry-11.json", &["21 pending"]);
         setup.job("job-21.json", &["21 failed runner_system_failure"]);
         setup.job("retry-21.json", &["22 pending"]);
-        setup.job("job-22.json", &["22 success"]);
+        setup.job("job-22.json", &["22 passed"]);
 
         setup.run().await;
 
@@ -424,7 +426,7 @@ mod tests {
         let setup = Setup::new("restart", Duration::from_secs(3600));
         setup.daemon.lock().await.store.set_retry_count("app", "7:build", 1);
         setup.job("retry-11.json", &["21 pending"]);
-        setup.job("job-21.json", &["21 success"]);
+        setup.job("job-21.json", &["21 passed"]);
 
         setup.run().await;
 
