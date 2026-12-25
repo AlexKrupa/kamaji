@@ -83,7 +83,6 @@ type Views = Arc<BTreeMap<String, View>>;
 pub struct Daemon {
     /// Each read and change of the state files holds this lock: `Memory` has the `Store`.
     memory: Mutex<Memory>,
-    /// The paths of the state files, for the log and the event log reads.
     pub dirs: StateDirs,
     pub changed: Notify,
     /// A delivery holds it for read from the inbox removal to the end of its send: a restart or a
@@ -95,7 +94,6 @@ pub struct Daemon {
     pub followers: AtomicUsize,
     /// A stop waits for the retry tasks, so that each retry gets its last row.
     retries: std::sync::Mutex<JoinSet<()>>,
-    /// The requests of `submit-after-turn` that wait.
     submits: std::sync::Mutex<JoinSet<()>>,
     pub submit_times: SubmitTimes,
     pub tick: Duration,
@@ -106,11 +104,10 @@ pub struct Daemon {
     test_interval: Option<Duration>,
     pub forge: Box<dyn Forge>,
     workspaces: Box<dyn Workspaces>,
-    /// The interval between two status reads of a retried job.
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
     pub retry_timeout: Duration,
-    /// The last views and the start of their build. The `follow` clients share it.
+    /// The last views and the start of their build, for all `follow` clients.
     views: Mutex<Option<(Instant, Views)>>,
     cables: Cables,
 }
@@ -133,19 +130,17 @@ fn backoff(base: Duration, cap: Duration, quiet_rounds: u32) -> Duration {
 
 pub struct Memory {
     pub store: Store,
-    /// The slug of each poked key.
     pokes: HashMap<String, String>,
     pub rounds: HashMap<String, u64>,
     fails: HashMap<String, u32>,
     pub last_round: BTreeMap<String, i64>,
     pub next_round: BTreeMap<String, i64>,
-    /// The forge rounds in a row with no event and no move of the trunk, for each slug.
+    /// The forge rounds in a row with no event and no move of the trunk.
     quiet_rounds: HashMap<String, u32>,
     /// The slugs with a backoff reset that the interval of the loop did not read yet. A wake-up
     /// alone is lost between two interval steps.
     resets: HashSet<String>,
     managed: HashMap<PathBuf, ManagedTask>,
-    /// The number of the connected waiter of each session.
     pub waiters: HashMap<String, u64>,
     pub next_waiter: u64,
     /// The slugs with a `notice` event since the daemon start.
@@ -250,7 +245,6 @@ impl Daemon {
         }
     }
 
-    /// Saves the request, and submits its texts after the turn of the agent.
     pub async fn submit_after_turn(self: &Arc<Self>, request: SubmitRequest) -> Result<(), String> {
         let submit = submit::prepare(request).await?;
         let id = self
@@ -277,8 +271,8 @@ impl Daemon {
         self.memory.lock().await
     }
 
-    /// The views of a build that started at `since` or later. A build of the views reads many
-    /// files, so the clients that wake together share one build.
+    /// A build reads many files, so the clients that wake together share a build that started at
+    /// `since` or later.
     pub async fn views_since(&self, since: Instant) -> Views {
         let mut last = self.views.lock().await;
         if let Some((started, views)) = last.as_ref()
@@ -320,8 +314,7 @@ impl Daemon {
             .insert(repo.to_path_buf(), ManagedTask { handle, wake, slug });
     }
 
-    /// The start of a watch, from the watch command or the start rule. `repo` is the managed repo
-    /// of the worktree.
+    /// `repo` is the managed repo of the worktree.
     pub fn start_watch(self: &Arc<Self>, memory: &mut Memory, request: &WatchRequest, repo: Option<PathBuf>) {
         if request.reset {
             let _ = std::fs::remove_file(self.dirs.forge_state(&request.key));
@@ -371,8 +364,7 @@ impl Daemon {
         }
     }
 
-    /// Starts the watch that the start rule gives each live session with a worktree. Returns true
-    /// if a watch started.
+    /// Returns true if a watch started.
     pub fn start_linked(self: &Arc<Self>, memory: &mut Memory) -> bool {
         let linked: Vec<(String, PathBuf)> = memory
             .store
@@ -388,9 +380,8 @@ impl Daemon {
         started
     }
 
-    /// Starts the watch of `session` in `worktree` if the start rule applies, and no watch of the
-    /// worktree is of the session or of another live session. A hub session with a new mode gets
-    /// its watch again. Returns true if a watch started.
+    /// Only if no watch of the worktree is of the session or of another live session. A hub session
+    /// with a new mode gets its watch again. Returns true if a watch started.
     pub fn start_for(self: &Arc<Self>, memory: &mut Memory, session: &str, worktree: &Path) -> bool {
         let Some(state) = memory.store.worktree(worktree) else {
             return false;
@@ -1019,8 +1010,6 @@ impl Daemon {
         moved
     }
 
-    /// The git calls of a local round. Returns the new states with the trunk of their repo, and the
-    /// paths of all worktrees.
     fn scan_worktrees(
         &self,
         known: &HashMap<PathBuf, WorktreeState>,
@@ -1470,7 +1459,6 @@ fn inode(path: &std::path::Path) -> Option<u64> {
     std::fs::metadata(path).ok().map(|meta| meta.ino())
 }
 
-/// Returns `None` if the descriptor is not open.
 fn inherited_fd(name: &str) -> Option<RawFd> {
     let fd = std::env::var(name).ok()?.parse().ok()?;
     // SAFETY: no other thread reads or writes the environment: the runtime runs no task but this

@@ -39,7 +39,6 @@ impl Default for Config {
     }
 }
 
-/// The files of a PR in one folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PrFiles {
     pub folder: PathBuf,
@@ -48,7 +47,6 @@ pub struct PrFiles {
 }
 
 impl Config {
-    /// The folders of the phases, of the `[artifacts]` entries, and of the handoffs.
     pub fn artifact_folders(&self) -> ArtifactFolders {
         ArtifactFolders::new(&self.artifacts.absolute_root(), self.folders())
     }
@@ -77,7 +75,7 @@ impl Config {
         phases.chain(entries).chain([ArtifactFolder::handoffs()]).collect()
     }
 
-    /// The files that show that a PR of someone else has its review. `slug` is the repo.
+    /// `slug` is the repo.
     pub fn theirs_pr_files(&self, slug: &str) -> Vec<PrFiles> {
         let root = self.artifacts.folder_of(slug);
         self.workflow
@@ -93,7 +91,7 @@ impl Config {
             .collect()
     }
 
-    /// The phases of a work. A kind that is not in the config has none.
+    /// A kind that is not in the config has no phases.
     pub fn phase_list(&self, role: Option<Role>, kind: Option<&str>) -> PhaseList {
         let phases = match role {
             Some(Role::Theirs) => Some(&self.workflow.theirs),
@@ -114,10 +112,8 @@ impl Config {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Artifacts {
-    /// The folder of the artifacts of a repo, a template with the variable `repo`. A leading `~/`
-    /// is the home folder.
+    /// A template with the variable `repo`. A leading `~/` is the home folder.
     pub root: String,
-    /// The files that belong to no phase.
     #[serde(flatten)]
     pub entries: BTreeMap<String, ArtifactEntry>,
 }
@@ -135,7 +131,6 @@ pub struct ArtifactEntry {
 }
 
 impl Artifacts {
-    /// The template with the home folder in place of `~/`.
     fn absolute_root(&self) -> String {
         match self.root.strip_prefix("~/") {
             Some(rest) => format!("{}/{rest}", home().display()),
@@ -143,7 +138,6 @@ impl Artifacts {
         }
     }
 
-    /// The artifact folder of the repo with the slug.
     pub fn folder_of(&self, slug: &str) -> PathBuf {
         PathBuf::from(self.absolute_root().replace("{repo}", slug))
     }
@@ -165,13 +159,12 @@ impl Routes {
         self.0.get(name)
     }
 
-    /// The route starts an agent. A built-in route with no `skill` and no `prompt` is off.
+    /// A built-in route with no `skill` and no `prompt` is off.
     pub fn is_on(&self, name: &str) -> bool {
         self.get(name)
             .is_some_and(|route| route.skill.is_some() || route.prompt.is_some())
     }
 
-    /// The routes that are not built in, in name order.
     pub fn custom(&self) -> impl Iterator<Item = (&str, &Route)> {
         self.0
             .iter()
@@ -180,7 +173,6 @@ impl Routes {
     }
 }
 
-/// The agent that the hub starts for a route action.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
@@ -191,14 +183,11 @@ pub struct Route {
     pub skill: Option<String>,
     /// A template, only with `skill`, and an empty text if missing.
     pub args: Option<String>,
-    /// A template for the first prompt of the agent.
     pub prompt: Option<String>,
-    /// The text of the question to the hub agent before the start.
     pub ask: Option<String>,
-    /// The followers show one notification for the start of the agent.
     #[serde(default)]
     pub notify: bool,
-    /// The role of the agent. Not allowed on `review`, which is always `theirs`.
+    /// Not allowed on `review`, which is always `theirs`.
     pub role: Option<RouteRole>,
 }
 
@@ -226,15 +215,14 @@ pub fn route_role(name: &str, route: &Route) -> Role {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Match {
-    /// An MR label that appears.
     pub label: Option<String>,
-    /// A regex for the body of a comment.
+    /// A regex.
     pub comment: Option<String>,
     /// The exact author of the comment with `comment`. Else a glob for the author of a PR.
     pub author: Option<String>,
-    /// A glob for the source branch of a PR.
+    /// A glob.
     pub branch: Option<String>,
-    /// A glob for the name of a failed trunk job.
+    /// A glob for the job name.
     pub trunk_job: Option<String>,
 }
 
@@ -324,11 +312,11 @@ impl Route {
 pub struct Workflow {
     /// The file that the agent reads before the entry phase.
     pub instructions: Option<String>,
-    /// The phases of `theirs` work, which has no kind.
+    /// `theirs` work has no kind.
     pub theirs: Vec<String>,
 }
 
-/// The phases of each kind in their order. The first one is the entry phase.
+/// The first phase of a kind is its entry phase.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Kinds(pub BTreeMap<String, Vec<String>>);
@@ -337,7 +325,6 @@ pub struct Kinds(pub BTreeMap<String, Vec<String>>);
 #[serde(transparent)]
 pub struct Phases(pub BTreeMap<String, PhaseEntry>);
 
-/// A workflow phase.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PhaseEntry {
@@ -345,16 +332,15 @@ pub struct PhaseEntry {
     /// The agent stops after the phase and waits for the user. kamaji does not enforce it.
     pub approval: bool,
     pub starts_on: Option<StartsOn>,
-    /// The folder of the files of the phase, below `artifacts.root`.
+    /// Below `artifacts.root`.
     pub folder: Option<String>,
     pub scope: Scope,
     pub newest_only: bool,
     pub keep_after_end: bool,
     /// A regex for the line of a task in a file, with `done_task`.
     pub task: Option<String>,
-    /// A regex for the line of a done task.
     pub done_task: Option<String>,
-    /// The name of a file for a PR: a template with the variable `number`, then a glob.
+    /// A template with the variable `number`, then a glob.
     pub pr_file: Option<String>,
 }
 
@@ -466,8 +452,8 @@ fn load_files(user: &Path, project: Option<&Path>) -> Result<Config, ConfigError
     parse(table, Path::new(""))
 }
 
-/// The table with the values of the file on top. A missing file is the same as an empty file. The
-/// check of each layer gives the path of the file that has the error.
+/// A missing file is the same as an empty file. The check of each layer gives the path of the file
+/// that has the error.
 fn layer(base: toml::Table, path: &Path) -> Result<toml::Table, ConfigError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -557,7 +543,6 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-/// The error has the key and the text.
 fn check_workflow(config: &Config) -> Result<(), (String, String)> {
     for (name, phase) in &config.phases.0 {
         check_phase(name, phase)?;
@@ -785,7 +770,6 @@ impl Config {
         parse(merge(defaults_table(), file), Path::new("")).unwrap()
     }
 
-    /// The defaults with the workflow of the tests.
     pub fn with_workflow() -> Config {
         let file: toml::Table = include_str!("../tests/support/workflow.toml").parse().unwrap();
         parse(merge(defaults_table(), file), Path::new("")).unwrap()
@@ -801,7 +785,6 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
 
-    /// An agent for each built-in route.
     pub const AGENTS: &str = "[routes.review]\nskill = \"review-pr\"\nargs = \"{url}\"\n\n\
         [routes.bump]\nskill = \"bump\"\nargs = \"{url}\"\n\n\
         [routes.debug]\nprompt = \"Fix {url}. Triage: {note}\"\n";

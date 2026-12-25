@@ -1,4 +1,4 @@
-//! The local git state of the managed repos: thin `git` and `git-spice` calls and pure parsers.
+//! Thin `git` and `git-spice` calls, and pure parsers.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -94,14 +94,14 @@ pub fn worktree_key(worktree: &Worktree, refs: &SharedRefs, stack_branches: &[St
     )
 }
 
-/// The file time of `path`, none for a missing file.
+/// None for a missing file.
 pub fn file_time(path: &str) -> Option<i64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
     let seconds = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     i64::try_from(seconds).ok()
 }
 
-/// The checked-out branch of the worktree of `folder`. The trunk and a detached HEAD give none.
+/// The trunk and a detached HEAD give none.
 pub fn work_branch(folder: &Path) -> Option<String> {
     let branch = git(folder, &["branch", "--show-current"]).ok()?.trim().to_string();
     let trunk = shared_refs(folder).trunk;
@@ -306,7 +306,7 @@ pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &st
     }
 }
 
-/// All tracked branches of the repo, the same in each worktree.
+/// The same in each worktree.
 pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
     let output = Command::new("git-spice")
         .args(["log", "short", "--all", "--json", "--no-cr-status", "--no-cr-comments"])

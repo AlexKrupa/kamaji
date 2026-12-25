@@ -129,7 +129,6 @@ pub struct CheckArgs {
     pub prs: Vec<u64>,
     pub skip_prs: Vec<u64>,
     pub item_prs: Vec<u64>,
-    /// Hub role, the MR labels of the custom routes.
     pub route_labels: Vec<String>,
     /// With no key, the repo and the role give the key of the forge state.
     pub key: Option<String>,
@@ -254,12 +253,10 @@ pub trait Forge: Send + Sync {
 
     fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_>;
 
-    /// Retries a job of the project of the repo, and gives the new job.
     fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 
-    /// One summary fetch of the project of the repo.
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_>;
 }
 
@@ -271,7 +268,6 @@ async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {
     summary::fetch_summary(&project, &uri_encode(&project), &args).await
 }
 
-/// The project of the repo, as a part of an API path.
 fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
     let remote = tokio::task::block_in_place(|| remote_url(repo))
         .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
@@ -360,7 +356,6 @@ impl PrCache {
         self.summary.as_ref().map_err(ForgeError::clone)
     }
 
-    /// The first notice text of the round.
     pub fn notice(&self) -> Option<String> {
         self.notice.get().cloned()
     }

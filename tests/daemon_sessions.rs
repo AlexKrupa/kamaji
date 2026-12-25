@@ -28,7 +28,6 @@ fn harness_gone_at(w: &Kamaji, id: &str) -> Value {
     w.state()["sessions"][id]["harness_gone_at"].clone()
 }
 
-/// A shell that starts the command in the background and exits at once.
 fn orphaned(w: &Kamaji, command: Command, output: &Path) -> Command {
     let mut shell = Command::new("sh");
     shell

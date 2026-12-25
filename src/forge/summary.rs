@@ -1,5 +1,5 @@
-//! The summary fetch: one `glab api graphql` call for each 50 watched PRs, for each forge round
-//! of a repo and for each debug check. It gives the PR summaries of the watched PRs and, for the hub, the open-PR list.
+//! The summary fetch of a forge round or a debug check: one `glab api graphql` call for each 50
+//! watched PRs.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,7 +56,6 @@ pub struct Summary {
     pub prs: BTreeMap<u64, PrSummary>,
     /// The open-PR list, only with `hub`.
     pub opened: Option<Vec<RestMr>>,
-    /// The database id of the project.
     #[serde(default)]
     pub project_id: Option<u64>,
 }
@@ -119,7 +118,6 @@ pub(super) struct OpenedMr {
 }
 
 impl OpenedMr {
-    /// An MR with no author gives `None`.
     pub(super) fn into_rest(self) -> Option<RestMr> {
         Some(RestMr {
             iid: self.iid.parse().unwrap_or_default(),
@@ -197,7 +195,7 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
     Ok(summary)
 }
 
-/// One GraphQL call of the hub check. `variables` are `glab` fields, for example `["-f", "path=a/b"]`.
+/// `variables` are `glab` fields, for example `["-f", "path=a/b"]`.
 pub async fn graphql<T: DeserializeOwned>(repo: &Path, query: &str, variables: &[&str]) -> Result<T, ForgeError> {
     let query = format!("query={query}");
     let args: Vec<&str> = ["api", "graphql", "-f", &query]
@@ -207,7 +205,6 @@ pub async fn graphql<T: DeserializeOwned>(repo: &Path, query: &str, variables: &
     response_data(glab::run(repo, &args).await)
 }
 
-/// Deletes the detail cache files `<project_ref>-<iid>.json` of the PRs that are not in `keep`.
 pub fn prune_details(dir: &Path, project_ref: &str, keep: &[u64]) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -281,7 +278,6 @@ fn database_id(global_id: &str) -> Option<u64> {
     global_id.rsplit_once('/')?.1.parse().ok()
 }
 
-/// An open MR with no author is not in the list.
 fn opened_mrs(opened: Option<Nodes<Option<OpenedMr>>>) -> Result<Vec<RestMr>, ForgeError> {
     let opened = opened.ok_or_else(|| permanent("no project data"))?;
     let mrs = opened

@@ -3,7 +3,7 @@ mod support;
 use serde_json::{Value, json};
 use support::daemon::{Kamaji, ev};
 
-/// A `--review` watch of PR 20 in a worktree with the role, if any. Returns the review key.
+/// Returns the review key.
 fn review_watch(w: &Kamaji, role: Option<&str>) -> String {
     let review = format!("{}-review-20", w.author_key());
     w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
@@ -14,7 +14,6 @@ fn review_watch(w: &Kamaji, role: Option<&str>) -> String {
     review
 }
 
-/// The forge check of the key has the event in the next round.
 fn round_with(w: &Kamaji, key: &str, kind: &str) {
     w.events(key, &[ev(kind, 20)]);
     w.managed_rounds(2);

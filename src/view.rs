@@ -1,5 +1,4 @@
-//! The view of a watch key: its works, their branches and rows, and the artifacts of each work.
-//! `kamaji follow` sends it to clients.
+//! The view of a watch key. `kamaji follow` sends it to clients.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,12 +21,11 @@ pub struct View {
     /// The path is the main worktree of the repo.
     #[serde(default)]
     pub main: bool,
-    /// The session of the watch of `key`. `None` with no watch.
+    /// `None` with no watch.
     #[serde(default)]
     pub session: Option<String>,
     /// The ticket that all branches of the view share.
     pub ticket: Option<Ticket>,
-    /// The open branches of the git-spice stack.
     pub stack_count: usize,
     /// Oldest first.
     pub works: Vec<ViewWork>,
@@ -37,7 +35,6 @@ pub struct View {
 pub struct Ticket {
     pub id: String,
     pub title: Option<String>,
-    /// From `ticket.url` of the config.
     pub url: Option<String>,
 }
 
@@ -86,7 +83,7 @@ pub struct Artifact {
     pub target: String,
 }
 
-/// A file that a client recorded for a work. The config gives its name from the folder.
+/// The config gives the name from the folder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StoredArtifact {
     pub target: String,
@@ -104,7 +101,7 @@ fn ticket_text(ticket: &Ticket) -> String {
     }
 }
 
-/// The view as text, in the layout of the band. A row has its id, which the report takes.
+/// In the layout of the band. A row has its id, which the report takes.
 pub fn view_text(view: &View) -> String {
     let artifact_line = |artifact: &Artifact| format!("  {}  {}", artifact.kind, artifact.target);
     let one_work = view.works.len() == 1;
@@ -493,7 +490,7 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
 /// The title of the hub entry of the rows with no PR and no trunk pipeline.
 const OTHER: &str = "Other";
 
-/// The parts of the status of a PR. A merged or closed PR has only that part.
+/// A merged or closed PR has only its state.
 fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
     if let Some(state) = pr
         .state
@@ -581,7 +578,6 @@ fn empty_branch(name: Option<String>, number: Option<u64>) -> Branch {
     }
 }
 
-/// The PR, and the pipeline of an open PR while it runs or after it fails.
 fn pr_artifacts(pr: &PrState) -> Vec<Artifact> {
     let open = !matches!(pr.state.as_deref(), Some("merged" | "closed"));
     let Some(url) = pr.url.as_deref().map(without_anchor).filter(|url| !url.is_empty()) else {
@@ -661,7 +657,7 @@ mod tests {
 
     const PR_URL: &str = "https://g/a/b/-/merge_requests/410";
 
-    /// One work with all branches of the stack. Each branch is on top of the branch before it.
+    /// Each branch is on top of the branch before it.
     fn worktree(stack: &[&str], branch_prs: &[(&str, u64)]) -> WorktreeState {
         WorktreeState {
             stack: stack.iter().map(|name| name.to_string()).collect(),
@@ -718,7 +714,6 @@ mod tests {
         }
     }
 
-    /// A file of a folder of the config.
     fn dated(target: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
         let mut config = Config::with_workflow();
         config.artifacts.root = "/ai/{repo}".to_string();

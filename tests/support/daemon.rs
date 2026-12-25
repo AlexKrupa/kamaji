@@ -85,7 +85,6 @@ pub fn sleep(seconds: u64) {
     std::thread::sleep(Duration::from_secs(seconds));
 }
 
-/// A stand-in harness process of a session.
 pub fn session() -> Child {
     Command::new("sleep").arg("600").spawn().unwrap()
 }
@@ -219,12 +218,10 @@ impl Kamaji {
         command
     }
 
-    /// The folder of the fake workspaces, with the file `calls`.
     pub fn workspaces(&self) -> PathBuf {
         self.env.dir.join("workspaces")
     }
 
-    /// The kamaji folder of the daemon and its clients.
     pub fn root(&self) -> PathBuf {
         self.env.dir.join("root")
     }
@@ -246,7 +243,7 @@ impl Kamaji {
         self.run(self.wait_command())
     }
 
-    /// The `watch` must exit 0. Returns the run of the `wait` after it.
+    /// The `watch` must exit 0. Returns the `wait` run.
     pub fn watch_wait(&self, args: &[&str]) -> Run {
         let watch = self.watch(args);
         assert_eq!(watch.code, 0, "watch {args:?}: {}", watch.err);
@@ -290,7 +287,6 @@ impl Kamaji {
         self.run(command)
     }
 
-    /// A `wait` of the session is connected.
     pub fn waiting(&self, id: &str) -> bool {
         !self.state()["waiters"][id].is_null()
     }
@@ -417,7 +413,7 @@ impl Kamaji {
             .ok()
     }
 
-    /// The state of the daemon, or the state on disk when no daemon runs.
+    /// The state on disk when no daemon runs.
     pub fn state(&self) -> Value {
         let run = self.client(&["debug", "state"]);
         serde_json::from_str(&run.out).unwrap_or(Value::Null)
@@ -477,7 +473,7 @@ impl Kamaji {
             .map_or(Value::Null, |line| serde_json::from_str(line).unwrap())
     }
 
-    /// A `follow` client from the folder keeps the daemon up until the end of the test.
+    /// It keeps the daemon up until the end of the test.
     pub fn follower(&self, folder: &Path) -> Child {
         let mut command = self.command();
         command.current_dir(folder).arg("follow");

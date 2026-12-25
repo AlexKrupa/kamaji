@@ -1,5 +1,3 @@
-//! The text that tells the agent the next phases of its work.
-
 use crate::config::{Config, PhaseEntry};
 use crate::core::role::Role;
 use crate::core::worktrees::PhaseSource;
@@ -16,8 +14,7 @@ pub fn after_kind(config: &Config, work: &PhaseSource) -> Option<String> {
     Some(format!("Kind `{kind}`. Next: {steps} {SKIP}"))
 }
 
-/// The text after a file of `phase` is saved. The agent can still edit the file, so the phase is not
-/// done yet.
+/// The agent can still edit the file, so the phase is not done yet.
 pub fn after_file(config: &Config, work: &PhaseSource, phase: &str) -> Option<String> {
     let phases = phases_of(config, work);
     let position = phases.iter().position(|name| name == phase)?;

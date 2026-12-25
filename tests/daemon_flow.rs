@@ -386,7 +386,6 @@ fn the_process_group_of_the_client_gets_sigterm_the_daemon_stays() {
 const PULL_BLOCKED: &str = r#"{"kind":"pull-blocked","number":null,"title":null,"url":"","actor":"","detail":"changes in tracked files","branch":"main","item":"pull:main"}"#;
 const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main"}"#;
 
-/// A hub watch with no waiting client.
 fn live_hub(w: &Kamaji) {
     w.events("app", &[ev("todo", 5)]);
     assert_eq!(w.watch_wait(&[]).code, 0);
@@ -459,7 +458,6 @@ fn trunk_failure_asks_the_hub_with_the_debug_route() {
     assert!(!calls.contains("start_new"), "{calls}");
 }
 
-/// A live hub with no waiting client, a placeholder id, and the config text.
 fn hub_with_config(config: &str) -> Kamaji {
     let w = Kamaji::new();
     w.env
@@ -649,8 +647,7 @@ const BUMP_OPENED: &str = r#"{"kind":"opened","number":21,"title":"Update bar to
 const DIVERGED: &str = "work-start: cannot update renovate/bar-3.x: kamaji: local renovate/bar-3.x \
 and origin/renovate/bar-3.x diverged, reconcile them and re-run";
 
-/// A live hub with a waiting client gets the bump PR, and the bump agent does not start. Returns
-/// the first event of the client.
+/// Returns the first event of the client.
 fn failed_bump_start(w: &Kamaji) -> serde_json::Value {
     live_hub(w);
     std::fs::write(w.workspaces().join("start"), DIVERGED).unwrap();
@@ -726,7 +723,6 @@ const REVIEW_REQUEST: &str = r#"{"kind":"todo","number":6,"title":"Add bar","url
 /// A second event of the row of the review request.
 const UNADDRESSED: &str = r#"{"kind":"unaddressed","number":6,"title":"Add bar","url":"u/6","actor":"","detail":"d","branch":"ABC-2/bar","item":"todo:12"}"#;
 
-/// The type and the route of each event log line of PR 6.
 fn pr_6_lines(w: &Kamaji) -> Vec<String> {
     let text = std::fs::read_to_string(w.kamaji.join("events.jsonl")).unwrap_or_default();
     text.lines()
@@ -968,7 +964,6 @@ fn hub_inbox(w: &Kamaji) -> Vec<serde_json::Value> {
     w.state()["inbox"]["app"].as_array().cloned().unwrap_or_default()
 }
 
-/// A `mine` watch of PR 5 in a linked worktree. Returns the key and the worktree.
 fn watched_worktree(w: &Kamaji) -> (String, std::path::PathBuf) {
     let worktree = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");

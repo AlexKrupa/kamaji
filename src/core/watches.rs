@@ -35,7 +35,6 @@ pub struct Watch {
     pub repo: PathBuf,
     /// An assignment of the user can change it: see `assignment_role`.
     pub role: Role,
-    /// The role at the start of the watch.
     pub first_role: Role,
     pub prs: Vec<u64>,
     /// The longest interval between two forge rounds of the repo.
@@ -99,8 +98,7 @@ pub fn add_ended(watch: &mut Watch, events: &[RowEvent], checked: &[u64]) -> boo
     prs.iter().all(|pr| watch.ended_prs.contains(pr))
 }
 
-/// The role after the last assignment event of the user, if the role changes. A `bot` or `theirs`
-/// watch is `mine` while the user is an assignee of the PR.
+/// A `bot` or `theirs` watch is `mine` while the user is an assignee of the PR.
 pub fn assignment_role(watch: &Watch, events: &[Event]) -> Option<Role> {
     let last = events
         .iter()

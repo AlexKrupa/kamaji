@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::root;
 
-/// What an agent does. A worktree keeps its role also with no agent.
+/// A worktree keeps its role also with no agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -15,7 +15,6 @@ pub enum Role {
 }
 
 impl Role {
-    /// The name in the files and the lines of the daemon.
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Hub => "hub",
@@ -25,7 +24,6 @@ impl Role {
         }
     }
 
-    /// The file of the rules of the agent of a watch with this role.
     pub fn role_file(self) -> PathBuf {
         let name = match self {
             Role::Hub => "hub.md",

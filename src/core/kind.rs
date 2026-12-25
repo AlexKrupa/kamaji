@@ -1,8 +1,7 @@
-/// The workflow phases of a work in their order. A work with no kind has none.
+/// A work with no kind has no phases.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseList {
     pub phases: Vec<String>,
-    /// The phase of the list that an own commit starts.
     pub on_commit: Option<String>,
 }
 

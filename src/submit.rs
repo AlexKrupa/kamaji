@@ -17,8 +17,8 @@ use crate::platform::{now_seconds, output_of};
 use crate::protocol::SubmitRequest;
 use crate::workspaces::remove_multiplexer;
 
-/// A request in the state folder. Each submitted text goes away from it, so that a restart of the
-/// daemon submits no text two times.
+/// Each submitted text goes away from the request, so that a restart of the daemon submits no text
+/// two times.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Submit {
     pane: String,
@@ -37,7 +37,6 @@ struct Action {
     clears: bool,
 }
 
-/// What the next text waits for.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum WaitFor {
@@ -89,7 +88,6 @@ pub async fn prepare(request: SubmitRequest) -> Result<Submit, String> {
     })
 }
 
-/// The `agent.sh` of the integration of the harness.
 async fn adapter_of(harness: &str) -> Result<PathBuf, String> {
     let folders = std::fs::read_dir(root().join("integrations")).into_iter().flatten();
     for folder in folders.flatten() {
@@ -106,7 +104,6 @@ async fn adapter_of(harness: &str) -> Result<PathBuf, String> {
     Err(format!("no integration for harness '{harness}'"))
 }
 
-/// Runs `bin/mux.sh` in the multiplexer of the client.
 async fn mux(multiplexer: &BTreeMap<String, String>, args: &[&str], timeout: Duration) -> Result<String, String> {
     let mut command = Command::new(root().join("bin/mux.sh"));
     remove_multiplexer(command.as_std_mut());
@@ -129,7 +126,7 @@ async fn script_output(command: Command, timeout: Duration) -> Result<String, St
     }
 }
 
-/// Submits the texts of a saved request. An error ends the request.
+/// An error ends the request.
 pub async fn run(daemon: Arc<Daemon>, id: String, mut submit: Submit) {
     let Err(error) = submit_texts(&daemon, &id, &mut submit).await else {
         return;

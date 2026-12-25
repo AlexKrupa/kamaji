@@ -4,8 +4,7 @@ use crate::core::role::Role;
 use crate::local::git;
 use crate::platform::shasum12;
 
-/// The name of the repo as lowercase ASCII words with `-` between them. All linked worktrees of
-/// a repo have one slug. A folder outside git has the slug `_no-repo`.
+/// All linked worktrees of a repo have one slug. A folder outside git has the slug `_no-repo`.
 pub fn repo_slug(repo: &Path) -> Result<String, String> {
     if !repo.is_dir() {
         return Err(format!("no folder: {}", repo.display()));
@@ -26,7 +25,6 @@ pub fn repo_slug(repo: &Path) -> Result<String, String> {
     Ok(slugify(&name))
 }
 
-/// Lowercase ASCII words with `-` between them. Each other character is a separator.
 fn slugify(text: &str) -> String {
     let mut ascii = String::new();
     for character in text.chars() {
@@ -171,7 +169,7 @@ pub fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The key of a `--review` watch. A role switch keeps it.
+/// A role switch keeps the key.
 pub fn is_review_key(key: &str) -> bool {
     key.rsplit_once("-review-")
         .is_some_and(|(author, number)| digits(number) && is_worktree_key(author))

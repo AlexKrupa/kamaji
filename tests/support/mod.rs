@@ -32,7 +32,6 @@ Findings of a first triage:
 {note}"""
 "#;
 
-/// Kinds and phases with each property of a phase.
 pub const WORKFLOW: &str = include_str!("workflow.toml");
 
 const FAKE_GLAB: &str = r##"#!/bin/sh
@@ -222,7 +221,6 @@ impl TestEnv {
         std::fs::write(self.dir.join("config.toml"), format!("{ROUTES}\n{text}")).unwrap();
     }
 
-    /// Writes a file in the artifact folder of the repo `app`, for example `specs/s.md`.
     pub fn write_artifact(&self, name: &str, text: &str) -> String {
         let path = self.artifact_path(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -390,7 +388,7 @@ impl Drop for TestEnv {
     }
 }
 
-/// The first 12 hex digits of the SHA-1 of the path, as in the state file names.
+/// As in the state file names.
 pub fn hash12(path: &Path) -> String {
     let mut child = Command::new("shasum")
         .stdin(Stdio::piped())
@@ -490,14 +488,12 @@ pub fn hub_mrs(env: &TestEnv, items: &[Value], own: &[u64]) {
     env.fixture("gql_HubMrs", &body.to_string());
 }
 
-/// A REST-shaped MR with the two counts of the hub.
 pub fn counted(mut pr: Value, notes: u64, resolved: u64) -> Value {
     pr["user_notes_count"] = json!(notes);
     pr["resolved_discussions_count"] = json!(resolved);
     pr
 }
 
-/// The `glab` calls of the operation `op` in the call log, each as one text with its variables.
 pub fn gql_calls(env: &TestEnv, op: &str) -> Vec<String> {
     let mut records: Vec<String> = Vec::new();
     for line in env.calls().lines() {
@@ -519,7 +515,6 @@ pub fn gql_calls(env: &TestEnv, op: &str) -> Vec<String> {
         .collect()
 }
 
-/// The newest notes of the MRs for `HubNotes`, from REST-shaped notes, in the given order.
 pub fn hub_notes_gql(env: &TestEnv, notes: &[(u64, Vec<Value>)]) {
     let nodes: Vec<Value> = notes
         .iter()
@@ -539,7 +534,6 @@ pub fn hub_notes_gql(env: &TestEnv, notes: &[(u64, Vec<Value>)]) {
     env.fixture("gql_HubNotes", &body.to_string());
 }
 
-/// The emoji of notes for `HubEmoji`, from REST-shaped emoji: one `n<id>` alias for each note.
 pub fn note_emoji(env: &TestEnv, emoji: &[(u64, Vec<Value>)]) {
     let aliases: serde_json::Map<String, Value> = emoji
         .iter()

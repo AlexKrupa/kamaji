@@ -212,8 +212,7 @@ struct RestDetail {
 }
 
 impl RestDetail {
-    /// `url` is the URL of the PR. `updated_at` and `user_notes_count` are the summary values of
-    /// a detail cache file.
+    /// `updated_at` and `user_notes_count` are the summary values of a detail cache file.
     fn into_detail(self, url: &str, updated_at: String, user_notes_count: u64) -> PrDetail {
         PrDetail {
             updated_at,
@@ -1675,7 +1674,6 @@ esac
         })
     }
 
-    /// A check of the PRs of the summary, in a new round.
     fn context(project: &str, summary: Summary, full: bool) -> CheckContext {
         let dir = fake_glab().join(project);
         let round = dir.join("round");
@@ -1725,13 +1723,11 @@ esac
         summary_of([(5, pr_summary(5, updated_at, notes, pipeline))])
     }
 
-    /// Unchanged PRs with no notes.
     fn plain_summary(prs: impl IntoIterator<Item = u64>) -> Summary {
         summary_of(prs.into_iter().map(|iid| (iid, pr_summary(iid, "t1", 0, Value::Null))))
     }
 
-    /// One check of PR 5 with a summary, in a new round. It gives the events and the `glab` calls
-    /// of the check.
+    /// Gives the events and the `glab` calls of the check.
     async fn summary_check(project: &str, summary: Summary, full: bool) -> (Vec<Event>, String) {
         let ctx = context(project, summary, full);
         let calls = ctx.repo.join("args");

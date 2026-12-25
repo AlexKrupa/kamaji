@@ -94,7 +94,6 @@ pub struct FailedJob {
 pub struct Ask {
     pub route: String,
     pub text: String,
-    /// The branches of the open workspaces of the route.
     pub workspaces: Vec<String>,
     /// The error of the workspace list, in place of the branches.
     #[serde(default, skip_serializing_if = "Option::is_none")]

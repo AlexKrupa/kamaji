@@ -16,8 +16,6 @@ pub struct Start {
     pub hub_mode: HubMode,
 }
 
-/// The watch of `session` in the worktree of `state`, if the start rule of the worktree role
-/// applies.
 pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) -> Option<Start> {
     let start = |role: Role, review: Option<u64>, reset: bool| Start {
         role,

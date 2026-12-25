@@ -6,7 +6,6 @@ use crate::core::items::RowEvent;
 use crate::core::role::Role;
 use crate::forge::event::EventKind;
 
-/// The line types of the event log `events.jsonl`, which `follow` sends to its readers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LineType {
@@ -65,18 +64,14 @@ pub struct EventLine {
     pub route: Option<EventRoute>,
 }
 
-/// The agent start of the row of an event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct EventRoute {
-    /// The name of the route.
     pub action: String,
-    /// The followers show one notification for the start.
     pub notify: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct StoppedLine {
-    /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
     pub time: i64,
@@ -93,7 +88,6 @@ pub struct StoppedLine {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct RouteLine {
-    /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
     pub time: i64,
@@ -108,7 +102,6 @@ pub struct RouteLine {
 /// An agent start of the hub that failed after the event line, or that found an agent on the branch.
 #[derive(Clone, Debug, Serialize)]
 pub struct StartFailedLine {
-    /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
     #[serde(rename = "type")]
@@ -118,7 +111,6 @@ pub struct StartFailedLine {
     pub key: String,
     /// `None` for a start with no PR.
     pub number: Option<u64>,
-    /// The name of the route.
     pub action: String,
     pub title: String,
     /// The last line of the error text that is not empty: the reason of a failed script.
@@ -128,7 +120,6 @@ pub struct StartFailedLine {
 /// A `kamaji submit-after-turn` that failed after its client exited.
 #[derive(Clone, Debug, Serialize)]
 pub struct SubmitFailedLine {
-    /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
     #[serde(rename = "type")]

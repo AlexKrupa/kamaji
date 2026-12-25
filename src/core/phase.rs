@@ -44,9 +44,7 @@ impl From<Phase> for String {
 pub struct PhaseFacts {
     pub role: Option<Role>,
     pub list: PhaseList,
-    /// The workflow phase of the newest file.
     pub newest: Option<String>,
-    /// The newest file has a task of the task counter.
     pub has_tasks: bool,
     /// The work is `theirs`, and the last phase of its list has no file.
     pub needs_feedback: bool,
@@ -84,7 +82,6 @@ fn pr_phase(facts: &PhaseFacts) -> Option<Phase> {
     ended_phase(facts).or((facts.watch_live && !facts.needs_feedback).then_some(Phase::Watching))
 }
 
-/// The phase after the end of all PRs or of the watch.
 fn ended_phase(facts: &PhaseFacts) -> Option<Phase> {
     if facts.all_ended {
         return Some(Phase::Done);
@@ -123,7 +120,6 @@ pub(crate) fn is_ended(state: &WorktreeState, number: u64) -> bool {
     state.ended.contains(&number) || state.ended_watches.iter().any(|ended| ended.number == number)
 }
 
-/// The open and ended PRs of the branches of `work`.
 fn work_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
     let mut prs: Vec<u64> = Vec::new();
     for branch in &work.branches {
@@ -164,8 +160,7 @@ pub(crate) fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a 
         .collect()
 }
 
-/// The newest file of a workflow phase that `is_match` accepts. Of two files with the same time, the
-/// later record is the newer one.
+/// Of two files with the same time, the later record is the newer one.
 fn newest_file<'a>(
     state: &WorktreeState,
     work: &Work,
@@ -178,13 +173,12 @@ fn newest_file<'a>(
         .max_by_key(|file| file.modified)
 }
 
-/// The newest file with a task counter, and its counter.
 pub fn counted_file<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Option<(&'a str, &'a TaskCounter)> {
     let file = newest_file(state, work, dated, |file| file.folder.counter.is_some())?;
     Some((&file.target, file.folder.counter.as_ref()?))
 }
 
-/// The time of the newest file. With no file, any own commit counts.
+/// With no file, any own commit counts.
 pub fn commit_time(state: &WorktreeState, work: &Work, dated: &[Dated]) -> i64 {
     newest_file(state, work, dated, |_| true).map_or(0, |file| file.modified)
 }
@@ -508,7 +502,6 @@ mod tests {
         }
     }
 
-    /// `prs_open`, `all_ended`, `watch_live`, and `watch_stopped` of the work with `id`.
     fn work_facts(
         state: &WorktreeState,
         id: u64,
@@ -548,7 +541,6 @@ mod tests {
         );
     }
 
-    /// A file of a folder of the config.
     fn dated(path: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
         let folders = Config::with_workflow().artifact_folders();
         let target = format!("{}/.ai/app/{path}", crate::paths::home().display());
@@ -808,7 +800,6 @@ mod tests {
         }
     }
 
-    /// The phases after a phase round, and the phase of the sidebar.
     fn phases(state: &WorktreeState, watches: &[Watch]) -> (Vec<Option<Phase>>, Option<Phase>) {
         let mut state = state.clone();
         let phases: Vec<Option<Phase>> = state

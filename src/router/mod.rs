@@ -1,4 +1,4 @@
-//! The hub router: `decide` is a pure fixed rule for each event, and `execute` runs the side effects.
+//! `decide` is a pure fixed rule for each event, and `execute` runs the side effects.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -42,7 +42,6 @@ pub enum Action {
     AskAgent,
 }
 
-/// The start of a route agent: on the PR branch, or on a new branch from the trunk.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RouteStart {
     pub route: String,
@@ -56,7 +55,6 @@ pub struct RouteStart {
 }
 
 impl Action {
-    /// The start of an agent action as a route start, which an ask saves for its answer.
     pub fn route_start(&self) -> Option<RouteStart> {
         let (route, number, title, branch, url) = match self {
             Action::StartReview {
@@ -98,13 +96,12 @@ pub struct Facts {
     pub worktree: bool,
     pub hub_mode: HubMode,
     pub routes: Routes,
-    /// Substrings of the author names of bots, from `bots.authors`.
+    /// Substrings, from `bots.authors`.
     pub bot_authors: Vec<String>,
     /// The route and PR of each route start or ask of the hub.
     pub started: BTreeSet<(String, u64)>,
 }
 
-/// The report fields of the rows that the agent does not get.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Routing {
     pub input: ReportInput,
@@ -112,12 +109,11 @@ pub struct Routing {
     /// Not in the file of the handled rows, because the inbox event of the row has the ask.
     #[serde(skip)]
     pub asks: BTreeMap<u64, Ask>,
-    /// The route and PR of each route start or ask, for the hub state.
     #[serde(skip)]
     pub started: Vec<(String, u64)>,
 }
 
-/// The review of each PR of the events: the first file of `files` for its number.
+/// The first file of `files` for the number of a PR wins.
 pub fn read_facts(files: &[PrFiles], events: &[RowEvent]) -> Facts {
     let folders: Vec<(&PrFiles, Vec<String>)> = files
         .iter()
@@ -159,7 +155,6 @@ impl Routing {
         self.handled.extend(other.handled);
     }
 
-    /// Takes the fields of the rows out of `self`, and all added rows.
     pub fn take(&mut self, rows: &[u64]) -> Routing {
         let of_rows = |value: &serde_json::Value| value.as_u64().is_some_and(|row| rows.contains(&row));
         let (cells, kept) = std::mem::take(&mut self.input.cells)
@@ -1083,7 +1078,6 @@ mod tests {
         }
     }
 
-    /// The built-in routes with no agent, as in the defaults with no user file.
     fn off() -> Facts {
         Facts {
             routes: Config::default().routes,

@@ -17,7 +17,7 @@ pub struct Retry {
     pub job: FailedJob,
     pub branch: String,
     pub pipeline: u64,
-    /// The URL of the pipeline.
+    /// Of the pipeline, not of the job.
     pub url: String,
 }
 

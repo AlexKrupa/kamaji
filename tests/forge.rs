@@ -28,7 +28,6 @@ fn gql(env: &TestEnv, iid: u64, change: impl FnOnce(&mut Value)) {
     env.fixture(&format!("gql_{iid}"), &pr.to_string());
 }
 
-/// The open-PR list of the summary, from `pr(..)` values.
 fn opened(env: &TestEnv, prs: &[Value]) {
     let nodes: Vec<Value> = prs
         .iter()
@@ -2234,7 +2233,6 @@ fn note_events(env: &TestEnv, iids: &[u64]) {
     env.fixture("events", &Value::from(events).to_string());
 }
 
-/// The `HubNotes` calls that have MR `iid` in their iids.
 fn notes_calls(env: &TestEnv, iid: u64) -> usize {
     let iid = format!("\"{iid}\"");
     gql_calls(env, "HubNotes")

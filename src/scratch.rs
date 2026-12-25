@@ -1,7 +1,7 @@
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-/// A fresh, empty folder under the temp directory. Drop deletes it, also when the test panics.
+/// Drop deletes the folder, also when the test panics.
 pub struct Scratch(PathBuf);
 
 impl Scratch {

@@ -61,7 +61,6 @@ impl FakeCable {
         self.connections.lock().unwrap()[connection].headers.clone()
     }
 
-    /// The identifiers of the commands `command` of a connection, in order.
     pub fn identifiers(&self, connection: usize, command: &str) -> Vec<Value> {
         let connections = self.connections.lock().unwrap();
         let Some(connection) = connections.get(connection) else {
@@ -75,7 +74,7 @@ impl FakeCable {
             .collect()
     }
 
-    /// The identifier of the first subscription of the channel, as the client sent it.
+    /// As the client sent it.
     pub fn identifier_of(&self, connection: usize, channel: &str) -> String {
         let identifier = self
             .identifiers(connection, "subscribe")
@@ -91,7 +90,6 @@ impl FakeCable {
             .push(message.to_string());
     }
 
-    /// The connection sends no more pings.
     pub fn silence(&self, connection: usize) {
         self.connections.lock().unwrap()[connection].silent = true;
     }

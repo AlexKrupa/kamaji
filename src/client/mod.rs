@@ -1,5 +1,4 @@
-//! The client commands. `watch` saves the watch of a session and exits. `wait` waits for the events
-//! of the watches of the session, with the exit codes 0 for events or no watch, and 1 for an error.
+//! The client commands. `wait` exits with 0 for events or no watch, and with 1 for an error.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -134,7 +133,6 @@ struct Target {
     role: Role,
 }
 
-/// A linked worktree, or the main worktree on a branch that is not trunk.
 fn is_author_worktree(top: &Path) -> bool {
     let main = repo_of(top);
     if main.is_some() && main != top.canonicalize().ok() {
@@ -177,7 +175,6 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
     Ok(Target { top, slug, key, role })
 }
 
-/// The role that `kamaji role` or an earlier watch gave the worktree.
 fn worktree_role(top: &Path) -> Option<Role> {
     let top = top.canonicalize().ok()?;
     Store::new(StateDirs::for_client(&top).dirs).worktree(&top)?.role
@@ -450,7 +447,6 @@ async fn ask_text(client: &ClientDirs, request: &Request, text: impl FnOnce(&Pha
     }
 }
 
-/// `role ROLE`, or `role hub --session ID [--manual]`.
 pub async fn role(args: Vec<String>) -> i32 {
     match role_request(args) {
         Ok(request) => ask_ok(&current_client(), &request).await,
@@ -487,7 +483,6 @@ fn role_request(args: Vec<String>) -> Result<Request, String> {
     })
 }
 
-/// `kind KIND`. It prints the text for the first phases of the kind.
 pub async fn kind(args: Vec<String>) -> i32 {
     match known_kind(args) {
         Ok((kind, config)) => {
@@ -509,7 +504,6 @@ fn known_kind(args: Vec<String>) -> Result<(String, Config), String> {
     }
 }
 
-/// `work [--title TEXT]`.
 pub async fn work(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     let mut title = None;
@@ -541,8 +535,7 @@ pub fn root() -> i32 {
     0
 }
 
-/// `config get KEY [--repo PATH]`: the merged value, one line for each item of a list of strings or
-/// for each kind, or nothing for an unset key. It needs no daemon.
+/// A list of strings or the kinds print one line for each item. An unset key prints nothing.
 pub fn config(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     match args.next().as_deref() {
@@ -619,9 +612,8 @@ fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
     }
 }
 
-/// `artifact [--new] PATH`, or `artifact --folders` for the folders below `artifacts.root`. A path
-/// gives the text for the phases after the phase of the file, with `--new` only at the first record
-/// of the file. A file in no such folder is not an artifact, and needs no daemon.
+/// A path prints the text for the phases after the phase of the file, with `--new` only at the
+/// first record of the file. A file outside the artifact folders needs no daemon.
 pub async fn artifact(args: Vec<String>) -> i32 {
     let mut args = args.into_iter().peekable();
     let only_new = args.next_if(|arg| arg == "--new").is_some();
@@ -654,7 +646,7 @@ pub async fn artifact(args: Vec<String>) -> i32 {
     ask_text(&current_client(), &Request::Artifact { target, only_new }, text).await
 }
 
-/// `artifacts-root [REPO_NAME]`. It needs no daemon and no repo.
+/// It needs no daemon and no repo.
 pub fn artifacts_root(args: Vec<String>) -> i32 {
     let folder = || -> Result<PathBuf, String> {
         let slug = match optional_value(args)? {
@@ -673,7 +665,7 @@ pub fn artifacts_root(args: Vec<String>) -> i32 {
     }
 }
 
-/// `repo-name [FOLDER]`. It needs no daemon and no repo.
+/// It needs no daemon and no repo.
 pub fn repo_name(args: Vec<String>) -> i32 {
     let folder = optional_value(args).map(|folder| folder.unwrap_or_else(|| ".".to_string()));
     match folder.and_then(|folder| repo_slug(Path::new(&folder))) {
@@ -697,7 +689,6 @@ fn optional_value(args: Vec<String>) -> Result<Option<String>, String> {
 /// The variables that `bin/mux.sh` and its backends read to find the multiplexer and its session.
 const MULTIPLEXER: [&str; 4] = ["HERDR_ENV", "HERDR_SOCKET_PATH", "REX_SESSION", "REX_BIN_DIR"];
 
-/// `submit-after-turn PANE [--clear TITLE] [ACTION]...`, with the prompt on stdin.
 pub async fn submit_after_turn(args: Vec<String>) -> i32 {
     let mut args = args.into_iter().peekable();
     let Some(pane) = args.next().filter(|pane| !pane.is_empty()) else {
@@ -763,7 +754,6 @@ pub async fn route(args: Vec<String>) -> i32 {
                 Some(value) => action = Some(value),
                 None => return die("--action needs an action"),
             },
-            // The forge file gives the flags of the watch command.
             "--session" => {
                 if let Err(message) = session_id(args.next()) {
                     return die(&message);
@@ -831,7 +821,7 @@ enum RouteChoice {
     Answer(u64, Answer),
 }
 
-/// The view of the target as text, for the agent. With no view, nothing.
+/// With no view, it prints nothing.
 pub async fn rows(args: Vec<String>) -> i32 {
     let args = match WatchArgs::parse(args) {
         Ok(args) => args,
@@ -855,7 +845,7 @@ pub async fn rows(args: Vec<String>) -> i32 {
     }
 }
 
-/// With `--print`, the Markdown report goes to stdout. Else only errors print.
+/// Without `--print`, only errors print.
 pub async fn report(args: Vec<String>) -> i32 {
     let print = args.iter().any(|arg| arg == "--print");
     let args = args.into_iter().filter(|arg| arg != "--print").collect();
@@ -933,7 +923,7 @@ pub async fn status() -> i32 {
     0
 }
 
-/// Reads the state files, so that a hook starts no daemon: role, repo, and PRs, tab separated.
+/// Reads the state files, so that a hook starts no daemon.
 pub fn watches(args: Vec<String>) -> i32 {
     let mut session = None;
     let mut args = args.into_iter();

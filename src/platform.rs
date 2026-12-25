@@ -79,8 +79,8 @@ impl Drop for GroupKill {
     }
 }
 
-/// The output of a command with no stdin, or none after the timeout. The command and its child
-/// processes stop at the timeout, and also when the caller drops the future.
+/// None after the timeout. The command and its child processes stop at the timeout, and also when
+/// the caller drops the future.
 pub async fn output_of(
     mut command: tokio::process::Command,
     timeout: Duration,
@@ -102,8 +102,7 @@ pub async fn output_of(
     }
 }
 
-/// Points stdout and stderr at the file. The descriptors change, so that the child processes that
-/// inherit them also write to the file.
+/// The descriptors change, so that the child processes that inherit them also write to the file.
 pub fn redirect_output(file: &std::fs::File) -> std::io::Result<()> {
     for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
         // SAFETY: dup2 on an open descriptor.
@@ -164,8 +163,7 @@ pub fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
 }
 
-/// The Unix time of an ISO 8601 time stamp such as `2026-10-26T07:33:20.123Z` or one with a
-/// `+02:00` offset.
+/// For example `2026-10-26T07:33:20.123Z`, or with a `+02:00` offset.
 pub fn utc_seconds(text: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];

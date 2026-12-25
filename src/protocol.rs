@@ -1,5 +1,4 @@
-//! The socket protocol between the client commands and the daemon: one JSON object per line, one
-//! request, and one response, except for `follow`.
+//! One JSON object per line, one request, and one response, except for `follow`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -63,7 +62,6 @@ pub enum Request {
     Kind {
         kind: String,
     },
-    /// A new work in the worktree of the folder.
     Work {
         #[serde(default)]
         title: Option<String>,
@@ -73,7 +71,6 @@ pub enum Request {
         number: u64,
         action: RouteAction,
     },
-    /// The answer of the hub agent to the pending ask of a row.
     Answer {
         key: String,
         row: u64,
@@ -96,7 +93,6 @@ pub enum Request {
         key: String,
     },
     SubmitAfterTurn(SubmitRequest),
-    /// A file of the active work of the worktree of the folder.
     Artifact {
         target: String,
         /// The answer has the work only if the file was not recorded before.
@@ -151,7 +147,6 @@ pub struct SubmitRequest {
     pub prompt: String,
 }
 
-/// An event of one watch of a session, which can have more than one watch.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KeyedEvent {
     pub key: String,
@@ -168,7 +163,6 @@ pub enum Response {
         /// The keys that a different session took.
         #[serde(default)]
         replaced: Vec<SessionKey>,
-        /// The watches that the daemon started for the session.
         #[serde(default)]
         started: Vec<SessionKey>,
     },
@@ -187,7 +181,6 @@ pub enum Response {
     Report {
         text: String,
     },
-    /// The cell of the started agent row.
     Cell {
         text: String,
     },
@@ -210,7 +203,6 @@ pub struct DebugState {
     pub sessions: BTreeMap<String, Session>,
     pub repos: Option<BTreeMap<String, RepoTimes>>,
     pub rounds: Option<BTreeMap<String, u64>>,
-    /// The number of the connected waiter of each session.
     pub waiters: Option<BTreeMap<String, u64>>,
     pub followers: Option<usize>,
 }

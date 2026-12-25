@@ -10,7 +10,6 @@ use crate::core::role::Role;
 use crate::forge::event::{Event, EventKind};
 use crate::platform::local_time;
 
-/// The input of the agent.
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportInput {
@@ -78,7 +77,7 @@ pub struct Row {
     pub title: Option<String>,
     pub url: Option<String>,
     pub event: Option<Event>,
-    /// The text of an agent row, else the sentence comes from the event.
+    /// With none, the sentence comes from the event.
     pub what: Option<String>,
     pub result: String,
     /// The time of an item from an earlier delivery.
@@ -396,7 +395,6 @@ pub(crate) fn short(text: &str) -> String {
     }
 }
 
-/// The text with each line break as one space.
 pub(crate) fn one_line(text: &str) -> String {
     let mut one_line = String::new();
     let mut in_break = false;

@@ -20,10 +20,8 @@ pub enum Scope {
     Branch,
 }
 
-/// One folder below `artifacts.root`, with the rules of its files.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ArtifactFolder {
-    /// The name of the workflow phase or of the `[artifacts]` entry.
     pub name: String,
     pub folder: String,
     pub is_phase: bool,
@@ -45,7 +43,6 @@ impl ArtifactFolder {
     }
 }
 
-/// The patterns of the lines that are a task and a done task.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskCounter {
     pub task: String,
@@ -53,7 +50,7 @@ pub struct TaskCounter {
 }
 
 impl TaskCounter {
-    /// The done and total tasks. No task gives none.
+    /// The done tasks, then all tasks. `None` with no task.
     pub fn count(&self, text: &str) -> Option<(u32, u32)> {
         let lines = |pattern: &str| -> Option<u32> {
             let regex = Regex::new(pattern).ok()?;
@@ -64,7 +61,6 @@ impl TaskCounter {
     }
 }
 
-/// The artifact folders of one config.
 #[derive(Clone, Debug)]
 pub struct ArtifactFolders {
     path: Regex,
@@ -82,7 +78,6 @@ impl ArtifactFolders {
         }
     }
 
-    /// The folder of a file in the artifact folder of any repo.
     pub fn find(&self, path: &str) -> Option<&Arc<ArtifactFolder>> {
         let captures = self.path.captures(path)?;
         self.folders.iter().find(|folder| folder.folder == captures[1])
@@ -104,9 +99,8 @@ pub struct Dated {
     pub modified: i64,
 }
 
-/// The entries whose file exists in a known folder, in record order. `modified` gives the file time,
-/// none for a missing file. Of two files of a `newest_only` folder with the same time, the later
-/// record wins.
+/// `modified` gives none for a missing file. Of two files of a `newest_only` folder with the same
+/// time, the later record wins.
 pub fn dated(
     entries: &[StoredArtifact],
     folders: &ArtifactFolders,

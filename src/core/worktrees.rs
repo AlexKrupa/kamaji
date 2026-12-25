@@ -12,7 +12,7 @@ use crate::forge::state::{OwnPr, WorktreeStatus};
 use crate::key::review_key;
 use crate::view::StoredArtifact;
 
-/// The main worktree of each repo that a client used, with no symlinks in the path.
+/// The main worktrees, with no symlinks in the path.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Repos {
     pub repos: Vec<PathBuf>,
@@ -32,12 +32,10 @@ pub struct WorktreeState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parents: BTreeMap<String, String>,
     pub prs: Vec<u64>,
-    /// The PR of each branch of `stack` that has one.
     #[serde(default)]
     pub branch_prs: BTreeMap<String, u64>,
     #[serde(default)]
     pub conflict: Vec<String>,
-    /// The tested branches with a conflict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflict_tips: Vec<String>,
     #[serde(default)]
@@ -59,7 +57,6 @@ pub struct WorktreeState {
     /// Oldest first. The last one is the active work.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub works: Vec<Work>,
-    /// The end of the last agent.
     #[serde(default)]
     pub stage: Option<Stage>,
     /// The done and total tasks of the active work, only in the phase that commits start.
@@ -69,7 +66,6 @@ pub struct WorktreeState {
     /// live agent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub status: BTreeMap<String, Vec<WorktreeStatus>>,
-    /// The files of the works that clients recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<StoredArtifact>,
     /// The ended PRs of the work, in end order. They stay until the worktree has other work.
@@ -94,7 +90,6 @@ pub struct Work {
     /// A kind of the config at the time of `kamaji kind`.
     #[serde(default)]
     pub kind: Option<String>,
-    /// The last computed phase.
     #[serde(default)]
     pub phase: Option<Phase>,
     /// The user stopped the watch of the work. The daemon starts no watch for the work until a
@@ -110,7 +105,6 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// What gives the phase list of the active work of a worktree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PhaseSource {
     pub role: Option<Role>,
@@ -327,7 +321,7 @@ impl WorktreeState {
             .find(|work| work.branches.iter().any(|known| known == branch))
     }
 
-    /// The branches below `branch` in the stack, the nearest first.
+    /// The nearest first.
     pub fn below(&self, branch: &str) -> impl Iterator<Item = &String> {
         std::iter::successors(self.parents.get(branch), |lower| self.parents.get(*lower))
     }
@@ -359,7 +353,6 @@ impl WorktreeState {
         work.branches.iter().any(|branch| self.is_open(branch))
     }
 
-    /// The open branches of all works that no worktree of `checkouts` has. A hub has none.
     fn open_work_branches(&self, checkouts: &[String]) -> Vec<String> {
         if self.role == Some(Role::Hub) {
             return Vec::new();
@@ -372,8 +365,7 @@ impl WorktreeState {
             .collect()
     }
 
-    /// The work of the sidebar: the newest open work, else the active work. An older work with no
-    /// branch is not open, because nothing can end it.
+    /// An older work with no branch is not open, because nothing can end it.
     pub fn shown_work(&self) -> Option<&Work> {
         let active = self.active_work()?;
         let is_new = |work: &Work| work.id == active.id && work.branches.is_empty();
@@ -403,7 +395,6 @@ impl WorktreeState {
         });
     }
 
-    /// With no work, it starts one with `first`.
     pub fn set_kind(&mut self, kind: String, first: Option<String>, now: i64) {
         self.active_work_mut(first, now).kind = Some(kind);
     }
@@ -490,7 +481,6 @@ impl WorktreeState {
         }
     }
 
-    /// The stack, and the checked-out branch if git-spice does not track it.
     fn own_branches(&self) -> Vec<String> {
         let untracked = self.branch.iter().filter(|branch| !self.stack.contains(branch));
         self.stack.iter().chain(untracked).cloned().collect()
@@ -529,7 +519,6 @@ impl WorktreeState {
         }
     }
 
-    /// With no work, it starts one with the stack branches.
     pub fn set_watched(&mut self, now: i64) {
         self.ensure_work(now);
         if let Some(work) = self.works.last_mut() {
@@ -537,8 +526,7 @@ impl WorktreeState {
         }
     }
 
-    /// A hub watch makes `session` the hub session. Another role removes the stop mark of the
-    /// active work.
+    /// A hub watch makes `session` the hub session.
     pub fn remove_stop_mark(&mut self, role: Role, session: &str, mode: HubMode) {
         match role {
             Role::Hub => {

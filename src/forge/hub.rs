@@ -136,7 +136,6 @@ impl GqlTodo {
     }
 }
 
-/// The pending to-do items, and the review requests of the MRs that wait for the review of `me`.
 async fn fetch_todos(ctx: &CheckContext, project_id: u64, me: &str) -> Result<(Vec<Todo>, Vec<Todo>), ForgeError> {
     let pid = format!("pid={project_id}");
     let path = format!("path={}", ctx.project);
@@ -154,10 +153,9 @@ async fn fetch_todos(ctx: &CheckContext, project_id: u64, me: &str) -> Result<(V
     Ok((todos, reviews))
 }
 
-/// Complexity score 192 of the limit 250, for the first query of a check with 100 iids. `$withItems`
-/// skips `items` with no iids, because an empty `iids` list gives all MRs. `$withOwn` is only
-/// for the first query. To measure the score again, add `queryComplexity { score limit }` and run
-/// the query with a token that is not fine-grained: a fine-grained token gets `null`.
+/// Complexity score 192 of the limit 250, for the first query of a check with 100 iids (to measure
+/// it: see `TODOS_QUERY`). `$withItems` skips `items` with no iids, because an empty `iids` list
+/// gives all MRs. `$withOwn` is only for the first query.
 const MRS_QUERY: &str =
     "query HubMrs($path: ID!, $me: String!, $iids: [String!], $withItems: Boolean!, $withOwn: Boolean!) {
   project(fullPath: $path) {
@@ -187,7 +185,6 @@ struct OwnMr {
     iid: String,
 }
 
-/// The MRs of `iids`, and the numbers of the open MRs of the user.
 async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Vec<RestMr>, Vec<u64>), ForgeError> {
     let pages: Vec<&[u64]> = match iids.is_empty() {
         true => vec![&[]],
@@ -241,9 +238,7 @@ pub(super) fn iid_texts(iids: &[u64]) -> String {
     serde_json::to_string(&texts).expect("strings serialize")
 }
 
-/// Complexity score 100 of the limit 250, for 100 iids. To measure the score again, add
-/// `queryComplexity { score limit }` and run the query with a token that is not fine-grained: a
-/// fine-grained token gets `null`.
+/// Complexity score 100 of the limit 250, for 100 iids (to measure it: see `TODOS_QUERY`).
 const NOTES_QUERY: &str = "query HubNotes($path: ID!, $iids: [String!]) {
   project(fullPath: $path) { mergeRequests(iids: $iids, first: 100) { nodes {
     iid notes(last: 50) { nodes { id system body author { username } resolved } }
@@ -277,7 +272,6 @@ struct GqlNote {
 }
 
 impl GqlNote {
-    /// A note with no author is not in the list.
     fn into_rest(self) -> Option<RestNote> {
         Some(RestNote {
             id: num(&self.id),
@@ -289,7 +283,6 @@ impl GqlNote {
     }
 }
 
-/// The newest 50 notes of each MR, in the order of the answer.
 async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<RestNote>)>, ForgeError> {
     let tasks: Vec<Task<Result<NotesData, ForgeError>>> = iids
         .chunks(MRS_PER_QUERY)
@@ -352,9 +345,7 @@ async fn changed_notes(
     Ok((notes, unread))
 }
 
-/// The notes that one `HubEmoji` query takes. Each note is an alias of about 6 of the complexity
-/// limit 250. To measure the score again, add `queryComplexity { score limit }` and run the query
-/// with a token that is not fine-grained: a fine-grained token gets `null`.
+/// Each note is an alias of about 6 of the complexity limit 250 (to measure it: see `TODOS_QUERY`).
 const NOTES_PER_EMOJI_QUERY: usize = 30;
 
 #[derive(Deserialize)]
@@ -363,7 +354,6 @@ struct NoteEmoji {
     award_emoji: Nodes<GqlEmoji>,
 }
 
-/// The notes of one answer, by alias.
 type EmojiPage = BTreeMap<String, Option<NoteEmoji>>;
 
 /// One `NoteReactions` for each pair of MR number and note id, in the order of `notes`. A deleted
@@ -481,7 +471,6 @@ pub struct HubInput {
     /// A review request for each MR that waits for the review of the user, also with a to-do item.
     pub reviews: Vec<Todo>,
     pub opened: Vec<RestMr>,
-    /// The PRs that the user commented on.
     pub watched: Vec<RestMr>,
     /// Only the PRs of other authors with changed counts have notes.
     pub notes: Vec<(u64, Vec<RestNote>)>,
@@ -489,15 +478,12 @@ pub struct HubInput {
     /// fetches the notes again and a first readable fetch gives no events for old notes.
     pub unread: Vec<u64>,
     pub reactions: Vec<NoteReactions>,
-    /// The reactions to the open notes of the last check.
     pub open_reactions: Vec<NoteReactions>,
-    /// The newest finished pipelines of the trunk, the newest id first.
+    /// The newest id first.
     pub trunk_pipelines: Vec<RestPipeline>,
-    /// The numbers of the open PRs of the user.
     pub own: Vec<u64>,
     /// The PRs of the pending items of the hub, for the end time of the merged or closed PRs.
     pub item_prs: Vec<RestMr>,
-    /// The MR labels of the custom routes.
     pub route_labels: Vec<String>,
     pub now: i64,
 }
@@ -1081,8 +1067,7 @@ mod tests {
             .collect()
     }
 
-    /// One hub check with a summary that has the open-PR list. It gives the events and the
-    /// `glab` calls of the project lists.
+    /// Gives the events and the `glab` calls of the project lists.
     async fn summary_check(opened: serde_json::Value) -> (Vec<Event>, String) {
         let dir = fake_glab().join("hubsummary");
         std::fs::create_dir_all(dir.join("round")).unwrap();
@@ -1640,7 +1625,7 @@ mod tests {
         assert_eq!(state.labels, Some(BTreeMap::from([(9.to_string(), Vec::new())])));
     }
 
-    /// The pipelines in the order of GitLab: the newest id first.
+    /// The newest id first, as GitLab gives them.
     fn pipelines_input(pipelines: &[(u64, &str)]) -> HubInput {
         let mut input = input(json!([]));
         input.trunk_pipelines = pipelines

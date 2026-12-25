@@ -7,7 +7,6 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use support::daemon::{Kamaji, end, ev, norow, wait_for};
 
-/// Sends one request line to the daemon socket and returns the answer.
 fn raw_request(w: &Kamaji, request: &Value) -> Value {
     let mut stream = std::os::unix::net::UnixStream::connect(w.kamaji.join("daemon.sock")).unwrap();
     stream
@@ -239,8 +238,6 @@ fn subscribe_request_gets_the_error_text() {
     end(follow);
 }
 
-/// A `wait` of the session `id` with the harness process of the test session and
-/// `--inherit-watches`.
 fn inherit_wait(w: &Kamaji, id: &str) -> Command {
     let mut command = w.as_session(w.wait_command(), id, w.session_pid());
     command.arg("--inherit-watches");

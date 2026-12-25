@@ -7,7 +7,7 @@ use crate::platform::shasum12;
 pub struct StateDirs {
     pub kamaji: PathBuf,
     pub forge: PathBuf,
-    /// The detail cache: one file `<project_ref>-<iid>.json` for each PR.
+    /// One file `<project_ref>-<iid>.json` for each PR.
     pub details: PathBuf,
 }
 
@@ -88,17 +88,15 @@ impl StateDirs {
         self.kamaji.join(format!("items/{key}.retries"))
     }
 
-    /// The route start of each row with an ask to the agent and no answer.
     pub fn asks(&self, key: &str) -> PathBuf {
         self.kamaji.join(format!("asks/{key}.json"))
     }
 
-    /// The route and PR of each route start or ask of the hub, so that a PR starts a route one time.
+    /// For the hub, so that a PR starts a route one time.
     pub fn started_routes(&self, key: &str) -> PathBuf {
         self.kamaji.join(format!("routes/{key}.json"))
     }
 
-    /// The rows of the newest report of the key as JSON, for the view.
     pub fn rows(&self, key: &str) -> PathBuf {
         self.kamaji.join(format!("items/{key}.rows"))
     }
@@ -121,8 +119,7 @@ impl StateDirs {
         self.kamaji.join(format!("worktrees/{hash}.json"))
     }
 
-    /// The scratch folders of the forge rounds. A stop or a restart does not wait for a round, so
-    /// the next daemon start deletes the folder.
+    /// A stop or a restart does not wait for a round, so the next daemon start deletes the folder.
     pub fn rounds(&self) -> PathBuf {
         self.kamaji.join("rounds")
     }

@@ -18,7 +18,6 @@ fn views(output: &std::path::Path, key: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The branches of all works of the view.
 fn branches(view: &Value) -> Vec<Value> {
     view["works"]
         .as_array()
@@ -36,7 +35,6 @@ fn row_kinds(view: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A `mine` watch whose delivery has one comment, and a report of it.
 fn reported_comment(w: &Kamaji) -> String {
     let author = w.author_key();
     w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);

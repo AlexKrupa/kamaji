@@ -1,6 +1,5 @@
-//! The GitLab Action Cable socket of each host. An event of a watched MR pokes the managed loop of
-//! its repo, so that a forge round starts within seconds. A failure of the socket only stops the
-//! pokes: the forge rounds go on.
+//! The GitLab Action Cable socket of each host: an event of a watched MR pokes the managed loop of
+//! its repo. Without the socket, the forge rounds go on.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -41,11 +40,9 @@ struct HostCable {
     task: JoinHandle<()>,
 }
 
-/// The state that the socket of a host follows.
 #[derive(Clone)]
 struct Wanted {
     token: Option<String>,
-    /// The watched MRs of each repo slug.
     repos: BTreeMap<String, Vec<Mr>>,
 }
 
@@ -58,7 +55,6 @@ struct Mr {
 }
 
 impl Cables {
-    /// The receiver gets the slug of each repo that an event pokes.
     pub fn new(dirs: StateDirs) -> (Cables, mpsc::UnboundedReceiver<String>) {
         let (pokes, poked) = mpsc::unbounded_channel();
         let cables = Cables {
@@ -69,9 +65,7 @@ impl Cables {
         (cables, poked)
     }
 
-    /// The watched MRs of the repo `slug` after a forge round with `summary`. A host has a socket
-    /// while one of its repos has a watched MR. Each call reads the token of `glab` again, and a
-    /// new token gives a new connection.
+    /// Each call reads the `glab` token again: a new token gives a new connection.
     pub async fn update(&self, repo: &Path, host: &str, slug: &str, summary: &Summary) {
         let mrs = watched_mrs(summary);
         let Some(url) = cable_url(host).filter(|_| !mrs.is_empty()) else {
@@ -123,7 +117,6 @@ impl Cables {
     }
 }
 
-/// A project or an MR with no id has no subscription.
 fn watched_mrs(summary: &Summary) -> Vec<Mr> {
     let Some(project_id) = summary.project_id else {
         return Vec::new();
@@ -152,7 +145,6 @@ fn cable_url(_host: &str) -> Option<String> {
     std::env::var("KAMAJI_FAKE_CABLE").ok().filter(|url| !url.is_empty())
 }
 
-/// `None` if `glab` has no token for the host.
 async fn read_token(repo: &Path, host: &str) -> Option<String> {
     let output = glab::run(repo, &["config", "get", "token", "--host", host])
         .await
@@ -303,13 +295,11 @@ impl Cable {
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// The subscriptions of one socket, which GitLab forgets when the socket ends.
 struct Connection<'a> {
     cable: &'a Cable,
     token: Option<String>,
-    /// Each watched MR by its id, with the slugs of its repos.
+    /// By MR id, with the slugs of its repos.
     mrs: BTreeMap<u64, (Mr, Vec<String>)>,
-    /// The identifier of each subscription.
     subscribed: BTreeMap<(u64, Channel), String>,
     /// GitLab rejected these subscriptions: their MRs get only the forge rounds until the next
     /// connection.
@@ -398,7 +388,7 @@ impl Connection<'_> {
         }
     }
 
-    /// The commands that bring the subscriptions to the wanted MRs. `None` for a new token.
+    /// `None` for a new token.
     fn follow(&mut self, wanted: &mut watch::Receiver<Wanted>) -> Option<Vec<String>> {
         let wanted = wanted.borrow_and_update().clone();
         if wanted.token != self.token {

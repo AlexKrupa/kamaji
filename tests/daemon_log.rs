@@ -59,7 +59,6 @@ const STACK: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 {"name":"c","current":true,"down":{"name":"b"}}
 "#;
 
-/// The id, kind, and ticket title of each work of the worktree of the repo.
 fn works(w: &Kamaji) -> String {
     let state = w.worktree_state(&w.env.repo);
     let works: Vec<serde_json::Value> = state["works"]

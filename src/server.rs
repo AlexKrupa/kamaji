@@ -1,5 +1,4 @@
-//! The socket server of the daemon: a `wait` client keeps its connection until its delivery or an
-//! error.
+//! A `wait` client keeps its connection until its delivery or an error.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -261,8 +260,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     let _ = send(&mut write, &response).await;
 }
 
-/// `change` gets the work branch of the worktree of `folder`. Outside a git worktree, nothing
-/// changes, and the result is none.
+/// Outside a git worktree, nothing changes, and the result is none.
 async fn update_work<T>(
     daemon: &Arc<Daemon>,
     folder: Option<&Path>,
@@ -276,7 +274,7 @@ async fn update_work<T>(
     Some(result)
 }
 
-/// The top of the git worktree of `folder`, with no symlinks. Outside a git worktree, none.
+/// With no symlinks. Outside a git worktree, none.
 fn canonical_top(folder: &Path) -> Option<std::path::PathBuf> {
     worktree_top(folder).ok()?.canonicalize().ok()
 }
@@ -603,9 +601,9 @@ impl Drop for Follower<'_> {
     }
 }
 
-/// A `follow` client gets the sidebar state with the newest log id, the log lines after `after`,
-/// then each new log line, each sidebar change, and each new, changed, or removed view. The lines
-/// come from the file: `changed` only wakes the client up.
+/// The client gets the sidebar state with the newest log id, the log lines after `after`, then each
+/// new line, sidebar change, and view change. The lines come from the file: `changed` only wakes
+/// the client up.
 async fn follow(
     daemon: Arc<Daemon>,
     after: Option<u64>,

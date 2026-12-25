@@ -34,7 +34,6 @@ pub fn is_network_error(stderr: &str) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub enum IntervalEnd {
     Done,
-    /// A poke or a stop.
     Interrupted,
     /// A system sleep, or no full wake: the caller waits for the network.
     Asleep,

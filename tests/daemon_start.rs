@@ -45,7 +45,6 @@ fn wait_command_in(w: &Kamaji, id: &str, pid: u32, dir: &Path) -> Command {
     command
 }
 
-/// A `wait --dir` of the session of the test.
 fn wait_in(w: &Kamaji, dir: &Path) -> Background {
     w.start(wait_command_in(w, &w.session_id(), w.session_pid(), dir))
 }

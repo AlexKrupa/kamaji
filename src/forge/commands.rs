@@ -66,7 +66,6 @@ fn finish(result: Result<String, Failure>) -> i32 {
     }
 }
 
-/// `pr show URL|NUMBER|BRANCH` or `pr fetch BRANCH`.
 pub async fn pr(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish(match args[..] {
@@ -78,7 +77,6 @@ pub async fn pr(args: Vec<String>) -> i32 {
     })
 }
 
-/// `pipeline failed-logs PIPELINE_ID`.
 pub async fn pipeline(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish(match args[..] {
@@ -201,7 +199,7 @@ async fn show(repo: &Path, target: &str) -> Result<String, Failure> {
     Ok(serde_json::to_string_pretty(&ShownPr::from(mr)).expect("a PR serializes"))
 }
 
-/// The PR of a pipeline or a job. `kind` is `pipelines` or `jobs`.
+/// `kind` is `pipelines` or `jobs`.
 async fn iid_of_run(repo: &Path, project: &str, kind: &str, id: &str) -> Result<String, Failure> {
     #[derive(Deserialize)]
     struct Run {
@@ -403,8 +401,7 @@ static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za
 const TAIL_LINES: usize = 200;
 const HOT_LINES: usize = 60;
 
-/// The parts of a trace that an agent reads in place of the full log. The line numbers are for a look
-/// at the saved file.
+/// The line numbers are for a look at the saved file.
 fn signals(trace: &str) -> String {
     let lines: Vec<&str> = trace.split('\n').collect();
     let matches = |pattern: &Regex| -> Vec<String> {

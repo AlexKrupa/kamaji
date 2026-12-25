@@ -7,14 +7,12 @@ use crate::core::role::Role;
 use crate::paths::root;
 
 pub trait Workspaces: Send + Sync {
-    /// Starts an agent on the existing branch, in its own workspace.
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError>;
 
-    /// Starts an agent on a new branch with the placeholder name, in its own workspace, and gives
-    /// the branch.
+    /// The new branch has the placeholder name. Gives the branch.
     fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError>;
 
-    /// The branch of each agent in the linked worktrees of the repo.
+    /// Only the linked worktrees of the repo.
     fn agent_branches(&self, repo: &Path) -> Result<Vec<String>, String>;
 }
 
@@ -44,7 +42,6 @@ pub enum StartError {
 /// The `work-start.sh` exit code of a branch that is open in a workspace already.
 const BUSY_EXIT_CODE: i32 = 5;
 
-/// Runs the scripts in the skill folders under `scripts`.
 pub struct ScriptWorkspaces {
     pub scripts: PathBuf,
 }

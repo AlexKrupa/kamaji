@@ -62,8 +62,7 @@ fn remove(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// The title of each branch with a file of branch scope: the first `# ` line of its newest file with
-/// such a line.
+/// From the first `# ` line of the newest file of the branch that has such a line.
 fn draft_titles(dated: &[Dated]) -> BTreeMap<String, String> {
     let mut files: Vec<&Dated> = dated.iter().filter(|file| file.branch.is_some()).collect();
     files.sort_by_key(|file| file.modified);
@@ -132,7 +131,6 @@ impl Store {
         Ok(None)
     }
 
-    /// A read error gets a log line, and the caller goes on as with no file.
     fn read<T: DeserializeOwned>(&self, path: &Path) -> Option<T> {
         self.read_json(path).unwrap_or_else(|error| {
             self.log("", "", &format!("{}: {error}", path.display()));
@@ -424,7 +422,7 @@ impl Store {
         Some(old)
     }
 
-    /// Links the session to the worktree. A new session is away until its first wait.
+    /// A new session is away until its first wait.
     pub fn link_session(&self, id: &str, worktree: &Path, now: i64) {
         let mut session = self.session(id).unwrap_or(Session {
             harness_gone_at: Some(now),
@@ -558,7 +556,6 @@ impl Store {
         taken
     }
 
-    /// An event with an ask that has no answer gets the ask again.
     pub fn pending_events(&self, key: &str) -> Vec<RowEvent> {
         let items: Items = self.read(&self.dirs.items(key)).unwrap_or_default();
         let mut asks = self.asks(key);
@@ -660,8 +657,7 @@ impl Store {
         result
     }
 
-    /// The entry gets the active work. The same file again adds nothing: the file time gives the
-    /// change. `branch` is the checked-out branch at the time of the record. Returns the active work,
+    /// The same file again adds nothing: the file time gives the change. Returns the active work,
     /// and with `only_new`, none for the same file again.
     pub fn add_artifact(
         &self,
@@ -842,7 +838,6 @@ impl Store {
         }
     }
 
-    /// The first event of a row gets the route of the row.
     pub fn log_events(&self, target: &Target, events: &[RowEvent], routes: &BTreeMap<u64, EventRoute>, now: i64) {
         let mut routed_rows = BTreeSet::new();
         let lines = events
@@ -1194,7 +1189,6 @@ impl Store {
         }
     }
 
-    /// The end time of each merged or closed PR in the hub state of the key, else nothing.
     fn ended(&self, key: &str) -> BTreeMap<u64, i64> {
         self.forge_value(key)
             .and_then(|forge| serde_json::from_value(forge["ended"].clone()).ok())
@@ -1293,7 +1287,6 @@ impl Store {
         if move_items(&mut from, &mut to, number) > 0 {
             match self.save_items(&target_path, &to) {
                 true => self.save_items(&source_path, &from),
-                // The source keeps the items.
                 false => return,
             };
         }
@@ -1306,7 +1299,6 @@ impl Store {
         self.json_files(&self.dirs.submits(), ".json")
     }
 
-    /// Saves a new request and gives its id.
     pub fn add_submit(&self, submit: &Submit) -> std::io::Result<String> {
         let millis = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1327,7 +1319,7 @@ impl Store {
         remove(&self.submit_file(id, "json"));
     }
 
-    /// Removes the request and keeps its prompt in a file. Returns the file.
+    /// Keeps the prompt in the returned file.
     pub fn fail_submit(&self, id: &str, prompt: &str) -> Option<PathBuf> {
         if prompt.is_empty() {
             self.remove_submit(id);
@@ -1547,7 +1539,6 @@ impl Store {
         self.log(slug, key, "unwatched");
     }
 
-    /// The router fields of the rows of the delivery join the input of the agent.
     pub fn report(&self, key: &str, role: Role, prs: &[u64], input: &ReportInput) -> Result<String, String> {
         let text = std::fs::read_to_string(self.dirs.last(key)).unwrap_or_default();
         let delivery: Vec<RowEvent> = text
@@ -1605,7 +1596,6 @@ impl Store {
         Ok(text)
     }
 
-    /// A missing or broken file gives no rows.
     fn rows(&self, key: &str) -> Vec<Row> {
         let text = std::fs::read_to_string(self.dirs.rows(key)).unwrap_or_default();
         serde_json::from_str(&text).unwrap_or_default()

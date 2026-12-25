@@ -17,18 +17,16 @@ use crate::report::{Add, AddSection};
 use crate::workspaces::{AgentStart, NewStart, StartError, Workspaces};
 
 pub struct ExecuteContext<'a> {
-    /// The folder of the target, for the hub the main worktree.
+    /// For the hub, the main worktree.
     pub repo: &'a Path,
-    /// The hub key.
     pub key: &'a str,
     pub workspaces: &'a dyn Workspaces,
     pub config: &'a Config,
     pub dirs: &'a StateDirs,
-    /// Starts the task of a retry, which runs after the forge round.
+    /// The task runs after the forge round.
     pub spawn_retry: &'a (dyn Fn(Retry) + Sync),
 }
 
-/// The route of each row with an agent start, for its first event line.
 pub fn event_routes(decisions: &[Decision], config: &Config) -> BTreeMap<u64, EventRoute> {
     decisions
         .iter()
@@ -246,7 +244,6 @@ fn failed_ask(route: &str, error: &str) -> Ask {
     }
 }
 
-/// The agent start of a route: on the PR branch, or on a new branch.
 pub enum RouteLaunch {
     Existing(AgentStart),
     New(NewStart),
@@ -303,7 +300,7 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: b
     })
 }
 
-/// Gives the cell and the branch of the started agent.
+/// Gives the cell and the branch.
 pub fn run_start(
     workspaces: &dyn Workspaces,
     repo: &Path,
@@ -691,7 +688,7 @@ mod tests {
         assert_eq!(start_failed(&lines).len(), 1);
     }
 
-    /// The fields of the `start-failed` lines, with no time.
+    /// With no time.
     fn start_failed(lines: &[LogLine]) -> Vec<serde_json::Value> {
         lines
             .iter()

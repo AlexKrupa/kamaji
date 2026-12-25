@@ -287,7 +287,6 @@ fn write_trace(env: &TestEnv, job: u64, text: &str) {
     std::fs::write(env.mock.join(format!("trace_{job}")), text).unwrap();
 }
 
-/// The text of the section of one job.
 fn job_section<'a>(out: &'a str, job: &str) -> &'a str {
     let start = out.find(&format!("== job {job} ==")).unwrap_or(out.len());
     let section = &out[start..];

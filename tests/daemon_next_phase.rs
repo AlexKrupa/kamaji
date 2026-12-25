@@ -47,7 +47,6 @@ fn in_repo(w: &Kamaji, args: &[&str]) -> Run {
     w.client_in(&w.env.repo, args)
 }
 
-/// The stdout of a call that must exit 0.
 fn text(w: &Kamaji, args: &[&str]) -> String {
     let run = in_repo(w, args);
     assert_eq!((run.code, run.err.as_str()), (0, ""), "{args:?}");
