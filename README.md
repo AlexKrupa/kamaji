@@ -108,7 +108,8 @@ Callers:
   current folder. `hub` runs `watchd role hub --session <id> [--manual]`: the session gets the hub
   watch (see "Start and end of watches"). `skills/work/work-start.sh` first runs `watchd work`,
   which starts a new work in the worktree. `watchd kind <kind>` sets the kind of the active work,
-  one of the kinds of the config.
+  one of the kinds of the config, and prints the text for its first phases (see "Inside the
+  daemon").
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -501,6 +502,10 @@ flowchart TB
   and a missing file does not show. Its entry stays until the work ends. The config of a folder
   tells if only the newest file shows, if the files are of the branch, and if they stay after the
   end of the work (`src/core/artifacts.rs`).
+- Text for the next phase: `watchd kind` and `watchd artifact` print which phases come next, with
+  their skills and approvals, up to and with the next phase that has a folder. The daemon answers
+  with the role and the kind of the active work, and the client makes the text from the config
+  (`src/next_phase.rs`). `watchd artifact --new` prints it only at the first record of the file.
 - Phase round: after each local round, the daemon computes the phase of each work from facts
   (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, its newest file of a
   workflow phase, its own commits, and the phases of its kind or of `workflow.theirs`. The first
@@ -742,6 +747,7 @@ the `Store` of the state files is in the locked `Memory`. After each change, the
 | `src/router/`                                                                   | Selects the action of each hub event                                                                                                                                                                                                                                                                                                |
 | `src/workspaces.rs`                                                             | The skill scripts of the agent starts and the agent list                                                                                                                                                                                                                                                                            |
 | `src/submit.rs`                                                                 | `submit-after-turn`: waits for the end of a turn, then submits the actions and the prompt                                                                                                                                                                                                                                           |
+| `src/next_phase.rs`                                                             | The text of `watchd kind` and `watchd artifact` for the next phases                                                                                                                                                                                                                                                                 |
 | `src/cable.rs`                                                                  | The GitLab Action Cable socket of each host, which pokes the managed loops                                                                                                                                                                                                                                                          |
 | `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls                                                                                                                                                                                                                                      |
 | `integrations/claude-code/`                                                     | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file. Also `install.sh`, `agent.sh` (the actions of an agent as text or commands), and `start-claude` (the start of Claude Code in a nono sandbox).                                                                                |

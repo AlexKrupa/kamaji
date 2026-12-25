@@ -12,7 +12,7 @@ use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RowEvent};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
-use crate::core::worktrees::WorktreeState;
+use crate::core::worktrees::{PhaseSource, WorktreeState};
 use crate::forge::event::EventKind;
 use crate::report::ReportInput;
 use crate::view::View;
@@ -99,6 +99,9 @@ pub enum Request {
     /// A file of the active work of the worktree of the folder.
     Artifact {
         target: String,
+        /// The answer has the work only if the file was not recorded before.
+        #[serde(default)]
+        only_new: bool,
     },
 }
 
@@ -175,7 +178,12 @@ pub enum Response {
     },
     Replaced,
     Status(StatusReport),
-    Ok,
+    /// `work` is the active work after `kind` and `artifact`. An older client ignores it, and an
+    /// older daemon sends none.
+    Ok {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<PhaseSource>,
+    },
     Report {
         text: String,
     },
@@ -250,5 +258,30 @@ where
     match reader.read_line(&mut line).await? {
         0 => Ok(None),
         _ => serde_json::from_str(&line).map(Some).map_err(std::io::Error::other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answers_of_older_and_newer_versions_are_readable() {
+        #[derive(Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum OlderResponse {
+            Ok,
+        }
+        let work = PhaseSource {
+            role: Some(Role::Mine),
+            kind: Some("change".to_string()),
+        };
+        let line = serde_json::to_string(&Response::Ok { work: Some(work) }).unwrap();
+
+        assert!(matches!(serde_json::from_str(&line), Ok(OlderResponse::Ok)), "{line}");
+        assert!(matches!(
+            serde_json::from_str(r#"{"type":"ok"}"#),
+            Ok(Response::Ok { work: None })
+        ));
     }
 }

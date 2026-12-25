@@ -140,7 +140,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             drop(memory);
             daemon.changed.notify_waiters();
             match result {
-                Ok(_) => Response::Ok,
+                Ok(_) => Response::Ok { work: None },
                 Err(text) => Response::Error { text },
             }
         }
@@ -174,21 +174,22 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 }
                 daemon.changed.notify_waiters();
             }
-            Response::Ok
+            Response::Ok { work: None }
         }
         Request::Kind { kind } => {
-            update_work(&daemon, folder.as_deref(), |state, first| {
-                state.set_kind(kind, first, now_seconds())
+            let work = update_work(&daemon, folder.as_deref(), |state, first| {
+                state.set_kind(kind, first, now_seconds());
+                state.phase_source()
             })
             .await;
-            Response::Ok
+            Response::Ok { work: work.flatten() }
         }
         Request::Work { title } => {
             update_work(&daemon, folder.as_deref(), |state, first| {
                 state.start_work(first, title, now_seconds())
             })
             .await;
-            Response::Ok
+            Response::Ok { work: None }
         }
         Request::View { key } => Response::View {
             view: {
@@ -196,16 +197,16 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 block_in_place(|| memory.store.views()).remove(&key)
             },
         },
-        Request::Artifact { target } => {
+        Request::Artifact { target, only_new } => {
             match folder.as_deref().map(|folder| block_in_place(|| worktree_top(folder))) {
                 Some(Ok(top)) => {
                     let top = top.canonicalize().unwrap_or(top);
                     // The branch at the time of the write: the state can have the branch of
                     // before a checkout.
                     let branch = block_in_place(|| work_branch(&top));
-                    daemon.lock().await.store.add_artifact(&top, target, branch);
+                    let work = daemon.lock().await.store.add_artifact(&top, target, branch, only_new);
                     daemon.changed.notify_waiters();
-                    Response::Ok
+                    Response::Ok { work }
                 }
                 Some(Err(text)) => Response::Error { text },
                 None => Response::Error {
@@ -214,7 +215,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             }
         }
         Request::SubmitAfterTurn(request) => match daemon.submit_after_turn(request).await {
-            Ok(()) => Response::Ok,
+            Ok(()) => Response::Ok { work: None },
             Err(text) => Response::Error { text },
         },
         Request::Route { key, number, action } => {
@@ -224,7 +225,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 .store
                 .event_log(vec![LogLine::Route(route_line(now_seconds(), &key, number, action))]);
             daemon.changed.notify_waiters();
-            Response::Ok
+            Response::Ok { work: None }
         }
         Request::Answer {
             key,
@@ -234,7 +235,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             reset_local,
         } => match daemon.answer(&key, row, action, &note, reset_local).await {
             Ok(Some(text)) => Response::Cell { text },
-            Ok(None) => Response::Ok,
+            Ok(None) => Response::Ok { work: None },
             Err(text) => Response::Error { text },
         },
         Request::Report { key, role, prs, input } => match daemon.lock().await.store.report(&key, role, &prs, &input) {
@@ -261,19 +262,18 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
 }
 
 /// `change` gets the work branch of the worktree of `folder`. Outside a git worktree, nothing
-/// changes.
-async fn update_work(
+/// changes, and the result is none.
+async fn update_work<T>(
     daemon: &Arc<Daemon>,
     folder: Option<&Path>,
-    change: impl FnOnce(&mut WorktreeState, Option<String>),
-) {
-    let Some(top) = folder.and_then(|folder| block_in_place(|| canonical_top(folder))) else {
-        return;
-    };
+    change: impl FnOnce(&mut WorktreeState, Option<String>) -> T,
+) -> Option<T> {
+    let top = folder.and_then(|folder| block_in_place(|| canonical_top(folder)))?;
     let first = block_in_place(|| work_branch(&top));
     let memory = daemon.lock().await;
-    memory.store.update_worktree(&top, |state| change(state, first));
+    let result = memory.store.update_worktree(&top, |state| change(state, first));
     daemon.changed.notify_waiters();
+    Some(result)
 }
 
 /// The top of the git worktree of `folder`, with no symlinks. Outside a git worktree, none.
@@ -314,7 +314,7 @@ async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
         });
     }
     daemon.changed.notify_waiters();
-    Response::Ok
+    Response::Ok { work: None }
 }
 
 fn pending(store: &Store, session: &str) -> bool {

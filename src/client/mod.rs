@@ -7,15 +7,18 @@ use std::time::Duration;
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
 
+use crate::config::Config;
 use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
 use crate::core::role::Role;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode};
+use crate::core::worktrees::PhaseSource;
 use crate::daemon::store::Store;
 use crate::forge::event::EventKind;
 use crate::forge::pr_number;
 use crate::key::{digits, repo_slug, watch_key, worktree_top};
 use crate::local::{git, repo_of, shared_refs};
+use crate::next_phase;
 use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
 use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, SubmitRequest, WatchRequest, receive, send};
@@ -398,7 +401,7 @@ fn deliver(response: Response) -> i32 {
         }
         Response::Replaced => 0,
         Response::Status(_)
-        | Response::Ok
+        | Response::Ok { .. }
         | Response::Report { .. }
         | Response::Cell { .. }
         | Response::State(_)
@@ -430,8 +433,17 @@ pub async fn unwatch(args: Vec<String>) -> i32 {
 }
 
 async fn ask_ok(client: &ClientDirs, request: &Request) -> i32 {
+    ask_text(client, request, |_| None).await
+}
+
+async fn ask_text(client: &ClientDirs, request: &Request, text: impl FnOnce(&PhaseSource) -> Option<String>) -> i32 {
     match ask(client, request, true).await {
-        Ok(Response::Ok) => 0,
+        Ok(Response::Ok { work }) => {
+            if let Some(text) = work.as_ref().and_then(text) {
+                println!("{text}");
+            }
+            0
+        }
         Ok(Response::Error { text }) => die(&text),
         Ok(_) => die("unexpected answer of the daemon"),
         Err(message) => die(&message),
@@ -475,19 +487,23 @@ fn role_request(args: Vec<String>) -> Result<Request, String> {
     })
 }
 
+/// `kind KIND`. It prints the text for the first phases of the kind.
 pub async fn kind(args: Vec<String>) -> i32 {
     match known_kind(args) {
-        Ok(kind) => ask_ok(&current_client(), &Request::Kind { kind }).await,
+        Ok((kind, config)) => {
+            let text = |work: &PhaseSource| next_phase::after_kind(&config, work);
+            ask_text(&current_client(), &Request::Kind { kind }, text).await
+        }
         Err(text) => die(&text),
     }
 }
 
-fn known_kind(args: Vec<String>) -> Result<String, String> {
+fn known_kind(args: Vec<String>) -> Result<(String, Config), String> {
     let kind = one_value::<String>(args, "kind")?;
     let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
     let kinds: Vec<&str> = config.kinds.0.keys().map(String::as_str).collect();
     match (kinds.contains(&kind.as_str()), kinds.is_empty()) {
-        (true, _) => Ok(kind),
+        (true, _) => Ok((kind, config)),
         (false, false) => Err(format!("unknown kind: {kind}. Kinds: {}", kinds.join(", "))),
         (false, true) => Err(format!("unknown kind: {kind}. The watchd config has no kinds")),
     }
@@ -589,7 +605,7 @@ pub fn config(args: Vec<String>) -> i32 {
     0
 }
 
-fn phase_skill(config: &crate::config::Config, phase: &str) -> Result<String, String> {
+fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
     let entry = config
         .phases
         .0
@@ -603,20 +619,23 @@ fn phase_skill(config: &crate::config::Config, phase: &str) -> Result<String, St
     }
 }
 
-/// `artifact PATH`, or `artifact --folders` for the folders below `artifacts.root`. A file in no such
-/// folder is not an artifact, and needs no daemon.
+/// `artifact [--new] PATH`, or `artifact --folders` for the folders below `artifacts.root`. A path
+/// gives the text for the phases after the phase of the file, with `--new` only at the first record
+/// of the file. A file in no such folder is not an artifact, and needs no daemon.
 pub async fn artifact(args: Vec<String>) -> i32 {
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
+    let only_new = args.next_if(|arg| arg == "--new").is_some();
     let Some(target) = args.next() else {
         return die("artifact needs a path");
     };
     if let Some(arg) = args.next() {
         return die(&format!("unexpected argument: {arg}"));
     }
-    let folders = match crate::config::load(Path::new(".")) {
-        Ok(config) => config.artifact_folders(),
+    let config = match crate::config::load(Path::new(".")) {
+        Ok(config) => config,
         Err(error) => return die(&error.to_string()),
     };
+    let folders = config.artifact_folders();
     if target == "--folders" {
         folders.names().for_each(|name| println!("{name}"));
         return 0;
@@ -625,10 +644,14 @@ pub async fn artifact(args: Vec<String>) -> i32 {
         Ok(path) => path.to_string_lossy().into_owned(),
         Err(error) => return die(&format!("{target}: {error}")),
     };
-    match folders.find(&target) {
-        Some(_) => ask_ok(&current_client(), &Request::Artifact { target }).await,
-        None => 0,
-    }
+    let Some(folder) = folders.find(&target) else {
+        return 0;
+    };
+    let text = |work: &PhaseSource| {
+        let phase = folder.is_phase.then_some(&folder.name)?;
+        next_phase::after_file(&config, work, phase)
+    };
+    ask_text(&current_client(), &Request::Artifact { target, only_new }, text).await
 }
 
 /// `artifacts-root [REPO_NAME]`. It needs no daemon and no repo.
@@ -790,7 +813,7 @@ pub async fn route(args: Vec<String>) -> i32 {
                     println!("{text}");
                     0
                 }
-                Ok(Response::Ok) => 0,
+                Ok(Response::Ok { .. }) => 0,
                 Ok(Response::Error { text }) if action == Answer::Start => {
                     eprintln!("{text}");
                     1

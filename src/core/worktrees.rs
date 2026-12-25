@@ -110,6 +110,13 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// What gives the phase list of the active work of a worktree.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PhaseSource {
+    pub role: Option<Role>,
+    pub kind: Option<String>,
+}
+
 /// The session of the last `watchd role hub --session`, the only session that gets the hub watch
 /// of the worktree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -409,6 +416,14 @@ impl WorktreeState {
             let stack = self.stack.clone();
             self.assign_branches(&stack);
         }
+    }
+
+    pub fn phase_source(&self) -> Option<PhaseSource> {
+        let work = self.active_work()?;
+        Some(PhaseSource {
+            role: self.role,
+            kind: work.kind.clone(),
+        })
     }
 
     /// With no work, it starts one with `first`.

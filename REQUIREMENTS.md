@@ -1314,6 +1314,19 @@ design spec that the user approved.
   PR ends and while HEAD is detached. If the worktree has other work, watchd removes them. Other
   work is a branch or stack with no ended branch and no branch of those stacks. An ended branch is
   one line with its PR link (W13.10). An ended work keeps its files with `keep_after_end`.
+- W27.12 (spec) `watchd kind` and `watchd artifact` print one text about the next phases of the
+  active work, from its kind or `workflow.theirs`. It has the name, the skill (mapped with `[skills]`),
+  and the approval of each phase up to and with the next one that has a folder:
+
+  ```text
+  Kind `change`. Next: `design`, skill `refine`, then stop and wait for the approval of the user. Then: `spec`, skill `refine`. Skip a phase if the method says so.
+  The file of the phase `plan` is saved. When the phase is done, next: `implement`, no skill. Then: `review`, skill `review-me`. Skip a phase if the method says so.
+  ```
+
+  If the saved phase has `approval`, its text says to stop and wait after the phase is done. The
+  last phase, a phase that is not in the list, a work with no kind, and a file of no phase give no
+  text. In `theirs` work, `watchd kind` gives no text. `watchd artifact --new <path>` prints the text
+  only if the file was not recorded before.
 
 ## W28 Routes
 

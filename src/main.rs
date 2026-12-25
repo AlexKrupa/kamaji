@@ -45,7 +45,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Set the work kind of the worktree of the current folder, one of the kinds of the config: KIND.
+    /// Set the work kind of the worktree of the current folder, one of the kinds of the config, and print the next phases: KIND.
     Kind {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -60,7 +60,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Record a file of the active work of the worktree of the current folder: PATH. With --folders, the folders of such files below `artifacts.root`.
+    /// Record a file of the active work of the worktree of the current folder, and print the next phases: [--new] PATH. With --new, print them only at the first record of the file. With --folders, the folders of such files below `artifacts.root`.
     Artifact {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,

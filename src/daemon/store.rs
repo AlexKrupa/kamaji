@@ -18,7 +18,7 @@ use crate::core::items::{
 use crate::core::role::Role;
 use crate::core::watches::{Session, SessionKey, Watch, add_ended};
 use crate::core::worktrees::{
-    EndedWatch, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, set_role, stack_ended,
+    EndedWatch, PhaseSource, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, set_role, stack_ended,
 };
 use crate::forge::event::{Ask, Event, EventKind};
 use crate::forge::state::{PrsState, WorktreeStatus};
@@ -649,26 +649,35 @@ impl Store {
     }
 
     /// A worktree with no state gets a state with no git key: the next local round fills it.
-    pub fn update_worktree(&self, path: &Path, change: impl FnOnce(&mut WorktreeState)) {
+    pub fn update_worktree<T>(&self, path: &Path, change: impl FnOnce(&mut WorktreeState) -> T) -> T {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let mut state = self.worktree(&path).unwrap_or_else(|| {
             let repo = tokio::task::block_in_place(|| repo_of(&path)).unwrap_or_else(|| path.clone());
             WorktreeState::new(path.clone(), repo, None, String::new(), &[])
         });
-        change(&mut state);
+        let result = change(&mut state);
         self.write_worktree(&state);
+        result
     }
 
     /// The entry gets the active work. The same file again adds nothing: the file time gives the
-    /// change. `branch` is the checked-out branch at the time of the record.
-    pub fn add_artifact(&self, folder: &Path, target: String, branch: Option<String>) {
+    /// change. `branch` is the checked-out branch at the time of the record. Returns the active work,
+    /// and with `only_new`, none for the same file again.
+    pub fn add_artifact(
+        &self,
+        folder: &Path,
+        target: String,
+        branch: Option<String>,
+        only_new: bool,
+    ) -> Option<PhaseSource> {
         self.update_worktree(folder, |state| {
             if state.artifacts.iter().any(|old| old.target == target) {
-                return;
+                return state.phase_source().filter(|_| !only_new);
             }
             let work = state.active_work_mut(branch.clone(), now_seconds()).id;
             state.artifacts.push(StoredArtifact { target, work, branch });
-        });
+            state.phase_source()
+        })
     }
 
     pub fn forge_value(&self, key: &str) -> Option<serde_json::Value> {
@@ -2333,10 +2342,10 @@ mod tests {
     fn artifact_gets_the_active_work_and_the_branch_of_the_record() {
         let (_scratch, store, path) = artifact_store("artifact-branch");
 
-        store.add_artifact(&path, "/s.md".to_string(), Some("a/x".to_string()));
+        store.add_artifact(&path, "/s.md".to_string(), Some("a/x".to_string()), false);
         store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1));
-        store.add_artifact(&path, "/d.md".to_string(), Some("a/y".to_string()));
-        store.add_artifact(&path, "/s.md".to_string(), None);
+        store.add_artifact(&path, "/d.md".to_string(), Some("a/y".to_string()), false);
+        store.add_artifact(&path, "/s.md".to_string(), None, false);
 
         let state = store.worktree(&path).unwrap();
         let entry = |target: &str, work: u64, branch: &str| StoredArtifact {
