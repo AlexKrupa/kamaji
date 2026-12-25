@@ -1,7 +1,7 @@
 # The notification of one group of event log lines of the daemon `watchd`.
 #
-#   in:  an array of log lines: the events of one PR in one round, one `stopped` line, or one
-#        `start-failed` line
+#   in:  an array of log lines: the events of one PR in one round, one `stopped` line, one
+#        `start-failed` line, or one `submit-failed` line
 #   out: {title, body, sound}, or nothing. An event with `route.notify` gives one notification for
 #        the agent start of the hub, in place of the notification of the events.
 #
@@ -52,6 +52,10 @@ if .[0].type == "stopped" then
   {title: (.[0].title // "Hub"), body: "Watch stopped: \(.[0].error)", sound: "request"}
 elif .[0].type == "start-failed" then
   {title: .[0].title, body: "\(.[0].action | capital) agent did not start: \(.[0].error)",
+   sound: "request"}
+elif .[0].type == "submit-failed" then
+  {title: "Prompt not submitted",
+   body: (.[0].error + (if .[0].prompt_file then ". The prompt: \(.[0].prompt_file)" else "" end)),
    sound: "request"}
 elif any(.[]; .route.notify == true) then
   (map(select(.route.notify == true))[0]) as $start

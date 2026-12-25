@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::core::items::RowEvent;
@@ -13,6 +15,8 @@ pub enum LineType {
     Route,
     #[serde(rename = "start-failed")]
     StartFailed,
+    #[serde(rename = "submit-failed")]
+    SubmitFailed,
 }
 
 /// `request`: the event asks for the user, and the plugin plays a sound.
@@ -121,6 +125,21 @@ pub struct StartFailedLine {
     pub error: String,
 }
 
+/// A `watchd submit-after-turn` that failed after its client exited.
+#[derive(Clone, Debug, Serialize)]
+pub struct SubmitFailedLine {
+    /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    #[serde(rename = "type")]
+    pub line_type: LineType,
+    pub time: i64,
+    pub pane: String,
+    pub error: String,
+    /// The file with the prompt, `None` for a request with no prompt.
+    pub prompt_file: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub enum LogLine {
@@ -128,6 +147,7 @@ pub enum LogLine {
     Stopped(StoppedLine),
     Route(RouteLine),
     StartFailed(StartFailedLine),
+    SubmitFailed(SubmitFailedLine),
 }
 
 impl LogLine {
@@ -137,6 +157,7 @@ impl LogLine {
             LogLine::Stopped(line) => line.id = Some(id),
             LogLine::Route(line) => line.id = Some(id),
             LogLine::StartFailed(line) => line.id = Some(id),
+            LogLine::SubmitFailed(line) => line.id = Some(id),
         }
     }
 }
@@ -255,6 +276,17 @@ pub fn start_failed_line(
             .find(|line| !line.trim().is_empty())
             .unwrap_or_default()
             .to_string(),
+    }
+}
+
+pub fn submit_failed_line(now: i64, pane: &str, error: &str, prompt_file: Option<PathBuf>) -> SubmitFailedLine {
+    SubmitFailedLine {
+        id: None,
+        line_type: LineType::SubmitFailed,
+        time: now,
+        pane: pane.to_string(),
+        error: error.to_string(),
+        prompt_file,
     }
 }
 

@@ -229,11 +229,6 @@ impl Watchd {
         self.env.dir.join("root")
     }
 
-    /// The folder of the workflow adapters. A test puts an adapter script there.
-    pub fn workflow(&self) -> PathBuf {
-        self.root().join("workflow")
-    }
-
     pub fn watch_command(&self, args: &[&str]) -> Command {
         let mut command = self.command();
         command.args(["watch", "--session", &self.session_id()]).args(args);

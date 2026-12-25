@@ -9,18 +9,10 @@
 # Writes nothing, except worktree-create: a git worktree, and a branch if it is new.
 # Output: one value on each line, or TSV lines. Tab, CR and LF in a TSV field become a space.
 # - pane-current: the pane id of this process
-# - pane-cwd <pane>: the cwd of the foreground program, else of the pane
-# - tab-split <pane> <cwd> [--focus] [--run <command>]: the id of a new full-height pane on the
-#   right edge of the tab. herdr runs <command> with no interactive shell.
 # - pane-run <pane> <command>
-# - pane-send <pane> <text>: types <text> and Enter in the program of the pane, with no wait for a
-#   shell
 # - repo-pane <folder>: the id of a pane in <folder> or below it. Exit 1 if there is none.
 # - pane-read <pane> <lines>: the last <lines> lines of the screen and scrollback, as text
-# - pane-zoom <pane> on|off
 # - workspace-first-pane <workspace>: the first pane id
-# - workspace-label <workspace>: the label
-# - workspace-rename <workspace> <label>
 # - workspace-close <workspace>
 # - worktree-list <repo>: TSV branch, path, workspace. The workspace is empty for a worktree that is
 #   not open. No prunable worktrees.
@@ -36,7 +28,6 @@
 #   does not, sends Enter one more time. Exit 1 if the agent still does not start. Rex: the same as
 #   agent-prompt.
 # - agent-list: TSV pane, status, cwd, title
-# - notify <title> <body>
 # Exit codes: 0 ok, 1 error (stderr has the backend error text), 4 not in a multiplexer, 5 and 6
 # as the operation says
 # No dirname: a caller can run this script with no PATH.

@@ -8,6 +8,9 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::artifacts::{ArtifactFolder, ArtifactFolders, HANDOFF, Scope, TaskCounter};
+use crate::core::kind::PhaseList;
+use crate::core::phase::Phase;
 use crate::core::role::Role;
 use crate::local::git;
 use crate::paths::home;
@@ -24,7 +27,9 @@ pub struct Config {
     pub routes: Routes,
     pub ticket: Ticket,
     pub workflow: Workflow,
+    pub kinds: Kinds,
     pub phases: Phases,
+    pub roles: Roles,
     pub skills: Skills,
 }
 
@@ -34,23 +39,113 @@ impl Default for Config {
     }
 }
 
+/// The files of a PR in one folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrFiles {
+    pub folder: PathBuf,
+    /// A template with the variable `number`, then a glob.
+    pub name: String,
+}
+
+impl Config {
+    /// The folders of the phases, of the `[artifacts]` entries, and of the handoffs.
+    pub fn artifact_folders(&self) -> ArtifactFolders {
+        ArtifactFolders::new(&self.artifacts.absolute_root(), self.folders())
+    }
+
+    fn folders(&self) -> Vec<ArtifactFolder> {
+        let phases = self.phases.0.iter().filter_map(|(name, phase)| {
+            Some(ArtifactFolder {
+                name: name.clone(),
+                folder: phase.folder.clone()?,
+                is_phase: true,
+                scope: phase.scope,
+                newest_only: phase.newest_only,
+                keep_after_end: phase.keep_after_end,
+                counter: phase.counter(),
+            })
+        });
+        let entries = self.artifacts.entries.iter().map(|(name, entry)| ArtifactFolder {
+            name: name.clone(),
+            folder: entry.folder.clone(),
+            is_phase: false,
+            scope: entry.scope,
+            newest_only: entry.newest_only,
+            keep_after_end: entry.keep_after_end,
+            counter: None,
+        });
+        phases.chain(entries).chain([ArtifactFolder::handoffs()]).collect()
+    }
+
+    /// The files that show that a PR of someone else has its review. `slug` is the repo.
+    pub fn theirs_pr_files(&self, slug: &str) -> Vec<PrFiles> {
+        let root = self.artifacts.folder_of(slug);
+        self.workflow
+            .theirs
+            .iter()
+            .filter_map(|name| {
+                let phase = self.phases.0.get(name)?;
+                Some(PrFiles {
+                    folder: root.join(phase.folder.as_ref()?),
+                    name: phase.pr_file.clone()?,
+                })
+            })
+            .collect()
+    }
+
+    /// The phases of a work. A kind that is not in the config has none.
+    pub fn phase_list(&self, role: Option<Role>, kind: Option<&str>) -> PhaseList {
+        let phases = match role {
+            Some(Role::Theirs) => Some(&self.workflow.theirs),
+            Some(Role::Hub | Role::Mine | Role::Bot) | None => kind.and_then(|kind| self.kinds.0.get(kind)),
+        };
+        let phases = phases.cloned().unwrap_or_default();
+        let on_commit = self.started_by_commits(&phases).next().cloned();
+        PhaseList { phases, on_commit }
+    }
+
+    fn started_by_commits<'a>(&'a self, phases: &'a [String]) -> impl Iterator<Item = &'a String> {
+        phases.iter().filter(|name| {
+            let phase = self.phases.0.get(*name);
+            phase.is_some_and(|phase| phase.starts_on == Some(StartsOn::Commit))
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Artifacts {
     /// The folder of the artifacts of a repo, a template with the variable `repo`. A leading `~/`
     /// is the home folder.
     pub root: String,
+    /// The files that belong to no phase.
+    #[serde(flatten)]
+    pub entries: BTreeMap<String, ArtifactEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactEntry {
+    pub folder: String,
+    #[serde(default)]
+    pub scope: Scope,
+    #[serde(default)]
+    pub newest_only: bool,
+    #[serde(default)]
+    pub keep_after_end: bool,
 }
 
 impl Artifacts {
-    /// Valid after `parse`.
-    pub fn reviews_folder(&self, slug: &str) -> PathBuf {
-        let root = fill(&self.root, &[("repo", slug)]).expect("parse checks the variables");
-        let root = match root.strip_prefix("~/") {
-            Some(rest) => home().join(rest),
-            None => PathBuf::from(root),
-        };
-        root.join("reviews")
+    /// The template with the home folder in place of `~/`.
+    fn absolute_root(&self) -> String {
+        match self.root.strip_prefix("~/") {
+            Some(rest) => format!("{}/{rest}", home().display()),
+            None => self.root.clone(),
+        }
+    }
+
+    /// The artifact folder of the repo with the slug.
+    pub fn folder_of(&self, slug: &str) -> PathBuf {
+        PathBuf::from(self.absolute_root().replace("{repo}", slug))
     }
 }
 
@@ -227,14 +322,70 @@ impl Route {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
-    /// The folder name under `workflow/` of the watchd folder.
-    pub adapter: String,
+    /// The file that the agent reads before the entry phase.
+    pub instructions: Option<String>,
+    /// The phases of `theirs` work, which has no kind.
+    pub theirs: Vec<String>,
 }
 
-/// The skill of each phase. A phase with no value has the skill of `phases.toml` of the adapter.
+/// The phases of each kind in their order. The first one is the entry phase.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Phases(pub BTreeMap<String, String>);
+pub struct Kinds(pub BTreeMap<String, Vec<String>>);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Phases(pub BTreeMap<String, PhaseEntry>);
+
+/// A workflow phase.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PhaseEntry {
+    pub skill: Option<String>,
+    /// The agent stops after the phase and waits for the user. watchd does not enforce it.
+    pub approval: bool,
+    pub starts_on: Option<StartsOn>,
+    /// The folder of the files of the phase, below `artifacts.root`.
+    pub folder: Option<String>,
+    pub scope: Scope,
+    pub newest_only: bool,
+    pub keep_after_end: bool,
+    /// A regex for the line of a task in a file, with `done_task`.
+    pub task: Option<String>,
+    /// A regex for the line of a done task.
+    pub done_task: Option<String>,
+    /// The name of a file for a PR: a template with the variable `number`, then a glob.
+    pub pr_file: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartsOn {
+    /// An own commit starts the phase.
+    Commit,
+}
+
+impl PhaseEntry {
+    fn counter(&self) -> Option<TaskCounter> {
+        Some(TaskCounter {
+            task: self.task.clone()?,
+            done_task: self.done_task.clone()?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roles {
+    pub mine: RoleEntry,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleEntry {
+    /// The skill that tells how the agent of the role does its fixes.
+    pub skill: Option<String>,
+}
 
 /// Maps a skill name to the skill that runs in its place, for example a wrapper.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -394,19 +545,7 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
     }
-    // The name must not leave the workflow folder: the daemon runs scripts of the adapter folder.
-    if !is_name(&config.workflow.adapter) {
-        return Err(error("workflow.adapter", ConfigError::new(path, NAME_RULE)));
-    }
-    for (phase, skill) in &config.phases.0 {
-        let key = format!("phases.{phase}");
-        if !is_name(phase) {
-            return Err(error(&key, ConfigError::new(path, NAME_RULE)));
-        }
-        if !is_skill_name(skill) {
-            return Err(error(&key, ConfigError::new(path, SKILL_NAME_RULE)));
-        }
-    }
+    check_workflow(&config).map_err(|(key, text)| ConfigError::new(path, format!("{key}: {text}")))?;
     for (name, skill) in &config.skills.0 {
         if !is_skill_name(name) || !is_skill_name(skill) {
             return Err(error(
@@ -417,6 +556,102 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     }
     Ok(config)
 }
+
+/// The error has the key and the text.
+fn check_workflow(config: &Config) -> Result<(), (String, String)> {
+    for (name, phase) in &config.phases.0 {
+        check_phase(name, phase)?;
+    }
+    for name in config.artifacts.entries.keys() {
+        let key = format!("artifacts.{name}");
+        if !is_name(name) {
+            return Err((key, NAME_RULE.to_string()));
+        }
+        if config.phases.0.contains_key(name) {
+            return Err((key, "a phase has the same name".to_string()));
+        }
+        if name == HANDOFF {
+            return Err((key, BUILT_IN_RULE.to_string()));
+        }
+    }
+    check_folders(config)?;
+    for (kind, phases) in &config.kinds.0 {
+        let key = format!("kinds.{kind}");
+        if !is_name(kind) {
+            return Err((key, NAME_RULE.to_string()));
+        }
+        if phases.is_empty() {
+            return Err((key, "needs one or more phases".to_string()));
+        }
+        check_list(config, &key, phases)?;
+    }
+    check_list(config, "workflow.theirs", &config.workflow.theirs)?;
+    match &config.roles.mine.skill {
+        Some(skill) if !is_skill_name(skill) => Err(("roles.mine.skill".to_string(), SKILL_NAME_RULE.to_string())),
+        _ => Ok(()),
+    }
+}
+
+fn check_phase(name: &str, phase: &PhaseEntry) -> Result<(), (String, String)> {
+    let key = format!("phases.{name}");
+    if !is_name(name) {
+        return Err((key, NAME_RULE.to_string()));
+    }
+    let is_reserved = match Phase::from(name.to_string()) {
+        Phase::Watching | Phase::Stopped | Phase::Done => true,
+        Phase::Workflow(_) => name == HANDOFF,
+    };
+    if is_reserved {
+        return Err((key, BUILT_IN_RULE.to_string()));
+    }
+    if phase.skill.as_deref().is_some_and(|skill| !is_skill_name(skill)) {
+        return Err((format!("{key}.skill"), SKILL_NAME_RULE.to_string()));
+    }
+    for (property, pattern) in [("task", &phase.task), ("done_task", &phase.done_task)] {
+        let Some(pattern) = pattern else { continue };
+        regex::Regex::new(pattern).map_err(|error| (format!("{key}.{property}"), error.to_string()))?;
+    }
+    if phase.task.is_some() != phase.done_task.is_some() {
+        return Err((key, "needs both task and done_task, or none".to_string()));
+    }
+    if let Some(name) = &phase.pr_file {
+        fill(name, &[("number", "")]).map_err(|error| (format!("{key}.pr_file"), error.text))?;
+    }
+    Ok(())
+}
+
+fn check_folders(config: &Config) -> Result<(), (String, String)> {
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut folders = config.folders();
+    // The handoffs come first, so that the error has a key of the config.
+    folders.sort_by_key(|folder| folder.name != HANDOFF);
+    for folder in folders {
+        let table = if folder.is_phase { "phases" } else { "artifacts" };
+        let key = format!("{table}.{}.folder", folder.name);
+        if folder.folder.is_empty() || folder.folder.contains('/') || folder.folder.starts_with('.') {
+            return Err((key, "needs the name of one folder".to_string()));
+        }
+        if let Some(other) = names.insert(folder.folder.clone(), folder.name) {
+            return Err((key, format!("{} is also the folder of {other}", folder.folder)));
+        }
+    }
+    Ok(())
+}
+
+fn check_list(config: &Config, key: &str, phases: &[String]) -> Result<(), (String, String)> {
+    if let Some(unknown) = phases.iter().find(|name| !config.phases.0.contains_key(*name)) {
+        return Err((key.to_string(), format!("unknown phase: {unknown}")));
+    }
+    match config.started_by_commits(phases).collect::<Vec<_>>()[..] {
+        [first, second, ..] => Err((
+            key.to_string(),
+            format!("{first} and {second} have starts_on, but a list can have only one such phase"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+const BUILT_IN_RULE: &str = "watchd has a built-in entry with this name";
 
 const NAME_RULE: &str = "the name has only a-z, 0-9, and -";
 
@@ -549,6 +784,12 @@ impl Config {
         let file: toml::Table = tests::AGENTS.parse().unwrap();
         parse(merge(defaults_table(), file), Path::new("")).unwrap()
     }
+
+    /// The defaults with the workflow of the README.
+    pub fn with_workflow() -> Config {
+        let file: toml::Table = include_str!("../tests/support/workflow.toml").parse().unwrap();
+        parse(merge(defaults_table(), file), Path::new("")).unwrap()
+    }
 }
 
 #[cfg(test)]
@@ -612,7 +853,8 @@ mod tests {
         assert!(bump.notify);
         assert_eq!(config.artifacts.root, "~/.ai/{repo}");
         assert_eq!(config.ticket.url, None);
-        assert_eq!(config.workflow.adapter, "superpowers");
+        assert_eq!(config.workflow.theirs, [""; 0]);
+        assert!(config.kinds.0.is_empty() && config.phases.0.is_empty());
     }
 
     #[test]
@@ -691,14 +933,14 @@ mod tests {
 
     #[test]
     fn phase_with_a_bad_skill_name_is_an_error() {
-        let text = project_error("phase-skill", "[phases]\nreview = \"My review\"\n");
+        let text = project_error("phase-skill", "[phases.review]\nskill = \"My review\"\n");
 
-        assert!(text.contains("phases.review"), "{text}");
+        assert!(text.contains("phases.review.skill"), "{text}");
     }
 
     #[test]
     fn phase_with_a_bad_name_is_an_error() {
-        let text = project_error("phase-name", "[phases]\npr_draft = \"draft-pr\"\n");
+        let text = project_error("phase-name", "[phases.pr_draft]\nskill = \"draft-pr\"\n");
 
         assert!(text.contains("phases.pr_draft"), "{text}");
     }
@@ -745,19 +987,59 @@ mod tests {
     }
 
     #[test]
-    fn reviews_folder_fills_the_repo_and_the_home_folder() {
-        let folder = Config::default().artifacts.reviews_folder("app");
+    fn a_property_of_the_project_file_replaces_only_that_property_of_the_phase() {
+        let dir = scratch("phase-merge");
+        let repo = repo(&dir);
+        let user = dir.join("user.toml");
+        write(
+            &user,
+            "[kinds]\nfix = [\"spec\"]\n\n[phases.spec]\nskill = \"refine\"\nfolder = \"specs\"\n",
+        );
+        write(
+            &repo.join(".watchd.toml"),
+            "[kinds]\nfix = [\"spec\", \"ship\"]\n\n[phases.spec]\nskill = \"to-spec\"\n\n[phases.ship]\n",
+        );
 
-        assert_eq!(folder, home().join(".ai/app/reviews"));
+        let config = load_from(&user, &repo).unwrap();
+
+        let spec = &config.phases.0["spec"];
+        assert_eq!(
+            (spec.skill.as_deref(), spec.folder.as_deref()),
+            (Some("to-spec"), Some("specs"))
+        );
+        assert_eq!(config.kinds.0["fix"], ["spec", "ship"]);
     }
 
     #[test]
-    fn reviews_folder_keeps_a_path_with_no_home_prefix() {
-        let artifacts = Artifacts {
-            root: "/r/{repo}".to_string(),
-        };
+    fn theirs_pr_files_have_the_folder_of_the_repo() {
+        let config = Config::with_workflow();
 
-        assert_eq!(artifacts.reviews_folder("app"), PathBuf::from("/r/app/reviews"));
+        let files = |config: &Config| config.theirs_pr_files("app").into_iter().map(|files| files.folder);
+
+        assert_eq!(files(&config).collect::<Vec<_>>(), [home().join(".ai/app/reviews")]);
+        let absolute = Config {
+            artifacts: Artifacts {
+                root: "/r/{repo}".to_string(),
+                ..config.artifacts.clone()
+            },
+            ..config
+        };
+        assert_eq!(files(&absolute).collect::<Vec<_>>(), [PathBuf::from("/r/app/reviews")]);
+        assert_eq!(files(&Config::default()).count(), 0);
+    }
+
+    #[test]
+    fn theirs_work_has_its_own_phases_and_a_removed_kind_has_none() {
+        let config = Config::with_workflow();
+        let phases = |role: Option<Role>, kind: Option<&str>| config.phase_list(role, kind).phases;
+
+        assert_eq!(phases(Some(Role::Theirs), Some("change")), ["review"]);
+        assert_eq!(
+            phases(Some(Role::Mine), Some("question")),
+            ["probe", "implement", "report"]
+        );
+        assert!(phases(None, None).is_empty());
+        assert!(phases(None, Some("removed")).is_empty());
     }
 
     #[test]
@@ -765,6 +1047,58 @@ mod tests {
         let text = project_error("artifacts-variable", "[artifacts]\nroot = \"~/{slug}\"\n");
 
         assert!(text.contains("artifacts.root") && text.contains("slug"), "{text}");
+    }
+
+    #[test]
+    fn each_workflow_error_has_the_key() {
+        let phase = "[phases.a]\n";
+        let cases = [
+            ("[kinds]\nx = [\"nope\"]\n", "kinds.x: unknown phase: nope"),
+            ("[kinds]\nx = []\n", "kinds.x: needs one or more phases"),
+            (
+                "[workflow]\ntheirs = [\"nope\"]\n",
+                "workflow.theirs: unknown phase: nope",
+            ),
+            ("[phases.a]\ntask = \"(\"\ndone_task = \"x\"\n", "phases.a.task: "),
+            ("[phases.a]\ntask = \"x\"\ndone_task = \"(\"\n", "phases.a.done_task: "),
+            ("[phases.a]\ntask = \"x\"\n", "phases.a: needs both task and done_task"),
+            ("[phases.a]\npr_file = \"{pr}.md\"\n", "phases.a.pr_file: "),
+            (
+                "[phases.a]\nfolder = \"x/y\"\n",
+                "phases.a.folder: needs the name of one folder",
+            ),
+            ("[phases.watching]\n", "phases.watching: watchd has a built-in entry"),
+            (
+                "[phases.a]\nfolder = \"handoffs\"\n",
+                "phases.a.folder: handoffs is also the folder of handoff",
+            ),
+            (
+                "[artifacts.handoff]\nfolder = \"x\"\n",
+                "artifacts.handoff: watchd has a built-in entry",
+            ),
+            (
+                "[artifacts.a]\nfolder = \"x\"\n\n[phases.a]\n",
+                "artifacts.a: a phase has the same name",
+            ),
+            ("[roles.mine]\nskill = \"a b\"\n", "roles.mine.skill: "),
+            (
+                "[phases.a]\nfolder = \"x\"\n\n[artifacts.b]\nfolder = \"x\"\n",
+                "artifacts.b.folder: x is also the folder of a",
+            ),
+            (
+                "[phases.a]\nstarts_on = \"commit\"\n\n[phases.b]\nstarts_on = \"commit\"\n\n[kinds]\nx = [\"a\", \"b\"]\n",
+                "kinds.x: a and b have starts_on",
+            ),
+        ];
+
+        for (index, (text, expected)) in cases.into_iter().enumerate() {
+            let error = project_error(&format!("workflow-{index}"), text);
+            assert!(
+                error.contains(expected) && error.contains(".watchd.toml"),
+                "{text}: {error}"
+            );
+        }
+        assert!(project_error("workflow-key", &format!("{phase}skil = \"x\"\n")).contains("skil"));
     }
 
     #[test]
@@ -813,13 +1147,6 @@ mod tests {
         );
 
         assert!(text.contains("the name has only a-z, 0-9, and -"), "{text}");
-    }
-
-    #[test]
-    fn adapter_outside_the_workflow_folder_is_an_error() {
-        let text = project_error("adapter", "[workflow]\nadapter = \"../x\"\n");
-
-        assert!(text.contains("workflow.adapter"), "{text}");
     }
 
     #[test]

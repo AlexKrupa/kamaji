@@ -1,67 +1,139 @@
-//! The artifact kinds and the rules of each kind: its scope, how many files a work keeps, and
-//! what stays after the work ends.
+//! The artifact folders of the config, and the rules of their files: the scope, how many files a
+//! work keeps, and what stays after the work ends.
+
+use std::sync::Arc;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use crate::view::StoredArtifact;
 
-pub const SPEC: &str = "spec";
-pub const PLAN: &str = "plan";
 pub const HANDOFF: &str = "handoff";
-pub const REPORT: &str = "report";
-pub const REVIEW: &str = "review";
-pub const PR_DRAFT: &str = "PR draft";
+const HANDOFF_FOLDER: &str = "handoffs";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    #[default]
+    Work,
+    /// The files are of the branch at the time of the record.
+    Branch,
+}
+
+/// One folder below `artifacts.root`, with the rules of its files.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtifactFolder {
+    /// The name of the workflow phase or of the `[artifacts]` entry.
+    pub name: String,
+    pub folder: String,
+    pub is_phase: bool,
+    pub scope: Scope,
+    pub newest_only: bool,
+    pub keep_after_end: bool,
+    pub counter: Option<TaskCounter>,
+}
+
+impl ArtifactFolder {
+    /// `/work` writes handoffs, so their folder needs no config.
+    pub fn handoffs() -> ArtifactFolder {
+        ArtifactFolder {
+            name: HANDOFF.to_string(),
+            folder: HANDOFF_FOLDER.to_string(),
+            newest_only: true,
+            ..ArtifactFolder::default()
+        }
+    }
+}
+
+/// The patterns of the lines that are a task and a done task.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskCounter {
+    pub task: String,
+    pub done_task: String,
+}
+
+impl TaskCounter {
+    /// The done and total tasks. No task gives none.
+    pub fn count(&self, text: &str) -> Option<(u32, u32)> {
+        let lines = |pattern: &str| -> Option<u32> {
+            let regex = Regex::new(pattern).ok()?;
+            text.lines().filter(|line| regex.is_match(line)).count().try_into().ok()
+        };
+        let total = lines(&self.task).filter(|total| *total > 0)?;
+        Some((lines(&self.done_task)?, total))
+    }
+}
+
+/// The artifact folders of one config.
+#[derive(Clone, Debug)]
+pub struct ArtifactFolders {
+    path: Regex,
+    folders: Vec<Arc<ArtifactFolder>>,
+}
+
+impl ArtifactFolders {
+    /// `root` is an absolute path with `{repo}` for the repo.
+    pub fn new(root: &str, folders: Vec<ArtifactFolder>) -> ArtifactFolders {
+        let parts: Vec<String> = root.trim_end_matches('/').split("{repo}").map(regex::escape).collect();
+        let path = format!("^{}/([^/]+)/.", parts.join("[^/]+"));
+        ArtifactFolders {
+            path: Regex::new(&path).expect("the parts are escaped"),
+            folders: folders.into_iter().map(Arc::new).collect(),
+        }
+    }
+
+    /// The folder of a file in the artifact folder of any repo.
+    pub fn find(&self, path: &str) -> Option<&Arc<ArtifactFolder>> {
+        let captures = self.path.captures(path)?;
+        self.folders.iter().find(|folder| folder.folder == captures[1])
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.folders.iter().map(|folder| folder.folder.as_str())
+    }
+}
 
 /// An artifact with the time of its file, as Unix time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dated {
-    pub kind: String,
+    pub folder: Arc<ArtifactFolder>,
     pub target: String,
     pub work: u64,
-    /// Only for a PR draft.
+    /// Only for a file of branch scope.
     pub branch: Option<String>,
     pub modified: i64,
 }
 
-/// A PR draft is of its branch. The other kinds are of the work.
-pub fn is_branch_scope(kind: &str) -> bool {
-    kind == PR_DRAFT
-}
-
-/// A work keeps only the newest file of these kinds, and a branch only its newest PR draft.
-fn is_one_file(kind: &str) -> bool {
-    matches!(kind, PLAN | HANDOFF | REVIEW | PR_DRAFT)
-}
-
-/// The kinds that tell what an ended work was.
-pub fn is_kept_after_end(kind: &str) -> bool {
-    matches!(kind, SPEC | PLAN | REPORT)
-}
-
-/// The kinds that a client can record before the file exists.
-pub fn is_kept_with_no_file(kind: &str) -> bool {
-    kind == REVIEW
-}
-
-/// The entries whose file exists, in record order. `modified` gives the file time, none for a
-/// missing file. Of two files of a one-file kind with the same time, the later record wins.
-pub fn dated(entries: &[StoredArtifact], modified: impl Fn(&str) -> Option<i64>) -> Vec<Dated> {
+/// The entries whose file exists in a known folder, in record order. `modified` gives the file time,
+/// none for a missing file. Of two files of a `newest_only` folder with the same time, the later
+/// record wins.
+pub fn dated(
+    entries: &[StoredArtifact],
+    folders: &ArtifactFolders,
+    modified: impl Fn(&str) -> Option<i64>,
+) -> Vec<Dated> {
     let present: Vec<Dated> = entries
         .iter()
         .filter_map(|entry| {
+            let folder = folders.find(&entry.target)?;
             Some(Dated {
-                kind: entry.kind.clone(),
+                folder: folder.clone(),
                 target: entry.target.clone(),
                 work: entry.work,
-                branch: entry.branch.clone().filter(|_| is_branch_scope(&entry.kind)),
+                branch: match folder.scope {
+                    Scope::Work => None,
+                    Scope::Branch => entry.branch.clone(),
+                },
                 modified: modified(&entry.target)?,
             })
         })
         .collect();
-    let same_place = |a: &Dated, b: &Dated| a.kind == b.kind && a.work == b.work && a.branch == b.branch;
+    let same_place = |a: &Dated, b: &Dated| a.folder == b.folder && a.work == b.work && a.branch == b.branch;
     present
         .iter()
         .enumerate()
         .filter(|(index, artifact)| {
-            !is_one_file(&artifact.kind)
+            !artifact.folder.newest_only
                 || !present.iter().enumerate().any(|(other_index, other)| {
                     other_index != *index
                         && same_place(artifact, other)
@@ -75,89 +147,136 @@ pub fn dated(entries: &[StoredArtifact], modified: impl Fn(&str) -> Option<i64>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
-    fn entry(kind: &str, target: &str, work: u64, branch: Option<&str>) -> StoredArtifact {
+    fn entry(target: &str, work: u64, branch: Option<&str>) -> StoredArtifact {
         StoredArtifact {
-            kind: kind.to_string(),
-            target: target.to_string(),
+            target: format!("/ai/app/{target}"),
             work,
             branch: branch.map(str::to_string),
         }
     }
 
+    fn folders(root: &str) -> ArtifactFolders {
+        let mut config = Config::with_workflow();
+        config.artifacts.root = root.to_string();
+        config.artifact_folders()
+    }
+
     fn targets(entries: &[StoredArtifact], times: &[(&str, i64)]) -> Vec<String> {
-        let time = |path: &str| times.iter().find(|(known, _)| *known == path).map(|(_, time)| *time);
-        dated(entries, time)
+        let name = |path: &str| path.trim_start_matches("/ai/app/").to_string();
+        let time = |path: &str| {
+            times
+                .iter()
+                .find(|(known, _)| *known == name(path))
+                .map(|(_, time)| *time)
+        };
+        dated(entries, &folders("/ai/{repo}"), time)
             .into_iter()
-            .map(|artifact| artifact.target)
+            .map(|artifact| name(&artifact.target))
             .collect()
     }
 
     #[test]
-    fn plan_handoff_and_review_keep_the_newest_file_of_the_work() {
+    fn newest_only_keeps_the_newest_file_of_the_work() {
         let entries = [
-            entry(PLAN, "/p1", 1, None),
-            entry(PLAN, "/p2", 1, None),
-            entry(REVIEW, "/r1", 1, None),
-            entry(REVIEW, "/r2", 2, None),
-            entry(HANDOFF, "/h1", 1, None),
-            entry(HANDOFF, "/h2", 1, None),
+            entry("plans/1", 1, None),
+            entry("plans/2", 1, None),
+            entry("reviews/1", 1, None),
+            entry("reviews/2", 2, None),
+            entry("handoffs/1", 1, None),
+            entry("handoffs/2", 1, None),
         ];
 
         let kept = targets(
             &entries,
-            &[("/p1", 5), ("/p2", 3), ("/r1", 1), ("/r2", 1), ("/h1", 2), ("/h2", 2)],
+            &[
+                ("plans/1", 5),
+                ("plans/2", 3),
+                ("reviews/1", 1),
+                ("reviews/2", 1),
+                ("handoffs/1", 2),
+                ("handoffs/2", 2),
+            ],
         );
 
-        assert_eq!(kept, ["/p1", "/r1", "/r2", "/h2"]);
+        assert_eq!(kept, ["plans/1", "reviews/1", "reviews/2", "handoffs/2"]);
     }
 
     #[test]
-    fn specs_reports_and_ticket_drafts_keep_all_files() {
-        let entries = [
-            entry(SPEC, "/s1", 1, None),
-            entry(SPEC, "/s2", 1, None),
-            entry(REPORT, "/q1", 1, None),
-            entry(REPORT, "/q2", 1, None),
-            entry("ticket draft", "/t1", 1, None),
-            entry("ticket draft", "/t2", 1, None),
-        ];
+    fn other_folders_keep_all_files() {
+        let names = ["specs/1", "specs/2", "reports/1", "reports/2", "tickets/1", "tickets/2"];
 
-        let kept = targets(
-            &entries,
-            &[("/s1", 1), ("/s2", 2), ("/q1", 1), ("/q2", 2), ("/t1", 1), ("/t2", 2)],
-        );
+        let kept = targets(&names.map(|name| entry(name, 1, None)), &names.map(|name| (name, 1)));
 
-        assert_eq!(kept, ["/s1", "/s2", "/q1", "/q2", "/t1", "/t2"]);
+        assert_eq!(kept, names);
     }
 
     #[test]
-    fn a_branch_keeps_its_newest_pr_draft() {
+    fn a_branch_keeps_its_newest_file_of_branch_scope() {
         let entries = [
-            entry(PR_DRAFT, "/a1", 1, Some("a")),
-            entry(PR_DRAFT, "/b", 1, Some("b")),
-            entry(PR_DRAFT, "/a2", 1, Some("a")),
+            entry("prs/a1", 1, Some("a")),
+            entry("prs/b", 1, Some("b")),
+            entry("prs/a2", 1, Some("a")),
         ];
 
-        assert_eq!(targets(&entries, &[("/a1", 1), ("/a2", 2), ("/b", 1)]), ["/b", "/a2"]);
         assert_eq!(
-            targets(&entries, &[("/a1", 3), ("/a2", 2), ("/b", 1)]),
-            ["/a1", "/b"],
+            targets(&entries, &[("prs/a1", 1), ("prs/a2", 2), ("prs/b", 1)]),
+            ["prs/b", "prs/a2"]
+        );
+        assert_eq!(
+            targets(&entries, &[("prs/a1", 3), ("prs/a2", 2), ("prs/b", 1)]),
+            ["prs/a1", "prs/b"],
             "a later change by another writer"
         );
     }
 
     #[test]
-    fn a_missing_file_drops_its_entry() {
-        let entries = [entry(PLAN, "/p1", 1, None), entry(PLAN, "/p2", 1, None)];
+    fn a_missing_file_and_a_file_in_no_known_folder_do_not_show() {
+        let entries = [
+            entry("plans/1", 1, None),
+            entry("plans/2", 1, None),
+            entry("notes/1", 1, None),
+        ];
 
-        assert_eq!(targets(&entries, &[("/p1", 1)]), ["/p1"]);
+        assert_eq!(targets(&entries, &[("plans/1", 1), ("notes/1", 1)]), ["plans/1"]);
     }
 
     #[test]
-    fn a_work_scope_kind_has_no_branch() {
-        let entries = [entry(SPEC, "/s", 1, Some("a"))];
+    fn a_file_of_work_scope_has_no_branch() {
+        let entries = [entry("specs/1", 1, Some("a"))];
 
-        assert_eq!(dated(&entries, |_| Some(1))[0].branch, None);
+        assert_eq!(dated(&entries, &folders("/ai/{repo}"), |_| Some(1))[0].branch, None);
+    }
+
+    #[test]
+    fn the_folder_is_the_one_below_the_root_of_any_repo() {
+        let found = |root: &str, path: &str| {
+            let folders = folders(root);
+            folders.find(path).map(|folder| folder.name.clone())
+        };
+
+        assert_eq!(found("/ai/{repo}", "/ai/x/prs/ABC-0/p.md").as_deref(), Some("pr-draft"));
+        assert_eq!(found("/ai/{repo}", "/ai/x/y/prs/p.md"), None);
+        assert_eq!(found("/ai/{repo}", "/ai/x/prs"), None);
+        assert_eq!(
+            found("/w/a.b/{repo}/docs/", "/w/a.b/x/docs/specs/s.md").as_deref(),
+            Some("spec")
+        );
+        assert_eq!(found("/w/a.b/{repo}/docs", "/w/axb/x/docs/specs/s.md"), None);
+        assert_eq!(found("/w", "/w/tickets/t.md").as_deref(), Some("ticket-draft"));
+    }
+
+    #[test]
+    fn the_counter_counts_the_lines_of_each_pattern() {
+        let counter = TaskCounter {
+            task: "^### Task ".to_string(),
+            done_task: r"\*\*Status:\*\* done *$".to_string(),
+        };
+        let plan = "# Plan\n\n### Task 1: A\n\n**Status:** done  \n\n### Task 2: B\n\n\
+            **Blocked by:** 1 **Status:** done\n\n### Task 3: C\n\n**Blocked by:** 1 **Status:** todo\n";
+
+        assert_eq!(counter.count(plan), Some((2, 3)));
+        assert_eq!(counter.count("# Plan\n\n**Status:** done\n"), None);
     }
 }

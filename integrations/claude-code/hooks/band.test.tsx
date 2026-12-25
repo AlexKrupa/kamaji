@@ -208,7 +208,7 @@ test('draws_a_group_for_each_of_several_works', async ($, on) => {
       ticket: null,
       phase: 'plan',
       artifacts: [{ kind: 'plan', target: '/home/u/.ai/app/plans/p.md' }],
-      branches: [{ ...other!, artifacts: [{ kind: 'PR draft', target: '/home/u/.ai/app/prs/d.md' }] }],
+      branches: [{ ...other!, artifacts: [{ kind: 'pr-draft', target: '/home/u/.ai/app/prs/d.md' }] }],
     },
   ]
   follow(on, [line(view)])
@@ -383,27 +383,20 @@ test('shows_the_view_again_after_a_state_reset', async ($, on) => {
   await ui.unmount()
 })
 
-const HOME = '/home/u'
-
 /**
- * The argument vectors of the `watchd artifact` calls. `root` is the `artifacts.root` of the
- * config. With `fails`, each `watchd artifact` call rejects.
+ * The argument vectors of the `watchd` calls. `folders` are the artifact folders of the config.
+ * With `fails`, each record call rejects.
  */
-function runs(on: On, { root = '~/.ai/{repo}', fails = false } = {}): (readonly string[])[] {
+function runs(on: On, { folders = ['thoughts', 'handoffs'], fails = false } = {}): (readonly string[])[] {
   const calls: (readonly string[])[] = []
-  mock.env(on, { HOME })
   on('session.cwd', () => ({ value: '/r-wt' }))
   on('process.run', (_, e) => {
-    const isConfig = e.argv[1] === 'config'
-    if (isConfig) {
-      expect(e.argv).toEqual(['watchd', 'config', 'get', 'artifacts.root', '--repo', '/r-wt'])
-    } else {
-      calls.push(e.argv)
-    }
-    if (fails && !isConfig) {
+    calls.push(e.argv)
+    const isFolders = e.argv[2] === '--folders'
+    if (fails && !isFolders) {
       throw new Error('watchd: no such file')
     }
-    const stdout = isConfig ? `${root}\n` : ''
+    const stdout = isFolders ? `${folders.join('\n')}\n` : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('tool.call', () => ({ result: {} }))
@@ -411,64 +404,45 @@ function runs(on: On, { root = '~/.ai/{repo}', fails = false } = {}): (readonly 
   return calls
 }
 
-test('records_a_written_spec', async ($, on) => {
+const FOLDERS = ['watchd', 'artifact', '--folders']
+
+test('records_a_write_and_an_edit_in_a_folder_of_the_config', async ($, on) => {
   const calls = runs(on)
 
-  await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/specs/a.md`, content: '# A' })
+  await $.tool.call({ tool: 'Write', file_path: '/ai/app/thoughts/a.md', content: '# A' })
+  await $.tool.call({ tool: 'Edit', file_path: '/ai/app/thoughts/b.md', old_string: 'a', new_string: 'b' })
 
-  expect(calls).toEqual([['watchd', 'artifact', 'spec', `${HOME}/.ai/app/specs/a.md`]])
-})
-
-test('records_an_edited_pr_draft', async ($, on) => {
-  const calls = runs(on)
-
-  await $.tool.call({ tool: 'Edit', file_path: `${HOME}/.ai/app/prs/p.md`, old_string: 'a', new_string: 'b' })
-
-  expect(calls).toEqual([['watchd', 'artifact', 'PR draft', `${HOME}/.ai/app/prs/p.md`]])
-})
-
-test('records_a_written_report', async ($, on) => {
-  const calls = runs(on)
-
-  await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/reports/r.md`, content: '# R' })
-
-  expect(calls).toEqual([['watchd', 'artifact', 'report', `${HOME}/.ai/app/reports/r.md`]])
+  expect(calls).toEqual([
+    FOLDERS,
+    ['watchd', 'artifact', '/ai/app/thoughts/a.md'],
+    ['watchd', 'artifact', '/ai/app/thoughts/b.md'],
+  ])
 })
 
 test('records_a_read_handoff_only', async ($, on) => {
   const calls = runs(on)
 
-  await $.tool.call({ tool: 'Read', file_path: `${HOME}/.ai/app/specs/a.md` })
-  await $.tool.call({ tool: 'Read', file_path: `${HOME}/.ai/app/handoffs/h.md` })
+  await $.tool.call({ tool: 'Read', file_path: '/ai/app/thoughts/a.md' })
+  await $.tool.call({ tool: 'Read', file_path: '/ai/app/handoffs/h.md' })
 
-  expect(calls).toEqual([['watchd', 'artifact', 'handoff', `${HOME}/.ai/app/handoffs/h.md`]])
+  expect(calls).toEqual([['watchd', 'artifact', '/ai/app/handoffs/h.md']])
 })
 
-test('ignores_a_write_outside_the_ai_folders', async ($, on) => {
+test('ignores_a_write_outside_the_folders_of_the_config', async ($, on) => {
   const calls = runs(on)
 
-  await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/notes/a.md`, content: 'x' })
+  await $.tool.call({ tool: 'Write', file_path: '/ai/app/specs/a.md', content: 'x' })
   await $.tool.call({ tool: 'Write', file_path: '/tmp/a.md', content: 'x' })
 
-  expect(calls).toEqual([])
-})
-
-test('records_an_artifact_of_a_custom_root', async ($, on) => {
-  const calls = runs(on, { root: '/work/a.b/{repo}/docs' })
-
-  await $.tool.call({ tool: 'Write', file_path: '/work/a.b/app/docs/plans/p.md', content: '# P' })
-  await $.tool.call({ tool: 'Write', file_path: '/work/axb/app/docs/plans/p.md', content: '# P' })
-  await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/plans/p.md`, content: '# P' })
-
-  expect(calls).toEqual([['watchd', 'artifact', 'plan', '/work/a.b/app/docs/plans/p.md']])
+  expect(calls).toEqual([FOLDERS])
 })
 
 test('a_failed_call_does_not_block_the_tool', async ($, on) => {
   const calls = runs(on, { fails: true })
 
-  const result = await $.tool.call({ tool: 'Write', file_path: `${HOME}/.ai/app/prs/p.md`, content: '# P' })
+  const result = await $.tool.call({ tool: 'Write', file_path: '/ai/app/thoughts/p.md', content: '# P' })
 
-  expect(calls).toEqual([['watchd', 'artifact', 'PR draft', `${HOME}/.ai/app/prs/p.md`]])
+  expect(calls).toEqual([FOLDERS, ['watchd', 'artifact', '/ai/app/thoughts/p.md']])
   expect(result.deny).toBeUndefined()
   expect(result.isError ?? false).toBe(false)
 })

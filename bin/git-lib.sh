@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared helpers of the git scripts. Source this file. Writes nothing.
+# Shared helpers of the scripts. Source this file. Writes nothing.
 
 # Literal substitutions, not [..] classes: in a C locale, brackets match single bytes and corrupt
 # multibyte characters. Other non-ASCII characters go to the [^a-z0-9] collapse of slugify.
@@ -48,11 +48,4 @@ worktree_of() {
   git worktree list --porcelain | awk -v ref="branch refs/heads/$1" '
     /^worktree / { path = substr($0, 10) }
     $0 == ref { print path; exit }'
-}
-
-# Usage: in_range PARENT SHA. True if SHA is in PARENT..HEAD.
-in_range() {
-  [ "$2" != "$1" ] \
-    && git merge-base --is-ancestor "$1" "$2" 2>/dev/null \
-    && git merge-base --is-ancestor "$2" HEAD 2>/dev/null
 }

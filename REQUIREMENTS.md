@@ -38,8 +38,9 @@ design spec that the user approved.
   architecture.
 - W1.19 The macOS code is in a platform layer apart from the core logic.
 - W1.20 (spec) Only macOS on Apple Silicon must work.
-- W1.21 With no watch, no `follow` client, and no live session with a managed worktree (W30.1) for
-  10 minutes, the daemon stops, and the next client starts it again.
+- W1.21 With no watch, no `follow` client, and no live session with a managed worktree (W30.1), and
+  no waiting `submit-after-turn` request (W11.21) for 10 minutes, the daemon stops, and the next
+  client starts it again.
 
 ## W2 Managed repos and worktrees
 
@@ -469,10 +470,11 @@ design spec that the user approved.
   and asks nothing for it, and its event is a plain notification, as for an event with no route. A
   review request gives the row `Review requested`. A failed trunk job with no custom route is a row
   with no agent. A runner failure still gets its retry.
-- W8.69 (spec) The router reads the review reports from `reviews/` of the artifact folder. The
-  config key `artifacts.root` has this folder, by default `~/.ai/{repo}`. `{repo}` in the value is
-  the repo slug (W6.30), and a leading `~/` is the home folder. All scripts of watchd use the same
-  key.
+- W8.69 (spec) The router reads the reviews of PRs from the artifact folder: the files that match
+  `pr_file` of a phase in `workflow.theirs`, in the folder of the phase. The config key
+  `artifacts.root` has this folder, by default `~/.ai/{repo}`. `{repo}` in the value is the repo
+  slug (W6.30), and a leading `~/` is the home folder. The scripts get the folder from
+  `watchd artifacts-root` (W11.17).
 
 ## W9 Pending items
 
@@ -565,7 +567,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `route`, `report`, `rows`, `artifact`, `config`, and `follow`.
+  `route`, `report`, `rows`, `artifact`, `submit-after-turn`, `config`, and `follow`.
 - W11.2 `watchd status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `watchd status` and in the sidebar JSON means that the session is not away.
@@ -591,12 +593,49 @@ design spec that the user approved.
   place, for example a wrapper with local conventions. `watchd config get skills.<name>` prints the
   mapped skill, or `<name>` with no entry. A key or a value that is not a skill name (`a-z`, `0-9`,
   `-`, with an optional `plugin:` prefix) is a config error that names `skills.<name>`.
-- W11.13 (spec) `watchd config get phases.<phase> [--repo PATH]` prints the skill of `<phase>`
-  resolved with `[skills]`. A value in the `[phases]` table of the config wins over `phases.toml` of
-  the adapter of the repo, in `workflow/` of the watchd folder. A phase with no value in both is an
-  error with the config key and the file path, exit code 1.
+- W11.13 (spec) `watchd config get phases.<phase> [--repo PATH]` prints `phases.<phase>.skill`
+  resolved with `[skills]`. A phase with no skill is an error with the config key, exit code 1.
 - W11.14 (spec) `watchd root` prints the watchd folder, with no daemon and also outside a git repo.
   `build.sh` compiles the path into the program. `WATCHD_ROOT`, if it is not empty, overrides it.
+- W11.15 (spec) `watchd config get kinds` prints one line for each kind: its name, then its phases.
+  `watchd config get phases.<phase>.approval` prints `true` or `false`. watchd does not enforce the
+  approval.
+- W11.16 (spec) These are config errors with the file and the key: a list with an unknown phase, a
+  phase with the name of a PR phase, an empty kind, two phases with `starts_on` in one list, two
+  entries with one folder, and an invalid pattern.
+- W11.17 (spec) `watchd artifacts-root [<repo-name>]` prints the absolute folder of `artifacts.root`
+  for the given name, by default for the repo of the current folder. `watchd repo-name [<folder>]`
+  prints the repo slug (W6.30) of the folder, by default of the current folder. Both need no daemon
+  and work outside git. An invalid file of the config or a folder that does not exist is an error,
+  exit code 1.
+- W11.18 (spec) `watchd pr show <URL | number | branch>` prints a PR as JSON: `iid`, `title`,
+  `project_path`, `source_branch`, `target_branch`, `web_url`, `state`, `draft`, `labels`, `author`,
+  `assignees`, `pipeline_status`, and `description`. A URL of a pipeline or a job gives the open PR
+  of its branch, and the ref of a PR pipeline gives its PR. The exit code is `2` with
+  `no open MR for branch '<ref>'` for no open PR, `3` for more than one, `4` for no glab or no
+  permission, `5` for a network error, and else `1`.
+- W11.19 (spec) `watchd pr fetch <branch>` moves the local branch to the tip of the remote and
+  creates it if it is missing. In a worktree that has the branch, it also moves the files. Local
+  commits on top of the tip stay. A diverged branch does not move, and the error has the word
+  `diverged`.
+- W11.20 (spec) `watchd pipeline failed-logs <pipeline id>` prints the failed jobs of a pipeline of
+  the repo as JSON, with a verdict and an action from the failure reason. For each job whose reason
+  does not show the cause, it prints the end of the trace, the lines with error words, and the
+  commands. A job with no trace does not hide the other jobs. The three GitLab commands need no
+  daemon and only read GitLab.
+- W11.21 (spec) `watchd submit-after-turn <pane> [--clear <title>] [<action>...]` gives the actions
+  and the prompt on stdin to the daemon, then exits. The daemon waits until the agent in the pane
+  ends its turn, at most 10 minutes. Then it submits each action and the prompt, with all lines of
+  the prompt. `--clear <title>` is the action `clear <title>` before the others.
+- W11.22 (spec) The integration of the agent translates each action. An unknown action, a pane with
+  no agent, and a call with no prompt and no action other than the clear are errors of the call,
+  before anything is typed.
+- W11.23 (spec) After `clear`, the daemon waits for the new session that the multiplexer reports, at
+  most 30 s. If it reports no sessions, and after each other action, the daemon waits 2 s.
+- W11.24 (spec) An error or a timeout after the call writes a `submit-failed` line to the event log,
+  with the pane, the error, and the file of the prompt in the state folder. The file stays for 7
+  days.
+- W11.25 (spec) A request survives a restart of the daemon, and no text is submitted two times.
 
 ## W12 Reports
 
@@ -653,12 +692,13 @@ design spec that the user approved.
   work. A worktree with no work has one work with id 0. A work with no branch and no artifact does
   not show, but the active work does.
 - W13.4 (spec) A branch has its name, its title (the PR title, else the title of its ended PR, else
-  the PR draft title, else the branch name), the PR number or null, its place in the stack or null,
-  its end state or null, its ticket or null, the PR status, the rows with Needs you first, and the
-  artifacts: the links and its PR draft. An open branch of a stack of 2 or more has a place: its
-  height among the open branches from the trunk to the branch, from 1. The two sides of a fork can
-  have the same place, and each tree starts at 1. A stack branch with no PR shows no PR and no
-  pipeline link. An ended branch has no rows, and its PR link is its only artifact.
+  the title of its newest file of branch scope, else the branch name), the PR number or null, its
+  place in the stack or null, its end state or null, its ticket or null, the PR status, the rows
+  with Needs you first, and the artifacts: the links and its files of branch scope. An open branch
+  of a stack of 2 or more has a place: its height among the open branches from the trunk to the
+  branch, from 1. The two sides of a fork can have the same place, and each tree starts at 1. A
+  stack branch with no PR shows no PR and no pipeline link. An ended branch has no rows, and its PR
+  link is its only artifact.
 - W13.5 (spec) The hub view is one work with no ticket and no artifacts. It has one entry for each
   PR or trunk pipeline. Only a PR of the user has a PR status.
 - W13.6 (spec) A row has its id, section, kind, text, result, and URL. The kind comes from the
@@ -679,10 +719,10 @@ design spec that the user approved.
   branches, then the phase as dim ` · phase` if the view has one work. With no `stack of N`, the
   phase is bold. With one work, there is no work line. With several works, each work has a group: a
   bold `work <id>` line with the ticket of the work and a dim ` · phase`, then its artifacts and
-  branches, indented. The phase `implement` with a plan that has progress shows `implement N/M`: N
-  tasks done of M. Each open branch shows its place, its title in bold, then dim `·` with its
-  ticket, `!number`, and the PR status, then its rows and artifacts. An ended branch is one line:
-  the kind `PR`, then the end state, the title, and `!number`, as a link to the PR.
+  branches, indented. The phase with `starts_on` shows the task counter (W19.35), for example
+  `implement N/M`: N tasks done of M. Each open branch shows its place, its title in bold, then dim
+  `·` with its ticket, `!number`, and the PR status, then its rows and artifacts. An ended branch is
+  one line: the kind `PR`, then the end state, the title, and `!number`, as a link to the PR.
 - W13.11 (spec) A row shows a `●` in the theme color `permission` for Needs you or a dim `·` for the
   others, the kind, the text, and a yellow `→ result`. A red bullet looks like an error. An artifact
   shows a dim `↗`, the kind, and the full target. A file under `HOME` shows as `~/...`.
@@ -719,6 +759,8 @@ design spec that the user approved.
 - W14.13 (spec) A `start-failed` line gives the notification `Review agent did not start: <error>`
   or `Bump agent did not start: <error>`, with sound.
 - W14.14 (spec) The watch works with no herdr, and then nothing sends notifications.
+- W14.15 (spec) A `submit-failed` line gives the notification `Prompt not submitted` with the error
+  and the path of the prompt file, with sound.
 
 ## W15 Agent of own work
 
@@ -732,22 +774,15 @@ design spec that the user approved.
   runner failure.
 - W15.6 A failure that needs a decision of the user goes under "Needs you" with the cause and a
   proposed fix.
-- W15.7 The agent folds each fix into the commits that added the lines.
+- W15.7 `roles.mine.skill` of the config names the skill that tells the agent how to do a fix, a
+  conflict, a restack after a merge, and a missing pipeline. With no value, the agent makes a normal
+  commit for a fix, pushes the branch, and does not restack.
 - W15.8 The agent pushes fixes with the assumption that a push does not remove approvals.
-- W15.9 Before each push, the agent syncs the repo and restacks the tree of the checked-out branch
-  with `bin/git-stack-sync.sh restack`. If the watch has open PRs in more than one tree, the agent
-  does this and the submit for each tree, then checks out its first branch again. If a branch of the
-  stack is checked out in another worktree, the agent does not push and does not change that
-  worktree. It puts the branch and the path under "Needs you".
-- W15.10 (spec) The agent pushes with `bin/git-stack-sync.sh submit`. It runs
-  `git-spice stack submit --update-only` from the lowest branch of the tree, which covers all sides
-  of a fork and never opens a PR for a new branch.
-- W15.11 If the restack before a push has a conflict, the agent resolves it when it can, and else it
-  pushes with no restack and puts the conflict under "Needs you".
-- W15.12 On a merge conflict, the agent syncs, restacks, resolves trivial conflicts, and pushes, and
-  for other conflicts it stops the rebase and reports under "Needs you".
-- W15.13 After a `merged` event, the agent runs sync, restack, and submit only when it is idle and a
-  branch of the stack is above, also on a side of a fork, with or without a PR.
+- W15.11 With no skill, a conflict and a restack go under "Needs you".
+- W15.12 On a merge conflict, the idle agent restacks the stack and pushes it, as the skill tells. If
+  the skill stops, its reason goes under "Needs you".
+- W15.13 After a `merged` event, the agent restacks and pushes, as the skill tells, only when it is
+  idle and a branch of the stack is above, also on a side of a fork, with or without a PR.
 - W15.14 The agent does auto-fixes only when the session is idle: a clean working tree, no rebase in
   progress, and no other task.
 - W15.15 When the session is not idle, an auto-fix shows under "Needs you" as "fix waits, session
@@ -770,8 +805,8 @@ design spec that the user approved.
   the branch, and it reports under "Needs you" that the local branch is behind or diverged.
 - W15.26 An agent never commits or pushes on its own on the PR of a different person, unless the
   user is an assignee of the PR, and it commits or pushes when the user tells it to.
-- W15.27 After a `no-pipeline` event, the idle agent syncs, restacks, and submits. If the push did
-  not change the head, it starts a PR pipeline.
+- W15.27 After a `no-pipeline` event, the idle agent restacks and pushes, as the skill tells. If the
+  head did not change, or with no skill, it starts a PR pipeline.
 
 ## W16 Review agent
 
@@ -796,8 +831,7 @@ design spec that the user approved.
 - W16.11 On an author push, the agent reviews only the content change and adds a round to the review
   report, and an amend or a force push gives no review of the whole branch.
 - W16.12 A push with no content change gives one Info row and does not change the review report.
-- W16.13 (spec) The content change of a push is the diff of the two heads if the base did not
-  change, and after a rebase it has only the files whose patch changed.
+- W16.13 The agent gets the content change of a push as the skill of the session tells.
 - W16.14 (spec) A push review updates the review report in place: the statuses of the findings, the
   verdict, the counts, and one round line with the short new head, the fixed findings, and the new
   findings.
@@ -837,8 +871,9 @@ design spec that the user approved.
   rules.
 - W18.3 The `mine` watch rules have no host-specific commands and no name of a wrapper skill.
 - W18.4 The forge commands of the watch come from one forge file, for GitLab.
-- W18.5 The `git-spice` commands of the `mine` watch are in `references/author.md` of watchd, not in
-  the forge file.
+- W18.5 The role files tell the result of an action and call no git script. The skill of
+  `roles.mine.skill` has the steps of the `mine` role, and the skill of the session has the
+  comparison of two versions of a PR for the `theirs` role.
 - W18.6 When the user says "stop watch", the agent runs the unwatch command, and when the user says
   "watch", the agent runs the watch command (W30.5).
 - W18.7 (spec) After the `merged` or `closed` events of all PRs of a watch, the agent runs no
@@ -867,8 +902,8 @@ design spec that the user approved.
   (W29.4).
 - W19.8 Own work, review, and bump use one phase model (W19.33): `watching` while a watch runs, and
   then `done` or `stopped`.
-- W19.9 There is no `started` phase. Before the first artifact, a worktree with a work kind shows
-  the entry phase of its kind, and a worktree with no kind shows no phase.
+- W19.9 There is no `started` phase. Before the first file, a worktree with a work kind shows the
+  entry phase of its kind, and a worktree with no kind shows no phase.
 - W19.10 (spec) A space never looks like `watching` while no watch runs, and the sidebar shows no
   glyph with no cause.
 - W19.11 The `done` phase shows when all PRs are merged or closed, and it stays while the workspace
@@ -920,36 +955,45 @@ design spec that the user approved.
   2. All PRs of the work ended: `done`. A local branch of the work with no ended PR keeps the work
      open, also outside the stack.
   3. The watch ended and PRs are open: `stopped`.
-  4. The role is `theirs` and there is no review artifact: `review`.
+  4. The role is `theirs`, and the last phase of `workflow.theirs` has no file: the phase of rules 6
+     to 8 for that list. With an empty list, this rule does not apply.
   5. A watch runs: `watching`.
-  6. The newest artifact is a PR draft, a review, or a report: `pr-draft`, `review`, or `report`.
-  7. A plan exists and `progress.sh` prints `N M`, or own commits are newer than the spec or the
-     plan: `implement`. An own commit is not on `origin/HEAD`, and its author time counts. A work
-     with a kind and no spec or plan counts all own commits.
-  8. The newest artifact is a plan or a spec: `plan` or `spec`.
-  9. A work kind and no artifact: the entry phase of the kind (`design` for `change`, `diagnose` for
-     `problem`, `probe` for `question`).
-  10. No kind: no phase.
+  6. The newest file of a workflow phase gives its phase. If the phase with `starts_on = "commit"`
+     comes later in the list of the kind, it is the phase in two cases: an own commit is newer than
+     the file, or the file has a task (W19.35). An own commit is not on `origin/HEAD`, and its
+     author time counts.
+  7. No file, and an own commit: the phase with `starts_on = "commit"`.
+  8. No file and no commit: the entry phase of the kind.
+  9. No kind and no file: no phase. A kind that is not in the config counts as no kind.
+
+  A file of a phase that is not in the list gives its phase, and commits do not change it.
 
   An older work gets no phase from rule 1, else the phase of rules 2, 3, and 5 from its own PRs,
   else it keeps its last phase. A last phase `watching` with no live watch, or `done` with an open
-  branch, becomes `stopped` while PRs are open, else no phase. `progress.sh` and the commit check
+  branch, becomes `stopped` while PRs are open, else no phase. The task counter and the commit check
   run only for the active work. A worktree with no work gets a work if the rules give it a phase.
   The sidebar shows the kind and the phase of the newest open work, and `done` only when all works
   ended. An older work is open while it has a local branch with no ended PR and is not `done`.
 
 - W19.34 (spec) `watchd work [--title <ticket title>]` starts a new work in the worktree of the
   current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
-  the work that had it. `watchd kind change|problem|question` sets the kind of the active work, the
-  newest work of the worktree. With no work, it starts one, as `watchd work` with no title does.
-  Outside a git worktree, both do nothing and exit 0. An unknown kind exits 1 with an error that has
-  the value. Each local round puts each stack branch that is in no work into the work of the nearest
-  branch below it in the git-spice tree that has a work, else of the nearest branch above it, else
-  into the active work. A branch that is not in the git-spice stack goes to the active work. A
-  branch stays in its work after it leaves the stack.
-- W19.35 (spec) The daemon runs `progress.sh <plan>` of the adapter in `workflow.adapter`, with the
-  worktree as its current folder. Output `N M` gives `N/M` for `implement`. Other output, a missing
-  script, or a failure gives no progress.
+  the work that had it. `watchd kind <kind>` sets the kind of the active work, the newest work of
+  the worktree. With no work, it starts one, as `watchd work` with no title does. Outside a git
+  worktree, both do nothing and exit 0. A kind that is not in the config exits 1 with an error that
+  has the value and lists the kinds. Each local round puts each stack branch that is in no work into
+  the work of the nearest branch below it in the git-spice tree that has a work, else of the nearest
+  branch above it, else into the active work. A branch that is not in the git-spice stack goes to
+  the active work. A branch stays in its work after it leaves the stack.
+- W19.35 (spec) If the config of a phase has the patterns `task` and `done_task`, the daemon counts
+  the lines of its newest file that match each pattern. `N` done tasks of `M` give `N/M` after the
+  phase with `starts_on`. A file with no task gives no counter.
+- W19.36 (spec) The config defines the kinds and the workflow phases. watchd has no name of a kind
+  or a workflow phase. With no workflow config, it shows only the PR phases, and `/work` tells the
+  agent nothing about a workflow. The sidebar gets the name of the kind.
+- W19.37 (spec) `references/workflow.md` tells an agent how to follow the config: pick and record
+  the kind, do its phases in order with their skills, stop after a phase with `approval`, and read
+  the file of `workflow.instructions` before the entry phase. The config overrides the skills and
+  the hooks of workflow plugins. The method and the skills of the phases are not in the folder.
 
 ## W20 herdr glyphs and layout
 
@@ -1050,8 +1094,7 @@ design spec that the user approved.
   again gives no wake. The upgrade error is not in this rule: the daemon gives it one time for each
   format change, and each one wakes Claude.
 - W23.10 While a watch runs, the user can use the same session for other prompts.
-- W23.11 The Claude Code install script installs only the plugins of the dotfiles, from
-  `settings.json` and from the local marketplace with `watchd`.
+- W23.11 `integrations/claude-code/install.sh` installs only the plugin `watchd` and no other plugin.
 - W23.12 After a compaction, the plugin gives Claude the watches of the session, the path of the
   harness file, and the rule to not start a watch again after a `watchd error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
@@ -1123,8 +1166,8 @@ design spec that the user approved.
 
 ## W25 Build and install
 
-- W25.1 One folder has the daemon, the workflow, and their scripts and skills. It depends on no file
-  outside it, and it works from any path.
+- W25.1 One folder has the daemon and its scripts and skills, with no method of working. It depends
+  on no file outside it, and it works from any path.
 - W25.12 (spec) `integrations/claude-code/install.sh` links the skills of the folder and installs
   its Claude Code plugin. A second run changes nothing.
 - W25.2 A skill change and its daemon change go into the same commit.
@@ -1164,8 +1207,6 @@ design spec that the user approved.
   a watch when its worktree is removed.
 - W26.12 (spec) The tests cover the `theirs` role: `pushed` after an amend, `pushed` after a rebase,
   `resolved`, `unaddressed` with the review filter, and the separate key.
-- W26.13 (spec) The interdiff tests cover an amend, a rebase with no content change, and a rebase
-  with a content change.
 - W26.14 (spec) The tests cover the `previous` field and the pipeline id rule of `trunk-failed`.
 - W26.15 (spec) The tests cover `wait`: an exit when the harness process ends, no exit when a
   process above the harness process ends, a new connection after a daemon restart, and exit 1 with
@@ -1204,12 +1245,15 @@ design spec that the user approved.
   "fix waits" and no fix.
 - W26.30 (spec) The reviewer evals cover a small amend, a rebase with no content change, a reply and
   a comment from a different reviewer, a resolve with no fix, and no retry or reply on a failed job.
+- W26.31 (spec) `standalone.test.sh` fails if the folder has a path of the setup around it, or uses
+  the name of a workflow phase, a kind, or a skill of the setup outside tests and examples.
 
 ## W27 Artifacts
 
 - W27.1 (spec) An artifact is a file of a work in `<folder>/` of the artifact folder (W8.69), with a
-  kind and a target. A link is a URL that watchd derives: PR, pipeline, and ticket. A client never
-  sends a link, and its scope is a branch.
+  target. Its kind is the name of the phase or of the `[artifacts]` entry with the folder. A link is
+  a URL that watchd derives: PR, pipeline, and ticket. A client never sends a link, and its scope is
+  a branch.
 - W27.2 (spec) watchd adds the PR link, and the pipeline link of an open PR while it runs and after
   it fails. A passed pipeline has no link.
 - W27.3 (spec) The ticket id of a branch name is the first match of `[A-Z][A-Z0-9]+-[0-9]+`. The
@@ -1218,51 +1262,51 @@ design spec that the user approved.
   the ticket title of the work whose first branch has that id. The ticket text links to the URL of
   `ticket.url` of the config of the repo, a URL with `{id}`. With no value, it is plain text. Each
   build of the views uses the config of the repo, which the daemon reads again after a change.
-- W27.4 (spec) `watchd artifact <kind> <path>` records an artifact for the active work of the
-  worktree of the current folder. A PR draft also gets the branch that `git branch --show-current`
-  gives at the time of the call, never a cached branch. The same kind and target again adds nothing:
-  the file time gives the change. Outside a git worktree, the command exits 1 with the folder in the
-  error.
-- W27.5 (spec) The kinds, their folders, their scope, and how many files show:
+- W27.4 (spec) `watchd artifact <path>` records an artifact for the active work of the worktree of
+  the current folder, with the branch that `git branch --show-current` gives at the time of the
+  call, never a cached branch. A path in no artifact folder of the config records nothing, exit
+  code 0. The same target again adds nothing: the file time gives the change. Outside a git
+  worktree, the command exits 1 with the folder in the error. `watchd artifact --folders` prints the
+  folder names, one for each line.
+- W27.5 (spec) The config gives the folder of the files of a phase, `[phases.<name>]`, and of the
+  files that belong to no phase, `[artifacts.<name>]`. Their rules:
 
-  | Kind         | Folder     | Scope  | One or many      | After the work ends     |
-  | ------------ | ---------- | ------ | ---------------- | ----------------------- |
-  | spec         | `specs`    | work   | many             | kept                    |
-  | plan         | `plans`    | work   | one, newest wins | kept                    |
-  | handoff      | `handoffs` | work   | one, newest wins | dropped                 |
-  | report       | `reports`  | work   | many             | kept                    |
-  | ticket draft | `tickets`  | work   | many             | dropped                 |
-  | review       | `reviews`  | work   | one, newest wins | dropped                 |
-  | PR draft     | `prs`      | branch | one per branch   | dropped with its branch |
+  | Property         | Default | Effect                                                               |
+  | ---------------- | ------- | -------------------------------------------------------------------- |
+  | `scope`          | `work`  | With `branch`, the files are of the branch of the record             |
+  | `newest_only`    | `false` | Only the newest file of the work, or of the branch, shows            |
+  | `keep_after_end` | `false` | The files show after the work ends. Else they go away with the work. |
 
-  "Newest wins" compares file times. A work ends when it has PRs and all of them ended. A work with
+  `handoff` is built in, with the folder `handoffs` and `newest_only`.
+
+  `newest_only` compares file times. A work ends when it has PRs and all of them ended. A work with
   branches, no open or ended PR, and no local branch of its branches does not end: it gets no phase
   (W19.33), and its artifacts stay.
 
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
-  view and the phase, the daemon reads the file time of each artifact. A missing file drops its
-  entry, but the entry of a review stays in the state and shows when the file exists. A later change
-  by any writer counts. A file that only Bash created has no entry, except a review (W27.8).
-- W27.7 (spec) The title of a branch with no PR is the first `# ` line of the file of its `PR draft`
-  artifact.
-- W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in `<folder>/` of the
-  artifact folder (W8.69) with the kind of its folder (W27.5). A `Read` records only a handoff. A
-  failed call does not block the tool call. `review-report-path.sh` records the path of a review
-  before the file exists, so the tool that writes the file does not matter.
+  view and the phase, the daemon reads the file time of each artifact. A missing file does not show.
+  Its entry stays until the work ends, and shows when the file exists. A later change by any writer
+  counts. A file that only Bash created has no entry, except if a skill recorded its path (W27.8).
+- W27.7 (spec) The title of a branch with no PR is the first `# ` line of its newest file of branch
+  scope.
+- W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in a folder of the
+  config (W27.5) below the artifact folder (W8.69). A `Read` records only a handoff. A failed call
+  does not block the tool call. A skill can record a path with `watchd artifact` before the file
+  exists, so the tool that writes the file does not matter.
 - W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with
   `watchd config get ticket.placeholder` and `watchd config get ticket.url`. With no placeholder,
   there is no ticket id. A tracker URL in the message still gives the ticket and its site. A repo
   with no `ticket.url` gets a hint to add the ticket config in two cases: `/work` gets a ticket id
   from the message or the branch name, or a branch name has a ticket id when `/hub` starts.
-- W27.10 (spec) If the file time of the PR draft of a branch with an open PR is newer than the last
-  change of the PR title or description, the draft shows. Else the draft hides. The forge state of a
-  PR has the time of that change, and the time of the first check for a new PR. A PR draft of a
-  branch that is not in the view does not show.
+- W27.10 (spec) If a file of branch scope, for example a PR draft, of a branch with an open PR is
+  newer than the last change of the PR title or description, it shows. Else it hides. The forge
+  state of a PR has the time of that change, and the time of the first check for a new PR. Such a
+  file of a branch that is not in the view does not show.
 - W27.11 (spec) watchd keeps the ended PRs of a worktree. Each merged or closed PR has its branch,
   number, title, URL, end state, and the stack of the worktree at its end. They stay after the last
   PR ends and while HEAD is detached. If the worktree has other work, watchd removes them. Other
   work is a branch or stack with no ended branch and no branch of those stacks. An ended branch is
-  one line with its PR link (W13.10). An ended work keeps its spec, plan, and report artifacts.
+  one line with its PR link (W13.10). An ended work keeps its files with `keep_after_end`.
 
 ## W28 Routes
 
@@ -1390,10 +1434,10 @@ design spec that the user approved.
 - W29.8 (spec) watchd and the skills never assign the user. Assignment is a manual action of the
   user on the forge.
 - W29.9 (spec) `work-start.sh --skill` gets `--role ROLE` from the daemon and runs
-  `watchd role ROLE` in the new worktree. For `theirs`, it also runs `watchd kind change`. With the
-  role `mine` or `bot`, also with no `--skill`, the first prompt has a line that tells the agent to
-  run `classify` and record the kind. The prompt has no line about the watch: the daemon starts it
-  (W30.2).
+  `watchd role ROLE` in the new worktree. `theirs` work has no kind. With the role `mine` or `bot`,
+  also with no `--skill`, the first prompt has a line that tells the agent to read
+  `references/workflow.md`, run `classify`, and record the kind. With no kind in the config, it has
+  no such line. The prompt has no line about the watch: the daemon starts it (W30.2).
 - W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from the author of the open
   PR of the branch. The glab user gives `mine`. An author that matches a line of
   `watchd config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore

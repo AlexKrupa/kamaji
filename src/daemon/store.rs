@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ConfigCache, user_file};
-use crate::core::artifacts::{Dated, PR_DRAFT, dated, is_branch_scope};
+use crate::core::artifacts::{Dated, dated};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::{STATUS_ORDER, status};
 use crate::core::items::{
@@ -30,6 +30,7 @@ use crate::platform::{first_line, local_time, now_seconds, process_alive, utc_ti
 use crate::protocol::{DebugState, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
 use crate::router::{RouteStart, Routing};
+use crate::submit::Submit;
 use crate::view::{StoredArtifact, View, compose, compose_hub};
 
 pub const ALL_ENDED: &str = "all PRs merged or closed";
@@ -61,16 +62,17 @@ fn remove(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// The branch of each PR draft, and the first `# ` line of its file. A file with no such line
-/// gives no title.
+/// The title of each branch with a file of branch scope: the first `# ` line of its newest file with
+/// such a line.
 fn draft_titles(dated: &[Dated]) -> BTreeMap<String, String> {
-    dated
-        .iter()
-        .filter(|artifact| artifact.kind == PR_DRAFT)
-        .filter_map(|artifact| {
-            let text = std::fs::read_to_string(&artifact.target).ok()?;
+    let mut files: Vec<&Dated> = dated.iter().filter(|file| file.branch.is_some()).collect();
+    files.sort_by_key(|file| file.modified);
+    files
+        .into_iter()
+        .filter_map(|file| {
+            let text = std::fs::read_to_string(&file.target).ok()?;
             let title = text.lines().find_map(|line| line.strip_prefix("# "))?;
-            Some((artifact.branch.clone()?, title.trim().to_string()))
+            Some((file.branch.clone()?, title.trim().to_string()))
         })
         .collect()
 }
@@ -156,7 +158,16 @@ impl Store {
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        for dir in ["watches", "sessions", "inbox", "items", "worktrees", "asks", "routes"] {
+        for dir in [
+            "watches",
+            "sessions",
+            "inbox",
+            "items",
+            "worktrees",
+            "asks",
+            "routes",
+            "submits",
+        ] {
             std::fs::create_dir_all(self.dirs.watchd.join(dir))?;
         }
         Ok(())
@@ -648,26 +659,15 @@ impl Store {
         self.write_worktree(&state);
     }
 
-    /// The entry gets the active work, and a branch only for a kind of branch scope. The same kind
-    /// and target again adds nothing: the file time gives the change. `branch` is the checked-out
-    /// branch at the time of the record.
-    pub fn add_artifact(&self, folder: &Path, kind: String, target: String, branch: Option<String>) {
+    /// The entry gets the active work. The same file again adds nothing: the file time gives the
+    /// change. `branch` is the checked-out branch at the time of the record.
+    pub fn add_artifact(&self, folder: &Path, target: String, branch: Option<String>) {
         self.update_worktree(folder, |state| {
-            if state
-                .artifacts
-                .iter()
-                .any(|old| old.kind == kind && old.target == target)
-            {
+            if state.artifacts.iter().any(|old| old.target == target) {
                 return;
             }
             let work = state.active_work_mut(branch.clone(), now_seconds()).id;
-            let branch = branch.filter(|_| is_branch_scope(&kind));
-            state.artifacts.push(StoredArtifact {
-                kind,
-                target,
-                work,
-                branch,
-            });
+            state.artifacts.push(StoredArtifact { target, work, branch });
         });
     }
 
@@ -1293,8 +1293,54 @@ impl Store {
         }
     }
 
+    pub fn submits(&self) -> BTreeMap<String, Submit> {
+        self.json_files(&self.dirs.submits(), ".json")
+    }
+
+    /// Saves a new request and gives its id.
+    pub fn add_submit(&self, submit: &Submit) -> std::io::Result<String> {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let id = (millis..)
+            .map(|number| number.to_string())
+            .find(|id| !self.submit_file(id, "json").exists())
+            .expect("the numbers do not end");
+        self.write_submit(&id, submit)?;
+        Ok(id)
+    }
+
+    pub fn write_submit(&self, id: &str, submit: &Submit) -> std::io::Result<()> {
+        save(&self.submit_file(id, "json"), submit)
+    }
+
+    pub fn remove_submit(&self, id: &str) {
+        remove(&self.submit_file(id, "json"));
+    }
+
+    /// Removes the request and keeps its prompt in a file. Returns the file.
+    pub fn fail_submit(&self, id: &str, prompt: &str) -> Option<PathBuf> {
+        let file = (!prompt.is_empty()).then(|| self.submit_file(id, "md"));
+        if let Some(file) = &file {
+            self.write_text(file, &format!("{prompt}\n"));
+        }
+        self.remove_submit(id);
+        file
+    }
+
+    fn submit_file(&self, id: &str, extension: &str) -> PathBuf {
+        self.dirs.submits().join(format!("{id}.{extension}"))
+    }
+
     pub fn prune(&self, now: i64) {
         let cut = now - 7 * 86400;
+        for entry in std::fs::read_dir(self.dirs.submits()).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let is_prompt = path.extension().is_some_and(|extension| extension == "md");
+            if is_prompt && file_time(&path.to_string_lossy()).is_some_and(|time| time < cut) {
+                remove(&path);
+            }
+        }
         if let Ok(text) = std::fs::read_to_string(self.dirs.events()) {
             self.write_text(&self.dirs.events(), &prune_lines(&text, cut));
         }
@@ -1555,7 +1601,8 @@ impl Store {
     }
 
     fn worktree_view(&self, key: &str, worktree: &WorktreeState) -> View {
-        let dated = dated(&worktree.artifacts, file_time);
+        let config = self.config.get(&worktree.repo);
+        let dated = dated(&worktree.artifacts, &config.artifact_folders(), file_time);
         compose(
             key,
             worktree,
@@ -1563,7 +1610,7 @@ impl Store {
             &self.forge_state(key),
             &self.rows(key),
             &draft_titles(&dated),
-            self.config.get(&worktree.repo).ticket.url.as_deref(),
+            config.ticket.url.as_deref(),
         )
     }
 
@@ -1661,7 +1708,7 @@ impl Store {
             .into_iter()
             .map(|state| {
                 let shown = state.shown_work();
-                let (kind, phase) = (shown.and_then(|work| work.kind), shown.and_then(|work| work.phase));
+                let (kind, phase) = (shown.map(|work| &work.kind), shown.map(|work| &work.phase));
                 let mut value = serde_json::to_value(&state).expect("a worktree state serializes");
                 value["work_kind"] = serde_json::json!(kind);
                 value["phase"] = serde_json::json!(phase);
@@ -2259,56 +2306,27 @@ mod tests {
         (base, store, path)
     }
 
-    fn stored(kind: &str, target: &str, work: u64, branch: Option<&str>) -> (String, String, u64, Option<String>) {
-        (kind.to_string(), target.to_string(), work, branch.map(str::to_string))
-    }
-
-    fn add(store: &Store, path: &Path, kind: &str, target: &str, branch: Option<&str>) {
-        store.add_artifact(path, kind.to_string(), target.to_string(), branch.map(str::to_string));
-    }
-
-    fn artifacts(store: &Store, path: &Path) -> Vec<(String, String, u64, Option<String>)> {
-        let artifacts = store.worktree(path).unwrap().artifacts;
-        artifacts
-            .into_iter()
-            .map(|artifact| (artifact.kind, artifact.target, artifact.work, artifact.branch))
-            .collect()
-    }
-
     #[test]
-    fn artifact_gets_the_active_work_and_a_pr_draft_gets_the_branch_of_the_record() {
+    fn artifact_gets_the_active_work_and_the_branch_of_the_record() {
         let (_scratch, store, path) = artifact_store("artifact-branch");
 
-        add(&store, &path, "spec", "/s.md", Some("a/x"));
+        store.add_artifact(&path, "/s.md".to_string(), Some("a/x".to_string()));
         store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1));
-        add(&store, &path, "PR draft", "/d.md", Some("a/y"));
+        store.add_artifact(&path, "/d.md".to_string(), Some("a/y".to_string()));
+        store.add_artifact(&path, "/s.md".to_string(), None);
 
+        let state = store.worktree(&path).unwrap();
+        let entry = |target: &str, work: u64, branch: &str| StoredArtifact {
+            target: target.to_string(),
+            work,
+            branch: Some(branch.to_string()),
+        };
         assert_eq!(
-            artifacts(&store, &path),
-            [
-                stored("spec", "/s.md", 1, None),
-                stored("PR draft", "/d.md", 2, Some("a/y"))
-            ]
+            state.artifacts,
+            [entry("/s.md", 1, "a/x"), entry("/d.md", 2, "a/y")],
+            "the same file again adds nothing"
         );
-        assert_eq!(
-            store.worktree(&path).unwrap().works[0].branches,
-            ["a/x"],
-            "the first artifact started a work"
-        );
-    }
-
-    #[test]
-    fn same_artifact_again_adds_nothing() {
-        let (_scratch, store, path) = artifact_store("artifact-again");
-
-        add(&store, &path, "spec", "/s.md", Some("a/x"));
-        add(&store, &path, "review", "/r.md", Some("a/x"));
-        add(&store, &path, "spec", "/s.md", None);
-
-        assert_eq!(
-            artifacts(&store, &path),
-            [stored("spec", "/s.md", 1, None), stored("review", "/r.md", 1, None)]
-        );
+        assert_eq!(state.works[0].branches, ["a/x"], "the first artifact started a work");
     }
 
     #[test]

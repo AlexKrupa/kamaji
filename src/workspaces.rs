@@ -1,4 +1,4 @@
-//! The Rust code outside `ScriptWorkspaces` runs no workspace script.
+//! The Rust code outside `ScriptWorkspaces` runs no skill script.
 
 use std::path::{Path, PathBuf};
 
@@ -97,14 +97,8 @@ impl ScriptWorkspaces {
     ) -> Result<String, (Option<i32>, String)> {
         let path = self.scripts.join(script);
         let mut command = std::process::Command::new(&path);
-        // The daemon keeps the multiplexer variables of the pane that started it. bin/mux.sh
-        // finds the multiplexer of the repo with MUX_REPO instead.
-        for (name, _) in std::env::vars_os() {
-            let text = name.to_string_lossy();
-            if text.starts_with("HERDR_") || text.starts_with("REX_") {
-                command.env_remove(&name);
-            }
-        }
+        // bin/mux.sh finds the multiplexer of the repo with MUX_REPO instead.
+        remove_multiplexer(&mut command);
         let failed = |error: std::io::Error| (None, format!("{}: {error}", path.display()));
         let mut child = command
             .env("MUX_REPO", folder)
@@ -129,6 +123,16 @@ impl ScriptWorkspaces {
                 output.status.code(),
                 String::from_utf8_lossy(&output.stderr).trim_end().to_string(),
             )),
+        }
+    }
+}
+
+/// The daemon keeps the multiplexer variables of the pane that started it.
+pub fn remove_multiplexer(command: &mut std::process::Command) {
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if ["HERDR_", "REX_", "MUX_"].iter().any(|prefix| text.starts_with(prefix)) {
+            command.env_remove(&name);
         }
     }
 }

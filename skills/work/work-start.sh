@@ -36,11 +36,10 @@
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
-# glab), the files in {specs,plans,reviews}/ of the artifact folder with the ticket id of the current branch
-# (no search for the placeholder ID), and the summary on fd 3. Then starts bin/after-turn.sh, which
-# clears this agent session after the turn, renames it, and submits the prompt. In a nono sandbox
-# (NONO_CAP_FILE is set), prints the JSON, then runs the helper in the foreground. The agent runs
-# the script as a background task there.
+# glab), the files in {specs,plans,reviews}/ of the artifact folder with the ticket id of the
+# current branch (no search for the placeholder ID), and the summary on fd 3. Then calls
+# `watchd submit-after-turn`: after the turn, watchd clears this agent session, renames it, and
+# submits the prompt.
 # Mode "existing" (--branch, from any worktree): fast-forwards the local branch NAME to origin, or
 # creates it from origin. Then the same as "new" mode. --no-track skips the git-spice tracking, for
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
@@ -53,9 +52,10 @@
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `watchd role`. With no
 # --role, existing mode gets the role from the author of the open PR of the branch. The glab user
 # gives mine. An author that contains a line of `watchd config get bots.authors` gives bot. Another
-# author gives theirs. No PR or a glab error gives mine. Other modes default to mine. Role theirs
-# also sets the kind `change`. For mine and bot, the first prompt gets a line after its first
-# text: classify the work before the entry phase.
+# author gives theirs. No PR or a glab error gives mine. Other modes default to mine. For mine and
+# bot, the first prompt gets a line after its first text: read references/workflow.md and classify
+# the work before the entry phase. Theirs work has no kind. If `watchd config get kinds` prints
+# nothing, there is no such line.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -71,7 +71,6 @@ bin=$watchd_root/bin
 source "$bin/git-lib.sh"
 # shellcheck source=../../bin/agent-lib.sh
 source "$bin/agent-lib.sh"
-WORK_AFTER_TURN=${WORK_AFTER_TURN:-$bin/after-turn.sh}
 watch_client=${WATCHD:-$HOME/.local/bin/watchd}
 spice_ref=refs/spice/data
 
@@ -109,13 +108,12 @@ register_work() {
   local title_args=()
   [[ -z $ticket_title ]] || title_args=(--title "$ticket_title")
   (cd "$1" && "$watch_client" work "${title_args[@]}") >/dev/null 2>&1 || true
-  (cd "$1" && "$watch_client" role "$role" \
-    && { [[ $role != theirs ]] || "$watch_client" kind change; }) >/dev/null 2>&1 || true
+  (cd "$1" && "$watch_client" role "$role") >/dev/null 2>&1 || true
 }
 
 add_role_lines() {
-  if [[ $role != theirs ]]; then
-    prompt+=$'\n'"Before the entry phase, read \`$watchd_root/workflow/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
+  if [[ $role != theirs && -n $("$watch_client" config get kinds) ]]; then
+    prompt+=$'\n'"Before the entry phase, read \`$watchd_root/references/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
   fi
 }
 
@@ -290,7 +288,7 @@ trunk."
   [[ -z $pr ]] || handoff+=$'\n'"- PR of \`$old\`: $pr"
   key=${old%%/*}
   if [[ $old == */* && $key != "$placeholder" ]]; then
-    ai=$("$bin/artifacts-root.sh")
+    ai=$("$watch_client" artifacts-root)
     files=()
     for f in "$ai"/{specs,plans,reviews}/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
     if ((${#files[@]})); then
@@ -301,20 +299,8 @@ trunk."
   handoff+=$'\n\nSummary of the previous session:\n'"$summary"
   prompt+=$'\n\n'"$handoff"
 
-  if [[ -n ${NONO_CAP_FILE:-} ]]; then
-    # nono denies herdr calls from a detached process: its ancestry does not reach the sandbox
-    # session. A background task of the agent keeps that ancestry.
-    jq -n --arg branch "$branch" --arg base "$base" --arg pane "$pane" \
-      --arg worktree "$(git rev-parse --show-toplevel)" \
-      '{mode: "stack", branch: $branch, base: $base, tracked: true, worktree: $worktree,
-        pane_id: $pane}'
-    exec "$WORK_AFTER_TURN" "$pane" --clear "$old" "rename $title" <<<"$prompt" \
-      >>"${TMPDIR:-/tmp}/work-stack.log" 2>&1
-  fi
-  # Detached, so it lives after this turn. It waits until the turn ends.
-  nohup "$WORK_AFTER_TURN" "$pane" --clear "$old" "rename $title" <<<"$prompt" \
-    >>"${TMPDIR:-/tmp}/work-stack.log" 2>&1 &
-
+  "$watch_client" submit-after-turn "$pane" --clear "$old" "rename $title" <<<"$prompt" \
+    || fail "the prompt is not submitted"
   jq -n --arg branch "$branch" --arg base "$base" --arg pane "$pane" \
     --arg worktree "$(git rev-parse --show-toplevel)" \
     '{mode: "stack", branch: $branch, base: $base, tracked: true, worktree: $worktree,
@@ -384,7 +370,7 @@ if [[ -n $existing ]]; then
       reset_branch
     fi
     # The fetch updates origin/<branch> also when the branches diverged.
-    if ! out=$(cd "$main" && "$bin/fetch-gitlab-mr.sh" fetch "$branch" 2>&1); then
+    if ! out=$(cd "$main" && "$watch_client" pr fetch "$branch" 2>&1); then
       if [[ $out != *diverged* ]] || ! merged_head; then die "cannot update $branch: $out"; fi
       reset_branch
     fi

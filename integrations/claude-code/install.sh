@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: integrations/claude-code/install.sh
-# Links the skills of the watchd folder, skills/*/ and skills/workflow/*/, into ~/.claude/skills/.
+# Links the skills of the watchd folder, skills/*/, into ~/.claude/skills/.
 # Adds the marketplace integrations/ and installs its watchd plugin. Prints the status of each entry
 # (see README.md, section "Install"). If claude is not on PATH, prints a skip line and does nothing.
 # Exit codes: 0 ok or skipped, 1 error or a failed plugin install.
@@ -16,7 +16,7 @@ fi
 
 source "$here/install-lib.sh"
 
-link_skills "$root" "skills/*/" "skills/workflow/*/"
+link_skills "$root" "skills/*/"
 
 marketplace="$(jq -r .name "$root/integrations/.claude-plugin/marketplace.json")"
 add_marketplace "$marketplace" "$root/integrations"

@@ -98,6 +98,7 @@
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a
 //! GraphQL error, an unknown PR, unreadable comments, no glab authentication).
 
+pub mod commands;
 pub mod event;
 #[cfg(feature = "test-support")]
 pub mod fake;
@@ -469,10 +470,14 @@ fn git_ok(repo: &Path, args: &[&str]) -> bool {
 }
 
 pub fn remote_url(repo: &Path) -> Option<String> {
-    git(repo, &["remote", "get-url", "origin"]).or_else(|| {
-        let remotes = git(repo, &["remote"])?;
-        git(repo, &["remote", "get-url", remotes.lines().next()?])
-    })
+    git(repo, &["remote", "get-url", &remote_name(repo)?])
+}
+
+/// `origin`, else the first remote.
+fn remote_name(repo: &Path) -> Option<String> {
+    let remotes = git(repo, &["remote"])?;
+    let origin = remotes.lines().find(|name| *name == "origin");
+    origin.or_else(|| remotes.lines().next()).map(str::to_string)
 }
 
 pub fn split_remote(url: &str) -> Option<(&str, &str)> {

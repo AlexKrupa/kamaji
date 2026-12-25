@@ -17,8 +17,12 @@ notify = false
 [ticket]
 
 [workflow]
-adapter = "superpowers"
+theirs = []
+
+[kinds]
 
 [phases]
+
+[roles.mine]
 
 [skills]

@@ -45,7 +45,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Set the work kind of the worktree of the current folder: change|problem|question.
+    /// Set the work kind of the worktree of the current folder, one of the kinds of the config: KIND.
     Kind {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -60,8 +60,33 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Record a file of the active work of the worktree of the current folder: KIND PATH.
+    /// Record a file of the active work of the worktree of the current folder: PATH. With --folders, the folders of such files below `artifacts.root`.
     Artifact {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// The artifact folder of a repo: [REPO_NAME], by default the repo of the current folder.
+    ArtifactsRoot {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// The name of a repo, the value of `{repo}` in `artifacts.root`: [FOLDER], by default the current folder.
+    RepoName {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// A PR of GitLab: show URL|NUMBER|BRANCH, or fetch BRANCH.
+    Pr {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// A pipeline of GitLab: failed-logs PIPELINE_ID.
+    Pipeline {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// After the turn of the agent in PANE, submit each action and then the prompt: PANE [--clear TITLE] [ACTION]... <PROMPT.
+    SubmitAfterTurn {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -70,7 +95,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The watchd folder, with the skills, the workflow, and the role files.
+    /// The watchd folder, with the skills and the role files.
     Root,
     /// Diagnostics.
     Debug {
@@ -118,6 +143,11 @@ async fn main() {
         Commands::Root => client::root(),
         Commands::Route { args } => client::route(args).await,
         Commands::Artifact { args } => client::artifact(args).await,
+        Commands::ArtifactsRoot { args } => client::artifacts_root(args),
+        Commands::RepoName { args } => client::repo_name(args),
+        Commands::Pr { args } => forge::commands::pr(args).await,
+        Commands::Pipeline { args } => forge::commands::pipeline(args).await,
+        Commands::SubmitAfterTurn { args } => client::submit_after_turn(args).await,
         Commands::Report { args } => client::report(args).await,
         Commands::Rows { args } => client::rows(args).await,
         Commands::Debug {

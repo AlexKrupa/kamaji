@@ -38,7 +38,7 @@ GitLab-specific files use GitLab words.
 | trunk                | The branch that `origin/HEAD` of the repo points to                                                                                                                  |
 | multiplexer          | herdr or Rex                                                                                                                                                         |
 | workspace, tab, pane | Multiplexer parts. The hub has the workspace of the main worktree. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
-| work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, a size, and maybe a ticket.                                  |
+| work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, and maybe a ticket.                                          |
 | active work          | The newest work of a worktree                                                                                                                                        |
 | tree                 | The lowest git-spice branch above the trunk and all branches above it, also the other branches of a fork                                                             |
 | stack                | The tree of the checked-out branch, then the trees of the open work branches of the worktree                                                                         |
@@ -112,7 +112,7 @@ GitLab-specific files use GitLab words.
 | PR status       | The display text of one PR in the view (`pr_status`)                                                                       |
 | sidebar         | The herdr sidebar                                                                                                          |
 | band            | The Claude Code strip above the prompt that draws the view                                                                 |
-| artifact        | A file of a work in `<folder>/` of `artifacts.root`: spec, plan, handoff, report, ticket draft, review, or PR draft        |
+| artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.         |
 | link            | A URL that watchd derives for a branch: PR, pipeline, and ticket                                                           |
 | stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.            |
 | event log       | The file of the events and the router actions (`events.jsonl`)                                                             |
@@ -131,35 +131,22 @@ GitLab-specific files use GitLab words.
 
 ## Workflow model
 
-The workflow has two parts. `watchd` computes the phase from facts. The agent classifies the work
-and sets the kind. Each term answers one question.
+`watchd` computes the phase from facts. The agent classifies the work and sets the kind. Each term
+answers one question. The config defines the kinds and the workflow phases, so their names are not
+here.
 
-| Term                           | Definition                                                                                                                                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ownership                      | Whose code the work is: `mine` (I push) or `theirs` (I give feedback). It is also the role of a work agent. `mine` work ends with a PR or a report. `theirs` work ends with feedback. |
-| kind                           | What sort of work it is (`WorkKind`). `watchd kind` sets it.                                                                                                                          |
-| `change`                       | A kind: a feature or a refactor. Entry phase: `design`.                                                                                                                               |
-| `problem`                      | A kind: a bug, a flaky test, or a failed trunk pipeline. Entry phase: `diagnose`. The diagnosis is the spec.                                                                          |
-| `question`                     | A kind: a spike. Entry phase: `probe`. It ends with a report.                                                                                                                         |
-| `classify`                     | The step where the agent picks the kind of a new work. If the kind is not obvious, it asks the user.                                                                                  |
-| entry phase                    | The first phase of a kind: `design`, `diagnose`, or `probe`. It ends with a decision of the size.                                                                                     |
-| phase                          | Where the work is now. The agent never reports it. A hub has no phase.                                                                                                                |
-| `design`, `diagnose`, `probe`  | The entry phases of `change`, `problem`, and `question`: design the change, find the cause, answer the question                                                                       |
-| interview round                | One agent message of `refine`, `diagnose`, or `probe` with decision statements                                                                                                        |
-| decision statement             | One numbered item of an interview round: what the agent will do, a short reason, and alternatives with letters                                                                        |
-| `spec`, `plan`                 | The phases after a spec file or a plan file is the newest artifact                                                                                                                    |
-| `implement`                    | The phase while the code is written                                                                                                                                                   |
-| `review`, `pr-draft`, `report` | The phases of the newest artifact: a review, a PR draft, or a report                                                                                                                  |
-| `watching`, `stopped`, `done`  | The phases of a PR: a watch runs, the watch ended while PRs are open, all PRs ended                                                                                                   |
-| size                           | How much process the work gets: `trivial`, `bounded`, or `architectural`. The entry phase decides it.                                                                                 |
-| `trivial`                      | A size with no spec                                                                                                                                                                   |
-| `bounded`                      | A size with a spec and no plan                                                                                                                                                        |
-| `architectural`                | A size with a spec and a plan                                                                                                                                                         |
-| main session                   | The session of a work that talks to the user and starts the subagents                                                                                                                 |
-| subagent                       | A session that the main session starts with a fresh context for one part of the work. It reports to the main session.                                                                 |
-| chain                          | A sequence of plan tasks that depend on each other. One subagent implements one chain. A bounded spec is one chain.                                                                   |
-| adapter                        | The folder `workflow/<adapter>/` that connects one set of workflow skills, from a plugin or own. `workflow.adapter` of the config has its name. `workflow/README.md` lists its files. |
-| progress                       | The done and total tasks of a plan (`N/M`)                                                                                                                                            |
+| Term                          | Definition                                                                                                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ownership                     | Whose code the work is: `mine` (I push) or `theirs` (I give feedback). It is also the role of a work agent. `mine` work ends with a PR or a report. `theirs` work ends with feedback. |
+| kind                          | What sort of work it is: a list of workflow phases in the config. `watchd kind` sets it. `theirs` work has none.                                                                      |
+| `classify`                    | The step where the agent picks the kind of a new work. If the kind is not obvious, it asks the user.                                                                                  |
+| entry phase                   | The first phase of a kind                                                                                                                                                             |
+| phase                         | Where the work is now: a workflow phase or a PR phase. The agent never reports it. A hub has no phase.                                                                                |
+| workflow phase                | A phase that the config defines, in `[phases.<name>]`                                                                                                                                 |
+| PR phase                      | `watching`, `stopped`, or `done`. watchd defines it.                                                                                                                                  |
+| `watching`, `stopped`, `done` | The PR phases: a watch runs, the watch ended while PRs are open, all PRs ended                                                                                                        |
+| progress                      | The done and total tasks of a file (`N/M`). The patterns `task` and `done_task` of its phase count them.                                                                              |
+| method                        | How the agent does the work. It is not in this folder: `workflow.instructions` of the config has the path of its file. `references/workflow.md` tells the agent to read it.           |
 
 ## Tickets
 

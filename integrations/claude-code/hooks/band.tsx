@@ -168,34 +168,11 @@ async function follow($: EngineInterface) {
   }
 }
 
-/** The kind of a file by its folder in the artifact folder. A read records only a handoff. */
-const WRITTEN_KINDS: Record<string, string> = {
-  specs: 'spec',
-  plans: 'plan',
-  reviews: 'review',
-  handoffs: 'handoff',
-  prs: 'PR draft',
-  tickets: 'ticket draft',
-  reports: 'report',
-}
+/** The one folder whose files a read records: an agent reads the handoff of its work. */
+const HANDOFFS = 'handoffs'
 
-type RecordedTool = 'Write' | 'Edit' | 'Read'
-
-function isRecorded(kind: string | undefined, tool: RecordedTool): kind is string {
-  return kind !== undefined && (tool !== 'Read' || kind === 'handoff')
-}
-
-/** The kind of the file in the artifact folder of any repo. `root` is the `artifacts.root` template. */
-function artifactKind(home: string, root: string, path: string, tool: RecordedTool): string | null {
-  const repos = root
-    .replace(/^~\//, `${home}/`)
-    .split('{repo}')
-    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('[^/]+')
-  const folder = new RegExp(`^${repos}/([^/]+)/.`).exec(path)?.[1]
-  const kind = WRITTEN_KINDS[folder ?? '']
-  return isRecorded(kind, tool) ? kind : null
-}
+/** The artifact folder names of the config, for each session folder. */
+const artifactFolders = new Map<string, string[]>()
 
 /** The stdout of a `watchd` call, or null. A failed call goes to the debug log. */
 async function runWatchd($: EngineInterface, args: string[]): Promise<string | null> {
@@ -211,16 +188,24 @@ async function runWatchd($: EngineInterface, args: string[]): Promise<string | n
   return null
 }
 
-async function record($: EngineInterface, tool: RecordedTool, path: string) {
-  // Most files are in no artifact folder: this check saves the process of the config call.
-  if (!path.split('/').some(folder => isRecorded(WRITTEN_KINDS[folder], tool))) {
-    return
+async function writtenFolders($: EngineInterface): Promise<string[]> {
+  const cwd = await $.session.cwd()
+  const known = artifactFolders.get(cwd)
+  if (known !== undefined) {
+    return known
   }
-  const home = await $.env.get('HOME')
-  const root = await runWatchd($, ['config', 'get', 'artifacts.root', '--repo', await $.session.cwd()])
-  const kind = home === undefined || root === null ? null : artifactKind(home, root, path, tool)
-  if (kind !== null) {
-    await runWatchd($, ['artifact', kind, path])
+  const names = await runWatchd($, ['artifact', '--folders'])
+  if (names === null) {
+    return []
+  }
+  artifactFolders.set(cwd, names.split('\n'))
+  return names.split('\n')
+}
+
+/** Records a file with one of the folder names in its path. watchd skips it if the root differs. */
+async function record($: EngineInterface, path: string, folders: string[]) {
+  if (path.split('/').some(name => folders.includes(name))) {
+    await runWatchd($, ['artifact', path])
   }
 }
 
@@ -235,7 +220,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true) {
-      await record($, 'Write', e.file_path)
+      await record($, e.file_path, await writtenFolders($))
     }
     return result
   })
@@ -243,7 +228,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true) {
-      await record($, 'Edit', e.file_path)
+      await record($, e.file_path, await writtenFolders($))
     }
     return result
   })
@@ -251,7 +236,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true) {
-      await record($, 'Read', e.file_path)
+      await record($, e.file_path, [HANDOFFS])
     }
     return result
   })

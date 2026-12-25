@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks work-start.sh with real git repos, the real shared bin/ scripts, and fake herdr, glab,
-# git-spice, and after-turn.sh.
+# git-spice, and watchd.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -75,14 +75,7 @@ case "$1 $2" in
   "log short") printf '%s\n' "${MOCK_SPICE_LOG:-}" ;;
 esac
 EOF
-# Fake after-turn.sh: after $MOCK_SLEEP seconds, writes its arguments and stdin to
-# $MOCK_AFTER_TURN.
-cat >"$tmp/bin/after-turn" <<'EOF'
-#!/bin/sh
-sleep "${MOCK_SLEEP:-0}"
-{ printf '%s\n' "$@"; cat; } >"$MOCK_AFTER_TURN.part" && mv "$MOCK_AFTER_TURN.part" "$MOCK_AFTER_TURN"
-EOF
-# Fake glab: fetch-gitlab-mr.sh needs it on PATH. The fetch subcommand makes no glab call.
+# Fake glab.
 # MOCK_GLAB_COMMIT_MRS is the MR list of each commit (default: none).
 cat >"$tmp/bin/glab" <<'EOF'
 #!/bin/sh
@@ -103,14 +96,27 @@ printf 'start-fake'  >>"$MOCK_LOG"
 printf ' [%s]' "$@" >>"$MOCK_LOG"
 echo >>"$MOCK_LOG"
 EOF
+# Fake watchd: the real program runs `pr fetch`, which needs no daemon. `submit-after-turn` writes
+# its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of
+# `config get kinds` (default: one kind).
+REAL_WATCHD=${WATCHD:-$HOME/.local/bin/watchd}
+export REAL_WATCHD
 cat >"$tmp/bin/watchd" <<'EOF'
 #!/bin/sh
-[ "$*" != "config get artifacts.root" ] || exit 0
+[ "$1 $2" != "pr fetch" ] || exec "$REAL_WATCHD" "$@"
+if [ "$1" = submit-after-turn ]; then
+  if [ -n "${MOCK_SUBMIT_FAIL:-}" ]; then echo "watchd: $MOCK_SUBMIT_FAIL" >&2; exit 1; fi
+  shift
+  { printf '%s\n' "$@"; cat; } >"$MOCK_SUBMIT"
+  exit 0
+fi
+if [ "$*" = artifacts-root ]; then echo "$HOME/.ai/work"; exit 0; fi
+if [ "$*" = "config get kinds" ]; then printf '%s' "${MOCK_KINDS-fix design build}"; exit 0; fi
 printf 'watchd %s\n' "$*" >>"$MOCK_LOG"
 if [ "$*" = "config get bots.authors" ]; then printf 'renovate\ndependabot\n'; exit 0; fi
 pwd -P >"$MOCK_LOG.folder"
 EOF
-chmod +x "$tmp/bin/herdr" "$tmp/bin/git-spice" "$tmp/bin/after-turn" "$tmp/bin/glab" \
+chmod +x "$tmp/bin/herdr" "$tmp/bin/git-spice" "$tmp/bin/glab" \
   "$tmp/bin/start-fake" "$tmp/bin/watchd"
 # Fake integrations. The fake adapter prints --fake-name, the title, then the flags, one on each
 # line, and refuses a flag that is not --model or --effort. Its skill line is "SKILL", then each
@@ -140,7 +146,7 @@ ln -s "$tmp/integrations/fake" "$tmp/two/fake"
 : >"$tmp/integrations/fake/start-fake"
 : >"$tmp/integrations/fake/start-fake.test.sh"
 chmod +x "$tmp/integrations/fake/agent.sh" "$tmp/two/plain/agent.sh"
-export PATH="$tmp/bin:$PATH" WORK_AFTER_TURN="$tmp/bin/after-turn" TMPDIR="$tmp" HERDR_ENV=1 \
+export PATH="$tmp/bin:$PATH" TMPDIR="$tmp" HERDR_ENV=1 \
   WATCHD="$tmp/bin/watchd" AGENT_INTEGRATIONS="$tmp/integrations"
 unset NONO_CAP_FILE REX_SESSION
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$tmp/gitconfig"
@@ -166,11 +172,11 @@ fresh_repo() {
   git -C "$d/other" push -q origin "$b"
   git -C "$d/work" update-ref refs/spice/data HEAD
   work="$d/work"
-  export MOCK_LOG="$d/calls.log" MOCK_PROMPT="$d/prompt.txt" MOCK_AFTER_TURN="$d/after-turn.txt"
+  export MOCK_LOG="$d/calls.log" MOCK_PROMPT="$d/prompt.txt" MOCK_SUBMIT="$d/submit.txt"
   : >"$MOCK_LOG"
 }
 
-classify_line="Before the entry phase, read \`$(cd "$here/../.." && pwd -P)/workflow/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
+classify_line="Before the entry phase, read \`$(cd "$here/../.." && pwd -P)/references/workflow.md\` and run \`classify\`, then record the kind with \`watchd kind <kind>\`."
 
 # run <stdin> <args...>: runs work-start.sh in ${cwd:-$work}. If $summary is set, it goes on
 # fd 3. Sets $out, $err, $code.
@@ -204,11 +210,6 @@ side_calls() {
   grep -v -e '^herdr pane current --current$' -e '^herdr agent get wL:p1$' "$MOCK_LOG"
 }
 
-# wait_after_turn: waits up to 5 s for the fake after-turn.sh, then prints what it got.
-wait_after_turn() {
-  for _ in $(seq 50); do [ -f "$MOCK_AFTER_TURN" ] && break; sleep 0.1; done
-  cat "$MOCK_AFTER_TURN" 2>/dev/null
-}
 
 # Mode.
 fresh_repo
@@ -416,7 +417,7 @@ fresh_repo
 MOCK_START_FAIL='boom' run p ABC-0 'typo'
 check "start fails: exit 1" 1 "$code"
 
-# Stack mode: a stacked branch in the same worktree, then after-turn.sh.
+# Stack mode: a stacked branch in the same worktree, then `watchd submit-after-turn`.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 summary=s cwd="$d/linked" run $'ABC-2\n\nFix `x` in "$HOME"' ABC-2 'Second part'
@@ -427,7 +428,7 @@ check "stack: git-spice creates the branch" \
   "git-spice branch create ABC-2/second-part --no-commit" "$(grep '^git-spice' "$MOCK_LOG")"
 check "stack: worktree now on the new branch" ABC-2/second-part \
   "$(git -C "$d/linked" branch --show-current)"
-check "stack: after-turn.sh gets pane, --clear old branch, rename, prompt, handoff" \
+check "stack: submit-after-turn gets pane, --clear old branch, rename, prompt, handoff" \
   "wL:p1
 --clear
 ABC-1/old
@@ -444,30 +445,18 @@ Handoff from the previous session in this worktree:
 - Previous session: \"ABC-1/old\", id sid-1
 
 Summary of the previous session:
-s" "$(wait_after_turn)"
+s" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 check "stack: no worktree create" "" "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "stack: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
 check "stack: sets the role mine" "watchd work
 watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 
-# Stack mode with no sandbox: after-turn.sh is detached. In a nono sandbox: the JSON, then
-# after-turn.sh in the foreground.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
-MOCK_SLEEP=1 summary=s cwd="$d/linked" run p ABC-2 'Second part'
-check "stack no sandbox: exit 0 before after-turn.sh ends" "0 no" \
-  "$code $([ -f "$MOCK_AFTER_TURN" ] && echo yes || echo no)"
-check "stack no sandbox: after-turn.sh ends later" $'wL:p1\n--clear\nABC-1/old' \
-  "$(wait_after_turn | head -n3)"
-fresh_repo
-git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
-MOCK_SLEEP=1 NONO_CAP_FILE="$tmp/cap" summary=s cwd="$d/linked" run p ABC-2 'Second part'
-check "stack sandbox: exit 0 after after-turn.sh ends" "0 yes" \
-  "$code $([ -f "$MOCK_AFTER_TURN" ] && echo yes || echo no)"
-check "stack sandbox: JSON" "stack ABC-2/second-part ABC-1/old wL:p1" \
-  "$(jq -r '"\(.mode) \(.branch) \(.base) \(.pane_id)"' <<<"$out")"
-check "stack sandbox: after-turn.sh gets pane, --clear old branch, rename" \
-  $'wL:p1\n--clear\nABC-1/old\nrename [ABC-2] Second part' "$(head -n4 "$MOCK_AFTER_TURN")"
+MOCK_SUBMIT_FAIL='no agent in pane wL:p1' summary=s cwd="$d/linked" run p ABC-2 'Second part'
+check "stack, submit fails: exit 1" 1 "$code"
+check "stack, submit fails: the errors" "watchd: no agent in pane wL:p1
+work-start: the prompt is not submitted (branch ABC-2/second-part stays)" "$err"
 
 # Stack tops above the current branch.
 fresh_repo
@@ -495,10 +484,10 @@ check "stack --onto: git-spice creates the branch on the target" \
   "git-spice branch create ABC-2/second-part --no-commit --target ABC-1/top" \
   "$(grep '^git-spice' "$MOCK_LOG")"
 check "stack --onto: handoff names the base, --clear names the old branch" \
-  $'wL:p1\n--clear\nABC-1/old' "$(wait_after_turn | head -n3)"
+  $'wL:p1\n--clear\nABC-1/old' "$(cat "$MOCK_SUBMIT" | head -n3)"
 check "stack --onto: stack line" \
   "- Branch \`ABC-2/second-part\` is stacked on \`ABC-1/top\` (git-spice). Compare against \
-\`ABC-1/top\`, not trunk." "$(sed -n 10p "$MOCK_AFTER_TURN")"
+\`ABC-1/top\`, not trunk." "$(sed -n 10p "$MOCK_SUBMIT")"
 
 # Stack mode: session, PR from the caller, related files, summary.
 fresh_repo
@@ -525,7 +514,7 @@ Handoff from the previous session in this worktree:
 
 Summary of the previous session:
 Done: foo.
-Open: bar." "$(wait_after_turn | tail -n +5)"
+Open: bar." "$(cat "$MOCK_SUBMIT" | tail -n +5)"
 check "stack handoff: no glab call with --pr" "" "$(grep '^glab' "$MOCK_LOG")"
 
 # Stack mode: PR from glab, no related files.
@@ -536,7 +525,7 @@ MOCK_GLAB_MRS='[{"iid":7,"web_url":"https://gl/x/-/merge_requests/7"}]' HOME="$t
 check "stack glab: exit 0" 0 "$code"
 check "stack glab: PR line, no related files" \
   $'- PR of `ABC-1/old`: https://gl/x/-/merge_requests/7\n\nSummary of the previous session:\ns' \
-  "$(wait_after_turn | tail -n4)"
+  "$(cat "$MOCK_SUBMIT" | tail -n4)"
 check "stack glab: glab lists the PRs of the old branch" \
   "glab mr list --source-branch ABC-1/old --output json" "$(grep '^glab' "$MOCK_LOG")"
 
@@ -550,10 +539,10 @@ HOME="$tmp/home$n" summary=s cwd="$d/linked" run p ABC-0 'Second part' \
   --placeholder ABC-0
 check "stack placeholder: exit 0" 0 "$code"
 check "stack placeholder: rename with the slug text only" "rename Second part" \
-  "$(wait_after_turn | sed -n 4p)"
+  "$(cat "$MOCK_SUBMIT" | sed -n 4p)"
 check "stack placeholder: no PR line, no related files" \
   $'- Previous session: "ABC-0/old", id sid-1\n\nSummary of the previous session:\ns' \
-  "$(wait_after_turn | tail -n4)"
+  "$(cat "$MOCK_SUBMIT" | tail -n4)"
 
 # Stack mode: no ticket id on the old and the new branch.
 fresh_repo
@@ -562,10 +551,10 @@ HOME="$tmp/home$n" summary=s cwd="$d/linked" run p 'Second part'
 check "stack no ticket: exit 0" 0 "$code"
 check "stack no ticket: branch name is the slug" "second-part" "$(jq -r .branch <<<"$out")"
 check "stack no ticket: rename with the slug text only" "rename Second part" \
-  "$(wait_after_turn | sed -n 4p)"
+  "$(cat "$MOCK_SUBMIT" | sed -n 4p)"
 check "stack no ticket: no PR line, no related files" \
   $'- Previous session: "old-part", id sid-1\n\nSummary of the previous session:\ns' \
-  "$(wait_after_turn | tail -n4)"
+  "$(cat "$MOCK_SUBMIT" | tail -n4)"
 
 # Stack mode with no summary on fd 3.
 fresh_repo
@@ -609,7 +598,7 @@ Summary of the previous session:
 FooTest is flaky on main." "$(cat "$MOCK_PROMPT")"
 check "split: linked worktree stays on its branch" ABC-1/old \
   "$(git -C "$d/linked" branch --show-current)"
-check "split: no after-turn.sh" "" "$(cat "$MOCK_AFTER_TURN" 2>/dev/null)"
+check "split: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 
 # Stack mode where the session lookup fails with a message, as in Rex.
 fresh_repo
@@ -619,7 +608,7 @@ check "stack session lookup fails: exit 0" 0 "$code"
 check "stack session lookup fails: no stderr" "" "$err"
 check "stack session lookup fails: handoff has the summary and no id" \
   $'- Previous session: "ABC-1/old"\n\nSummary of the previous session:\ns' \
-  "$(wait_after_turn | tail -n4)"
+  "$(cat "$MOCK_SUBMIT" | tail -n4)"
 
 # Split with no session id: the handoff has the summary and no id.
 fresh_repo
@@ -655,7 +644,7 @@ cwd="$d/linked" run p ABC-0 --split --branch ABC-1/old
 check "split --branch: exit 1" 1 "$code"
 check "split bad options: no herdr call" "" "$(side_calls)"
 
-# Stack mode with changes in the worktree. The 5 s wait for after-turn.sh is expected here.
+# Stack mode with changes in the worktree.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 echo draft >"$d/linked/draft.txt"
@@ -663,7 +652,7 @@ summary=s cwd="$d/linked" run p ABC-2 'Second part'
 check "stack dirty: exit 1" 1 "$code"
 check "stack dirty: message" "work-start: the worktree has changes: the old work is not done" "$err"
 check "stack dirty: no branch" no "$(has_branch ABC-2/second-part)"
-check "stack dirty: no after-turn.sh" "" "$(wait_after_turn)"
+check "stack dirty: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 
 # Stack mode with --base or agent flags.
 fresh_repo
@@ -772,7 +761,7 @@ push_branch ABC-5/review-me
 before=$(git -C "$work" rev-parse ABC-5/review-me)
 run p ABC-5 --branch ABC-5/review-me
 check "existing diverged: exit 1" 1 "$code"
-check "existing diverged: message" "work-start: cannot update ABC-5/review-me: fetch-gitlab-mr: local \
+check "existing diverged: message" "work-start: cannot update ABC-5/review-me: watchd: local \
 ABC-5/review-me and origin/ABC-5/review-me diverged, reconcile them and re-run" "$err"
 check "existing diverged: branch not moved" "$before" "$(git -C "$work" rev-parse ABC-5/review-me)"
 check "existing diverged: no herdr call" "" "$(side_calls | grep '^herdr')"
@@ -812,7 +801,7 @@ touch "$d/old/draft.txt"
 MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing merged head with local changes: exit 1" 1 "$code"
 check "existing merged head with local changes: the diverged error" "work-start: cannot update \
-renovate/foo: fetch-gitlab-mr: local renovate/foo and origin/renovate/foo diverged, reconcile them \
+renovate/foo: watchd: local renovate/foo and origin/renovate/foo diverged, reconcile them \
 and re-run" "$err"
 check "existing merged head with local changes: branch not moved" \
   "$old_head" "$(git -C "$work" rev-parse renovate/foo)"
@@ -825,7 +814,7 @@ before=$(git -C "$work" rev-parse renovate/foo)
 MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing diverged local commit: exit 1" 1 "$code"
 check "existing diverged local commit: the diverged error" "work-start: cannot update \
-renovate/foo: fetch-gitlab-mr: local renovate/foo and origin/renovate/foo diverged, reconcile them \
+renovate/foo: watchd: local renovate/foo and origin/renovate/foo diverged, reconcile them \
 and re-run" "$err"
 check "existing diverged local commit: branch not moved" \
   "$before" "$(git -C "$work" rev-parse renovate/foo)"
@@ -965,7 +954,7 @@ MOCK_SESSION= summary=s cwd="$d/linked" run p ABC-2 'Second part'
 check "stack no session id: exit 0" 0 "$code"
 check "stack no session id: handoff has the summary and no id" \
   $'- Previous session: "ABC-1/old"\n\nSummary of the previous session:\ns' \
-  "$(wait_after_turn | tail -n4)"
+  "$(cat "$MOCK_SUBMIT" | tail -n4)"
 fresh_repo
 MOCK_HARNESS=plain NONO_CAP_FILE="$tmp/cap" AGENT_INTEGRATIONS="$tmp/two" run p ABC-0 'typo'
 check "no sandbox start command: exit 1" 1 "$code"
@@ -1077,7 +1066,7 @@ fresh_repo
 push_branch ABC-5/review-me
 run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
 check "role theirs: exit 0" 0 "$code"
-check "role theirs: sets the role, then the kind" $'watchd work\nwatchd role theirs\nwatchd kind change' \
+check "role theirs: sets the role, no kind" $'watchd work\nwatchd role theirs' \
   "$(grep '^watchd' "$MOCK_LOG")"
 check "role theirs: no PR lookup" "" "$(grep '^glab' "$MOCK_LOG")"
 check "role theirs: the prompt has no classify line and no watch line" \
@@ -1122,8 +1111,8 @@ push_branch ABC-5/review
 MOCK_GLAB_MRS=$(mrs_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/review \
   --no-track --skill review-pr https://g/mr/5
 check "PR of another person: exit 0" 0 "$code"
-check "PR of another person: sets the role theirs, then the kind" \
-  $'watchd role theirs\nwatchd kind change' "$(grep '^watchd [rk]' "$MOCK_LOG")"
+check "PR of another person: sets the role theirs, no kind" \
+  'watchd role theirs' "$(grep '^watchd [rk]' "$MOCK_LOG")"
 check "PR of another person: the prompt has no watch line" \
   'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
@@ -1161,6 +1150,16 @@ run 'task' 'Fix typo'
 check "no role: sets the role mine" "watchd work
 watchd role mine" "$(grep '^watchd' "$MOCK_LOG")"
 check "no role: the prompt is stdin and the classify line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
+fresh_repo
+MOCK_KINDS='' run 'task' 'Fix typo'
+check "no kinds in the config: exit 0" 0 "$code"
+check "no kinds in the config: the prompt is only stdin" task "$(cat "$MOCK_PROMPT")"
+fresh_repo
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+MOCK_KINDS='' summary=s cwd="$d/linked" run 'task' ABC-2 'Next part'
+check "no kinds in the config, stack mode: no line about a workflow" 0 \
+  "$(grep -c 'entry phase' "$MOCK_SUBMIT")"
+fresh_repo
 run 'task' 'Fix typo two' --role foo
 check "role foo: exit 1" 1 "$code"
 check "role foo: message" "work-start: --role needs mine, theirs, or bot" "$err"

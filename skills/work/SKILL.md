@@ -63,9 +63,10 @@ Do these steps in place of the sections below:
 
 1. The task is the task text of the message, or the item of this session that it names. If it has a
    ticket id, read the ticket.
-2. Read `<watchd>/workflow/workflow.md` and run `classify`, then record the kind with
-   `watchd kind <kind>`. Here mode starts no new watchd work: the kind goes to the active work of
-   the worktree.
+2. Run `watchd config get kinds`. If it prints nothing, there is no workflow: do the task and skip
+   step 3. Else, read `<watchd>/references/workflow.md` and run `classify`, then record the kind
+   with `watchd kind <kind>`. Here mode starts no new watchd work: the kind goes to the active work
+   of the worktree.
 3. Start the entry phase of the kind.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
@@ -98,9 +99,9 @@ session. Several works cannot run here: ask the user which one to start.
 
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is task
    text for the new work. Else, find the branch in the message:
-   - A GitLab PR URL or a PR reference `!<number>`: run
-     `<watchd>/bin/fetch-gitlab-mr.sh resolve <URL or number>`. The branch is `source_branch` in the
-     JSON, and the PR title is `title`. If the script fails, report its stderr and stop.
+   - A GitLab PR URL or a PR reference `!<number>`: run `watchd pr show <URL or number>`. The branch
+     is `source_branch` in the JSON, and the PR title is `title`. If the command fails, report its
+     stderr and stop.
    - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR. If
      it exits with `2` and `no open MR for branch '<ref>'`, the pipeline has no PR, and the branch
      is `<ref>`. On another failure, report its stderr and stop.
@@ -197,7 +198,7 @@ session. Several works cannot run here: ask the user which one to start.
    - If the message has no task text for this work, write a short prompt from the message and this
      session: the item of the work and what the user wants done with it.
    - If a `/skill` prefix is on the first line, the prefix stays first.
-   - Do not add a `classify` line. The script adds it.
+   - Do not add a `classify` line. If the config has kinds, the script adds it.
    - Leave out the flags and the launch instructions, for example "split", "opus high", "from
      `origin/release-1.2`", or "in parallel". With several works, leave out the items of the other
      works.
@@ -242,10 +243,9 @@ session. Several works cannot run here: ask the user which one to start.
    ```
 
    Stack mode in a `nono` sandbox: first run `printenv NONO_CAP_FILE`. If it prints a path, run the
-   script as a background task, because `nono` blocks `herdr` calls from a detached helper. Then
-   read the output file of the task once. If the file is empty, read it again. JSON is exit `0`. A
-   line that starts with `work-start:` is an error. If the line has `agent not ready`, it is exit
-   `4`. Else, it is exit `1`.
+   script as a background task. Then read the output file of the task once. If the file is empty,
+   read it again. JSON is exit `0`. A line that starts with `work-start:` is an error. If the line
+   has `agent not ready`, it is exit `4`. Else, it is exit `1`.
 
    Existing mode: if the slug text is a PR title or a ticket title, add it. Then add
    `--branch <name>`. Do not add `--base`. The script gets the worktree role from the PR author:
@@ -282,5 +282,6 @@ session. Several works cannot run here: ask the user which one to start.
      and report what blocks the agent. The prompt was not sent. Tell the user to send the message in
      that pane after the block is gone.
 
-If the new prompt does not show in stack mode, the log is `${TMPDIR:-/tmp}/work-stack.log`. The user
-can clear the session, then send the message by hand.
+If the new prompt does not show in stack mode, watchd sends a notification with the error and the
+file of the prompt, and its log has the error (`~/.local/state/watchd/watchd.log`). The user can
+clear the session, then send the message by hand.

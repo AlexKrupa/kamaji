@@ -11,20 +11,20 @@ The terms of this README are in the [glossary](GLOSSARY.md).
 ## Install
 
 The folder depends on no file outside it, and it works from any path. The programs that it needs are
-cargo, bash 5, jq, git, git-absorb, git-spice, and glab, and herdr or Rex for the workspaces of the
-agents.
+cargo, bash 5, jq, git, git-spice, and glab, and herdr or Rex for the workspaces of the agents.
 
 1. `./build.sh` builds the program and installs it to `~/.local/bin/watchd`. It compiles the path of
    the folder into the program. After a move of the folder, run it again.
-2. `integrations/claude-code/install.sh` links the skills of `skills/` and `skills/workflow/` into
-   `~/.claude/skills/`, adds the marketplace `integrations/`, and installs the plugin. It prints a
-   status for each entry: `linked`, `relinked`, `NEW`, `local` (a file of the user, not changed),
-   `removed` (a stale link), `installed`, `STALE`, or `FAILED`. The last two give exit code 1.
-3. In `~/.config/watchd/config.toml`, set the skills of the routes and of the phases `review` and
-   `pr-draft` (see "Config").
+2. `integrations/claude-code/install.sh` links the skills of `skills/` into `~/.claude/skills/`,
+   adds the marketplace `integrations/`, and installs the plugin. It prints a status for each entry:
+   `linked`, `relinked`, `NEW`, `local` (a file of the user, not changed), `removed` (a stale link),
+   `installed`, `STALE`, or `FAILED`. The last two give exit code 1.
+3. In `~/.config/watchd/config.toml`, set the skills of the routes, the kinds, and the phases (see
+   "Config"). watchd has no skills of the phases and no method: `workflow.instructions` is the path
+   of your own file.
 
-`watchd root` prints the folder. The daemon and the skills find `skills/`, `workflow/`,
-`references/`, and `bin/` below it. `WATCHD_ROOT`, if it is not empty, overrides the compiled path.
+`watchd root` prints the folder. The daemon and the skills find `skills/`, `references/`, and `bin/`
+below it. `WATCHD_ROOT`, if it is not empty, overrides the compiled path.
 
 ## Overview
 
@@ -50,9 +50,11 @@ flowchart LR
 One binary has three parts:
 
 - Client: each `watchd watch`, `wait`, `status`, `role`, `kind`, `route`, `report`, `rows`,
-  `artifact`, or `follow` call is a process that sends one JSON line to the daemon on `daemon.sock`
-  and prints the answer (`src/protocol.rs`). `watchd watches` reads the state files and
-  `watchd config get` reads the config files. `watchd root` prints the watchd folder. They do not
+  `artifact`, `submit-after-turn`, or `follow` call is a process that sends one JSON line to the
+  daemon on `daemon.sock` and prints the answer (`src/protocol.rs`). `watchd watches` reads the
+  state files and `watchd config get` and `watchd artifacts-root` read the config files.
+  `watchd repo-name` asks git, and `watchd root` prints the watchd folder. `watchd pr show`,
+  `watchd pr fetch`, and `watchd pipeline failed-logs` ask GitLab through `glab`. They do not
   connect.
 - Daemon: `watchd daemon` is one process for each user. It reads git and git-spice, checks GitLab,
   creates its state folder and log, writes all state files, and answers the clients. If no daemon
@@ -82,8 +84,8 @@ Callers:
 - `hub` and `skills/work/work-start.sh` run `watchd role`. It sets the role of the worktree of the
   current folder. `hub` runs `watchd role hub --session <id> [--manual]`: the session gets the hub
   watch (see "Start and end of watches"). `skills/work/work-start.sh` first runs `watchd work`,
-  which starts a new work in the worktree. `watchd kind change|problem|question` sets the kind of
-  the active work.
+  which starts a new work in the worktree. `watchd kind <kind>` sets the kind of the active work,
+  one of the kinds of the config.
 - The herdr plugin `watch.sh` reads the stdout of `watchd follow`. It does not read the state files.
 
 ## Managed repos
@@ -183,15 +185,53 @@ match = { label = "flaky" }                      # Or { comment = "^/fix", autho
 url = "https://acme.atlassian.net/browse/{id}"  # The ticket link of a branch. Variable: {id}
 placeholder = "ABC-0"                           # The ticket id of work with no ticket yet
 
-# The folder name under workflow/ of the workflow plugin
 [workflow]
-adapter = "superpowers"
+instructions = "~/my-workflow/rules.md"  # The file that the agent reads before the entry phase
+theirs = ["review"]                      # The phases of `theirs` work, which has no kind
 
-# The skill of a phase, in place of the skill in phases.toml of the adapter. No adapter has a skill
-# for `review` and `pr-draft`.
-[phases]
-review = "review-me"
-pr-draft = "draft-pr"
+# Each kind is a list of phases in their order. The first one is the entry phase.
+[kinds]
+change = ["design", "spec", "implement", "review", "pr-draft"]
+problem = ["diagnose", "implement", "review", "pr-draft"]
+
+# The phases. All properties are optional, and the defaults have no kind and no phase.
+[phases.design]
+skill = "refine"
+approval = true                  # The agent stops after the phase and waits for the user
+
+[phases.diagnose]
+skill = "diagnose"
+approval = true
+
+[phases.spec]
+skill = "refine"
+folder = "specs"                 # The folder of the files of the phase, below artifacts.root
+keep_after_end = true            # The files show after the work ends
+task = '^### Task '              # The task counter: a regex for the line of a task,
+done_task = '\*\*Status:\*\* done *$'  # and of a done task
+
+[phases.implement]
+starts_on = "commit"             # An own commit starts the phase
+
+[phases.review]
+skill = "review-me"
+folder = "reviews"
+newest_only = true               # Only the newest file shows
+pr_file = "*-pr-{number}-*.md"   # The file name of a PR: a glob with the variable {number}
+
+[phases.pr-draft]
+skill = "draft-pr"
+folder = "prs"
+scope = "branch"                 # The files are of a branch, not of the work ("work")
+newest_only = true
+
+# The skill that tells how to fix, restack, and push the PRs of a `mine` watch. No default.
+[roles.mine]
+skill = "fix-pr"
+
+# Files that belong to no phase: `folder`, `scope`, `newest_only`, and `keep_after_end`
+[artifacts.ticket-draft]
+folder = "tickets"
 ```
 
 - Routes: `[routes.<name>]` maps a route name to its agent. The built-in names are `review`, `bump`,
@@ -230,22 +270,39 @@ pr-draft = "draft-pr"
   the note, else it is the PR author.
 - `artifacts.root`: the artifact folder of a repo. `{repo}` is the repo slug, and a leading `~/` is
   the home folder. `watchd config get artifacts.root` prints the template, and
-  `bin/artifacts-root.sh [<slug>]` prints the absolute folder. The router looks for the review
-  report of a PR, the first `*-pr-<number>-*.md` file in `reviews/` of this folder. A PR with a
-  report gets no review agent, and its row shows `Already reviewed: <path>`.
+  `watchd artifacts-root [<repo-name>]` prints the absolute folder. The router looks for the review
+  of a PR: the first file that matches `pr_file` of a phase in `workflow.theirs`, in the folder of
+  the phase. A PR with such a file gets no review agent, and its row shows
+  `Already reviewed: <path>`.
 - Repo slug (`src/key.rs`): the folder name of the main checkout, of a bare repo with no `.git`
   suffix, or the last part of the name of a submodule, in lowercase ASCII words with `-` between
   them. All linked worktrees of a repo have one slug, and a folder outside git has `_no-repo`. The
-  watch keys and `{repo}` use it.
+  watch keys and `{repo}` use it. `watchd repo-name [<folder>]` prints it.
 - The ticket id of a branch name links to `ticket.url`. The skills read `ticket.url` and
   `ticket.placeholder` with `watchd config get`.
-- `workflow.adapter` is a folder name under `workflow/` of the watchd folder. The default is
-  `superpowers`. The workflow reads it with `watchd config get workflow.adapter`.
+- Kinds and phases: watchd defines only the PR phases `watching`, `stopped`, and `done`. The config
+  defines all other phases, the workflow phases. The agent can skip a phase of the list: watchd
+  shows the phase and does not start the next skill. With no workflow config, watchd shows only the
+  PR phases, and `/work` tells the agent nothing about a workflow.
+- `references/workflow.md` tells the agent how to follow the kinds and the phases. `/work` adds the
+  path to the first prompt of the agent. The agent then reads the file of `workflow.instructions`:
+  it has the method, for example when to skip a phase.
+- Files: watchd finds the phase of a file from its folder below `artifacts.root`. `handoff` is built
+  in, with the folder `handoffs`: `/work` writes handoffs.
+- `watchd config get kinds` prints one line for each kind: its name and its phases.
+  `watchd config get phases.<phase>.approval` prints `true` or `false`.
+- `roles.mine.skill` is the skill that tells how the agent of the role `mine` changes the branches of
+  its PRs: a fix, a conflict, a restack after a merge, and a missing pipeline. With no value,
+  `watchd config get roles.mine.skill` prints nothing. The agent then makes a normal commit, pushes
+  the branch, and does not restack.
+- Config errors of the workflow, with the file and the key: a list with an unknown phase, an empty
+  kind, two phases with `starts_on` in one list, a phase with the name of a PR phase or `handoff`,
+  an artifact with the name of a phase, two entries with one folder, only one of `task` and
+  `done_task`, and an invalid pattern.
 - `[skills]` maps a skill name to the skill that runs in its place, for example a wrapper with local
   conventions: `draft-pr = "mr"`. `watchd config get skills.draft-pr` prints `mr`, and a name with
-  no entry prints the same name. `watchd config get phases.<phase>` prints the skill of a phase: the
-  value in `[phases]`, else the value in `phases.toml` of the adapter, resolved this way. A phase
-  with no value in both is an error that names the config key, exit code 1.
+  no entry prints the same name. `watchd config get phases.<phase>` prints the skill of a phase,
+  resolved this way. A phase with no skill is an error that names the config key, exit code 1.
 - The daemon reads the files at each forge round of a repo, and again only after a change of the
   modification time of a file. With an invalid file, it writes the error with the file path to its
   log one time and keeps the last valid config of the repo. With no valid config of the repo yet, it
@@ -412,27 +469,26 @@ flowchart TB
   puts each stack branch that is in no work into the work of the nearest branch below it in the tree
   that has a work, else of the nearest branch above it, else into the active work. A branch stays in
   its work after it leaves the stack.
-- Artifacts: the mod sends each `Write` and `Edit` of a file in a kind folder of `artifacts.root`,
-  for example `specs/`, and a `Read` of a handoff, with `watchd artifact <kind> <path>`. A review
-  skill can send the path of a review before the file exists. The entry gets the active work. A PR
-  draft also gets the branch that git reads at the time of the call. The daemon reads the file time
-  at each build of the view and the phase, and drops the entry of a missing file. A review entry
-  stays, and shows when its file exists. A work keeps only the newest plan, handoff, and review, and
-  a branch only its newest PR draft (`src/core/artifacts.rs`).
+- Artifacts: the mod sends each `Write` and `Edit` of a file in a folder that
+  `watchd artifact --folders` lists, and a `Read` of a handoff, with `watchd artifact <path>`. The
+  client drops a path that is not in such a folder of `artifacts.root`. A skill can send a path
+  before the file exists. The entry gets the active work and the checked-out branch that git reads
+  at the time of the call. The daemon reads the file time at each build of the view and the phase,
+  and a missing file does not show. Its entry stays until the work ends. The config of a folder
+  tells if only the newest file shows, if the files are of the branch, and if they stay after the
+  end of the work (`src/core/artifacts.rs`).
 - Phase round: after each local round, the daemon computes the phase of each work from facts
-  (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, the newest artifact of the
-  work, the commits after the spec or plan, and the kind. The first matching rule gives the phase
-  (`design`, `diagnose`, `probe`, `spec`, `plan`, `implement`, `review`, `pr-draft`, `report`,
-  `watching`, `stopped`, or `done`). A work with branches, no PR, and no local branch of its
-  branches gets no phase. Only the active work gets all rules. An older work gets `done`, `stopped`,
-  or `watching` from its PRs, else it keeps its phase. A local branch with no ended PR keeps its
-  work open, also outside the stack. Only the watch of a live session gives `watching`. A watch with
-  no `--pr` list counts for each work with an open PR. A hub has no phase. The sidebar gets the kind
-  and the phase of the newest open work, and `done` only when all works ended. For an active work
-  with a plan, the daemon runs `progress.sh <plan>` of the adapter in the worktree folder. The
-  script prints `N M` or nothing, and the daemon stores it as `progress`. The view shows
-  `implement N/M` for the phase `implement`. The adapter folder is `workflow/<workflow.adapter>/` of
-  the watchd folder.
+  (`src/core/phase.rs`): the PRs of its branches, the watch of those PRs, its newest file of a
+  workflow phase, its own commits, and the phases of its kind or of `workflow.theirs`. The first
+  matching rule gives the phase (see W19.33 in `REQUIREMENTS.md`). A work with branches, no PR, and
+  no local branch of its branches gets no phase. Only the active work gets all rules. An older work
+  gets `done`, `stopped`, or `watching` from its PRs, else it keeps its phase. A local branch with
+  no ended PR keeps its work open, also outside the stack. Only the watch of a live session gives
+  `watching`. A watch with no `--pr` list counts for each work with an open PR. A hub has no phase.
+  The sidebar gets the kind and the phase of the newest open work, and `done` only when all works
+  ended. The daemon counts the lines of the newest file with a task counter that match `task` and
+  `done_task`, and stores the counts as `progress` in the phase with `starts_on`. The view shows
+  them after the phase, for example `implement 3/7`.
 - Managed loop: one forge round is the fetch of origin, the fast-forward of the main worktree, the
   PR lookup of new branches, and one check for each target, in parallel. A blocked fast-forward is
   one open `pull-blocked` item. With no `origin/HEAD`, or with no watch of the repo, the fetch and
@@ -541,6 +597,18 @@ flowchart TB
   client gets only the events that the router did not handle. The next hub report also shows the
   handled rows. In the manual mode of `/hub` (`watchd watch --manual`), the router starts no agent
   and retries no job: see the table below.
+- Submit after turn (`src/submit.rs`): an agent cannot type a slash command in its own session
+  during its turn. `watchd submit-after-turn <pane> [--clear <title>] [<action>...]` gives the
+  actions and the prompt on stdin to the daemon and exits. An action is one argument: its name, then
+  optionally a space and one argument, for example `"rename [AB-17] Add f"`. The daemon calls
+  `bin/mux.sh` with the multiplexer variables of the client, and `agent.sh` of the integration
+  translates each action. An unknown action is an error of the call. Then the daemon waits for the
+  end of the turn, at most 10 minutes, and submits each action and the prompt. After `clear`, it
+  waits until the multiplexer reports a new session, at most 30 s. After each other action, and in a
+  multiplexer that reports no sessions, it waits 2 s. The request is in `submits/ID.json` of the
+  state folder until its end, so a new daemon continues it. An error writes a `submit-failed` line
+  to the event log, with the error and the file of the prompt. For tests, `WATCHD_TURN_SECONDS`,
+  `WATCHD_SESSION_SECONDS`, and `WATCHD_SUBMIT_PAUSE` set the times.
 - Ask: a failed trunk job gives a `RetryJob` for a runner failure, else a start of the `debug`
   route. With `ticket.placeholder` in the config, `debug` always asks. With no placeholder id, the
   row is a handled row with the cell `No placeholder id in the watchd config, no debug agent`, and
@@ -633,32 +701,32 @@ the `Store` of the state files is in the locked `Memory`. After each change, the
 
 ## Source layout
 
-| Path                                                                            | Content                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/main.rs`                                                                   | The subcommands                                                                                                                                                                                                                                        |
-| `src/config.rs`                                                                 | The config files: the merge, the checks, the cache of the daemon, and the template fill                                                                                                                                                                |
-| `src/client/`                                                                   | The client commands: flags, key, connection, start of the daemon, output, exit code                                                                                                                                                                    |
-| `src/protocol.rs`                                                               | The requests and responses on the socket                                                                                                                                                                                                               |
-| `src/server.rs`                                                                 | The socket server, the waiting `wait`, the `follow` stream                                                                                                                                                                                             |
-| `src/daemon/`                                                                   | The main loop, the local round, the managed loops, the checks, the lock, the restart. `store.rs` writes the state files.                                                                                                                               |
-| `src/local/`                                                                    | The `git` and `git-spice` calls: worktree list, shared refs, stack, conflict test, fetch, fast-forward                                                                                                                                                 |
-| `src/report.rs`                                                                 | The Markdown text of `watchd report`                                                                                                                                                                                                                   |
-| `src/view.rs`                                                                   | The view of a watch key for `watchd follow` and `watchd rows`: the ticket, the stack count, and the works with their phase, artifacts, and branches in stack order with their PR status, rows, and artifacts                                           |
-| `src/core/`                                                                     | Logic with no input or output: watches, pending items, event log lines, worktree state and targets, the event kinds, status values, and wake sets of each role (`filter.rs`)                                                                           |
-| `src/forge/`                                                                    | The GitLab checks. `hub.rs` watches the project. `prs.rs` watches the PRs of a worktree or a review. `summary.rs` makes the summary fetch. `lookup.rs` finds the open PR of a branch. The module doc of `mod.rs` has the table of events.              |
-| `src/router/`                                                                   | Selects the action of each hub event                                                                                                                                                                                                                   |
-| `src/workspaces.rs`                                                             | The skill scripts of the agent starts and the agent list                                                                                                                                                                                               |
-| `src/cable.rs`                                                                  | The GitLab Action Cable socket of each host, which pokes the managed loops                                                                                                                                                                             |
-| `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls                                                                                                                                                         |
-| `integrations/claude-code/`                                                     | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file. Also `install.sh`, `agent.sh` (the actions of an agent as text or commands), and `start-claude` (the start of Claude Code in a nono sandbox).   |
-| `integrations/herdr/`                                                           | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it.                                                                |
-| `integrations/rex/`                                                             | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, and `start-failed` line. `~/.config/rex/init.lua` opens it.                                                                             |
-| `skills/`                                                                       | The `watchd` skill, and the `hub` and `work` skills, whose scripts the daemon runs (see "Inside the daemon"). `skills/workflow/` has the skills of the `ak` adapter. `integrations/claude-code/install.sh` links them into `~/.claude/skills/`.        |
-| `lib/notify/`                                                                   | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it.                                                                                                                                           |
-| `workflow/`                                                                     | `workflow.md`, the workflow rules, and one adapter folder for each set of workflow skills. See `workflow/README.md`.                                                                                                                                   |
-| `bin/`                                                                          | The scripts that two or more skills use: git, GitLab, the multiplexer (`mux.sh`), the harness (`agent-lib.sh`), and the artifact folder (`artifacts-root.sh`). Each script has a header comment about its use.                                         |
-| `references/`                                                                   | The watch rules of the agent: `common.md` has the shared rules, the forge file `gitlab.md` has the commands of a forge, and each role has one role file with its events and actions. `watch-started` gives the path of the role file.                  |
-| `tests/`                                                                        | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, a fake `git-spice`, and a fake Action Cable server (`WATCHD_FAKE_CABLE`). A test daemon with no `WATCHD_FAKE_CABLE` opens no socket. |
+| Path                                                                            | Content                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.rs`                                                                   | The subcommands                                                                                                                                                                                                                                                                                                                     |
+| `src/config.rs`                                                                 | The config files: the merge, the checks, the cache of the daemon, and the template fill                                                                                                                                                                                                                                             |
+| `src/client/`                                                                   | The client commands: flags, key, connection, start of the daemon, output, exit code                                                                                                                                                                                                                                                 |
+| `src/protocol.rs`                                                               | The requests and responses on the socket                                                                                                                                                                                                                                                                                            |
+| `src/server.rs`                                                                 | The socket server, the waiting `wait`, the `follow` stream                                                                                                                                                                                                                                                                          |
+| `src/daemon/`                                                                   | The main loop, the local round, the managed loops, the checks, the lock, the restart. `store.rs` writes the state files.                                                                                                                                                                                                            |
+| `src/local/`                                                                    | The `git` and `git-spice` calls: worktree list, shared refs, stack, conflict test, fetch, fast-forward                                                                                                                                                                                                                              |
+| `src/report.rs`                                                                 | The Markdown text of `watchd report`                                                                                                                                                                                                                                                                                                |
+| `src/view.rs`                                                                   | The view of a watch key for `watchd follow` and `watchd rows`: the ticket, the stack count, and the works with their phase, artifacts, and branches in stack order with their PR status, rows, and artifacts                                                                                                                        |
+| `src/core/`                                                                     | Logic with no input or output: watches, pending items, event log lines, worktree state and targets, the event kinds, status values, and wake sets of each role (`filter.rs`)                                                                                                                                                        |
+| `src/forge/`                                                                    | The GitLab checks. `hub.rs` watches the project. `prs.rs` watches the PRs of a worktree or a review. `summary.rs` makes the summary fetch. `lookup.rs` finds the open PR of a branch. `commands.rs` has `watchd pr` and `watchd pipeline`. The module doc of `mod.rs` has the table of events.                                      |
+| `src/router/`                                                                   | Selects the action of each hub event                                                                                                                                                                                                                                                                                                |
+| `src/workspaces.rs`                                                             | The skill scripts of the agent starts and the agent list                                                                                                                                                                                                                                                                            |
+| `src/submit.rs`                                                                 | `submit-after-turn`: waits for the end of a turn, then submits the actions and the prompt                                                                                                                                                                                                                                           |
+| `src/cable.rs`                                                                  | The GitLab Action Cable socket of each host, which pokes the managed loops                                                                                                                                                                                                                                                          |
+| `src/glab.rs`, `interval.rs`, `key.rs`, `paths.rs`, `persist.rs`, `platform.rs` | Helpers: `glab` calls, the interval between forge rounds, keys, paths, JSON files, macOS calls                                                                                                                                                                                                                                      |
+| `integrations/claude-code/`                                                     | The Claude Code plugin: command hooks, the band module, `wait.sh`, `context.sh`, and the harness file. Also `install.sh`, `agent.sh` (the actions of an agent as text or commands), and `start-claude` (the start of Claude Code in a nono sandbox).                                                                                |
+| `integrations/herdr/`                                                           | The herdr plugin `local.watchd`: `watch.sh` follows the daemon, sends the notifications, and writes the sidebar values (`sidebar.jq`, `order.jq`). `~/.config/herdr/setup.sh` links it.                                                                                                                                             |
+| `integrations/rex/`                                                             | The Rex watch pane `watchd.sh`: follows the daemon and prints an OSC 9 notification for each event, `stopped`, `start-failed`, and `submit-failed` line. `~/.config/rex/init.lua` opens it.                                                                                                                                         |
+| `skills/`                                                                       | The `watchd` skill, and the `hub` and `work` skills, whose scripts the daemon runs (see "Inside the daemon"). `integrations/claude-code/install.sh` links them into `~/.claude/skills/`.                                                                                                                                            |
+| `lib/notify/`                                                                   | `notify.jq`, the notification of a group of event log lines. The herdr plugin and the Rex watch pane use it.                                                                                                                                                                                                                        |
+| `bin/`                                                                          | The shared scripts: the multiplexer (`mux.sh`), the harness (`agent-lib.sh`), and helpers (`git-lib.sh`, `watch-lib.sh`). Each script has a header comment about its use.                                                                                                                                                           |
+| `references/`                                                                   | The watch rules of the agent: `common.md` has the shared rules, the forge file `gitlab.md` has the commands of a forge, and each role has one role file with its events and actions. `watch-started` gives the path of the role file. `workflow.md` tells the agent of a work how to follow the kinds and the phases of the config. |
+| `tests/`                                                                        | The forge against a fake `glab`, and real test daemons with the fake forge (`src/forge/fake.rs`), real git repos, a fake `git-spice`, and a fake Action Cable server (`WATCHD_FAKE_CABLE`). A test daemon with no `WATCHD_FAKE_CABLE` opens no socket.                                                                              |
 
 ## State files
 
@@ -683,6 +751,7 @@ hash of the worktree. A review key also has `-review-NUMBER` at the end.
 | `watchd/items/KEY.json`                           | The pending items of the key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `watchd/rounds/SLUG-TIME/`                        | The scratch folder of one forge round. The round deletes it at its end, and the daemon deletes `rounds/` at its start.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `watchd/asks/KEY.json`                            | The pending asks of the key, by row                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `watchd/submits/ID.json`                          | A `submit-after-turn` request that did not end. `ID.md` is the prompt of a failed one, kept for 7 days                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `watchd/routes/KEY.json`                          | The started pairs of custom route and MR of the key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `watchd/items/KEY.rows`                           | The rows of the newest report of the key as JSON, for each role. After each check, the daemon removes the Needs you rows with no pending item, and the rows of an ended PR with no pending item. The view of the key reads them, with the PR state of `watchd/forge/KEY.json`, or of `watchd/forge/SLUG-own.json` for the hub.                                                                                                                                                                                                                                                                                                            |
 | `watchd/items/KEY.retries`                        | The retry count of each failed job of the hub, as `<pipeline id>:<job name>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -703,18 +772,18 @@ hash of the worktree. A review key also has `-review-NUMBER` at the end.
 The folder `integrations/claude-code/` is a Claude Code plugin. It has all Claude Code knowledge.
 `watchd` has none.
 
-| File                                | Content                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.claude-plugin/plugin.json`        | The name `watchd`, and the type contract `types/index.d.ts`. The plugin has no `version`, so Claude Code never pins it.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `hooks/hooks.json`                  | The hooks module `band.tsx` in `modules`. The `SessionStart`, `Stop`, and `StopFailure` hooks run the live `wait.sh` in the folder that `watchd root` prints, with `asyncRewake` and a timeout of one week. `StopFailure` starts the next waiter after a turn that ends with an API error. The `SessionStart` hook with the matcher `compact` also runs the live `context.sh`, with no `asyncRewake`.                                                                                                                                                    |
-| `wait.sh`                           | Runs `watchd wait` with `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`. For the `SessionStart` source `clear`, it adds `--inherit-watches`. With a `cwd` in the hook input, it adds `--dir <cwd>`. Exit 2 wakes Claude with the events or `watchd error: <text>` on stderr.                                                                                                                                                                                                                                                                                   |
-| `wait.test.sh`                      | The test of `wait.sh`, with a fake `watchd` in `WATCHD`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `context.sh`                        | Runs `watchd watches` with `CLAUDE_CODE_SESSION_ID`. If the session has watches, it prints the `SessionStart` JSON with `additionalContext`: the watches, the path of `watch-harness.md`, and the rule for `watchd error:`. Else it prints nothing.                                                                                                                                                                                                                                                                                                      |
-| `context.test.sh`                   | The test of `context.sh`, with a fake `watchd` in `WATCHD`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `hooks/band.tsx`                    | The hooks module. At session start, or at the first draw of the band when no view is in `$.state`, it runs `watchd follow` one time and keeps the view of the session folder, and starts the stream again 2 seconds after an end. In the main worktree, it keeps only the view whose watch has the session ID. After a failure, it draws nothing until a new stream sends lines. It draws the view in the band above the prompt. After a `Write` or an `Edit` in a kind folder of `artifacts.root`, or a `Read` of a handoff, it runs `watchd artifact`. |
-| `hooks/band.test.tsx`               | The tests of `band.tsx`, for `claude plugin test`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `types/index.d.ts`, `tsconfig.json` | The `View` type of the view lines and the `$.state` contract, and the type check configuration. When the harness loads the plugin, it writes `.claude-plugin/types/`.                                                                                                                                                                                                                                                                                                                                                                                    |
-| `watch-harness.md`                  | The harness file: how the agent reads the results, the `watch-started` line, and the manual watch command                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| File                                | Content                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.claude-plugin/plugin.json`        | The name `watchd`, and the type contract `types/index.d.ts`. The plugin has no `version`, so Claude Code never pins it.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `hooks/hooks.json`                  | The hooks module `band.tsx` in `modules`. The `SessionStart`, `Stop`, and `StopFailure` hooks run the live `wait.sh` in the folder that `watchd root` prints, with `asyncRewake` and a timeout of one week. `StopFailure` starts the next waiter after a turn that ends with an API error. The `SessionStart` hook with the matcher `compact` also runs the live `context.sh`, with no `asyncRewake`.                                                                                                                                                   |
+| `wait.sh`                           | Runs `watchd wait` with `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`. For the `SessionStart` source `clear`, it adds `--inherit-watches`. With a `cwd` in the hook input, it adds `--dir <cwd>`. Exit 2 wakes Claude with the events or `watchd error: <text>` on stderr.                                                                                                                                                                                                                                                                                  |
+| `wait.test.sh`                      | The test of `wait.sh`, with a fake `watchd` in `WATCHD`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `context.sh`                        | Runs `watchd watches` with `CLAUDE_CODE_SESSION_ID`. If the session has watches, it prints the `SessionStart` JSON with `additionalContext`: the watches, the path of `watch-harness.md`, and the rule for `watchd error:`. Else it prints nothing.                                                                                                                                                                                                                                                                                                     |
+| `context.test.sh`                   | The test of `context.sh`, with a fake `watchd` in `WATCHD`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `hooks/band.tsx`                    | The hooks module. At session start, or at the first draw of the band when no view is in `$.state`, it runs `watchd follow` one time and keeps the view of the session folder, and starts the stream again 2 seconds after an end. In the main worktree, it keeps only the view whose watch has the session ID. After a failure, it draws nothing until a new stream sends lines. It draws the view in the band above the prompt. After a `Write` or an `Edit` in an artifact folder of the config, or a `Read` of a handoff, it runs `watchd artifact`. |
+| `hooks/band.test.tsx`               | The tests of `band.tsx`, for `claude plugin test`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `types/index.d.ts`, `tsconfig.json` | The `View` type of the view lines and the `$.state` contract, and the type check configuration. When the harness loads the plugin, it writes `.claude-plugin/types/`.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `watch-harness.md`                  | The harness file: how the agent reads the results, the `watch-started` line, and the manual watch command                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 Claude Code installs this local plugin from the marketplace `agents` in `integrations/`
 (`integrations/.claude-plugin/marketplace.json`). A symlink to the plugin folder does not work:
@@ -745,7 +814,9 @@ from their folders: `bash tests/test.sh` in `integrations/herdr/`, and
 
 `standalone.test.sh` proves that the folder depends on no file outside it. It copies the folder to a
 temporary folder, sets an empty home folder, and runs all shell tests there. It also fails if a file
-of the folder has a path of the setup around it.
+of the folder has a path of the setup around it, or uses a workflow phase, a kind, or a skill of the
+setup by its name. Tests and the examples in this README can use these names. After you add a skill
+to the setup, add its name to the list in the script.
 
 Exit codes: 0 ok, 1 error. Exceptions:
 

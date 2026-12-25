@@ -124,20 +124,10 @@ fn config_get_prints_the_mapped_skill_or_the_same_name() {
     assert_eq!((same.code, same.out.as_str()), (0, "review-me"), "{}", same.err);
 }
 
-/// A watchd root with the `phases.toml` of the default adapter.
-fn env_with_phases(phases: &str) -> TestEnv {
-    let mut env = TestEnv::new();
-    let root = env.dir.join("root");
-    std::fs::create_dir_all(root.join("workflow/superpowers")).unwrap();
-    std::fs::write(root.join("workflow/superpowers/phases.toml"), phases).unwrap();
-    env.set_env("WATCHD_ROOT", root.to_str().unwrap());
-    env
-}
-
 #[test]
 fn config_get_resolves_the_skill_of_a_phase() {
-    let env = env_with_phases("design = \"design-it\"\nplan = \"breakdown\"\n");
-    write_user_file(&env, "[skills]\ndesign-it = \"my-design\"\n");
+    let env = TestEnv::new();
+    env.write_config("[skills]\nrefine = \"my-design\"\n");
 
     let mapped = config_get(&env, &env.repo, &["phases.design"]);
     let unmapped = config_get(&env, &env.repo, &["phases.plan"]);
@@ -152,32 +142,37 @@ fn config_get_resolves_the_skill_of_a_phase() {
 }
 
 #[test]
-fn phase_of_the_config_wins_over_the_adapter() {
-    let env = env_with_phases("plan = \"breakdown\"\n");
-    write_user_file(
-        &env,
-        "[phases]\nplan = \"my-plan\"\nreview = \"review-me\"\n\n[skills]\nreview-me = \"team:review\"\n",
+fn phase_with_no_skill_is_an_error_with_the_config_key() {
+    let env = TestEnv::new();
+
+    let no_skill = config_get(&env, &env.repo, &["phases.implement"]);
+    let unknown = config_get(&env, &env.repo, &["phases.ship"]);
+
+    assert_eq!((no_skill.code, no_skill.out.as_str()), (1, ""));
+    assert!(
+        no_skill.err.contains("set phases.implement.skill in the watchd config"),
+        "{}",
+        no_skill.err
     );
-
-    let plan = config_get(&env, &env.repo, &["phases.plan"]);
-    let review = config_get(&env, &env.repo, &["phases.review"]);
-
-    assert_eq!((plan.code, plan.out.as_str()), (0, "my-plan"), "{}", plan.err);
-    assert_eq!((review.code, review.out.as_str()), (0, "team:review"), "{}", review.err);
+    assert_eq!((unknown.code, unknown.err.as_str()), (1, "watchd: unknown phase: ship"));
 }
 
 #[test]
-fn phase_with_no_skill_is_an_error_with_the_config_key() {
-    let env = env_with_phases("plan = \"breakdown\"\n");
+fn config_get_prints_the_kinds_and_the_approval_of_a_phase() {
+    let env = TestEnv::new();
 
-    let run = config_get(&env, &env.repo, &["phases.review"]);
+    let get = |key: &str| config_get(&env, &env.repo, &[key]).out;
 
-    assert_eq!((run.code, run.out.as_str()), (1, ""));
-    assert!(
-        run.err.contains("set phases.review in the watchd config"),
-        "{}",
-        run.err
+    assert_eq!(
+        get("kinds"),
+        "change design spec plan implement review pr-draft\n\
+         problem diagnose spec plan implement review pr-draft\n\
+         question probe implement report"
     );
+    assert_eq!(get("kinds.question"), "probe\nimplement\nreport");
+    assert_eq!(get("workflow.theirs"), "review");
+    assert_eq!(get("phases.design.approval"), "true");
+    assert_eq!(get("phases.spec.approval"), "false");
 }
 
 #[test]
@@ -194,4 +189,136 @@ fn root_is_the_folder_of_the_build_or_of_the_variable() {
     assert_eq!((built.code, built.out.as_str()), (0, env!("CARGO_MANIFEST_DIR")));
     assert_eq!(empty.out, env!("CARGO_MANIFEST_DIR"));
     assert_eq!((set.code, set.out.as_str()), (0, "/other/watchd"));
+}
+
+fn artifacts_root(env: &TestEnv, folder: &Path, args: &[&str]) -> Run {
+    Run::of(
+        env.command()
+            .current_dir(folder)
+            .arg("artifacts-root")
+            .args(args)
+            .output()
+            .unwrap(),
+    )
+}
+
+fn repo_name(env: &TestEnv, folder: &Path, args: &[&str]) -> Run {
+    Run::of(
+        env.command()
+            .current_dir(folder)
+            .arg("repo-name")
+            .args(args)
+            .output()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn artifacts_root_is_the_folder_of_the_current_or_the_given_repo() {
+    let env = TestEnv::new();
+    let default = env.dir.join("home/.ai");
+
+    let current = artifacts_root(&env, &env.repo, &[]);
+    let given = artifacts_root(&env, &env.repo, &["other"]);
+    let outside = artifacts_root(&env, &env.dir, &[]);
+
+    assert_eq!(
+        (current.code, current.out),
+        (0, default.join("app").display().to_string()),
+        "{}",
+        current.err
+    );
+    assert_eq!(given.out, default.join("other").display().to_string());
+    assert_eq!(outside.out, default.join("_no-repo").display().to_string());
+}
+
+#[test]
+fn artifacts_root_fills_the_template_of_the_config() {
+    let env = TestEnv::new();
+    let root = |template: &str, args: &[&str]| {
+        let text = format!("[artifacts]\nroot = \"{template}\"\n");
+        std::fs::write(env.repo.join(".watchd.toml"), text).unwrap();
+        artifacts_root(&env, &env.repo, args).out
+    };
+
+    assert_eq!(
+        root("~/docs/{repo}/ai", &[]),
+        env.dir.join("home/docs/app/ai").display().to_string()
+    );
+    assert_eq!(root("/work/{repo}", &["other"]), "/work/other");
+    assert_eq!(root("/work/ai", &[]), "/work/ai");
+}
+
+#[test]
+fn artifacts_root_fails_for_an_invalid_file_and_a_second_argument() {
+    let env = TestEnv::new();
+
+    let second = artifacts_root(&env, &env.repo, &["a", "b"]);
+    std::fs::write(env.repo.join(".watchd.toml"), "[artifacts\n").unwrap();
+    let invalid = artifacts_root(&env, &env.repo, &[]);
+
+    assert_eq!(
+        (second.code, second.err.as_str()),
+        (1, "watchd: unexpected argument: b")
+    );
+    assert_eq!((invalid.code, invalid.out.as_str()), (1, ""));
+    assert!(invalid.err.contains(".watchd.toml"), "{}", invalid.err);
+}
+
+#[test]
+fn repo_name_is_the_same_for_each_worktree_of_a_repo() {
+    let env = TestEnv::new();
+    env.git(&env.dir, &["init", "-q", "My Repo"]);
+    let repo = env.dir.join("My Repo");
+    env.commit(&repo, "one");
+    env.git(&repo, &["worktree", "add", "-q", "../wt", "-b", "a"]);
+    env.git(&env.dir, &["clone", "-q", "--bare", "My Repo", "Bare.git"]);
+    env.git(
+        &env.dir.join("Bare.git"),
+        &["worktree", "add", "-q", "../bare-wt", "main"],
+    );
+    std::fs::create_dir(repo.join("src")).unwrap();
+
+    let name = |folder: &str| repo_name(&env, &env.dir.join(folder), &[]).out;
+
+    assert_eq!(name("My Repo"), "my-repo");
+    assert_eq!(name("My Repo/src"), "my-repo");
+    assert_eq!(name("wt"), "my-repo");
+    assert_eq!(name("Bare.git"), "bare");
+    assert_eq!(name("bare-wt"), "bare");
+}
+
+#[test]
+fn repo_name_of_a_submodule_is_the_last_part_of_its_name() {
+    let env = TestEnv::new();
+    env.git(&env.dir, &["init", "-q", "library"]);
+    let library = env.dir.join("library");
+    env.commit(&library, "one");
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    env.git(
+        &env.repo,
+        &[&add[..], &[library.to_str().unwrap(), "libs/Core Lib"]].concat(),
+    );
+
+    let run = repo_name(&env, &env.repo.join("libs/Core Lib"), &[]);
+
+    assert_eq!((run.code, run.out.as_str()), (0, "core-lib"), "{}", run.err);
+}
+
+#[test]
+fn repo_name_takes_a_folder() {
+    let env = TestEnv::new();
+
+    let given = repo_name(&env, &env.dir, &["app"]);
+    let outside = repo_name(&env, &env.repo, &[".."]);
+    let missing = repo_name(&env, &env.dir, &["nope"]);
+    let second = repo_name(&env, &env.dir, &["app", "b"]);
+
+    assert_eq!((given.code, given.out.as_str()), (0, "app"), "{}", given.err);
+    assert_eq!((outside.code, outside.out.as_str()), (0, "_no-repo"), "{}", outside.err);
+    assert_eq!((missing.code, missing.err.as_str()), (1, "watchd: no folder: nope"));
+    assert_eq!(
+        (second.code, second.err.as_str()),
+        (1, "watchd: unexpected argument: b")
+    );
 }

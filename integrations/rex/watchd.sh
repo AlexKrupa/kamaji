@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: watchd.sh
 # The Rex watch pane. Follows the daemon `watchd` and prints an OSC 9 notification for each
-# event, `stopped`, and `start-failed` line of its log, with the notification rules that the herdr
-# `watchd` plugin also uses. Rex shows OSC 9 as a macOS notification. The pane also prints each
+# event, `stopped`, `start-failed`, and `submit-failed` line of its log, with the notification rules
+# that the herdr `watchd` plugin also uses. Rex shows OSC 9 as a macOS notification. The pane also prints each
 # notification as a plain line. When the daemon closes the socket, the pane connects again and gets
 # the log lines after the last one that it read.
 set -u
@@ -29,7 +29,7 @@ while :; do
     case $(jq -r '.type // empty' <<<"$line" 2>/dev/null) in
       # The newest log id when the pane connects for the first time.
       sidebar) [[ -n $last_id ]] || last_id=$(jq -r '.last_id // empty' <<<"$line") ;;
-      event | stopped | start-failed) show "[$line]" ;;
+      event | stopped | start-failed | submit-failed) show "[$line]" ;;
     esac
     id=$(jq -r '.id // empty' <<<"$line" 2>/dev/null)
     if [[ -n $id ]]; then last_id=$id; fi

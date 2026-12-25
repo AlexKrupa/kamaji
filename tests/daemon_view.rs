@@ -147,10 +147,9 @@ fn pr_draft_right_after_a_checkout_gets_the_new_branch() {
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
     wait_for(10, || w.worktree_state(&w.env.repo)["branch"] == "main");
     w.env.git(&w.env.repo, &["checkout", "-q", "-b", "a/new"]);
-    let draft = w.env.dir.join("draft.md");
-    std::fs::write(&draft, "# Show sync\n").unwrap();
+    let draft = w.env.write_artifact("prs/draft.md", "# Show sync\n");
 
-    let run = artifact(&w, &["PR draft", draft.to_str().unwrap()]);
+    let run = artifact(&w, &[&draft]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     let state = w.worktree_state(&w.env.repo);
@@ -168,11 +167,10 @@ fn spec_shows_in_the_view_of_the_work() {
     let w = Watchd::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
-    let spec = w.env.dir.join("spec.md");
-    std::fs::write(&spec, "# Spec\n").unwrap();
-    let target = spec.to_str().unwrap();
+    let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
+    let target = spec.as_str();
 
-    let run = artifact(&w, &["spec", target]);
+    let run = artifact(&w, &[target]);
     let found = wait_for(10, || {
         views(&output, &author).last().is_some_and(|view| {
             view["works"][0]["artifacts"].as_array().is_some_and(|list| {
@@ -191,15 +189,14 @@ fn a_missing_file_leaves_the_view() {
     let w = Watchd::new();
     let author = reported_comment(&w);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
-    let spec = w.env.dir.join("spec.md");
-    std::fs::write(&spec, "# Spec\n").unwrap();
+    let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
     let has_spec = |view: &Value| {
         view["works"][0]["artifacts"]
             .as_array()
             .is_some_and(|list| !list.is_empty())
     };
 
-    assert_eq!(artifact(&w, &["spec", spec.to_str().unwrap()]).code, 0);
+    assert_eq!(artifact(&w, &[&spec]).code, 0);
     let shown = wait_for(10, || views(&output, &author).last().is_some_and(has_spec));
     std::fs::remove_file(&spec).unwrap();
     let gone = wait_for(10, || {
@@ -219,10 +216,50 @@ fn artifact_outside_a_worktree_fails_with_the_folder() {
     let outside = w.env.dir.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
 
-    let run = w.client_in(&outside, &["artifact", "spec", "/x/spec.md"]);
+    let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
+    let run = w.client_in(&outside, &["artifact", &spec]);
 
     assert_eq!(run.code, 1);
     assert!(run.err.contains("not a git worktree"), "{}", run.err);
+}
+
+#[test]
+fn a_file_in_no_known_folder_is_not_recorded() {
+    let w = Watchd::new();
+    reported_comment(&w);
+    let notes = w.env.write_artifact("notes/n.md", "# Notes\n");
+    let outside = w.env.repo.join("specs/s.md");
+    let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
+
+    let codes = [notes.as_str(), outside.to_str().unwrap(), &spec].map(|path| artifact(&w, &[path]).code);
+
+    assert_eq!(codes, [0, 0, 0]);
+    let state = w.worktree_state(&w.env.repo);
+    let targets: Vec<&Value> = state["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["target"])
+        .collect();
+    assert_eq!(targets, [&spec], "{state}");
+}
+
+#[test]
+fn artifact_folders_lists_the_folders_of_the_config_and_the_handoffs() {
+    let w = Watchd::new();
+
+    let all = artifact(&w, &["--folders"]);
+    w.env
+        .write_config_without_workflow("[artifacts.note]\nfolder = \"notes\"\n");
+    let few = artifact(&w, &["--folders"]);
+
+    let mut names: Vec<&str> = all.out.lines().collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["handoffs", "plans", "prs", "reports", "reviews", "specs", "tickets"]
+    );
+    assert_eq!(few.out, "notes\nhandoffs", "{}", few.err);
 }
 
 #[test]

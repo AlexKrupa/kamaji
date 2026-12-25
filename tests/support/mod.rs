@@ -32,6 +32,9 @@ Findings of a first triage:
 {note}"""
 "#;
 
+/// The kinds and phases of the README.
+pub const WORKFLOW: &str = include_str!("workflow.toml");
+
 const FAKE_GLAB: &str = r##"#!/bin/sh
 # One write for each line: calls in parallel append to one log, and printf writes a long line in
 # parts.
@@ -76,6 +79,9 @@ if [ "$2" = graphql ]; then
 fi
 iid=$(echo "$2" | cut -d/ -f4 | cut -d'?' -f1)
 case "$2" in
+  projects/*/jobs/*/trace)
+    cat "$MOCK_DIR/trace_$iid" 2>/dev/null || { echo "glab: 404 Not Found (HTTP 404)" >&2; exit 1; }
+    exit ;;
   user) f=user ;;
   projects/group%2Fsub%2Fapp) f=project ;;
   todos\?*) f=todos ;;
@@ -91,6 +97,8 @@ case "$2" in
   projects/7/merge_requests/*/notes\?*) f=notes_$iid ;;
   projects/*/pipelines/*/jobs\?*) f=jobs_$(echo "$2" | cut -d/ -f4) ;;
   projects/7/pipelines\?*) f=pipelines ;;
+  projects/*/pipelines/*) f=pipeline_$iid ;;
+  projects/*/jobs/*) f=job_$iid ;;
   projects/7/merge_requests/*) f=pr_$iid ;;
   *) echo "unexpected glab api path: $2" >&2; exit 2 ;;
 esac
@@ -166,7 +174,7 @@ impl Run {
     }
 }
 
-fn executable(path: &Path, text: &str) {
+pub fn executable(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
@@ -205,9 +213,25 @@ impl TestEnv {
         env
     }
 
-    /// Writes the user file: the routes of `ROUTES`, then `text`.
+    /// Writes the user file: the routes of `ROUTES`, the workflow of `WORKFLOW`, then `text`.
     pub fn write_config(&self, text: &str) {
+        self.write_config_without_workflow(&format!("{WORKFLOW}\n{text}"));
+    }
+
+    pub fn write_config_without_workflow(&self, text: &str) {
         std::fs::write(self.dir.join("config.toml"), format!("{ROUTES}\n{text}")).unwrap();
+    }
+
+    /// Writes a file in the artifact folder of the repo `app`, for example `specs/s.md`.
+    pub fn write_artifact(&self, name: &str, text: &str) -> String {
+        let path = self.artifact_path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    }
+
+    pub fn artifact_path(&self, name: &str) -> PathBuf {
+        self.dir.join("home/.ai/app").join(name)
     }
 
     pub fn git_repo(&self, folder: &Path, origin: &str) {

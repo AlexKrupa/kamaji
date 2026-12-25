@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::fill;
-use crate::core::artifacts::{Dated, PR_DRAFT, is_branch_scope, is_kept_after_end};
+use crate::core::artifacts::{Dated, Scope};
 use crate::core::phase::Phase;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
 use crate::forge::event::EventKind;
@@ -86,12 +86,12 @@ pub struct Artifact {
     pub target: String,
 }
 
-/// A file that a client recorded for a work.
+/// A file that a client recorded for a work. The config gives its name from the folder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StoredArtifact {
-    pub kind: String,
     pub target: String,
     pub work: u64,
+    /// The checked-out branch at the time of the record.
     pub branch: Option<String>,
 }
 
@@ -165,8 +165,8 @@ pub fn view_text(view: &View) -> String {
 /// branch that git-spice does not track comes last. With no stack, the checked-out branch has the
 /// first PR. A PR or a row of a PR that no branch has gets a branch with no name. A row with no PR
 /// goes to the checked-out branch, else to the first open branch of the stack. An ended branch has
-/// no rows. A branch is in its work, else in the active work. A PR draft of a branch that is not in
-/// the view does not show.
+/// no rows. A branch is in its work, else in the active work. A file of a branch that is not in the
+/// view does not show.
 pub fn compose(
     key: &str,
     worktree: &WorktreeState,
@@ -260,12 +260,10 @@ pub fn compose(
                 branch.pr_status = pr_status_parts(pr.unwrap_or(&PrState::default()), conflict);
                 branch.rows.sort_by_key(|row| urgency(row.section));
                 branch.artifacts.extend(pr.map(pr_artifacts).unwrap_or_default());
-                let pr_draft = dated.iter().rev().find(|artifact| {
-                    artifact.kind == PR_DRAFT && artifact.branch.is_some() && artifact.branch.as_deref() == name
+                let files = dated.iter().filter(|file| {
+                    file.branch.is_some() && file.branch.as_deref() == name && is_branch_file_shown(file, pr)
                 });
-                if let Some(pr_draft) = pr_draft.filter(|pr_draft| is_draft_shown(pr_draft, pr)) {
-                    branch.artifacts.push(artifact(&pr_draft.kind, &pr_draft.target));
-                }
+                branch.artifacts.extend(files.map(file_artifact));
             }
         }
     }
@@ -319,8 +317,8 @@ fn ended_state(pr: &PrState) -> Option<String> {
 }
 
 /// Puts each branch into its work, else into the active work. A work with no branch and no
-/// artifact does not show, but the active work does. An ended work keeps only the artifacts that
-/// tell what it was.
+/// artifact does not show, but the active work does. An ended work keeps only the files with
+/// `keep_after_end`.
 fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) -> Vec<ViewWork> {
     let active_id = worktree.active_work().map_or(0, |work| work.id);
     let mut works: Vec<ViewWork> = match worktree.works.is_empty() {
@@ -330,7 +328,7 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
             .iter()
             .map(|work| {
                 let progress = worktree.progress.filter(|_| work.id == active_id);
-                empty_work(work.id, phase_text(work.phase, progress))
+                empty_work(work.id, phase_text(work.phase.clone(), progress))
             })
             .collect(),
     };
@@ -344,26 +342,28 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
             .map_or(active_id, |work| work.id);
         placed.push((index_of(id), branch));
     }
-    let entries: Vec<(usize, Artifact)> = dated
+    let entries: Vec<(usize, &Dated)> = dated
         .iter()
-        .filter(|entry| !is_branch_scope(&entry.kind))
-        .map(|entry| (index_of(entry.work), artifact(&entry.kind, &entry.target)))
+        .map(|entry| {
+            let owner = entry.branch.as_deref().and_then(|branch| worktree.work_of(branch));
+            (index_of(owner.map_or(entry.work, |work| work.id)), entry)
+        })
         .collect();
     for (index, branch) in placed {
         works[index].branches.push(branch);
     }
     for (index, entry) in entries {
-        works[index].artifacts.push(entry);
-    }
-    for work in &mut works {
-        let stored_done = worktree
-            .works
-            .iter()
-            .any(|stored| stored.id == work.id && stored.phase == Some(Phase::Done));
-        let ended =
-            stored_done || (!work.branches.is_empty() && work.branches.iter().all(|branch| branch.ended.is_some()));
-        if ended {
-            work.artifacts.retain(|artifact| is_kept_after_end(&artifact.kind));
+        let work = &works[index];
+        let stored = worktree.works.iter().find(|stored| stored.id == work.id);
+        let ended = stored.is_some_and(|stored| stored.phase == Some(Phase::Done))
+            || (!work.branches.is_empty() && work.branches.iter().all(|branch| branch.ended.is_some()));
+        let is_shown = match entry.folder.scope {
+            Scope::Work => !ended || entry.folder.keep_after_end,
+            // The open branches of the work have their files.
+            Scope::Branch => ended && entry.folder.keep_after_end && entry.branch.is_some(),
+        };
+        if is_shown {
+            works[index].artifacts.push(file_artifact(entry));
         }
     }
     works.retain(|work| work.id == active_id || !work.branches.is_empty() || !work.artifacts.is_empty());
@@ -406,13 +406,12 @@ fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], url: Option<&
     None
 }
 
-/// Only `implement` shows the progress: the state keeps it after the plan ends.
+/// `progress` is of the phase that it is stored with.
 fn phase_text(phase: Option<Phase>, progress: Option<(u32, u32)>) -> Option<String> {
-    let phase = phase?;
-    let name = serde_json::to_value(phase).ok()?.as_str()?.to_string();
-    match (phase, progress) {
-        (Phase::Implement, Some((done, total))) => Some(format!("{name} {done}/{total}")),
-        _ => Some(name),
+    let name = String::from(phase?);
+    match progress {
+        Some((done, total)) => Some(format!("{name} {done}/{total}")),
+        None => Some(name),
     }
 }
 
@@ -529,11 +528,11 @@ fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
     .collect()
 }
 
-/// A PR draft of an open PR shows only if its file is newer than the last change of the PR text:
-/// the user edits the draft again.
-fn is_draft_shown(pr_draft: &Dated, pr: Option<&PrState>) -> bool {
+/// A file of a branch with an open PR shows only if it is newer than the last change of the PR text:
+/// the user edits the file again.
+fn is_branch_file_shown(file: &Dated, pr: Option<&PrState>) -> bool {
     match pr {
-        Some(pr) => pr_draft.modified > pr.text_changed_at,
+        Some(pr) => file.modified > pr.text_changed_at,
         None => true,
     }
 }
@@ -555,6 +554,10 @@ fn ticket_key(branch: &str) -> Option<String> {
             let matches = dash > start + 1 && bytes.get(dash) == Some(&b'-') && end > dash + 1;
             matches.then(|| branch[start..end].to_string())
         })
+}
+
+fn file_artifact(file: &Dated) -> Artifact {
+    artifact(&file.folder.name, &file.target)
 }
 
 fn artifact(kind: &str, target: &str) -> Artifact {
@@ -651,7 +654,7 @@ fn urgency(section: RowSection) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::kind::WorkKind;
+    use crate::config::Config;
     use crate::core::worktrees::Work;
     use crate::forge::event::Event;
     use crate::forge::state::PipelineState;
@@ -688,7 +691,7 @@ mod tests {
             started_at: 0,
             branches: branches.iter().map(|name| name.to_string()).collect(),
             ticket_title: ticket_title.map(str::to_string),
-            kind: Some(WorkKind::Change),
+            kind: Some("change".into()),
             phase: None,
             stop_mark: false,
             watched: false,
@@ -715,9 +718,13 @@ mod tests {
         }
     }
 
-    fn dated(kind: &str, target: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
+    /// A file of a folder of the config.
+    fn dated(target: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
+        let mut config = Config::with_workflow();
+        config.artifacts.root = "/ai/{repo}".to_string();
+        let folders = config.artifact_folders();
         Dated {
-            kind: kind.into(),
+            folder: folders.find(target).unwrap().clone(),
             target: target.into(),
             work,
             branch: branch.map(str::to_string),
@@ -786,12 +793,10 @@ mod tests {
             plain(&worktree, &PrsState::default(), &[]).works[0].phase.clone()
         };
 
-        assert_eq!(
-            at(Some(Phase::Implement), Some((3, 7))).as_deref(),
-            Some("implement 3/7")
-        );
-        assert_eq!(at(Some(Phase::Implement), None).as_deref(), Some("implement"));
-        assert_eq!(at(Some(Phase::PrDraft), Some((7, 7))).as_deref(), Some("pr-draft"));
+        let implement = Some(Phase::Workflow("implement".into()));
+        assert_eq!(at(implement.clone(), Some((3, 7))).as_deref(), Some("implement 3/7"));
+        assert_eq!(at(implement, None).as_deref(), Some("implement"));
+        assert_eq!(at(Some(Phase::Watching), None).as_deref(), Some("watching"));
         assert_eq!(at(None, Some((3, 7))), None);
     }
 
@@ -803,8 +808,8 @@ mod tests {
         };
         let forge = forge(410, open_pr(Some((7, "running"))));
         let recorded = [
-            dated("spec", "/s/spec.md", 1, None, 1),
-            dated("review", "/s/review.md", 1, None, 2),
+            dated("/ai/app/specs/spec.md", 1, None, 1),
+            dated("/ai/app/reviews/review.md", 1, None, 2),
         ];
 
         let view = compose(
@@ -823,7 +828,10 @@ mod tests {
         let work = &view.works[0];
         assert_eq!(
             work.artifacts,
-            [artifact("spec", "/s/spec.md"), artifact("review", "/s/review.md")]
+            [
+                artifact("spec", "/ai/app/specs/spec.md"),
+                artifact("review", "/ai/app/reviews/review.md")
+            ]
         );
         let positions: Vec<Option<usize>> = work.branches.iter().map(|branch| branch.position).collect();
         assert_eq!(positions, [Some(1), Some(2)]);
@@ -949,9 +957,9 @@ mod tests {
             ..worktree(&["APP-1-x", "APP-1-y", "APP-1-z"], &[])
         };
         let recorded = [
-            dated("spec", "/s.md", 1, None, 1),
-            dated("plan", "/p.md", 2, None, 2),
-            dated("PR draft", "/d.md", 1, Some("APP-1-y"), 3),
+            dated("/ai/app/specs/s.md", 1, None, 1),
+            dated("/ai/app/plans/p.md", 2, None, 2),
+            dated("/ai/app/prs/d.md", 1, Some("APP-1-y"), 3),
         ];
 
         let view = compose(
@@ -985,7 +993,7 @@ mod tests {
         );
         assert_eq!(
             kinds(&view.works[1].branches[0].artifacts),
-            ["PR draft"],
+            ["pr-draft"],
             "the work of its branch"
         );
         assert_eq!(view.stack_count, 3);
@@ -1037,10 +1045,10 @@ mod tests {
             ..worktree(&["APP-2-y"], &[])
         };
         let recorded = [
-            dated("spec", "/s/spec.md", 1, None, 1),
-            dated("review", "/s/review.md", 1, None, 2),
-            dated("handoff", "/s/handoff.md", 1, None, 3),
-            dated("PR draft", "/s/draft.md", 1, Some("APP-1-x"), 4),
+            dated("/ai/app/specs/spec.md", 1, None, 1),
+            dated("/ai/app/reviews/review.md", 1, None, 2),
+            dated("/ai/app/handoffs/handoff.md", 1, None, 3),
+            dated("/ai/app/prs/draft.md", 1, Some("APP-1-x"), 4),
         ];
         let rows = [row(
             1,
@@ -1061,7 +1069,7 @@ mod tests {
 
         assert_eq!(view.stack_count, 1);
         let ended = &view.works[0];
-        assert_eq!(ended.artifacts, [artifact("spec", "/s/spec.md")]);
+        assert_eq!(ended.artifacts, [artifact("spec", "/ai/app/specs/spec.md")]);
         let branch = &ended.branches[0];
         assert_eq!(
             (
@@ -1090,8 +1098,8 @@ mod tests {
             ..worktree(&["APP-2-y"], &[])
         };
         let recorded = [
-            dated("spec", "/s/spec.md", 1, None, 1),
-            dated("review", "/s/review.md", 1, None, 2),
+            dated("/ai/app/specs/spec.md", 1, None, 1),
+            dated("/ai/app/reviews/review.md", 1, None, 2),
         ];
 
         let view = compose(
@@ -1104,7 +1112,7 @@ mod tests {
             None,
         );
 
-        assert_eq!(view.works[0].artifacts, [artifact("spec", "/s/spec.md")]);
+        assert_eq!(view.works[0].artifacts, [artifact("spec", "/ai/app/specs/spec.md")]);
     }
 
     #[test]
@@ -1163,24 +1171,24 @@ mod tests {
             },
         );
         let kinds_at = |modified: i64| {
-            let recorded = [dated("PR draft", "/s/draft.md", 1, Some("a/x"), modified)];
+            let recorded = [dated("/ai/app/prs/draft.md", 1, Some("a/x"), modified)];
             let view = compose("app", &worktree, &recorded, &forge, &[], &no_drafts(), None);
             kinds(&branches(&view)[0].artifacts).join(" ")
         };
         let no_pr = super::tests::worktree(&["a/x"], &[]);
-        let recorded = [dated("PR draft", "/s/draft.md", 1, Some("a/x"), 1)];
+        let recorded = [dated("/ai/app/prs/draft.md", 1, Some("a/x"), 1)];
 
         let without_pr = compose("app", &no_pr, &recorded, &PrsState::default(), &[], &no_drafts(), None);
 
-        assert_eq!(kinds(&branches(&without_pr)[0].artifacts), ["PR draft"]);
+        assert_eq!(kinds(&branches(&without_pr)[0].artifacts), ["pr-draft"]);
         assert_eq!(kinds_at(50), "PR");
-        assert_eq!(kinds_at(150), "PR PR draft");
+        assert_eq!(kinds_at(150), "PR pr-draft");
     }
 
     #[test]
     fn pr_draft_of_a_branch_that_is_not_in_the_view_is_hidden() {
         let worktree = worktree(&["a/x"], &[]);
-        let recorded = [dated("PR draft", "/s/draft.md", 1, Some("a/gone"), 1)];
+        let recorded = [dated("/ai/app/prs/draft.md", 1, Some("a/gone"), 1)];
 
         let view = compose(
             "app",
@@ -1295,8 +1303,8 @@ mod tests {
             ended_watches: vec![ended("APP-1-x", 40)],
             ..worktree(&["APP-1-y", "APP-1-z"], &[])
         };
-        worktree.works[1].phase = Some(Phase::Plan);
-        let recorded = [dated("plan", "/p.md", 2, None, 1)];
+        worktree.works[1].phase = Some(Phase::Workflow("plan".into()));
+        let recorded = [dated("/ai/app/plans/p.md", 2, None, 1)];
 
         let view = compose(
             "app",
@@ -1310,7 +1318,7 @@ mod tests {
 
         assert_eq!(
             view_text(&view),
-            "[APP-1] Add login\nstack of 2\nwork 1\n  PR  merged Extract repo !40\nwork 2 · plan\n  plan  /p.md\n  1 APP-1-y\n  2 APP-1-z\n"
+            "[APP-1] Add login\nstack of 2\nwork 1\n  PR  merged Extract repo !40\nwork 2 · plan\n  plan  /ai/app/plans/p.md\n  1 APP-1-y\n  2 APP-1-z\n"
         );
     }
 

@@ -646,7 +646,7 @@ fn answer_after_a_daemon_restart_starts() {
 /// A new bump PR of a bot. The user has no to-do item of it.
 const BUMP_OPENED: &str = r#"{"kind":"opened","number":21,"title":"Update bar to v3","url":"u/21","actor":"renovate-bot","detail":"opened","branch":"renovate/bar-3.x","author":"renovate-bot"}"#;
 
-const DIVERGED: &str = "work-start: cannot update renovate/bar-3.x: fetch-gitlab-mr: local renovate/bar-3.x \
+const DIVERGED: &str = "work-start: cannot update renovate/bar-3.x: watchd: local renovate/bar-3.x \
 and origin/renovate/bar-3.x diverged, reconcile them and re-run";
 
 /// A live hub with a waiting client gets the bump PR, and the bump agent does not start. Returns

@@ -1,11 +1,11 @@
 //! The hub router: `decide` is a pure fixed rule for each event, and `execute` runs the side effects.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Matcher, Route, Routes, glob_matches};
+use crate::config::{Matcher, PrFiles, Route, Routes, fill, glob_matches};
 use crate::core::items::RowEvent;
 use crate::core::watches::HubMode;
 use crate::forge::event::{Ask, Event, EventKind, FailedJob};
@@ -117,26 +117,35 @@ pub struct Routing {
     pub started: Vec<(String, u64)>,
 }
 
-/// The review report of each PR of the events: the first `*-pr-<number>-*.md` file of the folder.
-pub fn read_facts(reviews: &Path, events: &[RowEvent]) -> Facts {
-    let mut names: Vec<String> = std::fs::read_dir(reviews)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                .filter(|name| name.ends_with(".md"))
-                .collect()
+/// The review of each PR of the events: the first file of `files` for its number.
+pub fn read_facts(files: &[PrFiles], events: &[RowEvent]) -> Facts {
+    let folders: Vec<(&PrFiles, Vec<String>)> = files
+        .iter()
+        .map(|files| {
+            let mut names: Vec<String> = std::fs::read_dir(&files.folder)
+                .map(|entries| {
+                    entries
+                        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            (files, names)
         })
-        .unwrap_or_default();
-    names.sort();
-    let mut reviewed = BTreeMap::new();
-    for number in events.iter().filter_map(|routed| routed.event.number) {
-        let part = format!("-pr-{number}-");
-        if let Some(name) = names.iter().find(|name| name.contains(&part)) {
-            reviewed.insert(number, reviews.join(name));
-        }
-    }
+        .collect();
+    let review = |number: u64| {
+        folders.iter().find_map(|(files, names)| {
+            let pattern = fill(&files.name, &[("number", &number.to_string())]).ok()?;
+            let name = names.iter().find(|name| glob_matches(&pattern, name))?;
+            Some(files.folder.join(name))
+        })
+    };
     Facts {
-        reviewed,
+        reviewed: events
+            .iter()
+            .filter_map(|routed| routed.event.number)
+            .filter_map(|number| Some((number, review(number)?)))
+            .collect(),
         ..Facts::default()
     }
 }
@@ -1025,7 +1034,11 @@ mod tests {
             },
         ];
 
-        let facts = read_facts(&reviews, &events);
+        let files = PrFiles {
+            folder: reviews.to_path_buf(),
+            name: "*-pr-{number}-*.md".to_string(),
+        };
+        let facts = read_facts(&[files], &events);
 
         assert_eq!(
             facts.reviewed,

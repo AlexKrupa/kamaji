@@ -106,37 +106,15 @@ case $operation in
     done
     exit 1
     ;;
-  pane-cwd) pane_cwd "$1" ;;
-  tab-split)
-    focus=false command=
-    for ((i = 3; i <= $#; i++)); do
-      case ${!i} in
-        --focus) focus=true ;;
-        --run) i=$((i + 1)) && command=${!i} ;;
-        *) die "tab-split: unknown argument '${!i}'" ;;
-      esac
-    done
-    block=$(query '.block_ids[0]' split -b "$1" --split right --cwd "$2" "--focus=$focus" --json)
-    if [[ -n $command ]]; then "$0" pane-run "$block" "$command" >/dev/null || exit 1; fi
-    printf '%s\n' "$block"
-    ;;
-  pane-run | pane-send)
-    [[ $operation == pane-send ]] || wait_shell "$1"
+  pane-run)
+    wait_shell "$1"
     call send -b "$1" "$2"
     call send-key -b "$1" enter
     ;;
   pane-read) "$rex_cli" capture -b "$1" --trim --unwrap | tail -n "$2" ;;
-  pane-zoom)
-    case $2 in
-      on | off) call zoom -b "$1" "--$2" ;;
-      *) die "pane-zoom needs on or off, not '$2'" ;;
-    esac
-    ;;
   workspace-first-pane)
     query '[.windows[].layers[].blocks[].block_id][0] // empty' session inspect "$1" --json
     ;;
-  workspace-label) query '.label' session inspect "$1" --json ;;
-  workspace-rename) call session rename "$1" "$2" ;;
   workspace-close) call session kill "$1" ;;
   agent-harness)
     state=$(agent_state "$1") || exit 1
@@ -275,11 +253,6 @@ case $operation in
     out=$(git -C "$1" worktree add "${add[@]}" 2>&1) || die "git worktree add failed: $out"
     opened=$(open_session "$name" "$path" "$2") || exit 1
     printf '%s\t%s\n' "$(field "$path")" "$opened"
-    ;;
-  notify)
-    # OSC 9 has one text: "<title>: <body>". Control characters would end the sequence.
-    text="$1: $2"
-    printf '\033]9;%s\a' "${text//[[:cntrl:]]/ }" >/dev/tty || exit 1
     ;;
   *) die "unknown operation: $operation" ;;
 esac

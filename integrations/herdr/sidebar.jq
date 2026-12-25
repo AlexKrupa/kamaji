@@ -11,8 +11,7 @@
 #        status_order: all status values, in priority order
 #   out: {<id>: {watch_role, watch_phase, watch_status, watch_stack, watch_conflict, watch_kind}}.
 #        With no live agent, the role is the stored role of the worktree, except for `hub`.
-#        An empty value clears the token. `watch_kind` is `problem` for the work of a problem,
-#        else empty.
+#        An empty value clears the token. `watch_kind` is the kind of the work.
 #
 # Pure: watch.sh does the reads and the herdr calls.
 
@@ -45,5 +44,5 @@ def worktree_path($worktrees):
         end)
        + {watch_stack: (if ($state.stack // [] | length) >= 2 then "1" else "" end),
           watch_conflict: (if ($state.conflict // [] | length) > 0 then "1" else "" end),
-          watch_kind: (if $state.work_kind == "problem" then "problem" else "" end)})})
+          watch_kind: ($state.work_kind // "")})})
 | from_entries

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::core::worktrees::{SpiceBranch, parse_spice_log};
 use crate::interval::is_network_error;
-use crate::platform::shasum12;
+use crate::platform::{output_of, shasum12};
 
 /// A detached or bare entry has no branch.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,7 +152,11 @@ pub enum FetchError {
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub async fn fetch(repo: &Path, branch: &str, timeout: Duration) -> Result<(), FetchError> {
-    git_fetch(repo, &["origin", branch], timeout).await
+    fetch_from(repo, "origin", branch, timeout).await
+}
+
+pub async fn fetch_from(repo: &Path, remote: &str, branch: &str, timeout: Duration) -> Result<(), FetchError> {
+    git_fetch(repo, &[remote, branch], timeout).await
 }
 
 /// The agent needs only the commits: the fetch writes no ref and no `FETCH_HEAD`.
@@ -164,33 +168,17 @@ pub async fn fetch_pr_head(repo: &Path, number: u64, timeout: Duration) -> Resul
 /// No prompt for credentials: the daemon has no terminal. At the timeout, the fetch and its child
 /// processes stop.
 async fn git_fetch(repo: &Path, args: &[&str], timeout: Duration) -> Result<(), FetchError> {
-    let child = tokio::process::Command::new("git")
+    let mut command = tokio::process::Command::new("git");
+    command
         .arg("-C")
         .arg(repo)
         .args(["fetch", "-q"])
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| FetchError::Other(format!("git fetch: {error}")))?;
-    let group = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok());
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(output) => output.map_err(|error| FetchError::Other(format!("git fetch: {error}")))?,
-        Err(_) => {
-            if let Some(group) = group {
-                // SAFETY: kill with a negative PID sends the signal to the process group of the fetch.
-                unsafe { libc::kill(-group, libc::SIGKILL) };
-            }
-            return Err(FetchError::Network(format!(
-                "git fetch: timed out after {} s",
-                timeout.as_secs()
-            )));
-        }
-    };
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let output = output_of(command, timeout)
+        .await
+        .map_err(|error| FetchError::Other(format!("git fetch: {error}")))?
+        .ok_or_else(|| FetchError::Network(format!("git fetch: timed out after {} s", timeout.as_secs())))?;
     let text = String::from_utf8_lossy(&output.stderr).trim_end().replace('\n', " ");
     match (output.status.success(), is_network_error(&text)) {
         (true, _) => Ok(()),
@@ -343,31 +331,6 @@ pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
             String::from_utf8_lossy(&output.stderr).trim_end()
         )),
     }
-}
-
-pub const PROGRESS_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The script finds the plan workspace from the git root of `worktree`. The timeout protects the
-/// daemon loop, which waits for the script.
-pub async fn progress(script: &Path, worktree: &Path, plan: &str, timeout: Duration) -> Option<(u32, u32)> {
-    let child = tokio::process::Command::new(script)
-        .arg(plan)
-        .current_dir(worktree)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let output = tokio::time::timeout(timeout, child.wait_with_output())
-        .await
-        .ok()?
-        .ok()
-        .filter(|output| output.status.success())?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut words = text.split_whitespace();
-    let counts = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
-    words.next().is_none().then_some(counts)
 }
 
 /// Uses the author time because a rebase keeps it.
@@ -825,28 +788,6 @@ mod tests {
 
         assert_eq!(repo_of(&dir.join("wt/sub")), Some(repo.canonicalize().unwrap()));
         assert_eq!(repo_of(&outside), None);
-    }
-
-    #[test]
-    fn progress_takes_only_two_counts_from_a_script_that_succeeds() {
-        let folder = scratch("progress");
-        let script = folder.join("progress.sh");
-        let measure = |body: &str, timeout: Duration| {
-            std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-            block_on(progress(&script, &folder, "/p.md", timeout))
-        };
-
-        assert_eq!(measure("echo 3 7", PROGRESS_TIMEOUT), Some((3, 7)));
-        assert_eq!(measure("echo 3", PROGRESS_TIMEOUT), None);
-        assert_eq!(measure("echo 3 7 9", PROGRESS_TIMEOUT), None);
-        assert_eq!(measure("echo three 7", PROGRESS_TIMEOUT), None);
-        assert_eq!(measure("echo 3 7; exit 1", PROGRESS_TIMEOUT), None);
-        assert_eq!(measure("sleep 5; echo 3 7", Duration::from_millis(200)), None);
-        assert_eq!(
-            block_on(progress(&folder.join("none.sh"), &folder, "/p.md", PROGRESS_TIMEOUT)),
-            None
-        );
     }
 
     #[test]

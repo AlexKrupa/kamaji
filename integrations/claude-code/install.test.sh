@@ -49,23 +49,20 @@ check "first run: adds the marketplace and installs the plugin" \
 plugin install watchd@agents --scope user" "$(cat "$FAKE_LOG")"
 check "first run: NEW plugin" "plugins/watchd@agents NEW" "$(plugin_line)"
 check "first run: links a skill" "$root/skills/watchd/" "$(readlink "$skills/watchd")"
-check "first run: links a workflow skill with no group folder" "$root/skills/workflow/refine/" \
-  "$(readlink "$skills/refine")"
-check "first run: no link of the group folder" no \
-  "$([ -L "$skills/workflow" ] && echo yes || echo no)"
+check "first run: links only the skills of the folder" "$(ls "$root/skills")" "$(ls "$skills")"
 
 run
 check "second run: exit 0" 0 "$code"
 check "second run: no new or changed entry" "" "$(grep -E ' (NEW|relinked|removed) ' <<<"$out")"
 check "second run: no install" "" "$(grep '^plugin \(un\)\?install' "$FAKE_LOG")"
 
-ln -sfn "$root/skills/refine/" "$skills/refine"
+ln -sfn "$root/skills/old/hub/" "$skills/hub"
 ln -s "$root/skills/missing/" "$skills/missing"
 ln -s "$tmp/other/" "$skills/other"
 rm "$skills/work" && mkdir "$skills/work"
 run
-check "a link to an old place in the folder: relinked" "$root/skills/workflow/refine/" \
-  "$(readlink "$skills/refine")"
+check "a link to an old place in the folder: relinked" "$root/skills/hub/" \
+  "$(readlink "$skills/hub")"
 check "a link into the folder with no source: removed" no \
   "$([ -L "$skills/missing" ] && echo yes || echo no)"
 check "a link to another place: stays" "$tmp/other/" "$(readlink "$skills/other")"

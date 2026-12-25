@@ -15,17 +15,18 @@ use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::Store;
 use crate::cable::Cables;
-use crate::config::Matcher;
-use crate::core::artifacts::{dated, is_kept_with_no_file};
+use crate::config::{Config, Matcher};
+use crate::core::artifacts::dated;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
-use crate::core::phase::{Phase, design_time, newest_plan, older_phase, phase, phase_before_programs, phase_facts};
+use crate::core::phase::{Phase, commit_time, counted_file, needs_commits, older_phase, phase, phase_facts};
 use crate::core::role::Role;
 use crate::core::start::start_rule;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, SessionKey, Watch, assignment_role};
 use crate::core::worktrees::{
-    ReviewLink, SpiceBranch, Target, WorktreeState, conflict_tests, lookup_branch, stack_branches, stack_trees, targets,
+    ReviewLink, SpiceBranch, Target, Work, WorktreeState, conflict_tests, lookup_branch, stack_branches, stack_trees,
+    targets,
 };
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
@@ -34,16 +35,17 @@ use crate::forge::{CheckArgs, Forge, ForgeError, Gitlab, PrCache, remote_url, sp
 use crate::interval::{IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
-    FETCH_TIMEOUT, FetchError, PROGRESS_TIMEOUT, conflict, contains_head, fast_forward, fetch, fetch_pr_head,
-    file_time, follow_head, has_commits_since, list_worktrees, progress, repo_of, shared_refs, spice_log, worktree_key,
+    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, file_time, follow_head,
+    has_commits_since, list_worktrees, repo_of, shared_refs, spice_log, worktree_key,
 };
-use crate::paths::{StateDirs, workflow_folder};
+use crate::paths::StateDirs;
 use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
-use crate::protocol::{Answer, WatchRequest};
+use crate::protocol::{Answer, SubmitRequest, WatchRequest};
 use crate::report::ReportInput;
 use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start, stale_agents};
 use crate::router::retry::Retry;
 use crate::router::{self, Action, Facts, RouteStart, Routing};
+use crate::submit::{self, Submit, SubmitTimes};
 use crate::view::View;
 use crate::workspaces::{Workspaces, workspaces_of};
 
@@ -93,6 +95,9 @@ pub struct Daemon {
     pub followers: AtomicUsize,
     /// A stop waits for the retry tasks, so that each retry gets its last row.
     retries: std::sync::Mutex<JoinSet<()>>,
+    /// The requests of `submit-after-turn` that wait.
+    submits: std::sync::Mutex<JoinSet<()>>,
+    pub submit_times: SubmitTimes,
     pub tick: Duration,
     idle_seconds: u64,
     /// An away session ends after this time with no waiter.
@@ -101,8 +106,6 @@ pub struct Daemon {
     test_interval: Option<Duration>,
     pub forge: Box<dyn Forge>,
     workspaces: Box<dyn Workspaces>,
-    /// The folder of the workflow adapters, each in a folder with the adapter name.
-    workflow: PathBuf,
     /// The interval between two status reads of a retried job.
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
@@ -228,18 +231,42 @@ impl Daemon {
             stop: Notify::new(),
             followers: AtomicUsize::new(0),
             retries: std::sync::Mutex::new(JoinSet::new()),
+            submits: std::sync::Mutex::new(JoinSet::new()),
+            submit_times: SubmitTimes {
+                turn: env_duration("WATCHD_TURN_SECONDS").unwrap_or(Duration::from_secs(600)),
+                session: env_duration("WATCHD_SESSION_SECONDS").unwrap_or(Duration::from_secs(30)),
+                pause: env_duration("WATCHD_SUBMIT_PAUSE").unwrap_or(Duration::from_secs(2)),
+            },
             tick: env_duration("WATCHD_TICK").unwrap_or(Duration::from_secs(5)),
             idle_seconds: env_seconds("WATCHD_IDLE_SECONDS", 600),
             grace_seconds: env_seconds("WATCHD_GRACE_SECONDS", 1800),
             test_interval: env_duration("WATCHD_MANAGED_SECONDS"),
             forge,
             workspaces,
-            workflow: workflow_folder(),
             retry_interval: Duration::from_secs(env_seconds("WATCHD_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
             cables,
         }
+    }
+
+    /// Saves the request, and submits its texts after the turn of the agent.
+    pub async fn submit_after_turn(self: &Arc<Self>, request: SubmitRequest) -> Result<(), String> {
+        let submit = submit::prepare(request).await?;
+        let id = self
+            .lock()
+            .await
+            .store
+            .add_submit(&submit)
+            .map_err(|error| format!("the request is not saved: {error}"))?;
+        self.start_submit(id, submit);
+        Ok(())
+    }
+
+    fn start_submit(self: &Arc<Self>, id: String, submit: Submit) {
+        let mut submits = self.submits.lock().expect("the submit lock is never poisoned");
+        while submits.try_join_next().is_some() {}
+        submits.spawn(submit::run(self.clone(), id, submit));
     }
 
     pub fn stopping(&self) -> bool {
@@ -619,7 +646,7 @@ impl Daemon {
         let hub = match &recipient {
             Some((key, events)) if *key == target.slug => {
                 let config = block_in_place(|| memory.store.config.get(&target.repo));
-                let read = router::read_facts(&config.artifacts.reviews_folder(&target.slug), events);
+                let read = router::read_facts(&config.theirs_pr_files(&target.slug), events);
                 let facts = Facts {
                     worktree: match target.role {
                         Role::Hub => false,
@@ -887,18 +914,18 @@ impl Daemon {
         }
     }
 
-    /// Runs `progress.sh` and `git log` with no lock, only for the active work, and only if its phase
-    /// needs them. Drops the artifacts of missing files, except reviews. Returns true if a state changed.
+    /// Counts the tasks and reads the commits with no lock, only for the active work. Drops the
+    /// artifacts of missing files after their work ended. Returns true if a state changed.
     async fn phase_round(&self) -> bool {
         let (states, watches, reviews) = {
             let memory = self.lock().await;
-            let states: Vec<(WorktreeState, String)> = memory
+            let states: Vec<(WorktreeState, Config)> = memory
                 .store
                 .worktrees()
                 .into_iter()
                 .map(|state| {
-                    let adapter = block_in_place(|| memory.store.config.get(&state.repo)).workflow.adapter;
-                    (state, adapter)
+                    let config = block_in_place(|| memory.store.config.get(&state.repo));
+                    (state, config)
                 })
                 .collect();
             let watches: Vec<Watch> = block_in_place(|| {
@@ -914,62 +941,63 @@ impl Daemon {
             (states, watches, memory.store.reviews())
         };
         let now = now_seconds();
+        let list_of =
+            |config: &Config, state: &WorktreeState, work: &Work| config.phase_list(state.role, work.kind.as_deref());
         let mut measured = Vec::new();
-        for (state, adapter) in &states {
-            let mut state = state.clone();
+        for (mut state, config) in states {
             state.ensure_work(now);
             let Some(work) = state.active_work() else {
                 continue;
             };
-            let dated = block_in_place(|| dated(&state.artifacts, file_time));
-            let facts = phase_facts(&state, work, &dated, &watches, &reviews, false, false);
-            let (progress, commits) = match facts.branches_deleted || phase_before_programs(&facts).is_some() {
-                true => (None, false),
-                false => {
-                    let script = self.workflow.join(adapter).join("progress.sh");
-                    let progress = match newest_plan(&state, work, &dated) {
-                        Some(plan) => progress(&script, &state.path, plan, PROGRESS_TIMEOUT).await,
-                        None => None,
-                    };
-                    let time = design_time(&state, work, &dated);
-                    let commits = block_in_place(|| time.is_some_and(|time| has_commits_since(&state.path, time)));
-                    (progress, commits)
-                }
-            };
-            measured.push((state.path.clone(), work.id, progress, commits));
+            let folders = config.artifact_folders();
+            let (tasks, has_commits) = block_in_place(|| {
+                let dated = dated(&state.artifacts, &folders, file_time);
+                let tasks = counted_file(&state, work, &dated)
+                    .and_then(|(path, counter)| counter.count(&std::fs::read_to_string(path).ok()?));
+                let list = list_of(&config, &state, work);
+                let facts = phase_facts(&state, work, &dated, &watches, &reviews, list, tasks.is_some());
+                let has_commits =
+                    needs_commits(&facts) && has_commits_since(&state.path, commit_time(&state, work, &dated));
+                (tasks, has_commits)
+            });
+            measured.push((state.path.clone(), work.id, config, folders, tasks, has_commits));
         }
         let memory = self.lock().await;
         let mut moved = false;
-        for (path, measured_id, progress, commits) in measured {
+        for (path, measured_id, config, folders, tasks, has_commits) in measured {
             let Some(stored) = memory.store.worktree(&path) else {
                 continue;
             };
             let mut state = stored.clone();
             state.ensure_work(now);
-            let dated = block_in_place(|| dated(&state.artifacts, file_time));
+            let dated = block_in_place(|| dated(&state.artifacts, &folders, file_time));
             let active_id = state.active_work().map(|work| work.id);
             // A `watchd work` between the two locks makes another work active.
-            let (progress, commits) = match active_id == Some(measured_id) {
-                true => (progress, commits),
+            let (tasks, has_commits) = match active_id == Some(measured_id) {
+                true => (tasks, has_commits),
                 false => (None, false),
             };
+            let mut progress = None;
+            let mut open_ids = Vec::new();
             let phases: Vec<Option<Phase>> = state
                 .works
                 .iter()
-                .map(|work| match Some(work.id) == active_id {
-                    true => phase(&phase_facts(
-                        &state,
-                        work,
-                        &dated,
-                        &watches,
-                        &reviews,
-                        progress.is_some(),
-                        commits,
-                    )),
-                    false => older_phase(
-                        &phase_facts(&state, work, &dated, &watches, &reviews, false, false),
-                        work.phase,
-                    ),
+                .map(|work| {
+                    let list = list_of(&config, &state, work);
+                    let on_commit = list.on_commit.clone().map(Phase::Workflow);
+                    let facts = phase_facts(&state, work, &dated, &watches, &reviews, list, tasks.is_some());
+                    let is_active = Some(work.id) == active_id;
+                    let phase = match is_active {
+                        true => phase(&facts, has_commits),
+                        false => older_phase(&facts, work.phase.clone()),
+                    };
+                    if is_active {
+                        progress = tasks.filter(|_| phase.is_some() && phase == on_commit);
+                    }
+                    if phase != Some(Phase::Done) {
+                        open_ids.push(work.id);
+                    }
+                    phase
                 })
                 .collect();
             for (work, phase) in state.works.iter_mut().zip(phases) {
@@ -980,7 +1008,7 @@ impl Daemon {
                 state.works.clear();
             }
             state.artifacts.retain(|entry| {
-                is_kept_with_no_file(&entry.kind) || block_in_place(|| file_time(&entry.target)).is_some()
+                open_ids.contains(&entry.work) || block_in_place(|| file_time(&entry.target)).is_some()
             });
             state.progress = progress;
             if state != stored {
@@ -1540,6 +1568,10 @@ pub async fn main() -> i32 {
     let (cables, pokes) = Cables::new(dirs.clone());
     let daemon = Arc::new(Daemon::new(store, forge_of(&dirs), workspaces_of(), cables));
     tokio::spawn(forward_pokes(daemon.clone(), pokes));
+    let submits = daemon.lock().await.store.submits();
+    for (id, submit) in submits {
+        daemon.start_submit(id, submit);
+    }
     let socket_fd = listener.as_raw_fd();
     let _ = listener.set_nonblocking(true);
     let listener = tokio::net::UnixListener::from_std(listener).expect("a listener in the runtime");
@@ -1559,6 +1591,9 @@ pub async fn main() -> i32 {
     let mut retries = std::mem::take(&mut *daemon.retries.lock().expect("the retry lock is never poisoned"));
     while retries.join_next().await.is_some() {}
     let _deliveries = daemon.delivering.write().await;
+    // The state folder has the requests: the next daemon continues them.
+    let mut submits = std::mem::take(&mut *daemon.submits.lock().expect("the submit lock is never poisoned"));
+    submits.shutdown().await;
     match end {
         End::Restart => {
             let _memory = daemon.lock().await;
@@ -1638,7 +1673,12 @@ async fn run(daemon: &Arc<Daemon>) -> End {
             .sessions()
             .iter()
             .any(|(_, session)| session.worktree.is_some() && session.harness_gone_at.is_none());
-        if linked || !memory.store.live_watches(None).is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
+        let submitting = !memory.store.submits().is_empty();
+        if linked
+            || submitting
+            || !memory.store.live_watches(None).is_empty()
+            || daemon.followers.load(Ordering::SeqCst) > 0
+        {
             idle_since = now;
         } else if now - idle_since >= daemon.idle_seconds as i64 {
             daemon.log("", "", "idle stop");

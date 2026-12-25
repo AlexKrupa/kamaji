@@ -17,5 +17,6 @@ pub mod router;
 #[cfg(test)]
 mod scratch;
 mod server;
+mod submit;
 pub mod view;
 mod workspaces;

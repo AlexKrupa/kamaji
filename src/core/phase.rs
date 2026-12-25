@@ -2,41 +2,57 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::artifacts::{Dated, PLAN, PR_DRAFT, REPORT, REVIEW, SPEC};
-use crate::core::kind::WorkKind;
+use crate::core::artifacts::{Dated, TaskCounter};
+use crate::core::kind::PhaseList;
 use crate::core::role::Role;
 use crate::core::watches::Watch;
 use crate::core::worktrees::{ReviewLink, Stage, Work, WorktreeState};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// The PR phases, and the workflow phases that the config defines. The state files have the name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Phase {
-    Design,
-    Diagnose,
-    Probe,
-    Spec,
-    Plan,
-    Implement,
-    Review,
-    PrDraft,
-    Report,
     Watching,
     Stopped,
     Done,
+    Workflow(String),
 }
 
-/// `has_progress`: `progress.sh` printed the progress of a plan. `all_ended`: the work had PRs, and
-/// none of its PRs and branches is open. `watch_stopped`: the last watch of the worktree ended
-/// before all PRs ended. `branches_deleted`: the work has branches and no PR, and none of its
-/// branches is a local branch or the branch of an ended PR. `branches_open`: a local branch of the
-/// work has no ended PR.
+impl From<String> for Phase {
+    fn from(name: String) -> Phase {
+        match name.as_str() {
+            "watching" => Phase::Watching,
+            "stopped" => Phase::Stopped,
+            "done" => Phase::Done,
+            _ => Phase::Workflow(name),
+        }
+    }
+}
+
+impl From<Phase> for String {
+    fn from(phase: Phase) -> String {
+        match phase {
+            Phase::Watching => "watching".to_string(),
+            Phase::Stopped => "stopped".to_string(),
+            Phase::Done => "done".to_string(),
+            Phase::Workflow(name) => name,
+        }
+    }
+}
+
+/// `newest` is the workflow phase of the newest file. `has_tasks`: that file has a task of the task
+/// counter. `needs_feedback`: the work is `theirs`, and the last phase of its list has no file.
+/// `all_ended`: the work had PRs, and none of its PRs and branches is open. `watch_stopped`: the last
+/// watch of the worktree ended before all PRs ended. `branches_deleted`: the work has branches and no
+/// PR, and none of its branches is a local branch or the branch of an ended PR. `branches_open`: a
+/// local branch of the work has no ended PR.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhaseFacts {
     pub role: Option<Role>,
-    pub work_kind: Option<WorkKind>,
-    pub artifacts: ArtifactFacts,
-    pub has_progress: bool,
-    pub commits_after_spec: bool,
+    pub list: PhaseList,
+    pub newest: Option<String>,
+    pub has_tasks: bool,
+    pub needs_feedback: bool,
     pub prs_open: bool,
     pub all_ended: bool,
     pub branches_deleted: bool,
@@ -45,61 +61,42 @@ pub struct PhaseFacts {
     pub watch_stopped: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ArtifactFacts {
-    pub newest: Option<&'static str>,
-    pub has_plan: bool,
-    pub has_review: bool,
-}
-
-/// Other artifact kinds, like a handoff, do not change the phase.
-const PHASE_KINDS: [&str; 5] = [SPEC, PLAN, REVIEW, PR_DRAFT, REPORT];
-
-fn entry_phase(kind: WorkKind) -> Phase {
-    match kind {
-        WorkKind::Change => Phase::Design,
-        WorkKind::Problem => Phase::Diagnose,
-        WorkKind::Question => Phase::Probe,
-    }
-}
-
-pub fn phase(facts: &PhaseFacts) -> Option<Phase> {
-    if facts.role == Some(Role::Hub) || facts.branches_deleted {
+/// `has_commits`: the work has an own commit after `commit_time`.
+pub fn phase(facts: &PhaseFacts, has_commits: bool) -> Option<Phase> {
+    if has_no_phase(facts) {
         return None;
     }
-    if let Some(phase) = phase_before_programs(facts) {
-        return Some(phase);
-    }
-    if (facts.artifacts.has_plan && facts.has_progress) || facts.commits_after_spec {
-        return Some(Phase::Implement);
-    }
-    match facts.artifacts.newest {
-        Some(PLAN) => Some(Phase::Plan),
-        Some(SPEC) => Some(Phase::Spec),
-        _ => facts.work_kind.map(entry_phase),
-    }
+    pr_phase(facts).or_else(|| workflow_phase(facts, has_commits).map(Phase::Workflow))
 }
 
-/// The rules before `has_progress` and `commits_after_spec`. With a phase here, the daemon runs no
-/// program for these two facts.
-pub fn phase_before_programs(facts: &PhaseFacts) -> Option<Phase> {
+/// The commits can change the phase: the daemon runs git for them.
+pub fn needs_commits(facts: &PhaseFacts) -> bool {
+    !has_no_phase(facts) && pr_phase(facts).is_none() && workflow_phase(facts, true) != workflow_phase(facts, false)
+}
+
+fn has_no_phase(facts: &PhaseFacts) -> bool {
+    facts.role == Some(Role::Hub) || facts.branches_deleted
+}
+
+fn pr_phase(facts: &PhaseFacts) -> Option<Phase> {
     if facts.all_ended {
         return Some(Phase::Done);
     }
     if facts.watch_stopped && !facts.watch_live && facts.prs_open {
         return Some(Phase::Stopped);
     }
-    if facts.role == Some(Role::Theirs) && !facts.artifacts.has_review {
-        return Some(Phase::Review);
-    }
-    if facts.watch_live {
-        return Some(Phase::Watching);
-    }
-    match facts.artifacts.newest {
-        Some(PR_DRAFT) => Some(Phase::PrDraft),
-        Some(REVIEW) => Some(Phase::Review),
-        Some(REPORT) => Some(Phase::Report),
-        _ => None,
+    (facts.watch_live && !facts.needs_feedback).then_some(Phase::Watching)
+}
+
+fn workflow_phase(facts: &PhaseFacts, has_commits: bool) -> Option<String> {
+    let list = &facts.list;
+    match &facts.newest {
+        Some(newest) if list.is_before_commits(newest) && (has_commits || facts.has_tasks) => list.on_commit.clone(),
+        Some(newest) => Some(newest.clone()),
+        None => {
+            let on_commit = list.on_commit.as_ref().filter(|_| has_commits);
+            on_commit.or(list.phases.first()).cloned()
+        }
     }
 }
 
@@ -116,11 +113,11 @@ pub fn older_phase(facts: &PhaseFacts, stored: Option<Phase>) -> Option<Phase> {
     if facts.watch_stopped && !facts.watch_live && facts.prs_open {
         return Some(Phase::Stopped);
     }
-    match (facts.watch_live, stored) {
-        (true, _) => Some(Phase::Watching),
-        (false, Some(Phase::Done)) if !facts.branches_open => stored,
-        (false, Some(Phase::Watching | Phase::Done)) => facts.prs_open.then_some(Phase::Stopped),
-        (false, stored) => stored,
+    match stored {
+        _ if facts.watch_live => Some(Phase::Watching),
+        Some(Phase::Done) if !facts.branches_open => stored,
+        Some(Phase::Watching | Phase::Done) => facts.prs_open.then_some(Phase::Stopped),
+        Some(Phase::Stopped | Phase::Workflow(_)) | None => stored,
     }
 }
 
@@ -154,8 +151,8 @@ pub(crate) fn open_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
     prs
 }
 
-/// The work-scope artifacts of `work`, and the PR drafts of its branches that did not end. A PR
-/// draft of a branch in no work is of the work of its record.
+/// The files of `work`, and the files of its branches that did not end. A file of a branch in no
+/// work is of the work of its record.
 pub(crate) fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Vec<&'a Dated> {
     dated
         .iter()
@@ -169,42 +166,44 @@ pub(crate) fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a 
         .collect()
 }
 
-/// Of two artifacts with the same time, the later record is the newer one.
-fn newest<'a>(artifacts: &[&'a Dated], kinds: &[&str]) -> Option<&'a Dated> {
-    artifacts
-        .iter()
-        .copied()
-        .filter(|artifact| kinds.contains(&artifact.kind.as_str()))
-        .max_by_key(|artifact| artifact.modified)
+/// The newest file of a workflow phase that `is_match` accepts. Of two files with the same time, the
+/// later record is the newer one.
+fn newest_file<'a>(
+    state: &WorktreeState,
+    work: &Work,
+    dated: &'a [Dated],
+    is_match: impl Fn(&Dated) -> bool,
+) -> Option<&'a Dated> {
+    work_artifacts(state, work, dated)
+        .into_iter()
+        .filter(|file| file.folder.is_phase && is_match(file))
+        .max_by_key(|file| file.modified)
 }
 
-pub fn newest_plan<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Option<&'a str> {
-    newest(&work_artifacts(state, work, dated), &[SPEC, PLAN])
-        .filter(|artifact| artifact.kind == PLAN)
-        .map(|artifact| artifact.target.as_str())
+/// The newest file with a task counter, and its counter.
+pub fn counted_file<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Option<(&'a str, &'a TaskCounter)> {
+    let file = newest_file(state, work, dated, |file| file.folder.counter.is_some())?;
+    Some((&file.target, file.folder.counter.as_ref()?))
 }
 
-/// An own commit after this time starts `implement`. With a kind and no spec or plan, any own
-/// commit counts.
-pub fn design_time(state: &WorktreeState, work: &Work, dated: &[Dated]) -> Option<i64> {
-    match newest(&work_artifacts(state, work, dated), &[SPEC, PLAN]) {
-        Some(artifact) => Some(artifact.modified),
-        None => work.kind.map(|_| 0),
-    }
+/// The time of the newest file. With no file, any own commit counts.
+pub fn commit_time(state: &WorktreeState, work: &Work, dated: &[Dated]) -> i64 {
+    newest_file(state, work, dated, |_| true).map_or(0, |file| file.modified)
 }
 
 /// The facts of `work`. `watches` and `reviews` are of all worktrees, with paths from
 /// `canonicalize`. `watches` has only the watches of live sessions. A watch is of the work of its
 /// PRs. A watch with no PR list has all PRs of the worktree: it is of each work with an open PR. If
-/// no work has one of its PRs, a watch is of the active work, and so is a review.
+/// no work has one of its PRs, a watch is of the active work, and so is a review. `has_tasks`: the
+/// file of `counted_file` has a task.
 pub fn phase_facts(
     state: &WorktreeState,
     work: &Work,
     dated: &[Dated],
     watches: &[Watch],
     reviews: &[ReviewLink],
-    has_progress: bool,
-    commits_after_spec: bool,
+    list: PhaseList,
+    has_tasks: bool,
 ) -> PhaseFacts {
     let active = state.active_work().is_some_and(|last| last.id == work.id);
     let prs = work_prs(state, work);
@@ -237,18 +236,18 @@ pub fn phase_facts(
             .any(|watch| watch.prs.iter().any(|number| !watch.ended_prs.contains(number)));
     let had_prs = (active && state.stage == Some(Stage::Done)) || !prs.is_empty();
     let branches_open = state.has_open_branch(work);
-    let artifacts = work_artifacts(state, work, dated);
+    let newest = newest_file(state, work, dated, |_| true);
+    let needs_feedback = state.role == Some(Role::Theirs)
+        && list
+            .phases
+            .last()
+            .is_some_and(|last| newest_file(state, work, dated, |file| file.folder.name == *last).is_none());
     PhaseFacts {
         role: state.role,
-        work_kind: work.kind,
-        artifacts: ArtifactFacts {
-            newest: newest(&artifacts, &PHASE_KINDS)
-                .and_then(|artifact| PHASE_KINDS.into_iter().find(|kind| *kind == artifact.kind)),
-            has_plan: artifacts.iter().any(|artifact| artifact.kind == PLAN),
-            has_review: artifacts.iter().any(|artifact| artifact.kind == REVIEW),
-        },
-        has_progress,
-        commits_after_spec,
+        list,
+        has_tasks: has_tasks && newest.is_some_and(|file| file.folder.counter.is_some()),
+        newest: newest.map(|file| file.folder.name.clone()),
+        needs_feedback,
         prs_open,
         all_ended: had_prs && !prs_open && !branches_open,
         branches_deleted: !had_prs
@@ -266,39 +265,47 @@ pub fn phase_facts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
     use crate::core::watches::HubMode;
     use crate::core::worktrees::{EndedWatch, parse_spice_log, stack_branches, stack_ended, stack_trees};
 
-    fn artifacts(list: &[(&str, u64)]) -> ArtifactFacts {
-        ArtifactFacts {
-            newest: list
-                .iter()
-                .filter_map(|(kind, time)| Some((PHASE_KINDS.into_iter().find(|known| known == kind)?, *time)))
-                .max_by_key(|(_, time)| *time)
-                .map(|(kind, _)| kind),
-            has_plan: list.iter().any(|(kind, _)| *kind == PLAN),
-            has_review: list.iter().any(|(kind, _)| *kind == REVIEW),
-        }
+    fn workflow(name: &str) -> Option<Phase> {
+        Some(Phase::Workflow(name.to_string()))
     }
 
-    fn mine() -> PhaseFacts {
+    fn list(role: Role, kind: &str) -> PhaseList {
+        Config::with_workflow().phase_list(Some(role), Some(kind))
+    }
+
+    fn mine(kind: &str, newest: Option<&str>) -> PhaseFacts {
         PhaseFacts {
             role: Some(Role::Mine),
-            work_kind: Some(WorkKind::Change),
+            list: list(Role::Mine, kind),
+            newest: newest.map(str::to_string),
             ..PhaseFacts::default()
         }
     }
 
     #[test]
-    fn phase_follows_the_first_matching_fact() {
+    fn the_state_of_the_prs_comes_before_the_files() {
+        let open = |newest: Option<&str>| PhaseFacts {
+            prs_open: true,
+            ..mine("change", newest)
+        };
+        let theirs = |newest: Option<&str>| PhaseFacts {
+            role: Some(Role::Theirs),
+            list: list(Role::Theirs, ""),
+            needs_feedback: newest != Some("review"),
+            watch_live: true,
+            ..open(newest)
+        };
         let cases = [
             (
                 "all PRs ended",
                 PhaseFacts {
                     all_ended: true,
                     watch_stopped: true,
-                    artifacts: artifacts(&[("PR draft", 1)]),
-                    ..mine()
+                    ..mine("change", Some("pr-draft"))
                 },
                 Some(Phase::Done),
             ),
@@ -306,9 +313,7 @@ mod tests {
                 "the watch ended, PRs open",
                 PhaseFacts {
                     watch_stopped: true,
-                    prs_open: true,
-                    artifacts: artifacts(&[("PR draft", 1)]),
-                    ..mine()
+                    ..open(Some("pr-draft"))
                 },
                 Some(Phase::Stopped),
             ),
@@ -316,186 +321,149 @@ mod tests {
                 "the watch ended, no PR open",
                 PhaseFacts {
                     watch_stopped: true,
-                    artifacts: artifacts(&[("spec", 1)]),
-                    ..mine()
+                    ..mine("change", Some("spec"))
                 },
-                Some(Phase::Spec),
+                workflow("spec"),
             ),
             (
                 "an ended watch of an earlier task, and a live watch",
                 PhaseFacts {
                     watch_stopped: true,
                     watch_live: true,
-                    prs_open: true,
-                    ..mine()
+                    ..open(None)
                 },
                 Some(Phase::Watching),
             ),
+            ("theirs, a live watch, no review", theirs(None), workflow("review")),
             (
-                "theirs, a live watch, no review artifact",
-                PhaseFacts {
-                    role: Some(Role::Theirs),
-                    watch_live: true,
-                    prs_open: true,
-                    ..mine()
-                },
-                Some(Phase::Review),
+                "theirs, a live watch, a file of a phase that is not in the list",
+                theirs(Some("spec")),
+                workflow("spec"),
             ),
             (
-                "theirs, a live watch, a review artifact",
-                PhaseFacts {
-                    role: Some(Role::Theirs),
-                    watch_live: true,
-                    prs_open: true,
-                    artifacts: artifacts(&[("review", 1)]),
-                    ..mine()
-                },
+                "theirs, a live watch, a review",
+                theirs(Some("review")),
                 Some(Phase::Watching),
             ),
             (
                 "the watch runs",
                 PhaseFacts {
                     watch_live: true,
-                    prs_open: true,
-                    artifacts: artifacts(&[("spec", 1), ("PR draft", 2)]),
-                    ..mine()
+                    ..open(Some("pr-draft"))
                 },
                 Some(Phase::Watching),
             ),
             (
-                "newest artifact is a PR draft",
-                PhaseFacts {
-                    artifacts: artifacts(&[("spec", 1), ("plan", 2), ("review", 3), ("PR draft", 4)]),
-                    has_progress: true,
-                    commits_after_spec: true,
-                    ..mine()
-                },
-                Some(Phase::PrDraft),
-            ),
-            (
-                "newest artifact is a review",
-                PhaseFacts {
-                    artifacts: artifacts(&[("PR draft", 1), ("review", 2)]),
-                    commits_after_spec: true,
-                    ..mine()
-                },
-                Some(Phase::Review),
-            ),
-            (
-                "newest artifact is a report",
-                PhaseFacts {
-                    work_kind: Some(WorkKind::Question),
-                    artifacts: artifacts(&[("spec", 1), ("report", 2)]),
-                    ..mine()
-                },
-                Some(Phase::Report),
-            ),
-            (
-                "a plan, and progress.sh prints N M",
-                PhaseFacts {
-                    artifacts: artifacts(&[("spec", 1), ("plan", 2)]),
-                    has_progress: true,
-                    ..mine()
-                },
-                Some(Phase::Implement),
-            ),
-            (
-                "commits newer than the spec",
-                PhaseFacts {
-                    artifacts: artifacts(&[("spec", 1)]),
-                    commits_after_spec: true,
-                    ..mine()
-                },
-                Some(Phase::Implement),
-            ),
-            (
-                "newest artifact is a plan",
-                PhaseFacts {
-                    artifacts: artifacts(&[("spec", 1), ("plan", 2)]),
-                    ..mine()
-                },
-                Some(Phase::Plan),
-            ),
-            (
-                "newest artifact is a spec",
-                PhaseFacts {
-                    artifacts: artifacts(&[("spec", 1)]),
-                    ..mine()
-                },
-                Some(Phase::Spec),
-            ),
-            (
-                "a handoff newer than the spec",
-                PhaseFacts {
-                    artifacts: artifacts(&[("spec", 1), ("handoff", 2), ("ticket draft", 3)]),
-                    ..mine()
-                },
-                Some(Phase::Spec),
-            ),
-            ("kind change, no artifact", mine(), Some(Phase::Design)),
-            (
-                "kind problem, a handoff only",
-                PhaseFacts {
-                    work_kind: Some(WorkKind::Problem),
-                    artifacts: artifacts(&[("handoff", 1)]),
-                    ..mine()
-                },
-                Some(Phase::Diagnose),
-            ),
-            (
-                "kind question, no artifact",
-                PhaseFacts {
-                    work_kind: Some(WorkKind::Question),
-                    ..mine()
-                },
-                Some(Phase::Probe),
-            ),
-            (
-                "bump PR open, no watch, kind change, no artifact",
+                "bump PR open, no watch, kind change, no file",
                 PhaseFacts {
                     role: Some(Role::Bot),
-                    prs_open: true,
-                    ..mine()
+                    ..open(None)
                 },
-                Some(Phase::Design),
-            ),
-            (
-                "no kind",
-                PhaseFacts {
-                    work_kind: None,
-                    prs_open: true,
-                    ..mine()
-                },
-                None,
+                workflow("design"),
             ),
             (
                 "a hub",
                 PhaseFacts {
                     role: Some(Role::Hub),
                     watch_live: true,
-                    artifacts: artifacts(&[("spec", 1)]),
-                    ..mine()
+                    ..mine("change", Some("spec"))
+                },
+                None,
+            ),
+            (
+                "all branches deleted",
+                PhaseFacts {
+                    branches_deleted: true,
+                    ..mine("change", Some("review"))
                 },
                 None,
             ),
         ];
 
         for (name, facts, expected) in cases {
-            assert_eq!(phase(&facts), expected, "{name}");
+            assert_eq!(phase(&facts, false), expected, "{name}");
         }
     }
 
-    fn work(id: u64, branches: &[&str], kind: Option<WorkKind>) -> Work {
+    #[test]
+    fn a_workflow_phase_comes_from_the_newest_file_the_commits_and_the_tasks() {
+        // The kind, the newest file, own commits, tasks in the newest file, and the phase.
+        let cases = [
+            ("change", None, false, false, Some("design")),
+            ("problem", None, false, false, Some("diagnose")),
+            ("question", None, false, false, Some("probe")),
+            ("change", None, true, false, Some("implement")),
+            ("question", None, true, false, Some("implement")),
+            ("change", Some("spec"), false, false, Some("spec")),
+            ("change", Some("spec"), true, false, Some("implement")),
+            ("change", Some("plan"), false, false, Some("plan")),
+            ("change", Some("plan"), false, true, Some("implement")),
+            ("change", Some("review"), true, false, Some("review")),
+            ("change", Some("pr-draft"), true, false, Some("pr-draft")),
+            ("question", Some("report"), true, false, Some("report")),
+            // A phase that is not in the list of the kind.
+            ("change", Some("report"), true, false, Some("report")),
+            ("question", Some("spec"), true, false, Some("spec")),
+            ("question", Some("plan"), false, true, Some("plan")),
+            // No kind, or a kind that is not in the config.
+            ("removed", None, true, false, None),
+            ("removed", Some("spec"), true, false, Some("spec")),
+            ("removed", Some("plan"), false, true, Some("plan")),
+        ];
+
+        for (kind, newest, has_commits, has_tasks, expected) in cases {
+            let facts = PhaseFacts {
+                has_tasks,
+                ..mine(kind, newest)
+            };
+            assert_eq!(
+                phase(&facts, has_commits),
+                expected.and_then(workflow),
+                "{kind}, {newest:?}, commits {has_commits}, tasks {has_tasks}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_daemon_reads_the_commits_only_if_they_can_change_the_phase() {
+        let needs = |facts: PhaseFacts| needs_commits(&facts);
+
+        assert!(needs(mine("change", None)));
+        assert!(needs(mine("change", Some("plan"))));
+        assert!(!needs(mine("change", Some("review"))));
+        assert!(!needs(mine("removed", None)));
+        assert!(!needs(PhaseFacts {
+            watch_live: true,
+            ..mine("change", None)
+        }));
+        assert!(!needs(PhaseFacts {
+            branches_deleted: true,
+            ..mine("change", None)
+        }));
+    }
+
+    fn work(id: u64, branches: &[&str], kind: Option<&str>) -> Work {
         Work {
             id,
             started_at: 0,
             branches: branches.iter().map(|name| name.to_string()).collect(),
             ticket_title: None,
-            kind,
+            kind: kind.map(str::to_string),
             phase: None,
             stop_mark: false,
             watched: false,
         }
+    }
+
+    fn facts_of(
+        state: &WorktreeState,
+        work: &Work,
+        dated: &[Dated],
+        watches: &[Watch],
+        reviews: &[ReviewLink],
+    ) -> PhaseFacts {
+        let list = Config::with_workflow().phase_list(state.role, work.kind.as_deref());
+        phase_facts(state, work, dated, watches, reviews, list, false)
     }
 
     /// One work with branch `b`, which has the first PR if there is one. With an ended PR or with
@@ -514,7 +482,7 @@ mod tests {
                 false => vec!["b".to_string()],
             },
             stage,
-            works: vec![work(1, &["b"], Some(WorkKind::Change))],
+            works: vec![work(1, &["b"], Some("change"))],
             ..WorktreeState::new("/r/a".into(), "/r".into(), Some("b".into()), "k".into(), &[])
         }
     }
@@ -550,7 +518,7 @@ mod tests {
         reviews: &[ReviewLink],
     ) -> (bool, bool, bool, bool) {
         let work = state.works.iter().find(|work| work.id == id).unwrap();
-        let facts = phase_facts(state, work, &[], watches, reviews, false, false);
+        let facts = facts_of(state, work, &[], watches, reviews);
         (facts.prs_open, facts.all_ended, facts.watch_live, facts.watch_stopped)
     }
 
@@ -582,10 +550,13 @@ mod tests {
         );
     }
 
-    fn dated(kind: &str, target: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
+    /// A file of a folder of the config.
+    fn dated(path: &str, work: u64, branch: Option<&str>, modified: i64) -> Dated {
+        let folders = Config::with_workflow().artifact_folders();
+        let target = format!("{}/.ai/app/{path}", crate::paths::home().display());
         Dated {
-            kind: kind.to_string(),
-            target: target.to_string(),
+            folder: folders.find(&target).unwrap().clone(),
+            target,
             work,
             branch: branch.map(str::to_string),
             modified,
@@ -593,54 +564,47 @@ mod tests {
     }
 
     #[test]
-    fn phase_inputs_come_from_the_newest_spec_or_plan_of_the_work() {
+    fn commits_and_tasks_come_from_the_newest_file_of_the_work() {
         let state = state(&[], &[], None);
         let work = &state.works[0];
         let recorded = [
-            dated("plan", "/p1.md", 1, None, 5),
-            dated("spec", "/s.md", 1, None, 3),
-            dated("plan", "/p2.md", 1, None, 7),
-            dated("review", "/r.md", 1, None, 9),
-            dated("plan", "/other.md", 2, None, 10),
+            dated("plans/1.md", 1, None, 5),
+            dated("specs/s.md", 1, None, 3),
+            dated("plans/2.md", 1, None, 7),
+            dated("handoffs/h.md", 1, None, 9),
+            dated("plans/other.md", 2, None, 10),
         ];
 
-        assert_eq!(
-            (
-                newest_plan(&state, work, &recorded),
-                design_time(&state, work, &recorded)
-            ),
-            (Some("/p2.md"), Some(7))
-        );
-        assert_eq!(design_time(&state, work, &[]), Some(0), "a kind and no spec or plan");
-        assert_eq!(
-            design_time(
-                &state,
-                &Work {
-                    kind: None,
-                    ..work.clone()
-                },
-                &[]
-            ),
-            None
-        );
+        let counted = counted_file(&state, work, &recorded).map(|(path, _)| path);
+        let after_respec = [dated("plans/1.md", 1, None, 5), dated("specs/s.md", 1, None, 8)];
+        let has_tasks =
+            |files: &[Dated]| phase_facts(&state, work, files, &[], &[], PhaseList::default(), true).has_tasks;
+
+        assert_eq!(counted, Some(recorded[2].target.as_str()));
+        assert_eq!(commit_time(&state, work, &recorded), 7);
+        assert_eq!(commit_time(&state, work, &[]), 0, "no file");
+        assert!(has_tasks(&recorded));
+        assert!(!has_tasks(&after_respec), "the newest file has no counter");
     }
 
     #[test]
-    fn a_spec_newer_than_the_plan_gives_no_plan_for_progress() {
-        let state = state(&[], &[], None);
-        let respec = [dated("plan", "/p.md", 1, None, 5), dated("spec", "/s.md", 1, None, 8)];
+    fn theirs_work_needs_feedback_until_the_last_phase_has_a_file() {
+        let theirs = WorktreeState {
+            role: Some(Role::Theirs),
+            ..state(&[], &[], None)
+        };
+        let review = [dated("reviews/r.md", 1, None, 4)];
+        let needs = |list: PhaseList, files: &[Dated]| {
+            phase_facts(&theirs, &theirs.works[0], files, &[], &[], list, false).needs_feedback
+        };
 
-        assert_eq!(
-            (
-                newest_plan(&state, &state.works[0], &respec),
-                design_time(&state, &state.works[0], &respec)
-            ),
-            (None, Some(8))
-        );
+        assert!(needs(list(Role::Theirs, ""), &[]));
+        assert!(!needs(list(Role::Theirs, ""), &review));
+        assert!(!needs(PhaseList::default(), &[]), "no phases for theirs in the config");
     }
 
     #[test]
-    fn phase_facts_skip_the_artifacts_of_other_works_and_ended_branches() {
+    fn phase_facts_skip_the_files_of_other_works_and_ended_branches() {
         let stacked = WorktreeState {
             stack: vec!["a".to_string(), "b".to_string(), "c".to_string()],
             ended_branches: vec!["a".to_string()],
@@ -648,17 +612,17 @@ mod tests {
             ..state(&[], &[], None)
         };
         let recorded = [
-            dated("spec", "/s.md", 1, None, 1),
-            dated("PR draft", "/a.md", 1, Some("a"), 5),
-            dated("PR draft", "/c.md", 1, Some("c"), 6),
-            dated("plan", "/p.md", 2, None, 7),
-            dated("review", "/r.md", 1, None, 4),
+            dated("specs/s.md", 1, None, 1),
+            dated("prs/a.md", 1, Some("a"), 5),
+            dated("prs/c.md", 1, Some("c"), 8),
+            dated("plans/p.md", 2, None, 7),
+            dated("reviews/r.md", 1, None, 4),
         ];
 
-        let facts = |id: usize| phase_facts(&stacked, &stacked.works[id], &recorded, &[], &[], false, false).artifacts;
+        let newest = |index: usize| facts_of(&stacked, &stacked.works[index], &recorded, &[], &[]).newest;
 
-        assert_eq!(facts(0), artifacts(&[("spec", 1), ("review", 4)]));
-        assert_eq!(facts(1), artifacts(&[("PR draft", 6), ("plan", 7)]));
+        assert_eq!(newest(0).as_deref(), Some("review"));
+        assert_eq!(newest(1).as_deref(), Some("pr-draft"));
     }
 
     /// Work 1 has `a` and `b`, work 2 has `c` and `d`. `a` has PR 11, `c` has PR 13.
@@ -724,10 +688,7 @@ mod tests {
         assert_eq!(work_facts(&state, 1, &[], &[]), (false, true, false, false));
         assert_eq!(work_facts(&state, 2, &[], &[]), (true, false, false, false));
         assert_eq!(
-            older_phase(
-                &phase_facts(&state, &state.works[0], &[], &[], &[], false, false),
-                Some(Phase::Plan)
-            ),
+            older_phase(&facts_of(&state, &state.works[0], &[], &[], &[]), workflow("plan")),
             Some(Phase::Done)
         );
     }
@@ -735,20 +696,17 @@ mod tests {
     #[test]
     fn an_older_work_gets_watching_from_its_prs_else_its_stored_phase() {
         let state = two_works(&[]);
-        let facts = |watches: &[Watch]| phase_facts(&state, &state.works[0], &[], watches, &[], false, false);
-        let recorded = [dated("plan", "/p.md", 1, None, 7)];
+        let facts = |watches: &[Watch]| facts_of(&state, &state.works[0], &[], watches, &[]);
+        let recorded = [dated("plans/p.md", 1, None, 7)];
 
         assert_eq!(
-            older_phase(&facts(&[watch(Role::Mine, "/r/a", &[11], &[])]), Some(Phase::Plan)),
+            older_phase(&facts(&[watch(Role::Mine, "/r/a", &[11], &[])]), workflow("plan")),
             Some(Phase::Watching)
         );
-        assert_eq!(older_phase(&facts(&[]), Some(Phase::Implement)), Some(Phase::Implement));
+        assert_eq!(older_phase(&facts(&[]), workflow("implement")), workflow("implement"));
         assert_eq!(older_phase(&facts(&[]), Some(Phase::Watching)), Some(Phase::Stopped));
         assert_eq!(
-            older_phase(
-                &phase_facts(&state, &state.works[0], &recorded, &[], &[], false, false),
-                None
-            ),
+            older_phase(&facts_of(&state, &state.works[0], &recorded, &[], &[]), None),
             None,
             "the artifacts of an older work do not change its phase"
         );
@@ -763,11 +721,8 @@ mod tests {
 
         assert_eq!(work_facts(&state, 1, &[], &[]), (true, false, false, false));
         assert_eq!(
-            older_phase(
-                &phase_facts(&state, &state.works[0], &[], &[], &[], false, false),
-                Some(Phase::Plan)
-            ),
-            Some(Phase::Plan)
+            older_phase(&facts_of(&state, &state.works[0], &[], &[], &[]), workflow("plan")),
+            workflow("plan")
         );
     }
 
@@ -863,17 +818,17 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, work)| {
-                let facts = phase_facts(&state, work, &[], watches, &[], false, false);
+                let facts = facts_of(&state, work, &[], watches, &[]);
                 match index + 1 == state.works.len() {
-                    true => phase(&facts),
-                    false => older_phase(&facts, work.phase),
+                    true => phase(&facts, false),
+                    false => older_phase(&facts, work.phase.clone()),
                 }
             })
             .collect();
         for (work, phase) in state.works.iter_mut().zip(&phases) {
-            work.phase = *phase;
+            work.phase = phase.clone();
         }
-        let shown = state.shown_work().and_then(|work| work.phase);
+        let shown = state.shown_work().and_then(|work| work.phase.clone());
         (phases, shown)
     }
 
@@ -974,24 +929,24 @@ mod tests {
     fn a_work_with_no_pr_and_no_local_branch_gets_no_phase() {
         let one_work = |branches: &[&str], deleted: &[&str]| WorktreeState {
             deleted_branches: deleted.iter().map(|name| name.to_string()).collect(),
-            works: vec![work(1, branches, Some(WorkKind::Change))],
+            works: vec![work(1, branches, Some("change"))],
             ..state(&[], &[], None)
         };
-        let review = [dated("review", "/r.md", 1, None, 4)];
+        let review = [dated("reviews/r.md", 1, None, 4)];
         let cases = [
             ("branch a deleted", one_work(&["a"], &["a"]), None),
-            ("branch a exists", one_work(&["a"], &[]), Some(Phase::Review)),
+            ("branch a exists", one_work(&["a"], &[]), workflow("review")),
             (
                 "branch a deleted, branch b exists",
                 one_work(&["a", "b"], &["a"]),
-                Some(Phase::Review),
+                workflow("review"),
             ),
-            ("no branch", one_work(&[], &[]), Some(Phase::Review)),
+            ("no branch", one_work(&[], &[]), workflow("review")),
         ];
 
         for (name, state, expected) in cases {
-            let facts = phase_facts(&state, &state.works[0], &review, &[], &[], false, false);
-            assert_eq!(phase(&facts), expected, "{name}");
+            let facts = facts_of(&state, &state.works[0], &review, &[], &[]);
+            assert_eq!(phase(&facts, false), expected, "{name}");
         }
     }
 
@@ -1003,16 +958,13 @@ mod tests {
                 works,
                 ..two_works(ended)
             };
-            older_phase(
-                &phase_facts(&state, &state.works[0], &[], &[], &[], false, false),
-                Some(Phase::Review),
-            )
+            older_phase(&facts_of(&state, &state.works[0], &[], &[], &[]), workflow("review"))
         };
         let no_pr = || vec![work(1, &["e"], None), work(2, &["c", "d"], None)];
         let with_prs = || vec![work(1, &["a", "b"], None), work(2, &["c", "d"], None)];
 
         assert_eq!(older(no_pr(), &[], &["e"]), None);
-        assert_eq!(older(no_pr(), &[], &[]), Some(Phase::Review));
+        assert_eq!(older(no_pr(), &[], &[]), workflow("review"));
         assert_eq!(
             older(with_prs(), &["a", "b"], &["a", "b"]),
             Some(Phase::Done),
@@ -1028,14 +980,19 @@ mod tests {
             ..two_works(&["a", "b"])
         };
 
-        let facts = phase_facts(&state, &state.works[0], &[], &[], &[], false, false);
+        let facts = facts_of(&state, &state.works[0], &[], &[], &[]);
 
         assert_eq!(older_phase(&facts, Some(Phase::Done)), Some(Phase::Done));
     }
 
     #[test]
-    fn phase_uses_kebab_case_names() {
-        assert_eq!(serde_json::to_string(&Phase::PrDraft).unwrap(), r#""pr-draft""#);
-        assert_eq!(serde_json::from_str::<Phase>(r#""watching""#).unwrap(), Phase::Watching);
+    fn a_phase_is_its_name_in_the_state_files() {
+        for name in ["watching", "stopped", "done", "pr-draft"] {
+            let text = format!("\"{name}\"");
+            let phase: Phase = serde_json::from_str(&text).unwrap();
+
+            assert_eq!(matches!(phase, Phase::Workflow(_)), name == "pr-draft");
+            assert_eq!(serde_json::to_string(&phase).unwrap(), text);
+        }
     }
 }

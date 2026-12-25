@@ -10,7 +10,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RowEvent};
-use crate::core::kind::WorkKind;
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
 use crate::core::worktrees::WorktreeState;
@@ -62,7 +61,7 @@ pub enum Request {
         hub_mode: HubMode,
     },
     Kind {
-        kind: WorkKind,
+        kind: String,
     },
     /// A new work in the worktree of the folder.
     Work {
@@ -96,9 +95,9 @@ pub enum Request {
     View {
         key: String,
     },
+    SubmitAfterTurn(SubmitRequest),
     /// A file of the active work of the worktree of the folder.
     Artifact {
-        kind: String,
         target: String,
     },
 }
@@ -136,6 +135,17 @@ pub struct WatchRequest {
     pub events: Vec<EventKind>,
     #[serde(default)]
     pub hub_mode: HubMode,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubmitRequest {
+    pub pane: String,
+    /// The variables that identify the multiplexer of the client. The daemon can have the variables
+    /// of a different one.
+    pub multiplexer: BTreeMap<String, String>,
+    /// The name of an action of the integration, then optionally a space and one argument.
+    pub actions: Vec<String>,
+    pub prompt: String,
 }
 
 /// An event of one watch of a session, which can have more than one watch.

@@ -2,6 +2,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// `EPERM` is a live process of a different user, for example root. A PID of 0 or a PID that does
 /// not fit in `pid_t` is not a process: `kill` reads 0 and a negative `pid_t` as a process group.
@@ -58,6 +59,47 @@ pub fn spawn_detached(program: &Path, args: &[&str]) -> std::io::Result<()> {
         });
     }
     command.spawn().map(|_| ())
+}
+
+/// Kills the process group, unless `disarm` runs first.
+struct GroupKill(Option<libc::pid_t>);
+
+impl GroupKill {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for GroupKill {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            // SAFETY: kill with a negative PID sends the signal to the process group.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
+    }
+}
+
+/// The output of a command with no stdin, or none after the timeout. The command and its child
+/// processes stop at the timeout, and also when the caller drops the future.
+pub async fn output_of(
+    mut command: tokio::process::Command,
+    timeout: Duration,
+) -> std::io::Result<Option<std::process::Output>> {
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()?;
+    let group = GroupKill(child.id().and_then(|pid| libc::pid_t::try_from(pid).ok()));
+    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(output) => {
+            group.disarm();
+            output.map(Some)
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// Points stdout and stderr at the file. The descriptors change, so that the child processes that

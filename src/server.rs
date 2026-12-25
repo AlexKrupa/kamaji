@@ -196,14 +196,14 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 block_in_place(|| memory.store.views()).remove(&key)
             },
         },
-        Request::Artifact { kind, target } => {
+        Request::Artifact { target } => {
             match folder.as_deref().map(|folder| block_in_place(|| worktree_top(folder))) {
                 Some(Ok(top)) => {
                     let top = top.canonicalize().unwrap_or(top);
                     // The branch at the time of the write: the state can have the branch of
                     // before a checkout.
                     let branch = block_in_place(|| work_branch(&top));
-                    daemon.lock().await.store.add_artifact(&top, kind, target, branch);
+                    daemon.lock().await.store.add_artifact(&top, target, branch);
                     daemon.changed.notify_waiters();
                     Response::Ok
                 }
@@ -213,6 +213,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 },
             }
         }
+        Request::SubmitAfterTurn(request) => match daemon.submit_after_turn(request).await {
+            Ok(()) => Response::Ok,
+            Err(text) => Response::Error { text },
+        },
         Request::Route { key, number, action } => {
             daemon
                 .lock()
@@ -291,6 +295,7 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::Route { .. }
         | Request::Answer { .. }
         | Request::Artifact { .. }
+        | Request::SubmitAfterTurn(_)
         | Request::View { .. }
         | Request::Report { .. }
         | Request::DebugState

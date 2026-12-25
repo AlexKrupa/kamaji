@@ -41,6 +41,10 @@ start_failed() { # start_failed <action> <error>
   jq -nc --arg a "$1" --arg e "$2" --argjson t "$now" '{time: $t, type: "start-failed", slug: "app",
     key: "app", number: 5, action: $a, title: "Add retry banner to login", error: $e}'
 }
+submit_failed() { # submit_failed <error> <prompt file JSON>
+  jq -nc --arg e "$1" --argjson p "$2" --argjson t "$now" \
+    '{time: $t, type: "submit-failed", pane: "w1:p1", error: $e, prompt_file: $p}'
+}
 # notify <line>...: the output of notify.jq for one group.
 notify() {
   printf '%s\n' "$@" | jq -sc -f ../../../lib/notify/notify.jq
@@ -84,6 +88,11 @@ check "opened with a route that does not notify: no note" '' \
 check "start-failed" \
   '{"title":"Add retry banner to login","body":"Review agent did not start: An agent works on the branch","sound":"request"}' \
   "$(notify "$(start_failed review 'An agent works on the branch')")"
+check "submit-failed: the error and the file of the prompt" \
+  '{"title":"Prompt not submitted","body":"no new session. The prompt: /s/1.md","sound":"request"}' \
+  "$(notify "$(submit_failed 'no new session' '"/s/1.md"')")"
+check "submit-failed with no prompt: the error" 'no new session' \
+  "$(notify "$(submit_failed 'no new session' null)" | jq -r .body)"
 check "pull blocked: the reason" '["main","Pull blocked: the main worktree has changes in tracked files","request"]' \
   "$(notify "$(line r1 pull-blocked '' 'the main worktree has changes in tracked files' \
     '.event += {number: null, title: null, branch: "main"} | .sound = "request"')" \
@@ -151,7 +160,7 @@ check "sidebar: phase and problem kind tokens" '["spec","problem"]' \
   "$(sidebar '{"watches": [], "folders": {"wS": "/r/.wt/x"},
     "worktrees": {"/r/.wt/x": {"role": "mine", "work_kind": "problem", "phase": "spec",
       "progress": [3, 7]}}}' | jq -c '[.wS.watch_phase, .wS.watch_kind]')"
-check "sidebar: a change has no kind token" '' \
+check "sidebar: the kind token is any kind of the config" 'change' \
   "$(sidebar '{"watches": [], "folders": {"wS": "/r/.wt/x"},
     "worktrees": {"/r/.wt/x": {"work_kind": "change", "phase": "plan"}}}' | jq -r '.wS.watch_kind')"
 check "sidebar: conflict token" 1 \
@@ -254,11 +263,13 @@ check "pruned log: no repeat, new line read" \
   line r4 todo anna review_requested '.route = {action: "review", notify: true}' | with_id 4
   route 5 review | with_id 5
   start_failed review 'An agent works on the branch' | with_id 6
+  submit_failed 'no new session' null | with_id 7
 } >>"$watchd/events.jsonl"
 sweep
-check "event with a route, its route line, and a start-failed line: two notifications" \
+check "event with a route, its route line, a start-failed and a submit-failed line: three notifications" \
   'notification show Add retry banner to login --body Review agent started --sound request
-notification show Add retry banner to login --body Review agent did not start: An agent works on the branch --sound request' \
+notification show Add retry banner to login --body Review agent did not start: An agent works on the branch --sound request
+notification show Prompt not submitted --body no new session --sound request' \
   "$(notes)"
 
 client "$tmp/t" role mine

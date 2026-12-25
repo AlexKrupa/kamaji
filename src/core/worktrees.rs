@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::kind::WorkKind;
 use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Watch};
@@ -63,15 +62,14 @@ pub struct WorktreeState {
     /// The end of the last agent.
     #[serde(default)]
     pub stage: Option<Stage>,
-    /// The done and total tasks of the plan of the active work, from the `progress.sh` of the
-    /// workflow adapter.
+    /// The done and total tasks of the active work, only in the phase that commits start.
     #[serde(default)]
     pub progress: Option<(u32, u32)>,
     /// The status values of the last check of each author or review key, for the sidebar with no
     /// live agent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub status: BTreeMap<String, Vec<WorktreeStatus>>,
-    /// The files and URLs of the work that clients recorded.
+    /// The files of the works that clients recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<StoredArtifact>,
     /// The ended PRs of the work, in end order. They stay until the worktree has other work.
@@ -93,8 +91,9 @@ pub struct Work {
     /// The title of the ticket id of the first branch.
     #[serde(default)]
     pub ticket_title: Option<String>,
+    /// A kind of the config at the time of `watchd kind`.
     #[serde(default)]
-    pub kind: Option<WorkKind>,
+    pub kind: Option<String>,
     /// The last computed phase.
     #[serde(default)]
     pub phase: Option<Phase>,
@@ -398,7 +397,7 @@ impl WorktreeState {
     }
 
     /// With no work, it starts one with `first`.
-    pub fn set_kind(&mut self, kind: WorkKind, first: Option<String>, now: i64) {
+    pub fn set_kind(&mut self, kind: String, first: Option<String>, now: i64) {
         self.active_work_mut(first, now).kind = Some(kind);
     }
 
@@ -1261,25 +1260,25 @@ mod tests {
 
     #[test]
     fn the_shown_work_is_the_newest_open_work() {
-        let shown = |works: &[(&str, Option<Phase>)]| {
+        let shown = |works: &[(&str, Option<&str>)]| {
             let mut state = worktree("/w", &[], &[]);
             for (branch, phase) in works {
                 let first = Some(branch.to_string()).filter(|name| !name.is_empty());
                 state.start_work(first, None, 1);
-                state.works.last_mut().unwrap().phase = *phase;
+                state.works.last_mut().unwrap().phase = phase.map(|name| Phase::from(name.to_string()));
             }
             state.deleted_branches = strings(&["gone"]);
             state.shown_work().map(|work| work.id)
         };
-        let (done, watching) = (Some(Phase::Done), Some(Phase::Watching));
+        let (done, watching) = (Some("done"), Some("watching"));
 
         assert_eq!(shown(&[]), None);
         assert_eq!(shown(&[("a", watching), ("b", done)]), Some(1));
-        assert_eq!(shown(&[("a", watching), ("b", Some(Phase::Plan))]), Some(2));
+        assert_eq!(shown(&[("a", watching), ("b", Some("plan"))]), Some(2));
         assert_eq!(shown(&[("a", watching), ("", None)]), Some(2), "a new work");
         assert_eq!(shown(&[("a", watching), ("gone", None)]), Some(1), "no branch left");
         assert_eq!(shown(&[("a", done), ("b", done)]), Some(2));
-        assert_eq!(shown(&[("", Some(Phase::Spec)), ("b", done)]), Some(2));
+        assert_eq!(shown(&[("", Some("spec")), ("b", done)]), Some(2));
     }
 
     #[test]
@@ -1375,12 +1374,12 @@ mod tests {
     fn kind_with_no_work_starts_one_and_else_sets_the_active_work() {
         let mut state = worktree("/w", &[], &[]);
 
-        state.set_kind(WorkKind::Problem, Some("a".into()), 1);
+        state.set_kind("problem".into(), Some("a".into()), 1);
         state.start_work(Some("b".into()), None, 2);
-        state.set_kind(WorkKind::Change, Some("b".into()), 3);
+        state.set_kind("change".into(), Some("b".into()), 3);
 
-        let kinds: Vec<Option<WorkKind>> = state.works.iter().map(|work| work.kind).collect();
-        assert_eq!(kinds, [Some(WorkKind::Problem), Some(WorkKind::Change)]);
+        let kinds: Vec<Option<&str>> = state.works.iter().map(|work| work.kind.as_deref()).collect();
+        assert_eq!(kinds, [Some("problem"), Some("change")]);
         assert_eq!(work_branches(&state), [(1, strings(&["a"])), (2, strings(&["b"]))]);
     }
 

@@ -239,7 +239,7 @@ fn log_and_worktrees() -> &'static Checks {
         let run = kind(&w, &w.env.repo, &["foo"]);
         c.check(
             "kind rejects an unknown value",
-            "1 watchd: unknown kind: foo",
+            "1 watchd: unknown kind: foo. Kinds: change, problem, question",
             format!("{} {}", run.code, run.out),
         );
         herdr |= w.herdr_called();

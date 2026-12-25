@@ -9,7 +9,6 @@ use tokio::net::UnixStream;
 
 use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
-use crate::core::kind::WorkKind;
 use crate::core::role::Role;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode};
 use crate::daemon::store::Store;
@@ -17,9 +16,9 @@ use crate::forge::event::EventKind;
 use crate::forge::pr_number;
 use crate::key::{digits, repo_slug, watch_key, worktree_top};
 use crate::local::{git, repo_of, shared_refs};
-use crate::paths::{ClientDirs, StateDirs, session_id, workflow_folder};
+use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
-use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, WatchRequest, receive, send};
+use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, SubmitRequest, WatchRequest, receive, send};
 use crate::view::view_text;
 
 fn die(message: &str) -> i32 {
@@ -477,9 +476,20 @@ fn role_request(args: Vec<String>) -> Result<Request, String> {
 }
 
 pub async fn kind(args: Vec<String>) -> i32 {
-    match one_value::<WorkKind>(args, "kind") {
+    match known_kind(args) {
         Ok(kind) => ask_ok(&current_client(), &Request::Kind { kind }).await,
         Err(text) => die(&text),
+    }
+}
+
+fn known_kind(args: Vec<String>) -> Result<String, String> {
+    let kind = one_value::<String>(args, "kind")?;
+    let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
+    let kinds: Vec<&str> = config.kinds.0.keys().map(String::as_str).collect();
+    match (kinds.contains(&kind.as_str()), kinds.is_empty()) {
+        (true, _) => Ok(kind),
+        (false, false) => Err(format!("unknown kind: {kind}. Kinds: {}", kinds.join(", "))),
+        (false, true) => Err(format!("unknown kind: {kind}. The watchd config has no kinds")),
     }
 }
 
@@ -515,8 +525,8 @@ pub fn root() -> i32 {
     0
 }
 
-/// `config get KEY [--repo PATH]`: the merged value, one line for each item of a list of strings,
-/// or nothing for an unset key. It needs no daemon.
+/// `config get KEY [--repo PATH]`: the merged value, one line for each item of a list of strings or
+/// for each kind, or nothing for an unset key. It needs no daemon.
 pub fn config(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     match args.next().as_deref() {
@@ -547,7 +557,13 @@ pub fn config(args: Vec<String>) -> i32 {
         println!("{}", config.skills.resolve(name));
         return 0;
     }
-    if let Some(phase) = key.strip_prefix("phases.") {
+    if key == "kinds" {
+        for (kind, phases) in &config.kinds.0 {
+            println!("{kind} {}", phases.join(" "));
+        }
+        return 0;
+    }
+    if let Some(phase) = key.strip_prefix("phases.").filter(|phase| !phase.contains('.')) {
         return match phase_skill(&config, phase) {
             Ok(skill) => {
                 println!("{skill}");
@@ -573,32 +589,124 @@ pub fn config(args: Vec<String>) -> i32 {
     0
 }
 
-/// The skill of the config, else the skill of the adapter.
 fn phase_skill(config: &crate::config::Config, phase: &str) -> Result<String, String> {
-    if let Some(skill) = config.phases.0.get(phase) {
-        return Ok(config.skills.resolve(skill).to_string());
-    }
-    let path = workflow_folder().join(&config.workflow.adapter).join("phases.toml");
-    let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let phases: toml::Table = toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-    match phases.get(phase) {
-        Some(toml::Value::String(skill)) => Ok(config.skills.resolve(skill).to_string()),
-        _ => Err(format!(
-            "no skill for the phase {phase}: set phases.{phase} in the watchd config, because {} does not have it",
-            path.display()
+    let entry = config
+        .phases
+        .0
+        .get(phase)
+        .ok_or_else(|| format!("unknown phase: {phase}"))?;
+    match &entry.skill {
+        Some(skill) => Ok(config.skills.resolve(skill).to_string()),
+        None => Err(format!(
+            "no skill for the phase {phase}: set phases.{phase}.skill in the watchd config"
         )),
     }
 }
 
+/// `artifact PATH`, or `artifact --folders` for the folders below `artifacts.root`. A file in no such
+/// folder is not an artifact, and needs no daemon.
 pub async fn artifact(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
-    let (Some(kind), Some(target)) = (args.next(), args.next()) else {
-        return die("artifact needs a kind and a target");
+    let Some(target) = args.next() else {
+        return die("artifact needs a path");
     };
     if let Some(arg) = args.next() {
         return die(&format!("unexpected argument: {arg}"));
     }
-    ask_ok(&current_client(), &Request::Artifact { kind, target }).await
+    let folders = match crate::config::load(Path::new(".")) {
+        Ok(config) => config.artifact_folders(),
+        Err(error) => return die(&error.to_string()),
+    };
+    if target == "--folders" {
+        folders.names().for_each(|name| println!("{name}"));
+        return 0;
+    }
+    let target = match std::path::absolute(&target) {
+        Ok(path) => path.to_string_lossy().into_owned(),
+        Err(error) => return die(&format!("{target}: {error}")),
+    };
+    match folders.find(&target) {
+        Some(_) => ask_ok(&current_client(), &Request::Artifact { target }).await,
+        None => 0,
+    }
+}
+
+/// `artifacts-root [REPO_NAME]`. It needs no daemon and no repo.
+pub fn artifacts_root(args: Vec<String>) -> i32 {
+    let folder = || -> Result<PathBuf, String> {
+        let slug = match optional_value(args)? {
+            Some(name) => name,
+            None => repo_slug(Path::new("."))?,
+        };
+        let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
+        Ok(config.artifacts.folder_of(&slug))
+    };
+    match folder() {
+        Ok(folder) => {
+            println!("{}", folder.display());
+            0
+        }
+        Err(message) => die(&message),
+    }
+}
+
+/// `repo-name [FOLDER]`. It needs no daemon and no repo.
+pub fn repo_name(args: Vec<String>) -> i32 {
+    let folder = optional_value(args).map(|folder| folder.unwrap_or_else(|| ".".to_string()));
+    match folder.and_then(|folder| repo_slug(Path::new(&folder))) {
+        Ok(name) => {
+            println!("{name}");
+            0
+        }
+        Err(message) => die(&message),
+    }
+}
+
+fn optional_value(args: Vec<String>) -> Result<Option<String>, String> {
+    let mut args = args.into_iter();
+    let value = args.next();
+    match args.next() {
+        Some(arg) => Err(format!("unexpected argument: {arg}")),
+        None => Ok(value),
+    }
+}
+
+/// The variables that `bin/mux.sh` and its backends read to find the multiplexer and its session.
+const MULTIPLEXER: [&str; 4] = ["HERDR_ENV", "HERDR_SOCKET_PATH", "REX_SESSION", "REX_BIN_DIR"];
+
+/// `submit-after-turn PANE [--clear TITLE] [ACTION]...`, with the prompt on stdin.
+pub async fn submit_after_turn(args: Vec<String>) -> i32 {
+    let mut args = args.into_iter().peekable();
+    let Some(pane) = args.next().filter(|pane| !pane.is_empty()) else {
+        return die("submit-after-turn needs a pane");
+    };
+    let mut clear = None;
+    if args.next_if(|arg| arg == "--clear").is_some() {
+        match args.next().filter(|title| !title.is_empty()) {
+            Some(title) => clear = Some(format!("clear {title}")),
+            None => return die("--clear needs a title"),
+        }
+    }
+    let actions: Vec<String> = args.collect();
+    let mut prompt = String::new();
+    if let Err(error) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt) {
+        return die(&format!("submit-after-turn: could not read the prompt: {error}"));
+    }
+    let prompt = prompt.trim_end_matches('\n').to_string();
+    if prompt.is_empty() && actions.is_empty() {
+        return die("submit-after-turn needs a prompt on stdin or an action");
+    }
+    let multiplexer = MULTIPLEXER
+        .iter()
+        .filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?)))
+        .collect();
+    let request = Request::SubmitAfterTurn(SubmitRequest {
+        pane,
+        multiplexer,
+        actions: clear.into_iter().chain(actions).collect(),
+        prompt,
+    });
+    ask_ok(&current_client(), &request).await
 }
 
 pub async fn route(args: Vec<String>) -> i32 {

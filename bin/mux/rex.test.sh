@@ -40,54 +40,17 @@ operation() {
 
 operation pane-current "" "b1" '{}' -- pane-current
 
-operation "pane-cwd with a foreground process" "rex block call -b b1 process" "/repo/wt" \
-  '{"foreground":{"name":"claude","cwd":"/repo/wt"}}' -- pane-cwd b1
-
-operation "pane-cwd with no foreground cwd decodes the reported directory" \
-  "rex block call -b b1 process
-rex block call -b b1 pwd" "/my repo/50%" \
-  '{"foreground":null,"pwd":"file://host.local/my%20repo/50%25"}' -- pane-cwd b1
-
-operation "tab-split" "rex split -b b1 --split right --cwd /r --focus=true --json" \
-  "b2" '{"anchor_id":"b1","block_ids":["b2"]}' -- tab-split b1 /r --focus
-
-operation "tab-split --run runs the command in the shell of the new pane" \
-  "rex split -b b1 --split right --cwd /r --focus=true --json
-rex block call -b b2 pwd
-rex send -b b2 exec tuicr
-rex send-key -b b2 enter" "b2" '{"block_ids":["b2"],"pwd":"file://host/r"}' \
-  -- tab-split b1 /r --focus --run "exec tuicr"
-
 operation pane-run "rex block call -b b1 pwd
 rex send -b b1 echo 'a b'
 rex send-key -b b1 enter" "" '{"pwd":"file://host/repo"}' -- pane-run b1 "echo 'a b'"
 
-operation "pane-send with no wait for a shell" "rex send -b b1 :e
-rex send-key -b b1 enter" "" '{}' -- pane-send b1 :e
-
 operation pane-read "rex capture -b b1 --trim --unwrap" $'c\nd' $'a\nb\nc\nd' -- pane-read b1 2
-
-operation "pane-zoom on" "rex zoom -b b1 --on" "" '{}' -- pane-zoom b1 on
-
-operation "pane-zoom off" "rex zoom -b b1 --off" "" '{}' -- pane-zoom b1 off
 
 operation workspace-first-pane "rex session inspect s2 --json" "b5" \
   '{"windows":[{"layers":[{"blocks":[{"block_id":"b5"},{"block_id":"b6"}]}]},{"layers":[{"blocks":[{"block_id":"b7"}]}]}]}' \
   -- workspace-first-pane s2
 
-operation workspace-label "rex session inspect s2 --json" "repo/feat" '{"label":"repo/feat"}' \
-  -- workspace-label s2
-
-operation workspace-rename "rex session rename s2 repo/AB-1 feat" "" '{}' \
-  -- workspace-rename s2 "repo/AB-1 feat"
-
 operation workspace-close "rex session kill s2" "" '{}' -- workspace-close s2
-
-# The notification goes to the terminal, so `script` gives the script a terminal. The terminal
-# also echoes the end of stdin.
-out=$(script -q /dev/null "$script" notify "Title" $'the\tbody\nline' </dev/null \
-  | perl -0ne 'print $1 if /(\e\]9;[^\a]*\a)/')
-check "notify: OSC 9 with title and body on the terminal" $'\e]9;Title: the body line\a' "$out"
 
 for name in pane-teleport; do
   : >"$MOCK_LOG"
@@ -97,7 +60,7 @@ for name in pane-teleport; do
   check "$name: no rex call" "" "$(cat "$MOCK_LOG")"
 done
 
-err=$(MOCK_FAIL=1 "$script" workspace-label s2 2>&1 >/dev/null); code=$?
+err=$(MOCK_FAIL=1 "$script" workspace-first-pane s2 2>&1 >/dev/null); code=$?
 check "a failed rex call: exit 1" 1 "$code"
 check "a failed rex call: rex stderr" 'Error: block target "b9" not found' "$err"
 
@@ -145,8 +108,8 @@ reset_mock() { rm -f "$mock"/*; : >"$MOCK_LOG"; }
 # With REX_SESSION, the rex CLI finds only the blocks of that session. A new worktree session is
 # another session.
 reset_mock
-err=$(MOCK_SESSION_SCOPE=1 "$script" pane-zoom b9 on 2>&1); code=$?
-check "an operation reaches a block of another session than REX_SESSION" "0 " "$code $err"
+err=$(MOCK_SESSION_SCOPE=1 "$script" pane-read b9 1 2>&1); code=$?
+check "an operation reaches a block of another session than REX_SESSION" "0 {}" "$code $err"
 
 reset_mock
 status idle >"$mock/b1.program_status"

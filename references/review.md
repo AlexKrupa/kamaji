@@ -6,9 +6,6 @@ starts the watch when the work has an open PR, also before or during the review.
 The last reviewed head is the PR head of the review of this session, as the session's skill tells,
 or the `new_head` of the last push that you reviewed.
 
-Paths that start with `../` are relative to the folder of this file. Run a script with its absolute
-path.
-
 ## Constraints
 
 The constraints of the session's skill also apply during the watch.
@@ -53,15 +50,16 @@ Handle a `pushed` event first. Then the other events read the new code.
 ## Pushes
 
 1. If `git cat-file -e <new_head>` fails, run `git fetch <remote> <source_branch> <target_branch>`.
-   Do not use `../bin/fetch-gitlab-mr.sh fetch`. After a force push, it stops. Do not move the local
+   Do not use `watchd pr fetch`. After a force push, it stops. Do not move the local
    branch: the daemon moves it.
 2. If `new_head` is the last reviewed head, you reviewed this push already. Put its row in `agent`.
    Stop here.
-3. Run `../bin/git-interdiff.sh <old_base> <old_head> <new_base> <new_head>`.
-   - If it exits `1` with `unknown commit`, the old version is not in the local repo. Put it under
-     Needs you, and propose a full review of the PR. Stop here.
-   - If the output is empty, put "Rebased, no content change." under Info. Stop here.
-4. Review only the lines of the output. Read the files at `new_head` with
+3. Compare the old version of the PR (`old_base`, `old_head`) with the new version (`new_base`,
+   `new_head`), as the session's skill tells.
+   - If the old version is not in the local repo, put it under Needs you, and propose a full review
+     of the PR. Stop here.
+   - If the content did not change, put "Rebased, no content change." under Info. Stop here.
+4. Review only the lines of the comparison. Read the files at `new_head` with
    `git show <new_head>:<path>`, because the working tree can have the old version. Grade the
    findings as the session's skill tells. Do not review the full PR again.
 5. Update the review file in place, in the format for a next round, as the session's skill tells.

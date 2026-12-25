@@ -32,19 +32,20 @@ line() { # line <kind> <actor> <detail>: one event line of the log
   jq -nc --argjson t "$now" '{time: $t, type: "start-failed", slug: "app", key: "app",
     number: 61, action: "review", title: "Update foo", error: "An agent works on the branch"}'
   echo '{"type":"stopped","title":"Hub","error":"auth failed"}'
+  echo '{"type":"submit-failed","pane":"b1","error":"no new session","prompt_file":"/s/1.md"}'
 } | jq -c -s 'to_entries[] | if .value.type == "sidebar" then .value else .value + {id: .key} end' \
   >"$tmp/lines"
-# Written while the pane had no connection: only `follow --after 6` gives it.
-line comment carol 'Missed?' | jq -c '. + {id: 7}' >"$tmp/missed"
+# Written while the pane had no connection: only `follow --after 7` gives it.
+line comment carol 'Missed?' | jq -c '. + {id: 8}' >"$tmp/missed"
 
 # Fake watchd: logs each call. The first `follow` prints the lines and ends, as the follow of a
-# daemon that restarts. A later `follow --after 6` prints the missed line.
+# daemon that restarts. A later `follow --after 7` prints the missed line.
 cat >"$tmp/watchd" <<'EOF'
 #!/bin/sh
 [ "$1" = follow ] || exit 2
 echo "$*" >>"$MOCK_CALLS"
 if [ ! -e "$MOCK_DONE" ]; then cat "$MOCK_LINES"; : >"$MOCK_DONE"; exit 0; fi
-if [ "$*" = "follow --after 6" ]; then cat "$MOCK_MISSED"; fi
+if [ "$*" = "follow --after 7" ]; then cat "$MOCK_MISSED"; fi
 exec sleep 30
 EOF
 chmod +x "$tmp/watchd"
@@ -52,19 +53,20 @@ chmod +x "$tmp/watchd"
 HOME=$tmp WATCHD=$tmp/watchd MOCK_LINES=$tmp/lines MOCK_MISSED=$tmp/missed MOCK_DONE=$tmp/done \
   MOCK_CALLS=$tmp/calls "$here/watchd.sh" >"$tmp/out" 2>&1 &
 pid=$!
-for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 6 ] && break; sleep 0.1; done
+for _ in $(seq 50); do [ "$(grep -c $'\a' "$tmp/out")" -ge 7 ] && break; sleep 0.1; done
 
-check "one OSC 9 notification for each event and start-failed line, none for the route line, the missed line after the reconnect" \
+check "one OSC 9 notification for each event, start-failed, and submit-failed line, none for the route line, the missed line after the reconnect" \
   "$(printf '%s\n' \
     $'\e]9;Add retry banner: @bob commented: "Can we reuse?"\a' \
     $'\e]9;Add retry banner: @anna approved\a' \
     $'\e]9;Update foo: Review agent started\a' \
     $'\e]9;Update foo: Review agent did not start: An agent works on the branch\a' \
     $'\e]9;Hub: Watch stopped: auth failed\a' \
+    $'\e]9;Prompt not submitted: no new session. The prompt: /s/1.md\a' \
     $'\e]9;Add retry banner: @carol commented: "Missed?"\a')" \
   "$(grep -o $'\e\\][^\a]*\a' "$tmp/out")"
 check "after the daemon closes the socket, the pane follows after the last id" \
   "follow
-follow --after 6" "$(cat "$tmp/calls")"
+follow --after 7" "$(cat "$tmp/calls")"
 
 exit $fail

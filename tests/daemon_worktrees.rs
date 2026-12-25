@@ -1124,45 +1124,142 @@ fn local_round_keeps_a_role_set_during_the_round() {
 }
 
 #[test]
-fn progress_of_a_plan_comes_from_the_adapter_run_in_the_worktree() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn progress_of_a_plan_comes_from_the_patterns_of_the_phase() {
     let w = Watchd::new();
     let wt = stacked_worktree(&w);
-    let adapter = w.workflow().join("superpowers");
-    std::fs::create_dir_all(&adapter).unwrap();
-    let script = adapter.join("progress.sh");
-    let text = "#!/bin/sh\npwd -P >\"$(dirname \"$0\")/cwd\"\necho \"$1\" >\"$(dirname \"$0\")/plan\"\necho '2 5'\n";
-    std::fs::write(&script, text).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let plan = w.env.dir.join("plan.md");
-    std::fs::write(&plan, "### Task 1\n").unwrap();
+    let plan = "### Task 1: A\n\n**Status:** done\n\n### Task 2: B\n\n**Blocked by:** 1 **Status:** done\n\n\
+        ### Task 3: C\n\n**Status:** todo\n";
+    let plan = w.env.write_artifact("plans/plan.md", plan);
+    w.client_in(&wt, &["kind", "change"]);
 
-    let run = w.client_in(&wt, &["artifact", "plan", plan.to_str().unwrap()]);
-    wait_for(5, || w.worktree_state(&wt)["progress"] == json!([2, 5]));
+    let run = w.client_in(&wt, &["artifact", &plan]);
+    wait_for(5, || w.worktree_state(&wt)["progress"] == json!([2, 3]));
 
     assert_eq!(run.code, 0, "{}", run.err);
     let state = w.worktree_state(&wt);
     assert_eq!(
         (state["progress"].clone(), state["works"][0]["phase"].clone()),
-        (json!([2, 5]), json!("implement")),
+        (json!([2, 3]), json!("implement")),
         "{state}"
     );
-    let read = |name: &str| std::fs::read_to_string(adapter.join(name)).unwrap_or_default();
-    assert_eq!(read("cwd").trim_end(), wt.to_str().unwrap());
-    assert_eq!(read("plan").trim_end(), plan.to_str().unwrap());
+}
+
+#[test]
+fn phases_have_the_names_and_files_of_the_config() {
+    let w = Watchd::new();
+    w.env.write_config_without_workflow(
+        "[kinds]\nfeature = [\"think\", \"build\"]\n\n[phases.think]\nfolder = \"thoughts\"\n\n\
+         [phases.build]\nstarts_on = \"commit\"\n",
+    );
+    let wt = stacked_worktree(&w);
+    w.env.git(&wt, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+    w.env.commit(&wt, "own");
+    let phase = |expected: Value| {
+        wait_for(5, || w.worktree_state(&wt)["works"][0]["phase"] == expected);
+        w.worktree_state(&wt)["works"][0]["phase"].clone()
+    };
+
+    let unknown = w.client_in(&wt, &["kind", "change"]);
+    let known = w.client_in(&wt, &["kind", "feature"]);
+    let committed = phase(json!("build"));
+    let thought = w.env.write_artifact("thoughts/t.md", "# T\n");
+    // Newer than the commits of the worktree.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::open(&thought).unwrap().set_modified(later).unwrap();
+    w.client_in(&wt, &["artifact", &thought]);
+    let thinking = phase(json!("think"));
+
+    assert_eq!(
+        (unknown.code, unknown.err.as_str()),
+        (1, "watchd: unknown kind: change. Kinds: feature")
+    );
+    assert_eq!(known.code, 0, "{}", known.err);
+    assert_eq!((committed, thinking), (json!("build"), json!("think")));
+}
+
+#[test]
+fn a_state_file_with_artifact_kinds_loads_with_its_phase_and_kind() {
+    let w = Watchd::new();
+    let wt = stacked_worktree(&w);
+    let draft = w.env.write_artifact("prs/d.md", "# Draft title\n");
+    let gone = w.env.artifact_path("specs/gone.md");
+    let state = json!({"version": 5, "path": wt, "repo": w.env.repo, "branch": "b", "key": "", "stack": [], "prs": [],
+    "works": [
+        {"id": 1, "started_at": 1, "branches": ["merged"], "kind": "problem", "phase": "done"},
+        {"id": 2, "started_at": 2, "branches": ["deleted"], "kind": null, "phase": null},
+        {"id": 3, "started_at": 3, "branches": ["b"], "kind": "change", "phase": "pr-draft"},
+    ],
+    "artifacts": [
+        {"kind": "spec", "target": gone, "work": 1, "branch": null},
+        {"kind": "review", "target": gone, "work": 2, "branch": null},
+        {"kind": "PR draft", "target": draft, "work": 3, "branch": "b"},
+    ],
+    "ended_branches": ["merged"]});
+    w.write_state("repos.json", &json!({"version": 5, "repos": [w.env.repo]}).to_string());
+    w.write_state(&format!("worktrees/{}.json", support::hash12(&wt)), &state.to_string());
+
+    let follow = w.follower(&w.env.dir);
+    let cleaned = wait_for(5, || {
+        w.worktree_state(&wt)["artifacts"]
+            .as_array()
+            .is_some_and(|list| list.len() == 2)
+    });
+    w.local_rounds(2);
+
+    let state = w.worktree_state(&wt);
+    assert!(cleaned, "the missing file of the ended work leaves: {state}");
+    let works: Vec<_> = state["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|work| (work["id"].clone(), work["kind"].clone(), work["phase"].clone()))
+        .collect();
+    assert_eq!(
+        works[works.len() - 1],
+        (json!(3), json!("change"), json!("pr-draft")),
+        "{state}"
+    );
+    let owners = [&state["artifacts"][0]["work"], &state["artifacts"][1]["work"]];
+    assert_eq!(
+        owners,
+        [2, 3],
+        "a work with a deleted branch and no PR did not end: {state}"
+    );
+    end(follow);
+}
+
+#[test]
+fn a_config_with_no_workflow_gives_no_phase_and_no_files() {
+    let w = Watchd::new();
+    w.env.write_config_without_workflow("");
+    let wt = stacked_worktree(&w);
+    let spec = w.env.write_artifact("specs/s.md", "# S\n");
+
+    let kind = w.client_in(&wt, &["kind", "change"]);
+    let recorded = w.client_in(&wt, &["artifact", &spec]);
+    w.client_in(&wt, &["work", "--title", "T"]);
+    w.local_rounds(2);
+
+    assert_eq!(
+        (kind.code, kind.err.as_str()),
+        (1, "watchd: unknown kind: change. The watchd config has no kinds")
+    );
+    assert_eq!(recorded.code, 0, "{}", recorded.err);
+    let state = w.worktree_state(&wt);
+    assert_eq!(state["works"][0]["phase"], Value::Null, "{state}");
+    assert!(state["artifacts"].as_array().is_none_or(Vec::is_empty), "{state}");
 }
 
 #[test]
 fn a_review_recorded_before_its_file_exists_counts_after_the_write() {
     let w = Watchd::new();
     let wt = stacked_worktree(&w);
-    let review = w.env.dir.join("review.md");
+    let review = w.env.artifact_path("reviews/r.md");
 
-    let run = w.client_in(&wt, &["artifact", "review", review.to_str().unwrap()]);
+    let run = w.client_in(&wt, &["artifact", review.to_str().unwrap()]);
     w.local_rounds(2);
     let before = w.worktree_state(&wt)["works"][0]["phase"].clone();
-    std::fs::write(&review, "# Review\n").unwrap();
+    w.env.write_artifact("reviews/r.md", "# Review\n");
     let reviewed = wait_for(5, || w.worktree_state(&wt)["works"][0]["phase"] == "review");
 
     assert_eq!(run.code, 0, "{}", run.err);
@@ -1174,9 +1271,8 @@ fn a_review_recorded_before_its_file_exists_counts_after_the_write() {
 fn a_work_whose_branch_is_deleted_with_no_pr_loses_its_phase() {
     let w = Watchd::new();
     let wt = stacked_worktree(&w);
-    let review = w.env.dir.join("review.md");
-    std::fs::write(&review, "# Review\n").unwrap();
-    let run = w.client_in(&wt, &["artifact", "review", review.to_str().unwrap()]);
+    let review = w.env.write_artifact("reviews/r.md", "# Review\n");
+    let run = w.client_in(&wt, &["artifact", &review]);
     let reviewed = wait_for(5, || w.worktree_state(&wt)["works"][0]["phase"] == "review");
     w.env.git(&wt, &["checkout", "-q", "--detach"]);
     w.local_rounds(2);

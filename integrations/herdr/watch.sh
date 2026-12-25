@@ -34,10 +34,11 @@ last_id() {
 }
 
 # in: the new log lines. out: the groups in log order. A group is one stopped line, one start-failed
-# line, or the events of one PR in one forge round. The route lines are in no group.
+# line, one submit-failed line, or the events of one PR in one forge round. The route lines are in no
+# group.
 GROUPS_PROGRAM='
   to_entries
-  | [.[] | select(.value.type | IN("stopped", "start-failed")) | {index: .key, lines: [.value]}]
+  | [.[] | select(.value.type | IN("stopped", "start-failed", "submit-failed")) | {index: .key, lines: [.value]}]
     + ([.[] | select(.value.type == "event")]
       | group_by([.value.round, .value.event.number])
       | map({index: .[0].key, lines: map(.value)}))
