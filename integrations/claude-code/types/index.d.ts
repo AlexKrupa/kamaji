@@ -3,13 +3,11 @@ export type View = {
   key: string
   path: string
   hub: boolean
-  /** The path is the main worktree of the repo. */
   main: boolean
   /** The session of the watch of `key`, or `null` with no watch. */
   session: string | null
   /** The ticket that all branches of the view share. */
   ticket: Ticket | null
-  /** The open branches of the git-spice stack. */
   stack_count: number
   /** Oldest first. */
   works: Work[]

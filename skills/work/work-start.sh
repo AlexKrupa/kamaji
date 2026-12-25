@@ -340,7 +340,6 @@ track() {
     || fail "git-spice branch track failed"
 }
 
-# Moves the local branch to the origin tip, also in its worktree with no local changes.
 reset_branch() {
   local checkout
   checkout=$(worktree_of "$branch")
@@ -441,18 +440,16 @@ if [[ -n ${NONO_CAP_FILE:-} ]]; then
 else
   start=("$bin/mux.sh" agent-start "$pane" "$name" "$harness" -- "${start_args[@]}")
 fi
-# The shell of a new pane needs some time to show its prompt.
+# The shell of a new pane needs some time to show its prompt: exit 5 until then.
 started=""
 for _ in {1..30}; do
   code=0
   out=$("${start[@]}" 2>&1) || code=$?
   if ((code == 0)); then started=1; break; fi
-  # Exit 5: the pane is busy.
   ((code == 5)) || break
   sleep 1
 done
 if [[ -z $started ]]; then
-  # Exit 6: the agent is not ready.
   if ((code == 6)); then
     echo "work-start: agent not ready in pane $pane (branch $branch stays)" >&2
     exit 4

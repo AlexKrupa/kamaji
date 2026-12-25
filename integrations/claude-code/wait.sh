@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: wait.sh <hook-input.json
-# Runs as a Claude Code hook (SessionStart and Stop, with asyncRewake). Runs
+# Runs as a Claude Code hook (SessionStart, Stop, and StopFailure, with asyncRewake). Runs
 #   kamaji wait --session "$CLAUDE_CODE_SESSION_ID" --harness-pid "$CLAUDE_PID"
 # and wakes Claude when kamaji gives events or an error. The binary is
 # ${KAMAJI:-$HOME/.local/bin/kamaji}: the hook gets the PATH of Claude Code, not of the Bash tool.

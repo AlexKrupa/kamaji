@@ -70,7 +70,6 @@ function stack(): View {
   }
 }
 
-/** The view with its one work changed. */
 function withWork(view: View, change: Partial<View['works'][number]>): View {
   return { ...view, works: [{ ...view.works[0]!, ...change }] }
 }

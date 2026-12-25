@@ -106,7 +106,6 @@ check "stopped" \
   "$(notify '{"time": 1000, "type": "stopped", "slug": "app", "key": "app", "role": "hub",
     "title": null, "error": "kamaji: HTTP 403 on todos"}')"
 
-# sidebar <input>: the output of sidebar.jq.
 sidebar() { jq -c -f ../sidebar.jq <<<"$1"; }
 check "sidebar: live review with no role" \
   '{"wR":{"watch_role":"theirs","watch_phase":"watching","watch_status":"unaddressed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \

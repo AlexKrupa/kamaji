@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The notifications, the sidebar values, and the worktree order of the daemon `kamaji`. This
-# file is transport only: it reads the lines of `kamaji follow` and makes the herdr calls. The
-# decisions are in sidebar.jq, order.jq, and the notify.jq that the Rex watch pane also uses. The
-# jq files are pure.
+# The notifications, the sidebar values, and the worktree order of the daemon `kamaji`. This file
+# only reads the lines of `kamaji follow` and makes the herdr calls. The decisions are in
+# sidebar.jq, order.jq, and the notify.jq that the Rex watch pane also uses.
 #
 # Usage: watch.sh sweep     one pass: the lines after the last id, then exit
 #        watch.sh watch     follow the daemon, and connect again when it closes the socket

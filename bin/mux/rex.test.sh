@@ -263,7 +263,7 @@ out=$(env -u REX_BLOCK MUX_PANE=b7 "$script" pane-current 2>&1)
 check "pane-current with MUX_PANE and no REX_BLOCK" b7 "$out"
 
 
-# Worktree operations, with a real git repo. The repo name is the folder name of the main worktree.
+# With a real git repo. The repo name is the folder name of the main worktree.
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null MUX_WORKTREE_ROOT=$tmp/worktrees
 repo=$tmp/my-repo
 git init -q -b main "$repo"

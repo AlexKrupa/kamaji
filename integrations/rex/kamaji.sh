@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Usage: kamaji.sh
-# The Rex watch pane. Follows the daemon `kamaji` and prints an OSC 9 notification for each
-# event, `stopped`, `start-failed`, and `submit-failed` line of its log, with the notification rules
-# that the herdr `kamaji` plugin also uses. Rex shows OSC 9 as a macOS notification. The pane also prints each
-# notification as a plain line. When the daemon closes the socket, the pane connects again and gets
-# the log lines after the last one that it read.
+# The Rex watch pane. Prints an OSC 9 notification, which Rex shows as a macOS notification, and a
+# plain line for each event, `stopped`, `start-failed`, and `submit-failed` line of the daemon log.
+# The herdr `kamaji` plugin uses the same notification rules. When the daemon closes the socket, the
+# pane connects again and gets the log lines after the last one that it read.
 set -u
 
 notify_dir=$(dirname "$0")/../../lib/notify

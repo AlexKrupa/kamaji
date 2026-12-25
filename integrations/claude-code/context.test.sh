@@ -12,7 +12,6 @@ check() {
   else printf 'FAIL %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3"; fail=1; fi
 }
 
-# has <text> <part>: prints yes if the text has the part.
 has() { [[ $1 == *"$2"* ]] && echo yes || echo no; }
 
 # Fake kamaji: logs its arguments, then answers from FAKE_OUT (stdout), FAKE_ERR (stderr),

@@ -12,7 +12,7 @@ check() {
   else printf 'FAIL %s\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3"; fail=1; fi
 }
 
-# Runs the adapter. Sets $out, $err, and $code.
+# Sets $out, $err, and $code.
 run() {
   out=$("$script" "$@" 2>"$tmp/err"); code=$?
   err=$(cat "$tmp/err")

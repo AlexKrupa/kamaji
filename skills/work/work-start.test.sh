@@ -220,7 +220,6 @@ side_calls() {
 }
 
 
-# Mode.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 run '' mode
@@ -231,7 +230,6 @@ mkdir -p "$d/no-repo"
 cwd="$d/no-repo" run '' mode
 check "mode: outside a git repo is here" here "$out"
 
-# New mode, default base: main after a fast-forward.
 fresh_repo
 run 'ABC-0 fix the typo' ABC-0 'Fix README typo!' --placeholder ABC-0
 check "new: exit 0" 0 "$code"
@@ -264,7 +262,6 @@ check "new: sets the role mine in the new worktree" "kamaji work
 kamaji role mine $tmp/wt-path" \
   "$(grep '^kamaji' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
-# New mode, default base: a trunk that is not main.
 fresh_repo dev/x
 run 'ABC-0 fix it' ABC-0 'Fix it'
 check "trunk dev/x: exit 0" 0 "$code"
@@ -275,7 +272,6 @@ check "trunk dev/x: base and tracked" "dev/x true" \
 check "trunk dev/x: git-spice base" \
   "git-spice -C $work branch track ABC-0/fix-it --base dev/x" "$(grep '^git-spice' "$MOCK_LOG")"
 
-# New mode with no ticket id: the slug text is the only positional argument.
 fresh_repo
 run 'fix the typo' 'Fix README typo'
 check "no ticket: exit 0" 0 "$code"
@@ -301,7 +297,6 @@ check "flags: session name with the ticket and agent flags passed" \
 check "flags: prompt arrives with no changes" $'ABC-7\n\nFix `x` in "$HOME" dir\n'"$classify_line" \
   "$(cat "$MOCK_PROMPT")"
 
-# In a nono sandbox, start-fake starts the agent, and --effort is the only agent flag.
 fresh_repo
 NONO_CAP_FILE="$tmp/cap" run p ABC-7 'Add it' -- --effort high
 check "sandbox flags: exit 0" 0 "$code"
@@ -322,7 +317,6 @@ check "sandbox model: error names the flags" \
 --effort high" "$err"
 check "sandbox model: no branch" no "$(has_branch ABC-7/add-it)"
 
-# Long slug text.
 fresh_repo
 run p ABC-8 'Implement the new payment provider integration for checkout'
 check "long: slug cut at a word end" "ABC-8/implement-the-new-payment-provider" \
@@ -330,7 +324,6 @@ check "long: slug cut at a word end" "ABC-8/implement-the-new-payment-provider" 
 check "long: agent name cut at a word end, with the pane id" "abc-8-implement-the-new-wt-p1" \
   "$(jq -r .agent <<<"$out")"
 
-# Bad input.
 fresh_repo
 run p ABC-9 '!!!'
 check "no slug: exit 1" 1 "$code"
@@ -338,14 +331,12 @@ run '' ABC-9 'typo'
 check "no prompt: exit 1" 1 "$code"
 check "bad input: no herdr call" "" "$(side_calls)"
 
-# Branch exists.
 fresh_repo
 run p ABC-0 'typo'
 run p ABC-0 'typo'
 check "exists: exit 1" 1 "$code"
 check "exists: message names the branch" "work-start: branch exists: ABC-0/typo" "$err"
 
-# No git-spice setup.
 fresh_repo
 git -C "$work" update-ref -d refs/spice/data
 run p ABC-0 'typo'
@@ -355,7 +346,6 @@ check "no git-spice: git-spice is set up, then tracks the branch" \
 git-spice -C $work branch track ABC-0/typo --base main" \
   "$(grep '^git-spice' "$MOCK_LOG")"
 
-# main diverged from origin/main.
 fresh_repo
 git -C "$work" commit -q --allow-empty -m local
 before=$(git -C "$work" rev-parse main)
@@ -365,7 +355,6 @@ check "diverged: main unchanged" "$before" "$(git -C "$work" rev-parse main)"
 check "diverged: no branch" no "$(has_branch ABC-0/typo)"
 check "diverged: no herdr call" "" "$(side_calls)"
 
-# Untracked file in the main worktree.
 fresh_repo
 echo notes >"$work/notes.txt"
 run p ABC-0 'typo'
@@ -385,20 +374,17 @@ check "remote base: main not moved" "$before" "$(git -C "$work" rev-parse main)"
 check "remote base: branch starts at origin/main" \
   "$(git -C "$work" rev-parse origin/main)" "$(git -C "$work" rev-parse ABC-0/typo)"
 
-# Local base: not permitted in new mode.
 fresh_repo
 git -C "$work" branch ABC-0/first
 run p ABC-0 'second' --base ABC-0/first
 check "local base: exit 1" 1 "$code"
 check "local base: no branch" no "$(has_branch ABC-0/second)"
 
-# Base does not exist.
 fresh_repo
 run p ABC-0 'typo' --base origin/nope
 check "no base: exit 1" 1 "$code"
 check "no base: no branch" no "$(has_branch ABC-0/typo)"
 
-# git-spice track fails.
 fresh_repo
 MOCK_SPICE_FAIL=1 run p ABC-0 'typo'
 check "track fails: exit 1" 1 "$code"
@@ -406,7 +392,6 @@ check "track fails: branch stays" yes "$(has_branch ABC-0/typo)"
 check "track fails: message names the step" \
   "work-start: git-spice branch track failed (branch ABC-0/typo stays)" "$err"
 
-# Agent not ready.
 fresh_repo
 MOCK_START_FAIL='{"error":{"code":"agent_not_ready"}}' run p ABC-0 'typo'
 check "not ready: exit 4" 4 "$code"
@@ -414,14 +399,12 @@ check "not ready: message has the pane id" \
   "work-start: agent not ready in pane wT:p1 (branch ABC-0/typo stays)" "$err"
 check "not ready: no prompt" "" "$(grep '^herdr agent prompt' "$MOCK_LOG")"
 
-# The new pane is not at its shell prompt yet.
 fresh_repo
 MOCK_START_BUSY=2 run p ABC-0 'typo'
 check "pane busy: exit 0 after retries" 0 "$code"
 check "pane busy: three start calls" 3 "$(grep -c '^herdr agent start' "$MOCK_LOG")"
 check "pane busy: prompt" $'p\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 
-# Other start failure.
 fresh_repo
 MOCK_START_FAIL='boom' run p ABC-0 'typo'
 check "start fails: exit 1" 1 "$code"
@@ -467,7 +450,6 @@ check "stack, submit fails: exit 1" 1 "$code"
 check "stack, submit fails: the errors" "kamaji: no agent in pane wL:p1
 work-start: the prompt is not submitted (branch ABC-2/second-part stays)" "$err"
 
-# Stack tops above the current branch.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_SPICE_LOG='{"name":"ABC-1/old","current":true}' cwd="$d/linked" run '' tops
@@ -482,7 +464,6 @@ check "tops: each top of the upstack" $'ABC-1/b\nABC-1/d' "$out"
 check "tops: no change request lookup" \
   "git-spice log short --json --no-cr-status --no-cr-comments" "$(tail -n1 "$MOCK_LOG")"
 
-# Stack mode on a top branch of the stack.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 git -C "$work" branch -q ABC-1/top ABC-1/old
@@ -498,7 +479,6 @@ check "stack --onto: stack line" \
   "- Branch \`ABC-2/second-part\` is stacked on \`ABC-1/top\` (git-spice). Compare against \
 \`ABC-1/top\`, not trunk." "$(sed -n 10p "$MOCK_SUBMIT")"
 
-# Stack mode: session, PR from the caller, related files, summary.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 ai="$tmp/home$n/.ai/work"
@@ -526,7 +506,6 @@ Done: foo.
 Open: bar." "$(cat "$MOCK_SUBMIT" | tail -n +5)"
 check "stack handoff: no PR lookup with --pr" "" "$(grep '^pr show' "$MOCK_LOG")"
 
-# Stack mode: PR from kamaji, no related files.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_PR='{"iid":7,"web_url":"https://gl/x/-/merge_requests/7"}' HOME="$tmp/home$n" \
@@ -537,7 +516,6 @@ check "stack PR: PR line, no related files" \
   "$(cat "$MOCK_SUBMIT" | tail -n4)"
 check "stack PR: the PR is of the old branch" "pr show ABC-1/old" "$(grep '^pr show' "$MOCK_LOG")"
 
-# Stack mode: no PR, placeholder ticket.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-0/old
 ai="$tmp/home$n/.ai/work"
@@ -552,7 +530,6 @@ check "stack placeholder: no PR line, no related files" \
   $'- Previous session: "ABC-0/old", id sid-1\n\nSummary of the previous session:\ns' \
   "$(cat "$MOCK_SUBMIT" | tail -n4)"
 
-# Stack mode: no ticket id on the old and the new branch.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b old-part
 HOME="$tmp/home$n" summary=s cwd="$d/linked" run p 'Second part'
@@ -564,7 +541,6 @@ check "stack no ticket: no PR line, no related files" \
   $'- Previous session: "old-part", id sid-1\n\nSummary of the previous session:\ns' \
   "$(cat "$MOCK_SUBMIT" | tail -n4)"
 
-# Stack mode with no summary on fd 3.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-2 'Second part'
@@ -572,7 +548,6 @@ check "stack no summary: exit 1" 1 "$code"
 check "stack no summary: message" "work-start: the handoff needs the summary on fd 3" "$err"
 check "stack no summary: no branch" no "$(has_branch ABC-2/second-part)"
 
-# Stack-mode options in new mode.
 fresh_repo
 run p ABC-0 'typo' --continue
 check "--continue: exit 1" 1 "$code"
@@ -581,7 +556,6 @@ run p ABC-0 'typo' --onto main
 check "new --onto: exit 1" 1 "$code"
 check "new stack options: no herdr call" "" "$(side_calls)"
 
-# Split: new mode from a linked worktree with changes, with a handoff from this session.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 echo draft >"$d/linked/draft.txt"
@@ -608,7 +582,6 @@ check "split: linked worktree stays on its branch" ABC-1/old \
   "$(git -C "$d/linked" branch --show-current)"
 check "split: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 
-# Stack mode where the session lookup fails with a message, as in Rex.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_SESSION_FAIL=1 summary=s cwd="$d/linked" run p ABC-2 'Second part'
@@ -618,7 +591,6 @@ check "stack session lookup fails: handoff has the summary and no id" \
   $'- Previous session: "ABC-1/old"\n\nSummary of the previous session:\ns' \
   "$(cat "$MOCK_SUBMIT" | tail -n4)"
 
-# Split with no session id: the handoff has the summary and no id.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_SESSION= summary=s cwd="$d/linked" run p ABC-0 'Fix flaky FooTest' --split
@@ -633,7 +605,6 @@ Handoff from a session in another worktree:
 Summary of the previous session:
 s" "$(cat "$MOCK_PROMPT")"
 
-# Split with no summary on fd 3.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'Fix flaky FooTest' --split
@@ -641,7 +612,6 @@ check "split no summary: exit 1" 1 "$code"
 check "split no summary: message" "work-start: the handoff needs the summary on fd 3" "$err"
 check "split no summary: no branch" no "$(has_branch ABC-0/fix-flaky-footest)"
 
-# Split with stack-mode or existing-mode options.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'typo' --split --onto ABC-1/old
@@ -652,7 +622,6 @@ cwd="$d/linked" run p ABC-0 --split --branch ABC-1/old
 check "split --branch: exit 1" 1 "$code"
 check "split bad options: no herdr call" "" "$(side_calls)"
 
-# Stack mode with changes in the worktree.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 echo draft >"$d/linked/draft.txt"
@@ -662,7 +631,6 @@ check "stack dirty: message" "work-start: the worktree has changes: the old work
 check "stack dirty: no branch" no "$(has_branch ABC-2/second-part)"
 check "stack dirty: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 
-# Stack mode with --base or agent flags.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 summary=s cwd="$d/linked" run p ABC-2 'Second part' --base origin/main
@@ -671,7 +639,6 @@ summary=s cwd="$d/linked" run p ABC-2 'Second part' -- --model opus
 check "stack flags: exit 1" 1 "$code"
 check "stack bad options: no branch" no "$(has_branch ABC-2/second-part)"
 
-# Stack mode on a branch that git-spice does not track.
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 MOCK_SPICE_FAIL='FTL git-spice: branch not tracked: ABC-1/old' \
@@ -747,7 +714,6 @@ check "existing track fails: message names the step" \
   "work-start: git-spice branch track failed (branch ABC-5/review-me stays)" "$err"
 check "existing track fails: no herdr call" "" "$(side_calls | grep '^herdr')"
 
-# Existing local branch behind origin.
 fresh_repo
 push_branch ABC-5/review-me
 git -C "$work" fetch -q origin
@@ -758,7 +724,6 @@ check "existing behind: exit 0" 0 "$code"
 check "existing behind: fast-forwarded to the remote tip" \
   "$(remote_tip ABC-5/review-me)" "$(git -C "$work" rev-parse ABC-5/review-me)"
 
-# Existing local branch diverged from origin.
 fresh_repo
 push_branch ABC-5/review-me
 git -C "$work" fetch -q origin
@@ -828,7 +793,6 @@ check "existing diverged local commit: branch not moved" \
   "$before" "$(git -C "$work" rev-parse renovate/foo)"
 check "existing diverged local commit: no herdr call" "" "$(side_calls | grep '^herdr')"
 
-# Existing local branch diverged from origin, with --reset-local.
 fresh_repo
 push_branch ABC-5/review-me
 git -C "$work" fetch -q origin
@@ -841,7 +805,6 @@ check "existing reset: exit 0" 0 "$code"
 check "existing reset: local branch at the remote tip" \
   "$(remote_tip ABC-5/review-me)" "$(git -C "$work" rev-parse ABC-5/review-me)"
 
-# Diverged local branch in a clean worktree, with --reset-local.
 fresh_repo
 push_branch ABC-5/review-me
 git -C "$work" fetch -q origin
@@ -853,7 +816,6 @@ check "existing reset worktree: exit 0" 0 "$code"
 check "existing reset worktree: worktree at the remote tip" \
   "$(remote_tip ABC-5/review-me)" "$(git -C "$d/old" rev-parse HEAD)"
 
-# Diverged local branch in a worktree with local changes, with --reset-local.
 fresh_repo
 push_branch ABC-5/review-me
 git -C "$work" fetch -q origin
@@ -870,7 +832,6 @@ check "existing reset dirty: branch not moved" \
   "$before" "$(git -C "$work" rev-parse ABC-5/review-me)"
 check "existing reset dirty: no herdr call" "" "$(side_calls)"
 
-# Existing branch only in the local repo: no fetch.
 fresh_repo
 git -C "$work" branch -q ABC-5/local-only
 run p ABC-5 --branch ABC-5/local-only
@@ -878,7 +839,6 @@ check "existing local only: exit 0" 0 "$code"
 check "existing local only: branch not moved" \
   "$(git -C "$work" rev-parse main)" "$(git -C "$work" rev-parse ABC-5/local-only)"
 
-# Existing branch not found.
 fresh_repo
 run p ABC-5 --branch ABC-5/nope
 check "existing not found: exit 1" 1 "$code"
@@ -886,7 +846,6 @@ check "existing not found: message" \
   "work-start: branch not found in the local repo or on origin: ABC-5/nope" "$err"
 check "existing not found: no herdr call" "" "$(side_calls)"
 
-# Existing branch open in a herdr workspace already.
 fresh_repo
 push_branch ABC-5/review-me
 MOCK_WT_LIST='{"result":{"worktrees":[{"branch":"ABC-5/review-me","path":"/wt/old",
@@ -896,7 +855,6 @@ check "existing open: message names the workspace" \
   "work-start: ABC-5/review-me is open in workspace wX already" "$err"
 check "existing open: no agent start" "" "$(grep '^herdr agent start' "$MOCK_LOG")"
 
-# Existing branch with a worktree and no open workspace.
 fresh_repo
 push_branch ABC-5/review-me
 MOCK_WT_LIST='{"result":{"worktrees":[{"branch":"ABC-5/review-me","path":"/wt/old",
@@ -910,7 +868,6 @@ check "existing closed: agent started in the root pane, with the branch as sessi
 check "existing closed: output has the worktree" "/wt/old wO" \
   "$(jq -r '"\(.worktree) \(.workspace_id)"' <<<"$out")"
 
-# Existing branch with no open workspace, and a herdr warning on stderr.
 fresh_repo
 push_branch ABC-5/review-me
 MOCK_OPEN_WARNING="warning: config is old" MOCK_WT_LIST='{"result":{"worktrees":[
@@ -920,7 +877,6 @@ check "existing closed with a herdr warning: agent started in the root pane" \
   "herdr agent start abc-5-review-me-wo-p1 --kind fake --pane wO:p1 -- --fake-name ABC-5/review-me" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
-# Existing branch from a linked worktree: a new workspace, the linked worktree stays.
 fresh_repo
 push_branch ABC-5/review-me
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
@@ -937,7 +893,6 @@ check "existing from linked: agent flags passed" \
 check "existing from linked: linked worktree stays on its branch" ABC-1/old \
   "$(git -C "$d/linked" branch --show-current)"
 
-# Existing branch with --base.
 fresh_repo
 push_branch ABC-5/review-me
 run p ABC-5 --branch ABC-5/review-me --base origin/main
@@ -945,7 +900,7 @@ check "existing with --base: exit 1" 1 "$code"
 check "existing bad options: no herdr call" "" "$(side_calls)"
 
 
-# Agent lookup in the pane of this script. Each failure stops the script before the branch.
+# Each failure stops the script before the branch.
 fresh_repo
 MOCK_HARNESS=none run p ABC-0 'typo'
 check "unknown harness: exit 1" 1 "$code"
@@ -975,7 +930,7 @@ check "bad agent flag: exit 1" 1 "$code"
 check "bad agent flag: adapter message" "work-start: fake: no start flag --dangerous" "$err"
 check "bad agent flag: no branch" no "$(has_branch ABC-0/typo)"
 
-# --harness: a caller outside an agent pane gives the harness. No lookup of the pane of this script.
+# No lookup of the pane of this script.
 fresh_repo
 push_branch ABC-5/review-me
 MOCK_HARNESS= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track --harness fake
@@ -1000,7 +955,7 @@ check "given harness in split mode: exit 1" 1 "$code"
 check "given harness in split mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
 check "given harness in split mode: no branch" no "$(has_branch ABC-0/typo)"
 
-# Existing mode with no --harness: the harness of the only integration. No lookup of the pane.
+# No lookup of the pane.
 fresh_repo
 push_branch ABC-5/review-me
 MOCK_HARNESS= run p ABC-5 'Review me' --branch ABC-5/review-me --no-track
@@ -1060,7 +1015,6 @@ check "new mode uses the default harness with no pane: agent of that harness sta
   "herdr agent start abc-0-route-flaky-mr-12-wt-p1 --kind fake --pane wT:p1 -- --fake-name route flaky mr 12" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
 
-# --role: sets the worktree role, also with --skill.
 fresh_repo
 push_branch ABC-5/bump-it
 run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5

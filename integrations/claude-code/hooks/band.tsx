@@ -11,7 +11,6 @@ const ARTIFACT_TIMEOUT_MS = 2000
 const LABEL_GAP = 3
 /** The border and the padding on both sides of the band. */
 const FRAME_COLUMNS = 4
-/** A bullet and its space. */
 const BULLET_COLUMNS = 2
 /** A row that waits for the user has the warning color. The other rows are information. */
 const SECTION_COLORS: Record<ViewRow['section'], string> = {
@@ -50,7 +49,6 @@ function isEmpty(view: View): boolean {
   )
 }
 
-/** `[<id>] <title>` with a title, else the bare id. */
 function ticketText(ticket: Ticket): string {
   return ticket.title === null ? ticket.id : `[${ticket.id}] ${ticket.title}`
 }

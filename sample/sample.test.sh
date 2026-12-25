@@ -63,7 +63,7 @@ for scenario in branch stack review errors daemon; do
   [ "$code" = 0 ] || cat "$tmp/check.log"
 done
 
-# live_watch <role>: yes if the test daemon has a watch of the role with a live session.
+# live_watch <role>: yes if a live session has a watch of the role.
 live_watch() {
   local key pid
   key=$(source "$here/lib.sh" && key_of "$1")

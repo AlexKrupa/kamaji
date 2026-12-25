@@ -19,9 +19,8 @@ tilde_path() {
   echo "${1/$home/\~}"
 }
 
-# link_skills <root>: links the skill folders <root>/skills/*/ into ~/.claude/skills/. A folder with
-# no SKILL.md gets no link. A link into <root>/skills/ with no source folder is stale, and the
-# function removes it.
+# link_skills <root>: links into ~/.claude/skills/. A folder with no SKILL.md gets no link. A link
+# into <root>/skills/ with no source folder is stale, and the function removes it.
 link_skills() {
   local root="$1" target_dir="$CLAUDE_DIR/skills"
   local src base target link_target entry

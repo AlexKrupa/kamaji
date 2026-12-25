@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared helpers of the scripts. Source this file. Writes nothing.
+# Source this file. Writes nothing.
 
 # Literal substitutions, not [..] classes: in a C locale, brackets match single bytes and corrupt
 # multibyte characters. Other non-ASCII characters go to the [^a-z0-9] collapse of slugify.
