@@ -422,6 +422,44 @@ fn managed_loop_waits_for_the_network() {
     end(follow);
 }
 
+/// The fetch always fails with a network error, and only `online_host` answers.
+fn assert_rounds_go_on(remote: &str, ssh_hostname: &str, online_host: &str) {
+    let mut w = Kamaji::new();
+    w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
+    let (_, work) = origin(&w);
+    w.env.git(&work, &["remote", "set-url", "origin", remote]);
+    let bin = w.env.dir.join("bin");
+    let ssh = format!(
+        "#!/bin/sh\n[ \"$1\" = -G ] && echo 'hostname {ssh_hostname}' && exit\n\
+         echo 'ssh: Could not resolve hostname' >&2\nexit 255\n"
+    );
+    support::executable(&bin.join("ssh"), &ssh);
+    support::executable(&bin.join("nc"), &format!("#!/bin/sh\n[ \"$4\" = {online_host} ]\n"));
+    let follow = w.follower(&w.env.dir);
+
+    watch_in(&w, &work);
+
+    let goes_on = wait_for(10, || w.log_count("work - round done") > 2);
+    assert!(goes_on, "{}", w.log());
+    assert!(w.log_count("Could not resolve hostname") > 0, "{}", w.log());
+    assert_eq!(w.log_count("network down"), 0, "{}", w.log());
+    end(follow);
+}
+
+#[test]
+fn managed_loop_checks_the_network_with_the_real_host_of_an_ssh_alias() {
+    assert_rounds_go_on("git@gitlab-work:g/x.git", "gitlab.example.com", "gitlab.example.com");
+}
+
+#[test]
+fn managed_loop_goes_on_if_only_the_host_of_the_remote_answers() {
+    assert_rounds_go_on(
+        "git@gitlab.example.com:g/x.git",
+        "ssh.example.com",
+        "gitlab.example.com",
+    );
+}
+
 #[test]
 fn managed_loop_wakes_for_a_new_hub() {
     let w = Kamaji::new();

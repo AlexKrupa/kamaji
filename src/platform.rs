@@ -27,12 +27,7 @@ pub async fn full_wake() -> bool {
     output.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("Graphics"))
 }
 
-/// No host is a local remote.
-pub async fn online(host: Option<&str>) -> bool {
-    if !full_wake().await {
-        return false;
-    }
-    let Some(host) = host else { return true };
+async fn answers(host: &str) -> bool {
     let status = tokio::process::Command::new("nc")
         .args(["-z", "-G", "5", host, "443"])
         .stdout(Stdio::null())
@@ -41,6 +36,32 @@ pub async fn online(host: Option<&str>) -> bool {
         .status()
         .await;
     status.is_ok_and(|status| status.success())
+}
+
+/// The timeout is for a `Match exec` command of the SSH config that does not end.
+async fn ssh_hostname(host: &str) -> Option<String> {
+    let mut command = tokio::process::Command::new("ssh");
+    command.args(["-G", host]);
+    let output = output_of(command, Duration::from_secs(5)).await.ok()??;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let hostname = text.lines().find_map(|line| line.strip_prefix("hostname "));
+    hostname.map(str::to_string)
+}
+
+/// No host is a local remote. `nc` does not know an SSH alias, and the SSH host of a forge can have
+/// no HTTPS, so one of the two hosts is enough.
+pub async fn online(host: Option<&str>) -> bool {
+    if !full_wake().await {
+        return false;
+    }
+    let Some(host) = host else { return true };
+    if answers(host).await {
+        return true;
+    }
+    match ssh_hostname(host).await {
+        Some(hostname) => answers(&hostname).await,
+        None => false,
+    }
 }
 
 /// A new session, so that a stop of the process group of the caller does not stop the program.

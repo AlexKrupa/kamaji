@@ -180,7 +180,8 @@ design spec that the user approved.
 - W4.13 During a network outage while the Mac is awake, the daemon waits with no limit and sends no
   report and no notification.
 - W4.14 (spec) The sleep and network rules apply to all forge checks: the PR watches, the hub check,
-  the fetch, and the job retry.
+  the fetch, and the job retry. The network test also tries the real host of an SSH
+  alias.
 - W4.15 A watch has no deadline.
 - W4.16 An error while the GitLab host is unreachable is a network error, also with no network text,
   for example a failed auth check. It ends no watch.
