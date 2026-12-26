@@ -1103,7 +1103,7 @@ fn pending_ask_of_a_watched_mr_reaches_a_new_hub_session_and_starts_at_the_answe
     let w = hub_with_config(&format!("{FLAKY_ROUTE}ask = \"Same flaky test?\"\n"));
     std::fs::write(w.workspaces().join("branches"), "ABC-0/route-flaky-mr-12\n").unwrap();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 5, "present": []}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": []}"#);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     w.events(&author, &[flaky_label(5)]);
     let first = w.wait();

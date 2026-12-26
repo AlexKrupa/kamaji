@@ -1845,9 +1845,9 @@ mod tests {
         let base = Scratch::new("store", "repeat");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
-        let upgraded = r#"{"version": 5, "harness_pid": 7, "upgraded": true}"#;
+        let upgraded = r#"{"version": 6, "harness_pid": 7, "upgraded": true}"#;
         std::fs::write(store.dirs.session("s1"), upgraded).unwrap();
-        std::fs::write(store.dirs.session("s2"), r#"{"version": 5, "harness_pid": 8}"#).unwrap();
+        std::fs::write(store.dirs.session("s2"), r#"{"version": 6, "harness_pid": 8}"#).unwrap();
 
         store.reset_on_format_change();
         let s1 = store.session("s1");

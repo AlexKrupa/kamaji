@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 
 /// No migrations: a file of a different version is dropped. The daemon keeps the version of its
 /// state folder in `FORMAT_FILE`.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 pub const FORMAT_FILE: &str = "format";
 
@@ -121,7 +121,7 @@ mod tests {
         save(&path, &watch).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("{\n  \"version\": 5,\n"), "{text}");
+        assert!(text.starts_with("{\n  \"version\": 6,\n"), "{text}");
         assert!(matches!(load::<Watch>(&path).unwrap(), Some(Load::Current(loaded)) if loaded == watch));
     }
 

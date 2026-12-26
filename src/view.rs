@@ -9,8 +9,9 @@ use crate::config::fill;
 use crate::core::artifacts::{Dated, Scope};
 use crate::core::phase::Phase;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
+use crate::forge::ci::CiStatus;
 use crate::forge::event::EventKind;
-use crate::forge::state::{PrState, PrsState};
+use crate::forge::state::{MergeStatus, PrStage, PrState, PrsState};
 use crate::report::{Row, RowSection, sentence, without_anchor};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -308,9 +309,10 @@ fn end_branch(branch: &mut Branch, ended_watch: Option<&EndedWatch>, pr: Option<
 }
 
 fn ended_state(pr: &PrState) -> Option<String> {
-    pr.state
-        .clone()
-        .filter(|state| matches!(state.as_str(), "merged" | "closed"))
+    match pr.state? {
+        PrStage::Opened => None,
+        ended @ (PrStage::Merged | PrStage::Closed) => Some(ended.as_str().to_string()),
+    }
 }
 
 /// Puts each branch into its work, else into the active work. A work with no branch and no
@@ -492,12 +494,8 @@ const OTHER: &str = "Other";
 
 /// A merged or closed PR has only its state.
 fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
-    if let Some(state) = pr
-        .state
-        .as_deref()
-        .filter(|state| matches!(*state, "merged" | "closed"))
-    {
-        return vec![state.to_string()];
+    if let Some(state) = ended_state(pr) {
+        return vec![state];
     }
     let approvers = pr.approved_by.as_deref().unwrap_or_default();
     let approvals = match approvers.len() {
@@ -509,13 +507,10 @@ fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
         )),
         _ => Some(format!("approved by {}", approvers.join(", "))),
     };
-    let running = pr
-        .pipeline
-        .as_ref()
-        .is_some_and(|pipeline| matches!(pipeline.status.as_str(), "running" | "pending"));
+    let running = pr.ci.as_ref().is_some_and(|ci| ci.status == CiStatus::Running);
     [
         (pr.draft == Some(true)).then(|| "draft".to_string()),
-        (pr.merge_status.as_deref() == Some("mergeable")).then(|| "ready to merge".to_string()),
+        (pr.merge_status == Some(MergeStatus::Mergeable)).then(|| "ready to merge".to_string()),
         approvals,
         local_conflict.then(|| "local conflict".to_string()),
         running.then(|| "pipeline running".to_string()),
@@ -579,19 +574,16 @@ fn empty_branch(name: Option<String>, number: Option<u64>) -> Branch {
 }
 
 fn pr_artifacts(pr: &PrState) -> Vec<Artifact> {
-    let open = !matches!(pr.state.as_deref(), Some("merged" | "closed"));
     let Some(url) = pr.url.as_deref().map(without_anchor).filter(|url| !url.is_empty()) else {
         return Vec::new();
     };
-    let pipeline = pr
-        .pipeline
-        .as_ref()
-        .filter(|pipeline| open && pipeline.status != "success")
-        .and_then(|pipeline| {
-            let project = url.split_once("/-/merge_requests/")?.0;
-            Some(artifact("pipeline", &format!("{project}/-/pipelines/{}", pipeline.id)))
-        });
-    [Some(artifact("PR", &url)), pipeline].into_iter().flatten().collect()
+    let ci = pr
+        .ci_url
+        .as_deref()
+        .filter(|_| ended_state(pr).is_none())
+        .filter(|_| pr.ci.as_ref().is_some_and(|ci| ci.status != CiStatus::Passed))
+        .map(|url| artifact("pipeline", url));
+    [Some(artifact("PR", &url)), ci].into_iter().flatten().collect()
 }
 
 fn view_row(row: &Row) -> ViewRow {
@@ -652,8 +644,8 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::core::worktrees::Work;
+    use crate::forge::ci::{CiId, CiResult};
     use crate::forge::event::Event;
-    use crate::forge::state::PipelineState;
 
     const PR_URL: &str = "https://g/a/b/-/merge_requests/410";
 
@@ -701,15 +693,16 @@ mod tests {
         }
     }
 
-    fn open_pr(pipeline: Option<(u64, &str)>) -> PrState {
+    fn open_pr(ci: Option<(u64, CiStatus)>) -> PrState {
         PrState {
-            state: Some("opened".into()),
+            state: Some(PrStage::Opened),
             title: Some("Extract repo".into()),
             url: Some(PR_URL.into()),
-            pipeline: pipeline.map(|(id, status)| PipelineState {
-                id,
-                status: status.into(),
+            ci: ci.map(|(id, status)| CiResult {
+                id: CiId::new(id),
+                status,
             }),
+            ci_url: ci.map(|(id, _)| format!("https://g/a/b/-/pipelines/{id}")),
             ..PrState::default()
         }
     }
@@ -801,7 +794,7 @@ mod tests {
             works: vec![work(1, &["a/APP-1-x", "a/APP-1-y"], Some("Retry requests"))],
             ..worktree(&["a/APP-1-x", "a/APP-1-y"], &[("a/APP-1-x", 410)])
         };
-        let forge = forge(410, open_pr(Some((7, "running"))));
+        let forge = forge(410, open_pr(Some((7, CiStatus::Running))));
         let recorded = [
             dated("/ai/app/specs/spec.md", 1, None, 1),
             dated("/ai/app/reviews/review.md", 1, None, 2),
@@ -1146,8 +1139,8 @@ mod tests {
     #[test]
     fn merged_pr_with_no_ended_watch_is_an_ended_branch_with_its_link() {
         let merged = PrState {
-            state: Some("merged".into()),
-            ..open_pr(Some((7, "failed")))
+            state: Some(PrStage::Merged),
+            ..open_pr(Some((7, CiStatus::Failed)))
         };
 
         let view = plain(&worktree(&["a/x"], &[("a/x", 410)]), &forge(410, merged), &[]);
@@ -1259,8 +1252,8 @@ mod tests {
     #[test]
     fn passed_pipeline_is_hidden() {
         let worktree = worktree(&["a/x"], &[("a/x", 410)]);
-        let passed = plain(&worktree, &forge(410, open_pr(Some((7, "success")))), &[]);
-        let failed = plain(&worktree, &forge(410, open_pr(Some((7, "failed")))), &[]);
+        let passed = plain(&worktree, &forge(410, open_pr(Some((7, CiStatus::Passed)))), &[]);
+        let failed = plain(&worktree, &forge(410, open_pr(Some((7, CiStatus::Failed)))), &[]);
 
         assert_eq!(kinds(&branches(&passed)[0].artifacts), ["PR"]);
         assert_eq!(kinds(&branches(&failed)[0].artifacts), ["PR", "pipeline"]);
@@ -1336,16 +1329,16 @@ mod tests {
     fn status_parts_lists_the_parts() {
         let open = PrState {
             draft: Some(true),
-            merge_status: Some("mergeable".into()),
+            merge_status: Some(MergeStatus::Mergeable),
             approved_by: Some(["a", "b", "c", "d"].map(str::to_string).to_vec()),
-            pipeline: Some(PipelineState {
-                id: 7,
-                status: "running".into(),
+            ci: Some(CiResult {
+                id: CiId::new(7),
+                status: CiStatus::Running,
             }),
             ..PrState::default()
         };
         let merged = PrState {
-            state: Some("merged".into()),
+            state: Some(PrStage::Merged),
             ..open.clone()
         };
 

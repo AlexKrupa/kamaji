@@ -45,9 +45,9 @@ fn kind(w: &Kamaji, folder: &std::path::Path, args: &[&str]) -> support::Run {
 
 fn write_work(w: &Kamaji, work: Value) {
     let repo = &w.env.repo;
-    let repos = json!({"version": 5, "repos": [repo]});
+    let repos = json!({"version": 6, "repos": [repo]});
     w.write_state("repos.json", &repos.to_string());
-    let mut state = json!({"version": 5, "path": repo, "repo": repo, "branch": null, "key": "",
+    let mut state = json!({"version": 6, "path": repo, "repo": repo, "branch": null, "key": "",
         "stack": [], "prs": []});
     state.as_object_mut().unwrap().extend(work.as_object().unwrap().clone());
     w.write_state(&format!("worktrees/{}.json", support::hash12(repo)), &state.to_string());
@@ -162,7 +162,7 @@ fn log_and_worktrees() -> &'static Checks {
         w.fake(
             &author,
             "state",
-            r#"{"version": 5, "prs": {"5": {"title": "Add foo"}}, "status": []}"#,
+            r#"{"version": 6, "prs": {"5": {"title": "Add foo"}}, "status": []}"#,
         );
         w.fake(&author, "exit", "5\n");
         w.fake(&author, "err", "kamaji: HTTP 403 on graphql\n");
@@ -337,8 +337,8 @@ fn prune() -> &'static Checks {
             json!({"time": now, "type": "route", "number": 2})
         );
         w.write_state("events.jsonl", &lines);
-        w.env.write_forge_state("old", r#"{"version": 5}"#);
-        w.env.write_forge_state("new", r#"{"version": 5}"#);
+        w.env.write_forge_state("old", r#"{"version": 6}"#);
+        w.env.write_forge_state("new", r#"{"version": 6}"#);
         let old = std::fs::File::options()
             .write(true)
             .open(w.env.forge_state("old"))

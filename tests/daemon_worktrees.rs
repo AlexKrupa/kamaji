@@ -247,7 +247,7 @@ fn client_folder_drops_a_gone_repo() {
 fn daemon_start_adds_the_repo_of_each_watch() {
     let w = Kamaji::new();
     let watch = json!({
-        "version": 5, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
+        "version": 6, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
         "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": w.session_id(),
     });
     w.write_state("watches/app.json", &watch.to_string());
@@ -977,7 +977,7 @@ fn worktree_with_no_agent_keeps_the_status_of_its_check() {
     w.fake(
         &key,
         "state",
-        r#"{"version": 5, "status": ["pipeline-failed"], "present": []}"#,
+        r#"{"version": 6, "status": ["pipeline-failed"], "present": []}"#,
     );
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["status"]);
@@ -1001,7 +1001,7 @@ fn worktree_whose_prs_go_away_loses_their_status() {
     w.fake(
         &key,
         "state",
-        r#"{"version": 5, "status": ["mergeable"], "present": []}"#,
+        r#"{"version": 6, "status": ["mergeable"], "present": []}"#,
     );
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["status"]);
@@ -1221,7 +1221,7 @@ fn a_state_file_with_artifact_kinds_loads_with_its_phase_and_kind() {
     let wt = stacked_worktree(&w);
     let draft = w.env.write_artifact("prs/d.md", "# Draft title\n");
     let gone = w.env.artifact_path("specs/gone.md");
-    let state = json!({"version": 5, "path": wt, "repo": w.env.repo, "branch": "b", "key": "", "stack": [], "prs": [],
+    let state = json!({"version": 6, "path": wt, "repo": w.env.repo, "branch": "b", "key": "", "stack": [], "prs": [],
     "works": [
         {"id": 1, "started_at": 1, "branches": ["merged"], "kind": "problem", "phase": "done"},
         {"id": 2, "started_at": 2, "branches": ["deleted"], "kind": null, "phase": null},
@@ -1233,7 +1233,7 @@ fn a_state_file_with_artifact_kinds_loads_with_its_phase_and_kind() {
         {"kind": "PR draft", "target": draft, "work": 3, "branch": "b"},
     ],
     "ended_branches": ["merged"]});
-    w.write_state("repos.json", &json!({"version": 5, "repos": [w.env.repo]}).to_string());
+    w.write_state("repos.json", &json!({"version": 6, "repos": [w.env.repo]}).to_string());
     w.write_state(&format!("worktrees/{}.json", support::hash12(&wt)), &state.to_string());
 
     let follow = w.follower(&w.env.dir);

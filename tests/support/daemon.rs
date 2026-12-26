@@ -381,7 +381,7 @@ impl Kamaji {
     pub fn write_state(&self, path: &str, text: &str) {
         let file = self.kamaji.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(self.kamaji.join("format"), "5\n").unwrap();
+        std::fs::write(self.kamaji.join("format"), "6\n").unwrap();
         std::fs::write(file, text).unwrap();
     }
 

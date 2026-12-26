@@ -28,14 +28,14 @@
 //!                   +label). The first check saves the labels
 //!   trunk-failed    a new failed trunk pipeline, of the newest    a known pipeline, for example
 //!                   20 finished, also one that finishes after a   during a job retry, and a
-//!                   pipeline with a higher id                     pipeline below the known ids
+//!                   newer pipeline                                pipeline older than the known ones
 //!   notice          a free-text detail from kamaji, not from the  none
 //!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the `theirs` watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
 //! not give it. trunk-failed: number and title are null, ci is the pipeline id, previous is the
-//! status of the next lower fetched pipeline, else of the saved trunk pipeline, else null, and jobs
+//! status of the earlier fetched pipeline, else of the saved trunk pipeline, else null, and jobs
 //! are the names of the failed jobs.
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
@@ -80,7 +80,7 @@
 //! removes the other items.
 //!   item                     event                        present while
 //!   todo:<to-do id>          todo                         the to-do item is pending
-//!   todo:<2^63 + PR number>  todo (review request with    the open PR waits for the review of
+//!   todo:review-<PR number>  todo (review request with    the open PR waits for the review of
 //!                            no to-do item)               the user
 //!   note:<note id>           note                         the PR is open, the note is not
 //!                                                         resolved, the user has no reaction on
@@ -90,8 +90,8 @@
 //!   thread:<discussion id>   comment (only if the thread  the open PR has the thread in
 //!                            is unaddressed), unaddressed unaddressed
 //!   pipeline:<number>        failed pipeline              the head pipeline of the open PR failed
-//!   conflict:<number>        conflict                     the merge status of the open PR is
-//!                                                         conflict or need_rebase
+//!   conflict:<number>        conflict                     the open PR has
+//!                                                         a conflict or needs a rebase
 //!   no-pipeline:<number>     no-pipeline                  the open PR has no usable pipeline for
 //!                                                         its head
 //!
@@ -105,23 +105,18 @@ pub mod event;
 pub mod failure;
 #[cfg(feature = "test-support")]
 pub mod fake;
+pub mod gitlab;
 pub mod hub;
-pub mod lookup;
 pub mod prs;
 pub mod state;
-pub mod summary;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::de::DeserializeOwned;
-
-use self::ci::{CiStatus, FailureClass};
-use self::event::{Event, FailedJob};
-use self::summary::{Summary, SummaryArgs};
+use self::ci::FailureClass;
+use self::event::Event;
+use self::gitlab::Gitlab;
 use crate::core::role::Role;
-use crate::glab;
-use crate::interval::is_network_error;
 use crate::key::{digits, watch_key};
 use crate::paths::StateDirs;
 
@@ -201,6 +196,15 @@ pub enum ForgeError {
 }
 
 impl ForgeError {
+    fn into_stderr_line(self) -> ForgeError {
+        let line = |text: String| format!("kamaji: {text}\n");
+        match self {
+            ForgeError::Permanent(text) => ForgeError::Permanent(line(text)),
+            ForgeError::Network(text) => ForgeError::Network(line(text)),
+            ForgeError::Other(text) => ForgeError::Other(line(text)),
+        }
+    }
+
     pub fn exit_code(&self) -> i32 {
         match self {
             ForgeError::Permanent(_) => 5,
@@ -216,24 +220,30 @@ impl ForgeError {
     }
 }
 
-impl From<glab::ApiError> for ForgeError {
-    fn from(error: glab::ApiError) -> ForgeError {
-        match error {
-            glab::ApiError::Auth { .. } => ForgeError::Permanent(error.to_string()),
-            glab::ApiError::Network(message) => ForgeError::Network(message),
-            glab::ApiError::Other(message) => ForgeError::Other(message),
-        }
-    }
+#[derive(Clone, Debug)]
+pub struct SummaryArgs {
+    pub repo: PathBuf,
+    pub prs: Vec<u64>,
+    pub hub: bool,
 }
 
-#[derive(Clone)]
-pub struct CheckContext {
-    pub args: CheckArgs,
-    pub repo: PathBuf,
-    pub state: PathBuf,
-    pub project: String,
-    pub project_ref: String,
-    pub cache: Arc<PrCache>,
+/// The data of the PRs of a forge round. Only its forge reads it.
+#[derive(Clone, Debug, Default)]
+pub enum Summary {
+    /// Of a round with no checks.
+    #[default]
+    Empty,
+    Gitlab(gitlab::summary::Summary),
+}
+
+impl Summary {
+    /// Removes the PR details of the project that are not of the PRs `keep`.
+    pub fn prune_details(&self, dir: &Path, keep: &[u64]) {
+        match self {
+            Summary::Empty => {}
+            Summary::Gitlab(summary) => gitlab::summary::prune_details(dir, &summary.project_ref, keep),
+        }
+    }
 }
 
 pub type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Event>, ForgeError>> + Send + 'a>>;
@@ -286,6 +296,7 @@ pub trait Forge: Send + Sync {
     /// It runs git.
     fn unsupported(&self, repo: &Path) -> Option<String>;
 
+    /// The text of an error is a line for stderr.
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_>;
 
     fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_>;
@@ -308,133 +319,13 @@ pub fn forge_of(dirs: &StateDirs) -> Box<dyn Forge> {
     Box::new(Gitlab { dirs: dirs.clone() })
 }
 
-async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {
-    let Some(remote) = tokio::task::block_in_place(|| remote_url(&args.repo)) else {
-        return Err(ForgeError::Other(format!("no git remote in {}", args.repo.display())));
-    };
-    let project = project_of_url(&remote);
-    summary::fetch_summary(&project, &uri_encode(&project), &args).await
-}
-
-fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
-    let remote = tokio::task::block_in_place(|| remote_url(repo))
-        .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
-    Ok(uri_encode(&project_of_url(&remote)))
-}
-
-pub struct Gitlab {
-    pub dirs: StateDirs,
-}
-
-#[derive(serde::Deserialize)]
-struct GitlabJob {
-    id: u64,
-    name: String,
-    status: String,
-    failure_reason: Option<String>,
-    web_url: String,
-}
-
-impl From<GitlabJob> for JobStatus {
-    fn from(job: GitlabJob) -> JobStatus {
-        JobStatus {
-            id: job.id,
-            name: job.name,
-            status: match job.status.as_str() {
-                "success" => JobState::Passed,
-                "failed" => JobState::Failed,
-                "canceled" => JobState::Canceled,
-                "skipped" => JobState::Skipped,
-                "running" | "canceling" => JobState::Running,
-                _ => JobState::Pending,
-            },
-            failure_class: failure_class(job.failure_reason.as_deref()),
-            failure_reason: job.failure_reason,
-            url: job.web_url,
-        }
-    }
-}
-
-fn failure_class(failure_reason: Option<&str>) -> FailureClass {
-    match failure_reason.unwrap_or_default() {
-        "runner_system_failure" | "stuck_or_timeout_failure" | "scheduler_failure" | "api_failure" => {
-            FailureClass::Runner
-        }
-        "job_execution_timeout" => FailureClass::Timeout,
-        "script_failure" => FailureClass::Script,
-        _ => FailureClass::Unknown,
-    }
-}
-
-fn ci_status(status: &str) -> CiStatus {
-    match status {
-        "success" => CiStatus::Passed,
-        "failed" => CiStatus::Failed,
-        "manual" => CiStatus::Held,
-        "canceled" => CiStatus::Canceled,
-        "skipped" => CiStatus::Skipped,
-        _ => CiStatus::Running,
-    }
-}
-
-async fn gitlab_job(repo: PathBuf, job_id: u64, action: &str, flags: &[&str]) -> Result<JobStatus, ForgeError> {
-    need_glab()?;
-    let path = format!("projects/{}/jobs/{job_id}{action}", project_ref_of(&repo)?);
-    let call = Call {
-        dir: repo,
-        args: args(&[&[path.as_str()], flags].concat()),
-    };
-    api_json::<GitlabJob>(call).await.map(JobStatus::from)
-}
-
-impl Forge for Gitlab {
-    fn unsupported(&self, repo: &Path) -> Option<String> {
-        // A repo that git cannot read counts as supported: the check gives its error.
-        git(repo, &["remote"])?;
-        unsupported_remote(remote_url(repo).as_deref())
-    }
-
-    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
-        Box::pin(async move {
-            let result = match preflight(args, &self.dirs, cache).await {
-                Ok(ctx) => run_check(&ctx).await,
-                Err(error) => Err(error),
-            };
-            result.map_err(|error| {
-                let text = format!("kamaji: {}\n", error.message());
-                match error {
-                    ForgeError::Permanent(_) => ForgeError::Permanent(text),
-                    ForgeError::Network(_) => ForgeError::Network(text),
-                    ForgeError::Other(_) => ForgeError::Other(text),
-                }
-            })
-        })
-    }
-
-    fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_> {
-        Box::pin(async move { lookup::lookup_pr(&repo, &branch).await })
-    }
-
-    fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
-        Box::pin(gitlab_job(repo, job_id, "/retry", &["--method", "POST"]))
-    }
-
-    fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
-        Box::pin(gitlab_job(repo, job_id, "", &[]))
-    }
-
-    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
-        Box::pin(repo_summary(args))
-    }
-}
-
 /// The summary of a forge round, for its checks. The checks of one PR wait for each other, so that
 /// the PR has one fetch in the round. The checks of the round also share one successful auth check.
 pub struct PrCache {
     pub dir: PathBuf,
     locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     summary: Result<Summary, ForgeError>,
-    /// A full round fetches the PR detail of each PR from REST.
+    /// A full round fetches the detail of each PR.
     full: bool,
     details: PathBuf,
     notice: std::sync::OnceLock<String>,
@@ -474,78 +365,6 @@ impl PrCache {
     }
 }
 
-/// The order of the checks selects the error of a setup with more than one problem.
-pub async fn preflight(args: CheckArgs, dirs: &StateDirs, cache: Arc<PrCache>) -> Result<CheckContext, ForgeError> {
-    let other = |message: String| ForgeError::Other(message);
-    if !on_path("glab") {
-        return Err(other("glab is not installed".to_string()));
-    }
-    let current = std::env::current_dir().map_err(|error| other(error.to_string()))?;
-    let repo = match &args.repo {
-        Some(repo) => current.join(repo),
-        None => current,
-    };
-    let shown = args.repo.clone().unwrap_or_else(|| repo.clone());
-    if !tokio::task::block_in_place(|| git_ok(&repo, &["rev-parse", "--git-dir"])) {
-        return Err(other(format!("not a git repo: {}", shown.display())));
-    }
-    let key = match &args.key {
-        Some(key) => key.clone(),
-        None => tokio::task::block_in_place(|| watch_key(&repo, args.role(), args.review_pr())).map_err(other)?,
-    };
-    let state = dirs.forge_state(&key);
-    std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;
-    authenticate(&repo, &cache).await?;
-    if args.reset {
-        let _ = std::fs::remove_file(&state);
-    }
-    let remote = tokio::task::block_in_place(|| remote_url(&repo))
-        .ok_or_else(|| other(format!("no git remote in {}", shown.display())))?;
-    let project = project_of_url(&remote);
-    let project_ref = uri_encode(&project);
-    Ok(CheckContext {
-        args,
-        repo,
-        state,
-        project,
-        project_ref,
-        cache,
-    })
-}
-
-/// One success holds for the whole round: parallel `glab auth status` calls can fail for a moment
-/// while glab is logged in. A failure is not permanent, and the next check runs `glab auth status`
-/// again.
-async fn authenticate(repo: &Path, cache: &PrCache) -> Result<(), ForgeError> {
-    const MARKER: &str = "authenticated";
-    let _check = cache.lock(MARKER).await;
-    let marker = cache.dir.join(MARKER);
-    if marker.exists() {
-        return Ok(());
-    }
-    let output = glab::run(repo, &["auth", "status"])
-        .await
-        .map_err(|error| ForgeError::Other(format!("glab auth status: {error}")))?;
-    if output.status.success() {
-        let _ = std::fs::write(&marker, "");
-        return Ok(());
-    }
-    let text = [&output.stdout, &output.stderr]
-        .iter()
-        .map(|bytes| String::from_utf8_lossy(bytes).trim().replace('\n', " "))
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let message = match text.is_empty() {
-        true => format!("glab auth status: {}", output.status),
-        false => format!("glab auth status: {text}"),
-    };
-    match is_network_error(&message) {
-        true => Err(ForgeError::Network(message)),
-        false => Err(ForgeError::Other(message)),
-    }
-}
-
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|dir| {
@@ -554,13 +373,6 @@ fn on_path(program: &str) -> bool {
             })
         })
     })
-}
-
-fn need_glab() -> Result<(), ForgeError> {
-    match on_path("glab") {
-        true => Ok(()),
-        false => Err(ForgeError::Permanent("glab not installed".to_string())),
-    }
 }
 
 fn git(repo: &Path, args: &[&str]) -> Option<String> {
@@ -609,20 +421,6 @@ fn split_remote(url: &str) -> Option<(&str, &str)> {
     (!host.is_empty()).then_some((host, path))
 }
 
-/// A self-managed GitLab can have any host. The `github` rule also covers GitHub Enterprise and the
-/// SSH aliases of GitHub.
-fn unsupported_remote(url: Option<&str>) -> Option<String> {
-    let host = url
-        .filter(|url| !url.starts_with("file://"))
-        .and_then(split_remote)
-        .map(|(host, _)| host);
-    match host {
-        Some(host) if host.to_ascii_lowercase().contains("github") => Some(host.to_string()),
-        Some(_) => None,
-        None => Some("no remote host".to_string()),
-    }
-}
-
 pub fn project_of_url(url: &str) -> String {
     let url = url.strip_suffix(".git").unwrap_or(url);
     split_remote(url).map_or(url, |(_, path)| path).to_string()
@@ -637,194 +435,106 @@ pub fn uri_encode(text: &str) -> String {
         .collect()
 }
 
-pub struct Call {
-    pub dir: PathBuf,
-    pub args: Vec<String>,
-}
-
-impl CheckContext {
-    pub fn call(&self, items: &[&str]) -> Call {
-        Call {
-            dir: self.repo.clone(),
-            args: args(items),
-        }
-    }
-
-    /// The first notice of the round goes to the hub.
-    pub fn notice(&self, text: String) {
-        self.cache.record_notice(text);
-    }
-}
-
-pub async fn api_json<T: DeserializeOwned>(call: Call) -> Result<T, ForgeError> {
-    let output = glab::api(&call.dir, &call.args).await?;
-    serde_json::from_slice(&output).map_err(|error| bad_json(&call.args, error))
-}
-
-/// With `--paginate`, `glab` prints one array for each page.
-pub async fn api_pages<T: DeserializeOwned>(call: Call) -> Result<Vec<T>, ForgeError> {
-    let output = glab::api(&call.dir, &call.args).await?;
-    let mut items = Vec::new();
-    for page in serde_json::Deserializer::from_slice(&output).into_iter::<Vec<T>>() {
-        items.extend(page.map_err(|error| bad_json(&call.args, error))?);
-    }
-    Ok(items)
-}
-
-fn bad_json(args: &[String], error: serde_json::Error) -> ForgeError {
-    let path = args.first().map(String::as_str).unwrap_or_default();
-    ForgeError::Other(format!("{path}: unexpected JSON: {error}"))
-}
-
-pub fn args(items: &[&str]) -> Vec<String> {
-    items.iter().map(|item| item.to_string()).collect()
-}
-
-pub fn all_ok<T>(results: Vec<Result<T, ForgeError>>) -> Result<Vec<T>, ForgeError> {
-    results.into_iter().collect()
-}
-
-#[derive(serde::Deserialize)]
-struct Job {
-    id: u64,
-    name: String,
-    failure_reason: Option<String>,
-}
-
-fn failed_jobs_path(project: &str, pipeline: &str) -> String {
-    format!("projects/{project}/pipelines/{pipeline}/jobs?scope[]=failed&per_page=100")
-}
-
-/// Adds the failed jobs to the events of failed CI. Call this before the state is saved, so that a
-/// failed call gives the events again.
-pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> Result<Vec<Event>, ForgeError> {
-    let failed = |event: &Event| event.ci.clone().filter(|_| event.jobs.is_some());
-    let calls: Vec<(usize, String)> = events
-        .iter()
-        .enumerate()
-        .filter_map(|(index, event)| Some((index, failed_jobs_path(project, &failed(event)?))))
-        .collect();
-    let tasks = calls
-        .iter()
-        .map(|(_, path)| {
-            let call = ctx.call(&[path]);
-            Box::pin(async move { api_pages::<Job>(call).await }) as glab::Task<_>
-        })
-        .collect();
-    let jobs: Vec<Vec<Job>> = all_ok(glab::parallel(tasks).await)?;
-    for ((index, _), mut jobs) in calls.into_iter().zip(jobs) {
-        jobs.sort_by(|left, right| (&left.name, left.id).cmp(&(&right.name, right.id)));
-        let mut names: Vec<String> = jobs.iter().map(|job| job.name.clone()).collect();
-        names.dedup();
-        events[index].jobs = Some(names);
-        let failed = jobs
-            .into_iter()
-            .map(|job| FailedJob {
-                id: job.id,
-                name: job.name,
-                failure_class: failure_class(job.failure_reason.as_deref()),
-                failure_reason: job.failure_reason,
-            })
-            .collect();
-        events[index].failed = Some(failed);
-    }
-    Ok(events)
-}
-
-pub async fn run_check(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
-    match ctx.args.prs.is_empty() {
-        true => hub::check_hub(ctx).await,
-        false => prs::check_prs(ctx).await,
-    }
-}
-
 /// The check runs on a copy of the state, so that a debug run takes no events from the daemon.
 async fn debug_check(args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
     // A process that ended before the cleanup can leave the folder of a reused PID.
     let base = std::env::temp_dir().join(format!("kamaji-forge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    let result = async {
-        let cache = Arc::new(debug_cache(&args, &base).await?);
-        // `KAMAJI_FORGE_SAVE`: the forge tests run several checks on one saved state.
-        #[cfg(feature = "test-support")]
-        if std::env::var_os("KAMAJI_FORGE_SAVE").is_some_and(|value| !value.is_empty()) {
-            let ctx = preflight(args, &StateDirs::from_env(), cache).await?;
-            return run_check(&ctx).await;
+    let current = std::env::current_dir().unwrap_or_default();
+    let repo = args.repo.as_ref().map_or(current.clone(), |repo| current.join(repo));
+    let dirs = match saves_state() {
+        true => StateDirs::from_env(),
+        false => StateDirs::from_base(&base),
+    };
+    let forge = forge_of(&dirs);
+    let prepared = async {
+        let cache = debug_cache(&*forge, &args, &repo, &base).await?;
+        if !saves_state() {
+            copy_state(&args, &repo, &dirs)?;
         }
-        let ctx = preflight(args, &StateDirs::from_base(&base), cache).await?;
-        copy_state(&ctx)?;
-        run_check(&ctx).await
-    }
-    .await;
+        Ok(cache)
+    };
+    let result = match prepared.await {
+        Ok(cache) => forge.check(args, Arc::new(cache)).await,
+        Err(error) => Err(ForgeError::into_stderr_line(error)),
+    };
     let _ = std::fs::remove_dir_all(&base);
     result
 }
 
+/// `KAMAJI_FORGE_SAVE`: the forge tests run several checks on one saved state.
+fn saves_state() -> bool {
+    cfg!(feature = "test-support") && std::env::var_os("KAMAJI_FORGE_SAVE").is_some_and(|value| !value.is_empty())
+}
+
 /// A full round with the summary of the check. The PR files go to `KAMAJI_PR_CACHE`, else to
 /// `base`.
-async fn debug_cache(args: &CheckArgs, base: &Path) -> Result<PrCache, ForgeError> {
+async fn debug_cache(forge: &dyn Forge, args: &CheckArgs, repo: &Path, base: &Path) -> Result<PrCache, ForgeError> {
     let dir = match std::env::var_os("KAMAJI_PR_CACHE").filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => base.join("round"),
     };
     std::fs::create_dir_all(&dir).map_err(|error| ForgeError::Other(format!("{}: {error}", dir.display())))?;
-    let current = std::env::current_dir().unwrap_or_default();
-    let summary = repo_summary(SummaryArgs {
-        repo: args.repo.as_ref().map_or(current.clone(), |repo| current.join(repo)),
-        prs: args.prs.clone(),
-        hub: args.prs.is_empty(),
-    })
-    .await;
+    let summary = forge
+        .summary(SummaryArgs {
+            repo: repo.to_path_buf(),
+            prs: args.prs.clone(),
+            hub: args.prs.is_empty(),
+        })
+        .await;
     Ok(PrCache::with_summary(dir, summary, true, base.join("details")))
 }
 
-fn copy_state(ctx: &CheckContext) -> Result<(), ForgeError> {
-    if ctx.args.reset {
+fn copy_state(args: &CheckArgs, repo: &Path, dirs: &StateDirs) -> Result<(), ForgeError> {
+    if args.reset {
         return Ok(());
     }
-    let name = ctx.state.file_name().expect("a state file name");
-    let saved = StateDirs::from_env().forge.join(name);
-    match std::fs::copy(&saved, &ctx.state) {
+    // With no key, the check gives the error.
+    let Ok(key) = watch_key(repo, args.role(), args.review_pr()) else {
+        return Ok(());
+    };
+    let (saved, copy) = (StateDirs::from_env().forge_state(&key), dirs.forge_state(&key));
+    let copied = std::fs::create_dir_all(&dirs.forge).and_then(|()| std::fs::copy(&saved, &copy));
+    match copied {
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(ForgeError::Other(format!("{}: {error}", saved.display()))),
     }
 }
 
+async fn debug_lookup(repo: Option<PathBuf>, branch: String) -> Result<Option<u64>, ForgeError> {
+    let current = std::env::current_dir().unwrap_or_default();
+    let repo = repo.map_or(current.clone(), |repo| current.join(repo));
+    forge_of(&StateDirs::from_env()).lookup(repo, branch).await
+}
+
 pub async fn main(args: Vec<String>) -> i32 {
-    let result = match CheckArgs::parse(args) {
+    let lines: Result<Vec<String>, ForgeError> = match CheckArgs::parse(args) {
         Ok(CheckArgs {
             lookup: Some(branch),
             repo,
             ..
-        }) => {
-            let current = std::env::current_dir().unwrap_or_default();
-            let repo = repo.map_or(current.clone(), |repo| current.join(repo));
-            return match lookup::lookup_pr(&repo, &branch).await {
-                Ok(number) => {
-                    if let Some(number) = number {
-                        println!("{number}");
-                    }
-                    0
-                }
-                Err(error) => {
-                    eprintln!("kamaji: {}", error.message());
-                    error.exit_code()
-                }
-            };
-        }
-        Ok(args) => debug_check(args).await,
-        Err(message) => Err(ForgeError::Other(message)),
+        }) => debug_lookup(repo, branch)
+            .await
+            .map(|number| number.iter().map(u64::to_string).collect())
+            .map_err(ForgeError::into_stderr_line),
+        Ok(args) => debug_check(args).await.map(|events| {
+            events
+                .iter()
+                .map(|event| serde_json::to_string(event).expect("an event serializes"))
+                .collect()
+        }),
+        Err(message) => Err(ForgeError::Other(message).into_stderr_line()),
     };
-    match result {
-        Ok(events) => {
-            for event in events {
-                println!("{}", serde_json::to_string(&event).expect("an event serializes"));
+    match lines {
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
             }
             0
         }
         Err(error) => {
-            eprintln!("kamaji: {}", error.message());
+            eprint!("{}", error.message());
             error.exit_code()
         }
     }
@@ -864,65 +574,6 @@ mod tests {
         assert_eq!(split_remote("gitlab-work:g/a.git"), Some(("gitlab-work", "g/a.git")));
         for url in ["/tmp/repo", "../repo", "./a:b", "/tmp/me@x:y", "helper::region://a"] {
             assert_eq!(split_remote(url), None, "{url}");
-        }
-    }
-
-    #[test]
-    fn a_remote_on_github_or_with_no_host_is_unsupported() {
-        let no_host = Some("no remote host");
-        for (url, reason) in [
-            (Some("https://gitlab.com/g/a.git"), None),
-            (Some("ssh://git@gitlab.com:22/g/a.git"), None),
-            (Some("git@gitlab.com:g/a.git"), None),
-            (Some("gitlab-work:g/a.git"), None),
-            (Some("https://code.example.com/g/a.git"), None),
-            (Some("git@code.example.com:github/a.git"), None),
-            (Some("https://github.com/me/a.git"), Some("github.com")),
-            (Some("ssh://git@github.com/me/a.git"), Some("github.com")),
-            (Some("git@GitHub.com:me/a.git"), Some("GitHub.com")),
-            (Some("https://github.example.com/me/a.git"), Some("github.example.com")),
-            (Some("git@github.com-work:me/a.git"), Some("github.com-work")),
-            (Some("/x/a.git"), no_host),
-            (Some("../a.git"), no_host),
-            (Some("file:///x/a.git"), no_host),
-            (Some("file://localhost/x/a.git"), no_host),
-            (None, no_host),
-        ] {
-            assert_eq!(unsupported_remote(url).as_deref(), reason, "{url:?}");
-        }
-    }
-
-    #[test]
-    fn gitlab_status_gives_the_ci_status() {
-        for (status, expected) in [
-            ("success", CiStatus::Passed),
-            ("failed", CiStatus::Failed),
-            ("manual", CiStatus::Held),
-            ("canceled", CiStatus::Canceled),
-            ("skipped", CiStatus::Skipped),
-            ("created", CiStatus::Running),
-            ("pending", CiStatus::Running),
-            ("running", CiStatus::Running),
-            ("canceling", CiStatus::Running),
-            ("scheduled", CiStatus::Running),
-        ] {
-            assert_eq!(ci_status(status), expected, "{status}");
-        }
-    }
-
-    #[test]
-    fn gitlab_failure_reason_gives_the_failure_class() {
-        for (reason, expected) in [
-            (Some("runner_system_failure"), FailureClass::Runner),
-            (Some("stuck_or_timeout_failure"), FailureClass::Runner),
-            (Some("scheduler_failure"), FailureClass::Runner),
-            (Some("api_failure"), FailureClass::Runner),
-            (Some("job_execution_timeout"), FailureClass::Timeout),
-            (Some("script_failure"), FailureClass::Script),
-            (Some("missing_dependency_failure"), FailureClass::Unknown),
-            (None, FailureClass::Unknown),
-        ] {
-            assert_eq!(failure_class(reason), expected, "{reason:?}");
         }
     }
 

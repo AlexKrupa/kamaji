@@ -11,7 +11,7 @@
 //! status call takes the first line of `job-<id>.json`, and the last line stays. A line
 //! `network <text>` gives a network error.
 //!
-//! A summary fetch reads the `Summary` of `summary.json`, also the MR ids and the project id of
+//! A summary fetch reads the GitLab `Summary` of `summary.json`, also the MR ids and the project id of
 //! the realtime socket. Else, `summary.err` gives an error: its first line is `network` or `other`,
 //! and the other lines are the text. With neither file, the summary is empty. The call adds
 //! `summary <prs>` to `args`. A failed summary fails each check of the round, and the check adds
@@ -28,8 +28,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::event::Event;
-use super::summary::{Summary, SummaryArgs};
-use super::{CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, SummaryFuture};
+use super::{
+    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, Summary, SummaryArgs,
+    SummaryFuture,
+};
 use crate::key::watch_key;
 
 pub struct FakeForge {
@@ -193,6 +195,7 @@ impl Forge for FakeForge {
             self.log(&line);
             if let Ok(text) = std::fs::read_to_string(self.dir.join("summary.json")) {
                 return serde_json::from_str(&text)
+                    .map(Summary::Gitlab)
                     .map_err(|error| ForgeError::Other(format!("summary.json: {error}")));
             }
             let Ok(text) = std::fs::read_to_string(self.dir.join("summary.err")) else {
@@ -211,6 +214,7 @@ impl Forge for FakeForge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::gitlab;
     use crate::scratch::Scratch;
     use std::process::Command;
 
@@ -317,19 +321,21 @@ mod tests {
         let network = forge.summary(args(vec![4])).await;
         std::fs::write(dir.join("events/summary.err"), "other\nno project data\n").unwrap();
         let other = forge.summary(args(vec![4])).await;
-        let summary = Summary {
+        let summary = gitlab::summary::Summary {
             me: "me".to_string(),
             project_ref: "group%2Fapp".to_string(),
-            ..Summary::default()
+            ..gitlab::summary::Summary::default()
         };
         std::fs::write(
             dir.join("events/summary.json"),
             serde_json::to_string(&summary).unwrap(),
         )
         .unwrap();
-        let read = forge.summary(args(vec![1, 2])).await.unwrap();
+        let Summary::Gitlab(read) = forge.summary(args(vec![1, 2])).await.unwrap() else {
+            panic!("the summary is empty");
+        };
 
-        assert!(empty.prs.is_empty() && empty.opened.is_none() && empty.project_ref.is_empty());
+        assert!(matches!(empty, Summary::Empty));
         assert_eq!(
             network.map(|_| ()),
             Err(ForgeError::Network("dial tcp: no such host".to_string()))

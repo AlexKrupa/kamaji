@@ -322,7 +322,7 @@ fn a_theirs_watch_starts_at_an_open_pr_with_no_review_and_no_earlier_state() {
     let w = Kamaji::new();
     let wb = theirs_worktree(&w);
     let key = format!("{}-review-20", author_key(&wb));
-    w.env.write_forge_state(&key, r#"{"version": 5, "prs": {}}"#);
+    w.env.write_forge_state(&key, r#"{"version": 6, "prs": {}}"#);
 
     let run = wait_in(&w, &wb).wait(10).expect("the start ends the wait");
 

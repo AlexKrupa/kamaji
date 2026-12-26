@@ -94,7 +94,7 @@ fn new_binary_client() -> &'static Checks {
         let client = w.start(wait_copy(&w, &copy));
         wait_for(10, || w.rounds_of("app") >= 1 && w.waiting(&w.session_id()));
         let old = w.daemon_pid();
-        w.env.write_forge_state("app", r#"{"version": 5, "todo": 1}"#);
+        w.env.write_forge_state("app", r#"{"version": 6, "todo": 1}"#);
         // The interval is long: the forge round of this event is the first forge round of the new
         // daemon.
         w.events("app", &[ev("todo", 5)]);
@@ -274,22 +274,22 @@ fn old_state(w: &Kamaji, format: Option<&str>) {
     std::fs::write(w.kamaji.join("daemon.lock"), "").unwrap();
     std::fs::write(w.kamaji.join("kamaji.log"), "old line\n").unwrap();
     let id = w.session_id();
-    // `role` and `first_role` make this version-4 watch readable.
+    // `role` and `first_role` make this version-5 watch readable.
     let watch = json!({
-        "version": 4, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
+        "version": 5, "key": "app", "slug": "app", "repo": w.env.repo, "role": "hub",
         "first_role": "hub", "prs": [], "max_interval_seconds": 120, "session": id, "ended_prs": [],
     });
     // A readable file in `watches/` tests the later reset path, which keeps readable watches.
     std::fs::write(w.kamaji.join("watches/app.json"), watch.to_string()).unwrap();
     let old = json!({
-        "version": 4, "key": "old", "slug": "app", "repo": w.env.repo, "mode": "hub", "prs": [],
+        "version": 5, "key": "old", "slug": "app", "repo": w.env.repo, "mode": "hub", "prs": [],
         "session": "s8", "ended_prs": [],
     });
     std::fs::write(w.kamaji.join("watches/old.json"), old.to_string()).unwrap();
-    let session = json!({"version": 4, "harness_pid": w.session_pid(), "harness_gone_at": null});
+    let session = json!({"version": 5, "harness_pid": w.session_pid(), "harness_gone_at": null});
     std::fs::write(w.kamaji.join(format!("sessions/{id}.json")), session.to_string()).unwrap();
     std::fs::write(w.kamaji.join("sessions/stopped.json"), session.to_string()).unwrap();
-    let other = json!({"version": 4, "harness_pid": std::process::id(), "harness_gone_at": null});
+    let other = json!({"version": 5, "harness_pid": std::process::id(), "harness_gone_at": null});
     std::fs::write(w.kamaji.join("sessions/s8.json"), other.to_string()).unwrap();
     let routed = ev("pipeline", 5).replacen('}', r#","row":1}"#, 1);
     std::fs::write(w.kamaji.join("inbox/app.jsonl"), format!("{routed}\n")).unwrap();
@@ -311,21 +311,21 @@ fn format_change() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Kamaji::new();
         let mut c = Checks::default();
-        old_state(&w, Some("4"));
+        old_state(&w, Some("5"));
         w.fake(
             "app",
             "state",
-            r#"{"version": 5, "trunk_pipeline": {"id": 1, "status": "success"}}"#,
+            r#"{"version": 6, "trunk_ci": {"id": "1", "status": "passed", "time_ms": 1000}}"#,
         );
         let unreadable = w.run(w.as_session(w.wait_command(), "s8", std::process::id()));
         c.check(
             "a format change keeps the readable watches, the lock, and the log",
-            "1 5 1 old line yes",
+            "1 6 1 old line yes",
             format!(
                 "{} {} {} {} {}",
                 entry_count(&w.kamaji.join("watches")),
                 format_of(&w),
-                w.log_count("state reset: format 4 to 5"),
+                w.log_count("state reset: format 5 to 6"),
                 w.log().lines().next().unwrap_or_default(),
                 yes_no(w.kamaji.join("daemon.lock").exists())
             ),
@@ -426,9 +426,9 @@ fn live_upgrade() -> &'static Checks {
         wait_for(10, || w.rounds_of("app") >= 1 && w.waiting(&w.session_id()));
         let old = w.daemon_pid();
         let kept = kept_entries(&w);
-        std::fs::write(w.kamaji.join("format"), "4\n").unwrap();
+        std::fs::write(w.kamaji.join("format"), "5\n").unwrap();
         install_copy(&copy);
-        wait_for(10, || w.log_count("state reset: format 4 to 5") == 1);
+        wait_for(10, || w.log_count("state reset: format 5 to 6") == 1);
         w.events("app", &[ev("todo", 7)]);
         let first = client.wait(10).unwrap();
         c.check(
@@ -443,7 +443,7 @@ fn live_upgrade() -> &'static Checks {
                 "{} {} {} {}",
                 kept_entries(&w),
                 starts_of(&w, old),
-                w.log_count("state reset: format 4 to 5"),
+                w.log_count("state reset: format 5 to 6"),
                 yes_no(w.daemon_pid() == old && is_daemon(old))
             ),
         );
@@ -470,8 +470,8 @@ fn a_missing_format_file_is_a_format_change() {
 
     assert_eq!(run.code, 1, "{}", run.err);
     assert_eq!(entry_count(&w.kamaji.join("watches")), 1);
-    assert_eq!(format_of(&w), "5");
-    assert_eq!(w.log_count("state reset: format none to 5"), 1, "{}", w.log());
+    assert_eq!(format_of(&w), "6");
+    assert_eq!(w.log_count("state reset: format none to 6"), 1, "{}", w.log());
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn a_new_state_folder_gets_the_format_file_and_no_reset() {
 
     assert_eq!(w.watch(&[]).code, 0);
 
-    assert_eq!(format_of(&w), "5");
+    assert_eq!(format_of(&w), "6");
     assert_eq!(w.log_count("state reset"), 0, "{}", w.log());
 }
 
@@ -542,7 +542,7 @@ fn network_down_no_client_error_watch_stays() {
 #[test]
 fn a_new_session_id_of_the_same_harness_process_after_an_upgrade_gets_the_upgrade_error() {
     let w = Kamaji::new();
-    old_state(&w, Some("4"));
+    old_state(&w, Some("5"));
     let mut command = w.as_session(w.wait_command(), "cleared", std::process::id());
     command.arg("--inherit-watches");
 
@@ -555,7 +555,7 @@ fn a_new_session_id_of_the_same_harness_process_after_an_upgrade_gets_the_upgrad
 #[test]
 fn a_watch_after_an_upgrade_removes_the_upgrade_error() {
     let w = Kamaji::new();
-    old_state(&w, Some("4"));
+    old_state(&w, Some("5"));
 
     assert_eq!(w.watch(&[]).code, 0);
     w.events("app", &[ev("todo", 6)]);

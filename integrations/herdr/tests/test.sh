@@ -276,12 +276,12 @@ notification show Prompt not submitted --body no new session --sound request' \
   "$(notes)"
 
 client "$tmp/t" role mine
-jq -n --arg repo "$tmp/t" '{version: 5, key: "app-x", slug: "app", repo: $repo, role: "mine", first_role: "mine",
+jq -n --arg repo "$tmp/t" '{version: 6, key: "app-x", slug: "app", repo: $repo, role: "mine", first_role: "mine",
   prs: [5], max_interval_seconds: 600, session: "s1", ended_prs: []}' >"$kamaji/watches/app-x.json"
 mkdir -p "$kamaji/sessions"
-jq -n --argjson pid $$ '{version: 5, harness_pid: $pid, harness_gone_at: null}' >"$kamaji/sessions/s1.json"
+jq -n --argjson pid $$ '{version: 6, harness_pid: $pid, harness_gone_at: null}' >"$kamaji/sessions/s1.json"
 mkdir -p "$kamaji/forge"
-echo '{"version": 5, "status": ["pipeline-failed", "unaddressed"]}' >"$kamaji/forge/app-x.json"
+echo '{"version": 6, "status": ["pipeline-failed", "unaddressed"]}' >"$kamaji/forge/app-x.json"
 for _ in $(seq 100); do
   [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].works[-1].phase // empty')" = watching ] \
     && break

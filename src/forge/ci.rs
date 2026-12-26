@@ -38,6 +38,12 @@ impl CiId {
     }
 }
 
+impl std::fmt::Display for CiId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CiResult {
     pub id: CiId,

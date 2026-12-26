@@ -2,14 +2,14 @@
 //! watched PRs.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::hub::{RestMr, iid_texts};
 use super::prs::{GqlMrBase, Nodes, Username, mr_base_fields};
-use super::{ForgeError, all_ok};
+use super::{ForgeError, SummaryArgs, all_ok};
 use crate::glab::{self, Task};
 use crate::interval::is_network_error;
 
@@ -58,13 +58,6 @@ pub struct Summary {
     pub opened: Option<Vec<RestMr>>,
     #[serde(default)]
     pub project_id: Option<u64>,
-}
-
-#[derive(Clone, Debug)]
-pub struct SummaryArgs {
-    pub repo: PathBuf,
-    pub prs: Vec<u64>,
-    pub hub: bool,
 }
 
 #[derive(Deserialize)]
@@ -292,7 +285,7 @@ fn opened_mrs(opened: Option<Nodes<Option<OpenedMr>>>) -> Result<Vec<RestMr>, Fo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::prs::tests::fake_glab;
+    use crate::forge::gitlab::prs::tests::fake_glab;
     use serde_json::{Value, json};
 
     fn watched(iid: u64, notes: Value) -> Value {

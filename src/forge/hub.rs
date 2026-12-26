@@ -1,473 +1,89 @@
+//! The compare of the hub data of a repo with its saved state.
+
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
+use super::ci::{CiId, CiStatus};
 use super::event::{Event, EventKind, TodoReason, short};
-use super::prs::{GqlEmoji, Nodes, Username, num};
-use super::state::{self, ENDED_KEEP_SECONDS, HubPrState, HubState, OwnPr, PipelineState, WorktreeStatus};
-use super::summary::{OpenedMr, graphql};
-use super::{CheckContext, ForgeError, add_jobs, all_ok, api_json, api_pages, ci_status, uri_encode};
-use crate::glab::{self, Task};
-use crate::platform::{now_seconds, utc_date, utc_seconds};
+use super::state::{ENDED_KEEP_SECONDS, HubPrState, HubState, OwnPr, PrStage, Seen, TrunkCi, WorktreeStatus};
 
-#[derive(Clone, Debug, Deserialize)]
+/// A request of the forge for the user to act. The forge has the rule for its end.
+#[derive(Clone, Debug)]
 pub struct Todo {
-    pub id: u64,
-    pub action_name: String,
-    pub author: Username,
-    pub target: TodoTarget,
-    pub target_url: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct TodoTarget {
-    pub iid: u64,
-    pub title: String,
-    pub source_branch: String,
-    pub author: Option<Username>,
-    #[serde(default)]
-    pub draft: bool,
-}
-
-/// Complexity score 54 of the limit 250. To measure it again, add `queryComplexity { score limit }`
-/// and run the query with a token that is not fine-grained: a fine-grained token gets `null`.
-/// GitLab creates no to-do item when users request their own review. `reviewRequestedMergeRequests`
-/// gives these requests.
-const TODOS_QUERY: &str = "query HubTodos($pid: ID!, $path: String!) {
-  currentUser {
-    todos(state: [pending], type: [MERGEREQUEST], projectId: [$pid], first: 100) { nodes {
-      id action targetUrl author { username }
-      targetEntity { ... on MergeRequest { iid title sourceBranch draft author { username } } }
-    } }
-    reviewRequestedMergeRequests(projectPath: $path, state: opened, reviewStates: [UNREVIEWED], first: 100) {
-      nodes { iid title sourceBranch draft webUrl author { username } }
-    }
-  }
-}";
-
-/// The to-do id of a review request with no to-do item is this value plus the MR number. GitLab
-/// to-do ids are Postgres `bigint` values and stay below it.
-const REVIEW_ID_BASE: u64 = 1 << 63;
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TodosData {
-    current_user: Option<TodosUser>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TodosUser {
-    todos: Nodes<GqlTodo>,
-    review_requested_merge_requests: Nodes<GqlReviewMr>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GqlReviewMr {
-    iid: String,
-    title: String,
-    source_branch: String,
-    draft: bool,
-    web_url: String,
-    author: Option<Username>,
-}
-
-impl GqlReviewMr {
-    /// The query gives no requester. It is usually the user, because a request from another user
-    /// also gives a to-do item.
-    fn into_todo(self, me: &str) -> Todo {
-        let iid = num(&self.iid);
-        Todo {
-            id: REVIEW_ID_BASE + iid,
-            action_name: "review_requested".to_string(),
-            author: Username {
-                username: me.to_string(),
-            },
-            target: TodoTarget {
-                iid,
-                title: self.title,
-                source_branch: self.source_branch,
-                author: self.author,
-                draft: self.draft,
-            },
-            target_url: self.web_url,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GqlTodo {
-    id: String,
-    action: String,
-    target_url: String,
-    author: Username,
-    target_entity: Option<GqlTodoTarget>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GqlTodoTarget {
-    iid: String,
-    title: String,
-    source_branch: String,
-    draft: bool,
-    author: Option<Username>,
-}
-
-impl GqlTodo {
-    /// A todo of a deleted MR has no target.
-    fn into_todo(self) -> Option<Todo> {
-        let target = self.target_entity?;
-        Some(Todo {
-            id: num(&self.id),
-            action_name: todo_reason(&self.action).as_str().to_string(),
-            author: self.author,
-            target: TodoTarget {
-                iid: num(&target.iid),
-                title: target.title,
-                source_branch: target.source_branch,
-                author: target.author,
-                draft: target.draft,
-            },
-            target_url: self.target_url,
-        })
-    }
-}
-
-fn todo_reason(action: &str) -> TodoReason {
-    match action {
-        "directly_addressed" => TodoReason::Mentioned,
-        same => TodoReason::from(same),
-    }
-}
-
-async fn fetch_todos(ctx: &CheckContext, project_id: u64, me: &str) -> Result<(Vec<Todo>, Vec<Todo>), ForgeError> {
-    let pid = format!("pid={project_id}");
-    let path = format!("path={}", ctx.project);
-    let data: TodosData = graphql(&ctx.repo, TODOS_QUERY, &["-f", &pid, "-f", &path]).await?;
-    let Some(user) = data.current_user else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let todos = user.todos.nodes.into_iter().filter_map(GqlTodo::into_todo).collect();
-    let reviews = user
-        .review_requested_merge_requests
-        .nodes
-        .into_iter()
-        .map(|mr| mr.into_todo(me))
-        .collect();
-    Ok((todos, reviews))
-}
-
-/// Complexity score 192 of the limit 250, for the first query of a check with 100 iids (to measure
-/// it: see `TODOS_QUERY`). `$withItems` skips `items` with no iids, because an empty `iids` list
-/// gives all MRs. `$withOwn` is only for the first query.
-const MRS_QUERY: &str =
-    "query HubMrs($path: ID!, $me: String!, $iids: [String!], $withItems: Boolean!, $withOwn: Boolean!) {
-  project(fullPath: $path) {
-    items: mergeRequests(iids: $iids, first: 100) @include(if: $withItems) { nodes {
-      iid title state updatedAt sourceBranch webUrl author { username } labels { nodes { title } }
-      mergedAt closedAt userNotesCount resolvedDiscussionsCount
-    } }
-    own: mergeRequests(authorUsername: $me, state: opened, first: 100) @include(if: $withOwn) { nodes { iid } }
-  }
-}";
-
-const MRS_PER_QUERY: usize = 100;
-
-#[derive(Deserialize)]
-struct MrsData {
-    project: Option<MrsProject>,
-}
-
-#[derive(Deserialize)]
-struct MrsProject {
-    items: Option<Nodes<Option<OpenedMr>>>,
-    own: Option<Nodes<OwnMr>>,
-}
-
-#[derive(Deserialize)]
-struct OwnMr {
-    iid: String,
-}
-
-async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Vec<RestMr>, Vec<u64>), ForgeError> {
-    let pages: Vec<&[u64]> = match iids.is_empty() {
-        true => vec![&[]],
-        false => iids.chunks(MRS_PER_QUERY).collect(),
-    };
-    let tasks: Vec<Task<Result<MrsData, ForgeError>>> = pages
-        .into_iter()
-        .enumerate()
-        .map(|(index, page)| {
-            let repo = ctx.repo.clone();
-            let variables = [
-                "-f".to_string(),
-                format!("path={}", ctx.project),
-                "-f".to_string(),
-                format!("me={me}"),
-                "-F".to_string(),
-                format!("iids={}", iid_texts(page)),
-                "-F".to_string(),
-                format!("withItems={}", !page.is_empty()),
-                "-F".to_string(),
-                format!("withOwn={}", index == 0),
-            ];
-            Box::pin(async move {
-                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
-                graphql::<MrsData>(&repo, MRS_QUERY, &variables).await
-            }) as Task<_>
-        })
-        .collect();
-    let mut items = Vec::new();
-    let mut own = Vec::new();
-    for (index, data) in all_ok(glab::parallel(tasks).await)?.into_iter().enumerate() {
-        let Some(project) = data.project else {
-            continue;
-        };
-        let nodes = project.items.into_iter().flat_map(|items| items.nodes).flatten();
-        items.extend(nodes.filter_map(OpenedMr::into_rest));
-        if index == 0 {
-            own = project
-                .own
-                .into_iter()
-                .flat_map(|own| own.nodes)
-                .map(|mr| num(&mr.iid))
-                .collect();
-        }
-    }
-    Ok((items, own))
-}
-
-pub(super) fn iid_texts(iids: &[u64]) -> String {
-    let texts: Vec<String> = iids.iter().map(u64::to_string).collect();
-    serde_json::to_string(&texts).expect("strings serialize")
-}
-
-/// Complexity score 100 of the limit 250, for 100 iids (to measure it: see `TODOS_QUERY`).
-const NOTES_QUERY: &str = "query HubNotes($path: ID!, $iids: [String!]) {
-  project(fullPath: $path) { mergeRequests(iids: $iids, first: 100) { nodes {
-    iid notes(last: 50) { nodes { id system body author { username } resolved } }
-  } } }
-}";
-
-#[derive(Deserialize)]
-struct NotesData {
-    project: Option<NotesProject>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NotesProject {
-    merge_requests: Nodes<Option<NotesMr>>,
-}
-
-#[derive(Deserialize)]
-struct NotesMr {
-    iid: String,
-    notes: Nodes<GqlNote>,
-}
-
-#[derive(Deserialize)]
-struct GqlNote {
-    id: String,
-    system: bool,
-    body: String,
-    author: Option<Username>,
-    resolved: Option<bool>,
-}
-
-impl GqlNote {
-    fn into_rest(self) -> Option<RestNote> {
-        Some(RestNote {
-            id: num(&self.id),
-            system: Some(self.system),
-            body: self.body,
-            author: self.author?,
-            resolved: self.resolved,
-        })
-    }
-}
-
-async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<RestNote>)>, ForgeError> {
-    let tasks: Vec<Task<Result<NotesData, ForgeError>>> = iids
-        .chunks(MRS_PER_QUERY)
-        .map(|page| {
-            let repo = ctx.repo.clone();
-            let variables = [
-                "-f".to_string(),
-                format!("path={}", ctx.project),
-                "-F".to_string(),
-                format!("iids={}", iid_texts(page)),
-            ];
-            Box::pin(async move {
-                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
-                graphql::<NotesData>(&repo, NOTES_QUERY, &variables).await
-            }) as Task<_>
-        })
-        .collect();
-    let notes = all_ok(glab::parallel(tasks).await)?
-        .into_iter()
-        .filter_map(|data| data.project)
-        .flat_map(|project| project.merge_requests.nodes)
-        .flatten()
-        .map(|mr| {
-            (
-                num(&mr.iid),
-                mr.notes.nodes.into_iter().filter_map(GqlNote::into_rest).collect(),
-            )
-        })
-        .collect();
-    Ok(notes)
-}
-
-/// The notes of the changed MRs, and the MRs with unread notes. An MR with `userNotesCount > 0` and
-/// no notes in the answer means that the token cannot read the notes: it is unread and gives a
-/// notice.
-async fn changed_notes(
-    ctx: &CheckContext,
-    changed: &[&RestMr],
-) -> Result<(Vec<(u64, Vec<RestNote>)>, Vec<u64>), ForgeError> {
-    let iids: Vec<u64> = changed.iter().map(|pr| pr.iid).collect();
-    let mut fetched = fetch_notes(ctx, &iids).await?;
-    let mut notes = Vec::new();
-    let mut unread = Vec::new();
-    for pr in changed {
-        let position = fetched.iter().position(|(iid, _)| *iid == pr.iid);
-        let found = position
-            .map(|position| fetched.swap_remove(position).1)
-            .unwrap_or_default();
-        match found.is_empty() && pr.user_notes_count > Some(0) {
-            true => {
-                ctx.notice(format!(
-                    "GraphQL gives no notes on !{}. The token needs the Work Item Read permission.",
-                    pr.iid
-                ));
-                unread.push(pr.iid);
-            }
-            false => notes.push((pr.iid, found)),
-        }
-    }
-    Ok((notes, unread))
-}
-
-/// Each note is an alias of about 6 of the complexity limit 250 (to measure it: see `TODOS_QUERY`).
-const NOTES_PER_EMOJI_QUERY: usize = 30;
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NoteEmoji {
-    award_emoji: Nodes<GqlEmoji>,
-}
-
-type EmojiPage = BTreeMap<String, Option<NoteEmoji>>;
-
-/// One `NoteReactions` for each pair of MR number and note id, in the order of `notes`. A deleted
-/// note is `null` and has no emoji.
-async fn fetch_note_emoji(ctx: &CheckContext, notes: &[(u64, u64)]) -> Result<Vec<NoteReactions>, ForgeError> {
-    let mut ids: Vec<u64> = notes.iter().map(|(_, id)| *id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let tasks: Vec<Task<Result<EmojiPage, ForgeError>>> = ids
-        .chunks(NOTES_PER_EMOJI_QUERY)
-        .map(|page| {
-            let repo = ctx.repo.clone();
-            let query = emoji_query(page);
-            Box::pin(async move { graphql(&repo, &query, &[]).await }) as Task<_>
-        })
-        .collect();
-    let mut by_alias = BTreeMap::new();
-    for page in all_ok(glab::parallel(tasks).await)? {
-        by_alias.extend(page);
-    }
-    Ok(notes
-        .iter()
-        .map(|(number, id)| NoteReactions {
-            number: *number,
-            id: *id,
-            emoji: by_alias
-                .get(&format!("n{id}"))
-                .into_iter()
-                .flatten()
-                .flat_map(|note| note.award_emoji.nodes.clone())
-                .collect(),
-        })
-        .collect())
-}
-
-fn emoji_query(ids: &[u64]) -> String {
-    let aliases: String = ids
-        .iter()
-        .map(|id| {
-            format!(
-                "  n{id}: note(id: \"gid://gitlab/Note/{id}\") {{ awardEmoji {{ nodes {{ name user {{ username }} }} }} }}\n"
-            )
-        })
-        .collect();
-    format!("query HubEmoji {{\n{aliases}}}")
-}
-
-/// A new note changes `userNotesCount`, and a resolve changes `resolvedDiscussionsCount`. A resolve
-/// does not change `updated_at`, thus it is no trigger. A state with no counts gives `true` once.
-fn notes_changed(pr: &RestMr, saved: Option<&HubPrState>) -> bool {
-    let Some(saved) = saved else {
-        return true;
-    };
-    saved.user_notes_count != pr.user_notes_count || saved.resolved_discussions_count != pr.resolved_discussions_count
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct RestMr {
-    pub iid: u64,
-    pub title: String,
-    pub state: String,
-    pub updated_at: Option<String>,
-    pub source_branch: String,
-    pub web_url: String,
-    pub author: Username,
-    #[serde(default)]
-    pub labels: Vec<String>,
-    pub merged_at: Option<String>,
-    pub closed_at: Option<String>,
-    #[serde(default)]
-    pub user_notes_count: Option<u64>,
-    #[serde(default)]
-    pub resolved_discussions_count: Option<u64>,
-}
-
-impl RestMr {
-    fn ended_at(&self) -> Option<i64> {
-        let time = match self.state.as_str() {
-            "merged" => self.merged_at.as_deref(),
-            "closed" => self.closed_at.as_deref(),
-            _ => None,
-        };
-        time.and_then(utc_seconds)
-    }
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct RestNote {
-    pub id: u64,
-    pub system: Option<bool>,
-    pub body: String,
-    pub author: Username,
-    pub resolved: Option<bool>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct RestPipeline {
-    pub id: u64,
-    pub status: String,
-    pub web_url: String,
+    pub id: String,
+    pub reason: TodoReason,
+    pub actor: String,
+    pub pr: TodoPr,
+    pub url: String,
 }
 
 #[derive(Clone, Debug)]
-pub struct NoteReactions {
+pub struct TodoPr {
     pub number: u64,
-    pub id: u64,
-    pub emoji: Vec<GqlEmoji>,
+    pub title: String,
+    pub branch: String,
+    pub author: Option<String>,
+    pub draft: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HubPr {
+    pub number: u64,
+    pub title: String,
+    pub state: PrStage,
+    pub branch: String,
+    pub url: String,
+    pub author: String,
+    pub labels: Vec<String>,
+    /// Of a merged or closed PR, as Unix time.
+    pub ended_at: Option<i64>,
+    /// See `HubPrState::comments_key`.
+    pub comments_key: String,
+}
+
+/// The newest comments of a PR.
+#[derive(Clone, Debug, Default)]
+pub struct HubComments {
+    pub number: u64,
+    pub comments: Vec<HubComment>,
+    /// See `HubPrState::last_own_order`.
+    pub last_own_order: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HubComment {
+    pub id: String,
+    /// Grows with the time of the comment.
+    pub order: i64,
+    pub author: String,
+    pub body: String,
+    pub url: String,
+    pub resolved: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CommentReactions {
+    pub number: u64,
+    pub id: String,
+    pub url: String,
+    pub reactions: Vec<HubReaction>,
+}
+
+#[derive(Clone, Debug)]
+pub struct HubReaction {
+    pub name: String,
+    pub user: String,
+}
+
+/// Finished CI of the trunk.
+#[derive(Clone, Debug)]
+pub struct HubCi {
+    pub id: CiId,
+    pub status: CiStatus,
+    /// See `TrunkCi::time_ms`.
+    pub time_ms: i64,
+    /// The argument of `failed-logs`.
+    pub logs: String,
+    pub url: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -475,22 +91,23 @@ pub struct HubInput {
     pub me: String,
     pub trunk: String,
     pub todos: Vec<Todo>,
-    /// A review request for each MR that waits for the review of the user, also with a to-do item.
+    /// A review request for each PR that waits for the review of the user, also with a to-do item.
     pub reviews: Vec<Todo>,
-    pub opened: Vec<RestMr>,
-    pub watched: Vec<RestMr>,
-    /// Only the PRs of other authors with changed counts have notes.
-    pub notes: Vec<(u64, Vec<RestNote>)>,
-    /// The PRs whose notes the token cannot read. Their saved state stays, so that the next check
-    /// fetches the notes again and a first readable fetch gives no events for old notes.
+    pub opened: Vec<HubPr>,
+    pub watched: Vec<HubPr>,
+    /// Only the PRs of other authors with a changed `comments_key`.
+    pub comments: Vec<HubComments>,
+    /// The PRs whose comments the token cannot read. Their saved state stays, so that the next check
+    /// fetches the comments again and a first readable fetch gives no events for old comments.
     pub unread: Vec<u64>,
-    pub reactions: Vec<NoteReactions>,
-    pub open_reactions: Vec<NoteReactions>,
-    /// The newest id first.
-    pub trunk_pipelines: Vec<RestPipeline>,
+    /// The reactions on the comments of the user.
+    pub reactions: Vec<CommentReactions>,
+    pub open_reactions: Vec<CommentReactions>,
+    /// The newest first.
+    pub trunk_ci: Vec<HubCi>,
     pub own: Vec<u64>,
     /// The PRs of the pending items of the hub, for the end time of the merged or closed PRs.
-    pub item_prs: Vec<RestMr>,
+    pub item_prs: Vec<HubPr>,
     pub route_labels: Vec<String>,
     pub now: i64,
 }
@@ -502,12 +119,6 @@ struct Reaction {
     url: String,
 }
 
-impl RestNote {
-    fn is_system(&self) -> bool {
-        self.system == Some(true)
-    }
-}
-
 impl HubInput {
     fn requests(&self) -> Vec<&Todo> {
         let todos = self.todos.iter();
@@ -515,7 +126,7 @@ impl HubInput {
             !self
                 .todos
                 .iter()
-                .any(|todo| todo.is_review_request() && todo.target.iid == review.target.iid)
+                .any(|todo| todo.is_review_request() && todo.pr.number == review.pr.number)
         });
         todos.chain(reviews).filter(|todo| !todo.on_own_pr(&self.me)).collect()
     }
@@ -523,248 +134,90 @@ impl HubInput {
 
 impl Todo {
     fn on_own_pr(&self, me: &str) -> bool {
-        self.target.author.as_ref().is_some_and(|author| author.username == me)
+        self.pr.author.as_deref() == Some(me)
     }
 
     fn is_review_request(&self) -> bool {
-        self.action_name == "review_requested"
+        self.reason == TodoReason::ReviewRequested
     }
-}
-
-#[derive(Deserialize)]
-struct CurrentUser {
-    id: u64,
-    username: String,
-}
-
-#[derive(Deserialize)]
-struct Project {
-    id: u64,
-    default_branch: String,
-}
-
-#[derive(Deserialize)]
-struct UserEvent {
-    project_id: Option<u64>,
-    note: Option<EventNote>,
-}
-
-#[derive(Deserialize)]
-struct EventNote {
-    id: Option<u64>,
-    noteable_type: Option<String>,
-    noteable_iid: Option<u64>,
-}
-
-impl UserEvent {
-    fn pr_note(&self, project: u64) -> Option<(u64, Option<u64>)> {
-        let note = self.note.as_ref()?;
-        match self.project_id == Some(project) && note.noteable_type.as_deref() == Some("MergeRequest") {
-            true => Some((note.noteable_iid?, note.id)),
-            false => None,
-        }
-    }
-}
-
-/// The first error in the order of the calls wins, so that the error text does not depend on the
-/// timing.
-pub async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
-    // A PR older than the newest 100 is not new.
-    let opened = ctx.cache.summary()?.opened.clone().unwrap_or_default();
-    let (user, project) = tokio::join!(
-        api_json::<CurrentUser>(ctx.call(&["user"])),
-        api_json::<Project>(ctx.call(&[&format!("projects/{}", ctx.project_ref)]))
-    );
-    let (user, project) = (user?, project?);
-    let me = user.username;
-    let pid = project.id;
-    let old: Option<HubState> = state::load(&ctx.state)?;
-    let since = utc_date(now_seconds() - 14 * 86400);
-    let (todos, events, trunk_pipelines) = tokio::join!(
-        fetch_todos(ctx, pid, &me),
-        api_pages::<UserEvent>(ctx.call(&[
-            &format!("users/{}/events?target_type=note&after={since}&per_page=100", user.id),
-            "--paginate",
-        ])),
-        api_pages::<RestPipeline>(ctx.call(&[&format!(
-            "projects/{pid}/pipelines?ref={}&scope=finished&per_page={TRUNK_WINDOW}",
-            uri_encode(&project.default_branch)
-        )])),
-    );
-    let ((todos, reviews), events) = (todos?, events?);
-
-    let commented: Vec<u64> = events
-        .iter()
-        .filter_map(|event| event.pr_note(pid))
-        .map(|(number, _)| number)
-        .collect();
-    let mut numbers: Vec<u64> = commented.iter().chain(&ctx.args.item_prs).copied().collect();
-    numbers.sort_unstable();
-    numbers.dedup();
-    let (fetched, own) = fetch_hub_mrs(ctx, &me, &numbers).await?;
-    let of =
-        |numbers: &[u64]| -> Vec<RestMr> { fetched.iter().filter(|pr| numbers.contains(&pr.iid)).cloned().collect() };
-    let (watched, item_prs) = (of(&commented), of(&ctx.args.item_prs));
-
-    let changed: Vec<&RestMr> = watched
-        .iter()
-        .filter(|pr| pr.author.username != me)
-        .filter(|pr| notes_changed(pr, old.as_ref().and_then(|old| old.prs.get(&pr.iid.to_string()))))
-        .collect();
-    let others: Vec<u64> = watched
-        .iter()
-        .filter(|pr| pr.author.username != me)
-        .map(|pr| pr.iid)
-        .collect();
-    let own_notes: Vec<(u64, u64)> = events
-        .iter()
-        .filter_map(|event| event.pr_note(pid))
-        .filter(|(number, _)| others.contains(number))
-        .filter_map(|(number, id)| Some((number, id?)))
-        .collect();
-    let open_notes: Vec<(u64, u64)> = old
-        .iter()
-        .flat_map(|old| &old.prs)
-        .filter_map(|(number, pr)| Some((number.parse().ok()?, pr)))
-        .filter(|(number, _)| others.contains(number))
-        .flat_map(|(number, pr)| pr.open_notes.iter().map(move |id| (number, *id)))
-        .collect();
-    let (notes, own_reactions, open_reactions) = tokio::join!(
-        changed_notes(ctx, &changed),
-        fetch_note_emoji(ctx, &own_notes),
-        fetch_note_emoji(ctx, &open_notes)
-    );
-    let (notes, unread) = notes?;
-    let (reactions, open_reactions) = (own_reactions?, open_reactions?);
-    let input = HubInput {
-        me,
-        trunk: project.default_branch,
-        todos,
-        reviews,
-        opened,
-        watched,
-        notes,
-        unread,
-        reactions,
-        open_reactions,
-        trunk_pipelines: trunk_pipelines?,
-        own,
-        item_prs,
-        route_labels: ctx.args.route_labels.clone(),
-        now: now_seconds(),
-    };
-    let (new_state, events) = hub_compare(&input, old.as_ref(), &ctx.args.skip_prs);
-    let events = add_jobs(ctx, &pid.to_string(), events).await?;
-    state::save(&ctx.state, &new_state)?;
-    Ok(events)
 }
 
 pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -> (HubState, Vec<Event>) {
     let me = input.me.as_str();
-    let mut by: Vec<&RestMr> = Vec::new();
-    for pr in input.watched.iter().filter(|pr| pr.author.username != me) {
-        match by.iter_mut().find(|known| known.iid == pr.iid) {
+    let mut by: Vec<&HubPr> = Vec::new();
+    for pr in input.watched.iter().filter(|pr| pr.author != me) {
+        match by.iter_mut().find(|known| known.number == pr.number) {
             Some(known) => *known = pr,
             None => by.push(pr),
         }
     }
-    let notes_by: BTreeMap<u64, &[RestNote]> = input
-        .notes
-        .iter()
-        .map(|(number, notes)| (*number, notes.as_slice()))
-        .collect();
+    let comments_by: BTreeMap<u64, &HubComments> = input.comments.iter().map(|pr| (pr.number, pr)).collect();
     let mut reactions_by: BTreeMap<u64, Vec<Reaction>> = BTreeMap::new();
-    for note in &input.reactions {
-        let url = by
-            .iter()
-            .find(|pr| pr.iid == note.number)
-            .map_or("null", |pr| &pr.web_url);
-        for emoji in note.emoji.iter().filter(|emoji| emoji.user.username != me) {
-            reactions_by.entry(note.number).or_default().push(Reaction {
-                key: format!("{}:{}:{}", note.id, emoji.name, emoji.user.username),
-                name: emoji.name.clone(),
-                user: emoji.user.username.clone(),
-                url: format!("{url}#note_{}", note.id),
+    for comment in &input.reactions {
+        for reaction in comment.reactions.iter().filter(|reaction| reaction.user != me) {
+            reactions_by.entry(comment.number).or_default().push(Reaction {
+                key: format!("{}:{}:{}", comment.id, reaction.name, reaction.user),
+                name: reaction.name.clone(),
+                user: reaction.user.clone(),
+                url: comment.url.clone(),
             });
         }
     }
-    let opened: Vec<&RestMr> = input.opened.iter().filter(|pr| pr.author.username != me).collect();
-    let new_pipeline = input.trunk_pipelines.first().map(|pipeline| PipelineState {
-        id: pipeline.id,
-        status: pipeline.status.clone(),
-    });
-    let saved_pipeline = old.and_then(|old| old.trunk_pipeline.clone());
-    let trunk_pipeline = match saved_pipeline {
-        Some(saved) if saved.id > new_pipeline.as_ref().map_or(0, |new| new.id) => Some(saved),
-        _ => new_pipeline,
-    };
-    let trunk_failed = trunk_pipeline
-        .as_ref()
-        .is_some_and(|pipeline| pipeline.status == "failed");
+    let opened: Vec<&HubPr> = input.opened.iter().filter(|pr| pr.author != me).collect();
+    let trunk_ci = newest_trunk_ci(input, old);
+    let trunk_failed = trunk_ci.as_ref().is_some_and(|ci| ci.status == CiStatus::Failed);
 
     let mut prs = BTreeMap::new();
     for pr in &by {
-        let old_pr = old.and_then(|old| old.prs.get(&pr.iid.to_string()));
-        if input.unread.contains(&pr.iid) {
+        let old_pr = old.and_then(|old| old.prs.get(&pr.number.to_string()));
+        if input.unread.contains(&pr.number) {
             if let Some(old_pr) = old_pr {
-                prs.insert(pr.iid.to_string(), old_pr.clone());
+                prs.insert(pr.number.to_string(), old_pr.clone());
             }
             continue;
         }
-        let fetched = notes_by.get(&pr.iid).copied().unwrap_or_default();
+        let nothing = HubComments::default();
+        let fetched = comments_by.get(&pr.number).copied().unwrap_or(&nothing);
         let fallback = HubPrState::default();
         let saved = old_pr.unwrap_or(&fallback);
-        let own = fetched
-            .iter()
-            .filter(|note| note.author.username == me)
-            .map(|note| note.id)
-            .chain([saved.last_own_note_id])
-            .max()
-            .unwrap_or_default();
-        let new_notes = fetched.iter().filter(|note| {
-            old_pr.is_some() && note.id > saved.last_note_id && !note.is_system() && note.author.username != me
-        });
-        let mut open_notes: Vec<u64> = saved
-            .open_notes
-            .iter()
-            .copied()
-            .chain(new_notes.map(|note| note.id))
-            .collect();
-        open_notes.sort_unstable();
-        open_notes.dedup();
-        let reacted = |id: &u64| {
+        let last_own_order = fetched.last_own_order.unwrap_or_default().max(saved.last_own_order);
+        let new_comments = new_comments(fetched, old_pr, me).map(|comment| (comment.id.clone(), comment.order));
+        let mut open_comments = saved.open_comments.clone();
+        open_comments.extend(new_comments);
+        let reacted = |id: &str| {
             input
                 .open_reactions
                 .iter()
-                .filter(|note| note.number == pr.iid && note.id == *id)
-                .flat_map(|note| &note.emoji)
-                .any(|emoji| emoji.user.username == me)
+                .filter(|comment| comment.number == pr.number && comment.id == id)
+                .flat_map(|comment| &comment.reactions)
+                .any(|reaction| reaction.user == me)
         };
-        open_notes.retain(|id| {
-            *id > own && !reacted(id) && !fetched.iter().any(|note| note.id == *id && note.resolved == Some(true))
-        });
-        let state = HubPrState {
-            updated_at: pr.updated_at.clone(),
-            last_note_id: fetched
+        let resolved = |id: &str| {
+            fetched
+                .comments
                 .iter()
-                .map(|note| note.id)
-                .chain([saved.last_note_id])
-                .max()
-                .unwrap_or_default(),
-            last_own_note_id: own,
-            open_notes,
+                .any(|comment| comment.id == id && comment.resolved)
+        };
+        open_comments.retain(|id, order| *order > last_own_order && !reacted(id) && !resolved(id));
+        let window = fetched
+            .comments
+            .iter()
+            .map(|comment| (comment.id.clone(), comment.order));
+        let state = HubPrState {
+            comments: saved.comments.with(window),
+            last_own_order,
+            open_comments,
             reactions: Some(
                 reactions_by
-                    .get(&pr.iid)
+                    .get(&pr.number)
                     .into_iter()
                     .flatten()
-                    .map(|r| r.key.clone())
+                    .map(|reaction| reaction.key.clone())
                     .collect(),
             ),
-            user_notes_count: pr.user_notes_count,
-            resolved_discussions_count: pr.resolved_discussions_count,
+            comments_key: Some(pr.comments_key.clone()),
         };
-        prs.insert(pr.iid.to_string(), state);
+        prs.insert(pr.number.to_string(), state);
     }
 
     let others_todos = input.requests();
@@ -779,19 +232,19 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         .iter()
         .copied()
         .chain(&input.item_prs)
-        .filter_map(|pr| Some((pr.iid, pr.ended_at()?)))
+        .filter_map(|pr| Some((pr.number, pr.ended_at?)))
         .collect();
     let mut present: Vec<String> = others_todos.iter().map(|todo| format!("todo:{}", todo.id)).collect();
-    let kept = |pr: &RestMr| match ended.get(&pr.iid) {
+    let kept = |pr: &HubPr| match ended.get(&pr.number) {
         Some(at) => input.now - at < ENDED_KEEP_SECONDS,
-        None => pr.state == "opened",
+        None => pr.state == PrStage::Opened,
     };
     for state in by
         .iter()
         .filter(|pr| kept(pr))
-        .filter_map(|pr| prs.get(&pr.iid.to_string()))
+        .filter_map(|pr| prs.get(&pr.number.to_string()))
     {
-        present.extend(state.open_notes.iter().map(|id| format!("note:{id}")));
+        present.extend(state.open_comments.keys().map(|id| format!("note:{id}")));
     }
     if trunk_failed {
         present.push(format!("trunk-failed:{}", input.trunk));
@@ -800,27 +253,32 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         Some(old) => others_todos
             .iter()
             .filter(|todo| match old.waiting.contains(&todo.id) {
-                true => todo.target.draft,
+                true => todo.pr.draft,
                 false => todo.is_review_request() && !old.todos.contains(&todo.id),
             })
-            .map(|todo| todo.id)
+            .map(|todo| todo.id.clone())
             .collect(),
         None => Vec::new(),
     };
     let labels: BTreeMap<String, Vec<String>> = input
         .opened
         .iter()
-        .map(|pr| (pr.iid.to_string(), route_labels_of(pr, &input.route_labels)))
+        .map(|pr| (pr.number.to_string(), route_labels_of(pr, &input.route_labels)))
         .collect();
     let label_events = old.map_or_else(Vec::new, |old| {
         let known = old.route_labels.as_deref().unwrap_or(&input.route_labels);
         labels_events(input, old.labels.as_ref(), known, &labels)
     });
     let state = HubState {
-        todos: input.todos.iter().chain(&input.reviews).map(|todo| todo.id).collect(),
-        opened: Some(opened.iter().map(|pr| pr.iid).collect()),
+        todos: input
+            .todos
+            .iter()
+            .chain(&input.reviews)
+            .map(|todo| todo.id.clone())
+            .collect(),
+        opened: Some(opened.iter().map(|pr| pr.number).collect()),
         prs,
-        trunk_pipeline,
+        trunk_ci,
         trunk_seen: Some(trunk_seen(input, old)),
         status,
         present,
@@ -831,7 +289,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         route_labels: Some(input.route_labels.clone()),
     };
     let events = match old {
-        Some(old) => hub_events(input, old, &by, &notes_by, &reactions_by, &opened)
+        Some(old) => hub_events(input, old, &by, &comments_by, &reactions_by, &opened)
             .into_iter()
             .chain(label_events)
             .filter(|event| match event.kind {
@@ -845,43 +303,54 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
     (state, events)
 }
 
-/// A trunk pipeline that finishes after this count of newer pipelines gives no event.
-const TRUNK_WINDOW: usize = 20;
-
-/// The known trunk pipeline ids and the lowest id that can give an event. `None` for a first check.
-fn old_trunk_seen(old: &HubState) -> Option<(Vec<u64>, u64)> {
-    let seen = old.trunk_seen.as_ref()?;
-    Some((seen.clone(), seen.iter().min().copied().unwrap_or(0)))
+/// The saved CI of the trunk stays while it is not in the window and nothing in the window is newer.
+fn newest_trunk_ci(input: &HubInput, old: Option<&HubState>) -> Option<TrunkCi> {
+    let newest = input.trunk_ci.first().map(|ci| TrunkCi {
+        id: ci.id.clone(),
+        status: ci.status,
+        time_ms: ci.time_ms,
+    });
+    let saved = old
+        .and_then(|old| old.trunk_ci.clone())
+        .filter(|saved| input.trunk_ci.iter().all(|ci| ci.id != saved.id))
+        .filter(|saved| newest.as_ref().is_none_or(|newest| saved.time_ms > newest.time_ms));
+    saved.or(newest)
 }
 
-/// A retried pipeline leaves the fetch while it runs. It stays known until the window passes it,
-/// so that its second failure gives no event.
-fn trunk_seen(input: &HubInput, old: Option<&HubState>) -> Vec<u64> {
-    let known = old.and_then(old_trunk_seen).map(|(seen, _)| seen).unwrap_or_default();
-    let window = input.trunk_pipelines.iter().map(|pipeline| pipeline.id);
-    let Some(lowest) = window.clone().min() else {
-        return known;
+/// Failed CI that runs again leaves the window. It stays known until the window passes it, so that
+/// its second failure gives no event.
+fn trunk_seen(input: &HubInput, old: Option<&HubState>) -> Seen {
+    let known = old.and_then(|old| old.trunk_seen.clone()).unwrap_or_default();
+    known.with(input.trunk_ci.iter().map(|ci| (ci.id.to_string(), ci.time_ms)))
+}
+
+/// The comments of other people. `None` as the saved state gives none, because the first check only
+/// saves them.
+fn new_comments<'a>(
+    fetched: &'a HubComments,
+    saved: Option<&'a HubPrState>,
+    me: &'a str,
+) -> impl Iterator<Item = &'a HubComment> {
+    let new = move |comment: &&HubComment| {
+        comment.author != me && saved.is_some_and(|saved| saved.comments.is_new(&comment.id, comment.order))
     };
-    let mut seen: Vec<u64> = known.into_iter().chain(window).filter(|id| *id >= lowest).collect();
-    seen.sort_unstable();
-    seen.dedup();
-    seen
+    fetched.comments.iter().filter(new)
 }
 
 fn hub_events(
     input: &HubInput,
     old: &HubState,
-    by: &[&RestMr],
-    notes_by: &BTreeMap<u64, &[RestNote]>,
+    by: &[&HubPr],
+    comments_by: &BTreeMap<u64, &HubComments>,
     reactions_by: &BTreeMap<u64, Vec<Reaction>>,
-    opened: &[&RestMr],
+    opened: &[&HubPr],
 ) -> Vec<Event> {
     let me = input.me.as_str();
     let mut events = Vec::new();
     for todo in input.requests() {
         if !old.todos.contains(&todo.id) {
             events.push(todo_event(todo));
-        } else if old.waiting.contains(&todo.id) && !todo.target.draft {
+        } else if old.waiting.contains(&todo.id) && !todo.pr.draft {
             events.push(Event {
                 waited: Some(true),
                 ..todo_event(todo)
@@ -889,33 +358,35 @@ fn hub_events(
         }
     }
     if let Some(old_opened) = &old.opened {
-        for pr in opened.iter().filter(|pr| !old_opened.contains(&pr.iid)) {
+        for pr in opened.iter().filter(|pr| !old_opened.contains(&pr.number)) {
             events.push(Event {
-                author: Some(pr.author.username.clone()),
+                author: Some(pr.author.clone()),
                 ..Event::new(
                     EventKind::Opened,
-                    Some(pr.iid),
+                    Some(pr.number),
                     Some(&pr.title),
-                    &pr.web_url,
-                    &pr.author.username,
+                    &pr.url,
+                    &pr.author,
                     "opened",
-                    &pr.source_branch,
+                    &pr.branch,
                 )
             });
         }
     }
-    if let Some((seen, lowest)) = old_trunk_seen(old) {
-        let saved = old.trunk_pipeline.clone();
-        let failed = input.trunk_pipelines.iter().enumerate().rev().filter(|(_, pipeline)| {
-            pipeline.status == "failed" && pipeline.id >= lowest && !seen.contains(&pipeline.id)
-        });
-        for (index, pipeline) in failed {
-            let previous = match input.trunk_pipelines.get(index + 1) {
-                Some(lower) => Some(ci_status(&lower.status)),
-                None => saved.as_ref().map(|saved| ci_status(&saved.status)),
+    if let Some(seen) = &old.trunk_seen {
+        let failed = input
+            .trunk_ci
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, ci)| ci.status == CiStatus::Failed && seen.is_new(&ci.id.to_string(), ci.time_ms));
+        for (index, ci) in failed {
+            let previous = match input.trunk_ci.get(index + 1) {
+                Some(earlier) => Some(earlier.status),
+                None => old.trunk_ci.as_ref().map(|saved| saved.status),
             };
             events.push(Event {
-                ci: Some(pipeline.id.to_string()),
+                ci: Some(ci.logs.clone()),
                 previous: Some(previous),
                 jobs: Some(Vec::new()),
                 item: Some(format!("trunk-failed:{}", input.trunk)),
@@ -923,60 +394,57 @@ fn hub_events(
                     EventKind::TrunkFailed,
                     None,
                     None,
-                    &pipeline.web_url,
+                    &ci.url,
                     "",
-                    &format!("pipeline {} failed", pipeline.id),
+                    &format!("pipeline {} failed", ci.logs),
                     &input.trunk,
                 )
             });
         }
     }
     for pr in by {
-        let Some(old_pr) = old.prs.get(&pr.iid.to_string()) else {
+        let Some(fetched) = comments_by.get(&pr.number) else {
             continue;
         };
-        let fetched = notes_by.get(&pr.iid).copied().unwrap_or_default();
-        for note in fetched {
-            if note.id > old_pr.last_note_id && !note.is_system() && note.author.username != me {
-                events.push(Event {
-                    item: Some(format!("note:{}", note.id)),
-                    body: Some(note.body.clone()),
-                    ..Event::new(
-                        EventKind::Note,
-                        Some(pr.iid),
-                        Some(&pr.title),
-                        &format!("{}#note_{}", pr.web_url, note.id),
-                        &note.author.username,
-                        &short(&note.body),
-                        &pr.source_branch,
-                    )
-                });
-            }
+        for comment in new_comments(fetched, old.prs.get(&pr.number.to_string()), me) {
+            events.push(Event {
+                item: Some(format!("note:{}", comment.id)),
+                body: Some(comment.body.clone()),
+                ..Event::new(
+                    EventKind::Note,
+                    Some(pr.number),
+                    Some(&pr.title),
+                    &comment.url,
+                    &comment.author,
+                    &short(&comment.body),
+                    &pr.branch,
+                )
+            });
         }
     }
     for pr in by {
-        let Some(old_reactions) = old.prs.get(&pr.iid.to_string()).and_then(|o| o.reactions.as_ref()) else {
+        let Some(old_reactions) = old.prs.get(&pr.number.to_string()).and_then(|o| o.reactions.as_ref()) else {
             continue;
         };
-        for reaction in reactions_by.get(&pr.iid).into_iter().flatten() {
+        for reaction in reactions_by.get(&pr.number).into_iter().flatten() {
             if old_reactions.contains(&reaction.key) {
                 continue;
             }
             events.push(Event::new(
                 EventKind::Reaction,
-                Some(pr.iid),
+                Some(pr.number),
                 Some(&pr.title),
                 &reaction.url,
                 &reaction.user,
                 &format!(":{}: on your comment", reaction.name),
-                &pr.source_branch,
+                &pr.branch,
             ));
         }
     }
     events
 }
 
-fn route_labels_of(pr: &RestMr, route_labels: &[String]) -> Vec<String> {
+fn route_labels_of(pr: &HubPr, route_labels: &[String]) -> Vec<String> {
     pr.labels
         .iter()
         .filter(|label| route_labels.contains(label))
@@ -999,19 +467,19 @@ fn labels_events(
         .opened
         .iter()
         .flat_map(|pr| {
-            let saved = old.get(&pr.iid.to_string());
-            new[&pr.iid.to_string()]
+            let saved = old.get(&pr.number.to_string());
+            new[&pr.number.to_string()]
                 .iter()
                 .filter(move |label| known.contains(label) && !saved.is_some_and(|saved| saved.contains(label)))
                 .map(move |label| {
                     Event::new(
                         EventKind::Labels,
-                        Some(pr.iid),
+                        Some(pr.number),
                         Some(&pr.title),
-                        &pr.web_url,
-                        &pr.author.username,
+                        &pr.url,
+                        &pr.author,
                         &format!("+{label}"),
-                        &pr.source_branch,
+                        &pr.branch,
                     )
                 })
         })
@@ -1021,16 +489,16 @@ fn labels_events(
 fn todo_event(todo: &Todo) -> Event {
     Event {
         item: Some(format!("todo:{}", todo.id)),
-        author: todo.target.author.as_ref().map(|author| author.username.clone()),
-        draft: todo.is_review_request().then_some(todo.target.draft),
+        author: todo.pr.author.clone(),
+        draft: todo.is_review_request().then_some(todo.pr.draft),
         ..Event::new(
             EventKind::Todo,
-            Some(todo.target.iid),
-            Some(&todo.target.title),
-            &todo.target_url,
-            &todo.author.username,
-            &todo.action_name,
-            &todo.target.source_branch,
+            Some(todo.pr.number),
+            Some(&todo.pr.title),
+            &todo.url,
+            &todo.actor,
+            todo.reason.as_str(),
+            &todo.pr.branch,
         )
     }
 }
@@ -1038,36 +506,76 @@ fn todo_event(todo: &Todo) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::ci::CiStatus;
-    use crate::forge::prs::tests::fake_glab;
-    use crate::forge::summary::Summary;
-    use crate::forge::{CheckArgs, PrCache};
-    use crate::platform::utc_timestamp;
     use serde_json::json;
-    use std::sync::Arc;
 
     const URL: &str = "https://gitlab.example.com/group/sub/app/-/merge_requests";
 
-    fn todo(id: u64, action: &str, number: u64) -> serde_json::Value {
-        json!({"id": id, "action_name": action, "author": {"username": "anna"},
-               "target": {"iid": number, "title": "Add foo", "source_branch": "ABC-1/foo",
-                          "author": {"username": "bob"}},
-               "target_url": format!("{URL}/{number}")})
+    fn todo(id: u64, reason: TodoReason, number: u64) -> Todo {
+        Todo {
+            id: id.to_string(),
+            reason,
+            actor: "anna".to_string(),
+            pr: TodoPr {
+                number,
+                title: "Add foo".to_string(),
+                branch: "ABC-1/foo".to_string(),
+                author: Some("bob".to_string()),
+                draft: false,
+            },
+            url: format!("{URL}/{number}"),
+        }
     }
 
-    fn review_todo(id: u64, number: u64, draft: bool) -> serde_json::Value {
-        let mut todo = todo(id, "review_requested", number);
-        todo["target"]["draft"] = json!(draft);
+    fn review_todo(id: u64, number: u64, draft: bool) -> Todo {
+        let mut todo = todo(id, TodoReason::ReviewRequested, number);
+        todo.pr.draft = draft;
         todo
     }
 
-    fn input(todos: serde_json::Value) -> HubInput {
+    fn input(todos: Vec<Todo>) -> HubInput {
         HubInput {
             me: "me".to_string(),
             trunk: "main".to_string(),
-            todos: serde_json::from_value(todos).unwrap(),
+            todos,
             ..HubInput::default()
         }
+    }
+
+    fn hub_pr(number: u64, title: &str, branch: &str, author: &str) -> HubPr {
+        HubPr {
+            number,
+            title: title.to_string(),
+            state: PrStage::Opened,
+            branch: branch.to_string(),
+            url: format!("{URL}/{number}"),
+            author: author.to_string(),
+            labels: Vec::new(),
+            ended_at: None,
+            comments_key: String::new(),
+        }
+    }
+
+    fn commented(number: u64, id: u64, body: &str) -> HubComments {
+        HubComments {
+            number,
+            comments: vec![HubComment {
+                id: id.to_string(),
+                order: id as i64,
+                author: "anna".to_string(),
+                body: body.to_string(),
+                url: format!("{URL}/{number}#note_{id}"),
+                resolved: false,
+            }],
+            last_own_order: None,
+        }
+    }
+
+    fn state_of(value: serde_json::Value) -> HubState {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn texts(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
     }
 
     fn lines(events: &[Event]) -> Vec<String> {
@@ -1077,128 +585,20 @@ mod tests {
             .collect()
     }
 
-    /// Gives the events and the `glab` calls of the project lists.
-    async fn summary_check(opened: serde_json::Value) -> (Vec<Event>, String) {
-        let dir = fake_glab().join("hubsummary");
-        std::fs::create_dir_all(dir.join("round")).unwrap();
-        let project = json!({"id": 9105, "default_branch": "main"});
-        std::fs::write(dir.join("projects_hubsummary.json"), project.to_string()).unwrap();
-        let todos =
-            json!({"data": {"currentUser": {"todos": {"nodes": []}, "reviewRequestedMergeRequests": {"nodes": []}}}});
-        std::fs::create_dir_all(fake_glab().join("9105")).unwrap();
-        std::fs::write(fake_glab().join("9105/graphql.out"), todos.to_string()).unwrap();
-        let mrs = json!({"data": {"project": {"own": {"nodes": []}}}});
-        std::fs::write(dir.join("graphql.out"), mrs.to_string()).unwrap();
-        let calls = fake_glab().join("9105/args");
-        let _ = std::fs::remove_file(&calls);
-        let summary = Summary {
-            opened: Some(serde_json::from_value(opened).unwrap()),
-            ..Summary::default()
-        };
-        let ctx = CheckContext {
-            args: CheckArgs::default(),
-            repo: dir.clone(),
-            state: dir.join("state.json"),
-            project: "hubsummary".to_string(),
-            project_ref: "hubsummary".to_string(),
-            cache: Arc::new(PrCache::with_summary(
-                dir.join("round"),
-                Ok(summary),
-                false,
-                dir.join("details"),
-            )),
-        };
-        let events = check_hub(&ctx).await.unwrap();
-        (events, std::fs::read_to_string(calls).unwrap_or_default())
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn check_hub_reads_the_open_list_from_the_summary() {
-        summary_check(json!([])).await;
-        let opened = json!([{"iid": 8, "title": "Add", "state": "opened", "updated_at": null,
-            "source_branch": "b8", "web_url": "u8", "author": {"username": "anna"},
-            "merged_at": null, "closed_at": null}]);
-
-        let (events, calls) = summary_check(opened).await;
-
-        let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
-        assert_eq!(kinds, vec![EventKind::Opened]);
-        assert!(!calls.contains("merge_requests?state=opened"), "{calls}");
-    }
-
-    fn counted_mr(notes: u64, resolved: u64) -> RestMr {
-        serde_json::from_value(
-            json!({"iid": 9, "title": "Fix bar", "state": "opened", "updated_at": "t1",
-            "source_branch": "ABC-2/bar", "web_url": format!("{URL}/9"), "author": {"username": "bob"},
-            "user_notes_count": notes, "resolved_discussions_count": resolved}),
-        )
-        .unwrap()
-    }
-
-    fn saved_counts(notes: Option<u64>, resolved: Option<u64>) -> HubPrState {
-        HubPrState {
-            user_notes_count: notes,
-            resolved_discussions_count: resolved,
-            ..HubPrState::default()
-        }
-    }
-
-    fn notes_context(project: &str) -> CheckContext {
-        let dir = fake_glab().join(project);
-        std::fs::create_dir_all(dir.join("round")).unwrap();
-        let no_notes = json!({"data": {"project": {"mergeRequests": {"nodes": []}}}});
-        std::fs::write(dir.join("graphql.out"), no_notes.to_string()).unwrap();
-        CheckContext {
-            args: CheckArgs::default(),
-            repo: dir.clone(),
-            state: dir.join("state.json"),
-            project: project.to_string(),
-            project_ref: project.to_string(),
-            cache: Arc::new(PrCache::with_summary(
-                dir.join("round"),
-                Ok(Summary::default()),
-                false,
-                dir.join("details"),
-            )),
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn notes_count_with_no_notes_records_a_notice() {
-        let ctx = notes_context("hubnotice");
-
-        let (notes, unread) = changed_notes(&ctx, &[&counted_mr(3, 0)]).await.unwrap();
-
-        assert!(notes.is_empty());
-        assert_eq!(unread, vec![9]);
-        assert_eq!(
-            ctx.cache.notice().as_deref(),
-            Some("GraphQL gives no notes on !9. The token needs the Work Item Read permission.")
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn zero_notes_count_with_no_notes_records_no_notice() {
-        let ctx = notes_context("hubnonotice");
-
-        changed_notes(&ctx, &[&counted_mr(0, 1)]).await.unwrap();
-
-        assert_eq!(ctx.cache.notice(), None);
-    }
-
     fn unread_input() -> HubInput {
         HubInput {
-            watched: vec![counted_mr(3, 1)],
+            watched: vec![hub_pr(9, "Fix bar", "ABC-2/bar", "bob")],
             unread: vec![9],
-            ..input(json!([]))
+            ..input(Vec::new())
         }
     }
 
     #[test]
     fn unread_pr_keeps_its_saved_state() {
         let saved = HubPrState {
-            last_note_id: 40,
-            ..saved_counts(Some(2), Some(1))
+            comments: Seen::default().with([("40".to_string(), 40)]),
+            comments_key: Some("2:1".to_string()),
+            ..HubPrState::default()
         };
         let old = HubState {
             prs: BTreeMap::from([("9".to_string(), saved)]),
@@ -1208,7 +608,8 @@ mod tests {
         let (state, _) = hub_compare(&unread_input(), Some(&old), &[]);
 
         let kept = &state.prs["9"];
-        assert_eq!((kept.user_notes_count, kept.last_note_id), (Some(2), 40));
+        assert_eq!(kept.comments_key.as_deref(), Some("2:1"));
+        assert!(!kept.comments.is_new("40", 40));
     }
 
     #[test]
@@ -1219,56 +620,17 @@ mod tests {
     }
 
     #[test]
-    fn notes_changed_is_true_with_no_saved_state() {
-        assert!(notes_changed(&counted_mr(2, 0), None));
-    }
-
-    #[test]
-    fn notes_changed_is_false_for_the_same_counts() {
-        assert!(!notes_changed(&counted_mr(2, 1), Some(&saved_counts(Some(2), Some(1)))));
-    }
-
-    #[test]
-    fn notes_changed_is_true_for_a_different_notes_count() {
-        assert!(notes_changed(&counted_mr(3, 1), Some(&saved_counts(Some(2), Some(1)))));
-    }
-
-    #[test]
-    fn notes_changed_is_true_for_a_different_resolved_count() {
-        assert!(notes_changed(&counted_mr(2, 2), Some(&saved_counts(Some(2), Some(1)))));
-    }
-
-    #[test]
-    fn notes_changed_is_true_for_a_state_with_no_counts() {
-        assert!(notes_changed(&counted_mr(0, 0), Some(&saved_counts(None, None))));
-    }
-
-    #[test]
-    fn gitlab_action_gives_the_todo_reason() {
-        for (action, expected) in [
-            ("review_requested", TodoReason::ReviewRequested),
-            ("mentioned", TodoReason::Mentioned),
-            ("directly_addressed", TodoReason::Mentioned),
-            ("assigned", TodoReason::Assigned),
-            ("approval_required", TodoReason::ApprovalRequired),
-            ("build_failed", TodoReason::Other("build_failed".to_string())),
-        ] {
-            assert_eq!(todo_reason(action), expected, "{action}");
-        }
-    }
-
-    #[test]
     fn hub_first_check_saves_state_and_gives_no_events() {
-        let (state, events) = hub_compare(&input(json!([todo(11, "mentioned", 5)])), None, &[]);
+        let (state, events) = hub_compare(&input(vec![todo(11, TodoReason::Mentioned, 5)]), None, &[]);
         assert!(events.is_empty());
-        assert_eq!(state.todos, vec![11]);
+        assert_eq!(state.todos, texts(&["11"]));
         assert_eq!(state.present, vec!["todo:11"]);
     }
 
     #[test]
     fn hub_new_todo_gives_todo_event_with_item() {
         let old = HubState::default();
-        let (_, events) = hub_compare(&input(json!([todo(11, "review_requested", 5)])), Some(&old), &[]);
+        let (_, events) = hub_compare(&input(vec![todo(11, TodoReason::ReviewRequested, 5)]), Some(&old), &[]);
         assert_eq!(
             lines(&events),
             vec![format!(
@@ -1280,8 +642,8 @@ mod tests {
     #[test]
     fn hub_new_review_request_is_held_with_its_draft_state() {
         let old = HubState::default();
-        let (state, events) = hub_compare(&input(json!([review_todo(11, 5, true)])), Some(&old), &[]);
-        assert_eq!(state.waiting, vec![11]);
+        let (state, events) = hub_compare(&input(vec![review_todo(11, 5, true)]), Some(&old), &[]);
+        assert_eq!(state.waiting, texts(&["11"]));
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].draft, events[0].waited), (Some(true), None));
     }
@@ -1289,23 +651,23 @@ mod tests {
     #[test]
     fn hub_held_request_of_a_draft_pr_stays_held() {
         let old = HubState {
-            todos: vec![11],
-            waiting: vec![11],
+            todos: texts(&["11"]),
+            waiting: texts(&["11"]),
             ..HubState::default()
         };
-        let (state, events) = hub_compare(&input(json!([review_todo(11, 5, true)])), Some(&old), &[]);
+        let (state, events) = hub_compare(&input(vec![review_todo(11, 5, true)]), Some(&old), &[]);
         assert!(events.is_empty());
-        assert_eq!(state.waiting, vec![11]);
+        assert_eq!(state.waiting, texts(&["11"]));
     }
 
     #[test]
     fn hub_held_request_of_a_ready_pr_is_released() {
         let old = HubState {
-            todos: vec![11],
-            waiting: vec![11],
+            todos: texts(&["11"]),
+            waiting: texts(&["11"]),
             ..HubState::default()
         };
-        let (state, events) = hub_compare(&input(json!([review_todo(11, 5, false)])), Some(&old), &[]);
+        let (state, events) = hub_compare(&input(vec![review_todo(11, 5, false)]), Some(&old), &[]);
         assert!(state.waiting.is_empty());
         assert_eq!(
             lines(&events),
@@ -1318,47 +680,49 @@ mod tests {
     #[test]
     fn hub_held_request_that_is_no_longer_pending_is_dropped() {
         let old = HubState {
-            todos: vec![11],
-            waiting: vec![11],
+            todos: texts(&["11"]),
+            waiting: texts(&["11"]),
             ..HubState::default()
         };
-        let (state, events) = hub_compare(&input(json!([])), Some(&old), &[]);
+        let (state, events) = hub_compare(&input(Vec::new()), Some(&old), &[]);
         assert!(events.is_empty());
         assert!(state.waiting.is_empty());
     }
 
     #[test]
     fn hub_first_check_holds_no_request() {
-        let (state, _) = hub_compare(&input(json!([review_todo(11, 5, false)])), None, &[]);
+        let (state, _) = hub_compare(&input(vec![review_todo(11, 5, false)]), None, &[]);
         assert!(state.waiting.is_empty());
     }
 
     #[test]
     fn hub_review_request_on_an_own_pr_is_not_held() {
         let mut todo = review_todo(11, 5, false);
-        todo["target"]["author"]["username"] = json!("me");
+        todo.pr.author = Some("me".to_string());
         let old = HubState::default();
-        let (state, events) = hub_compare(&input(json!([todo])), Some(&old), &[]);
+        let (state, events) = hub_compare(&input(vec![todo]), Some(&old), &[]);
         assert!(events.is_empty());
         assert!(state.waiting.is_empty());
     }
 
-    fn reviewer_mr(number: u64) -> Todo {
-        let mr = json!({"iid": number.to_string(), "title": "Add foo", "sourceBranch": "ABC-1/foo",
-                        "draft": false, "webUrl": format!("{URL}/{number}"), "author": {"username": "bob"}});
-        serde_json::from_value::<GqlReviewMr>(mr).unwrap().into_todo("me")
+    fn review_with_no_todo(number: u64) -> Todo {
+        Todo {
+            id: format!("review-{number}"),
+            actor: "me".to_string(),
+            ..review_todo(0, number, false)
+        }
     }
 
     #[test]
-    fn hub_reviewer_mr_with_no_todo_gives_a_review_request() {
+    fn hub_review_with_no_todo_gives_a_review_request() {
         let input = HubInput {
-            reviews: vec![reviewer_mr(5)],
-            ..input(json!([]))
+            reviews: vec![review_with_no_todo(5)],
+            ..input(Vec::new())
         };
 
         let (state, events) = hub_compare(&input, Some(&HubState::default()), &[]);
 
-        let item = format!("todo:{}", REVIEW_ID_BASE + 5);
+        let item = "todo:review-5";
         assert_eq!(
             lines(&events),
             vec![format!(
@@ -1369,10 +733,10 @@ mod tests {
     }
 
     #[test]
-    fn hub_reviewer_mr_with_a_review_todo_gives_only_the_todo_event() {
+    fn hub_review_with_a_review_todo_gives_only_the_todo_event() {
         let input = HubInput {
-            reviews: vec![reviewer_mr(5)],
-            ..input(json!([review_todo(11, 5, false)]))
+            reviews: vec![review_with_no_todo(5)],
+            ..input(vec![review_todo(11, 5, false)])
         };
 
         let (state, events) = hub_compare(&input, Some(&HubState::default()), &[]);
@@ -1380,54 +744,45 @@ mod tests {
         let items: Vec<_> = events.iter().map(|event| event.item.clone()).collect();
         assert_eq!(items, vec![Some("todo:11".to_string())]);
         assert_eq!(state.present, vec!["todo:11"]);
-        assert_eq!(state.todos, vec![11, REVIEW_ID_BASE + 5]);
+        assert_eq!(state.todos, texts(&["11", "review-5"]));
     }
 
     #[test]
-    fn hub_reviewer_mr_gives_no_event_after_its_todo_ends() {
+    fn hub_review_gives_no_event_after_its_todo_ends() {
         let old = HubState {
-            todos: vec![11, REVIEW_ID_BASE + 5],
+            todos: texts(&["11", "review-5"]),
             ..HubState::default()
         };
         let input = HubInput {
-            reviews: vec![reviewer_mr(5)],
-            ..input(json!([]))
+            reviews: vec![review_with_no_todo(5)],
+            ..input(Vec::new())
         };
 
         let (state, events) = hub_compare(&input, Some(&old), &[]);
 
         assert!(events.is_empty());
-        assert_eq!(state.present, vec![format!("todo:{}", REVIEW_ID_BASE + 5)]);
+        assert_eq!(state.present, vec!["todo:review-5"]);
     }
 
     #[test]
     fn hub_state_with_no_waiting_field_loads() {
-        let state: HubState = serde_json::from_value(json!({"todos": [11]})).unwrap();
+        let state: HubState = state_of(json!({"todos": ["11"]}));
         assert!(state.waiting.is_empty());
     }
 
     #[test]
     fn hub_skip_pr_keeps_only_review_requested_todo_and_opened() {
         let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
-            "prs": {"9": {"updated_at": "t1", "last_note_id": 300, "last_own_note_id": 0,
-                          "open_notes": [], "reactions": []}}}))
+            "prs": {"9": {"comments": {"300": 300}, "last_own_order": 0,
+                          "open_comments": {}, "reactions": []}}}))
         .unwrap();
-        let mut input = input(json!([todo(21, "mentioned", 9), todo(22, "review_requested", 9)]));
-        let pr = json!({"iid": 9, "title": "Fix bar", "state": "opened", "updated_at": "t2",
-                        "source_branch": "ABC-2/bar", "web_url": format!("{URL}/9"),
-                        "author": {"username": "bob"}});
-        input.watched = serde_json::from_value(json!([pr])).unwrap();
-        input.opened = serde_json::from_value(json!([
-            {"iid": 30, "title": "Bump", "state": "opened", "updated_at": "t1",
-             "source_branch": "renovate/x", "web_url": format!("{URL}/30"),
-             "author": {"username": "renovate-bot"}}]))
-        .unwrap();
-        input.notes = vec![(
-            9,
-            serde_json::from_value(json!([
-            {"id": 301, "system": false, "body": "Odd", "author": {"username": "anna"}}]))
-            .unwrap(),
-        )];
+        let mut input = input(vec![
+            todo(21, TodoReason::Mentioned, 9),
+            todo(22, TodoReason::ReviewRequested, 9),
+        ]);
+        input.watched = vec![hub_pr(9, "Fix bar", "ABC-2/bar", "bob")];
+        input.opened = vec![hub_pr(30, "Bump", "renovate/x", "renovate-bot")];
+        input.comments = vec![commented(9, 301, "Odd")];
         let (_, events) = hub_compare(&input, Some(&old), &[9]);
         let kinds: Vec<_> = events
             .iter()
@@ -1445,26 +800,21 @@ mod tests {
     #[test]
     fn hub_own_reaction_closes_the_open_note() {
         let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
-            "prs": {"9": {"updated_at": "t1", "last_note_id": 302, "last_own_note_id": 0,
-                          "open_notes": [301, 302], "reactions": []}}}))
+            "prs": {"9": {"comments": {"302": 302}, "last_own_order": 0,
+                          "open_comments": {"301": 301, "302": 302}, "reactions": []}}}))
         .unwrap();
-        let mut input = input(json!([]));
-        let pr = json!({"iid": 9, "title": "Fix bar", "state": "opened", "updated_at": "t1",
-                        "source_branch": "ABC-2/bar", "web_url": format!("{URL}/9"),
-                        "author": {"username": "bob"}});
-        input.watched = serde_json::from_value(json!([pr])).unwrap();
-        input.open_reactions = vec![
-            NoteReactions {
-                number: 9,
-                id: 301,
-                emoji: serde_json::from_value(json!([{"name": "thumbsup", "user": {"username": "me"}}])).unwrap(),
-            },
-            NoteReactions {
-                number: 9,
-                id: 302,
-                emoji: serde_json::from_value(json!([{"name": "eyes", "user": {"username": "anna"}}])).unwrap(),
-            },
-        ];
+        let mut input = input(Vec::new());
+        input.watched = vec![hub_pr(9, "Fix bar", "ABC-2/bar", "bob")];
+        let reacted = |id: u64, name: &str, user: &str| CommentReactions {
+            number: 9,
+            id: id.to_string(),
+            url: String::new(),
+            reactions: vec![HubReaction {
+                name: name.to_string(),
+                user: user.to_string(),
+            }],
+        };
+        input.open_reactions = vec![reacted(301, "thumbsup", "me"), reacted(302, "eyes", "anna")];
 
         let (state, events) = hub_compare(&input, Some(&old), &[]);
 
@@ -1472,22 +822,24 @@ mod tests {
         assert_eq!(state.present, vec!["note:302"]);
     }
 
-    fn ended_pr(number: u64, state: &str, at: i64) -> serde_json::Value {
-        json!({"iid": number, "title": "T", "state": state, "updated_at": "t1",
-               "merged_at": (state == "merged").then(|| utc_timestamp(at)),
-               "closed_at": (state == "closed").then(|| utc_timestamp(at)),
-               "source_branch": "b", "web_url": format!("{URL}/{number}"),
-               "author": {"username": "bob"}})
+    fn ended_pr(number: u64, state: PrStage, at: Option<i64>) -> HubPr {
+        HubPr {
+            state,
+            ended_at: at,
+            ..hub_pr(number, "T", "b", "bob")
+        }
     }
 
     #[test]
     fn hub_saves_the_end_time_of_merged_and_closed_prs() {
         let now = 1_793_000_000;
-        let mut input = input(json!([]));
+        let mut input = input(Vec::new());
         input.now = now;
-        input.watched = serde_json::from_value(json!([ended_pr(9, "merged", now - 60)])).unwrap();
-        input.item_prs =
-            serde_json::from_value(json!([ended_pr(12, "closed", now - 120), ended_pr(13, "opened", now),])).unwrap();
+        input.watched = vec![ended_pr(9, PrStage::Merged, Some(now - 60))];
+        input.item_prs = vec![
+            ended_pr(12, PrStage::Closed, Some(now - 120)),
+            ended_pr(13, PrStage::Opened, None),
+        ];
 
         let (state, _) = hub_compare(&input, None, &[]);
 
@@ -1498,32 +850,32 @@ mod tests {
     fn hub_keeps_the_open_notes_of_a_pr_for_a_day_after_its_merge() {
         let now = 1_793_000_000;
         let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
-            "prs": {"9": {"updated_at": "t1", "last_note_id": 301, "open_notes": [301]},
-                    "10": {"updated_at": "t1", "last_note_id": 401, "open_notes": [401]}}}))
+            "prs": {"9": {"comments": {"301": 301}, "open_comments": {"301": 301}},
+                    "10": {"comments": {"401": 401}, "open_comments": {"401": 401}}}}))
         .unwrap();
-        let mut input = input(json!([]));
+        let mut input = input(Vec::new());
         input.now = now;
-        input.watched = serde_json::from_value(json!([
-            ended_pr(9, "merged", now - 3600),
-            ended_pr(10, "merged", now - 86400),
-        ]))
-        .unwrap();
+        input.watched = vec![
+            ended_pr(9, PrStage::Merged, Some(now - 3600)),
+            ended_pr(10, PrStage::Merged, Some(now - 86400)),
+        ];
 
         let (state, _) = hub_compare(&input, Some(&old), &[]);
 
         assert_eq!(state.present, vec!["note:301"]);
     }
 
-    fn labeled_pr(number: u64, labels: &[&str]) -> serde_json::Value {
-        json!({"iid": number, "title": "Fix bar", "state": "opened", "updated_at": "t1",
-               "source_branch": "ABC-2/bar", "web_url": format!("{URL}/{number}"),
-               "author": {"username": "bob"}, "labels": labels})
+    fn labeled_pr(number: u64, labels: &[&str]) -> HubPr {
+        HubPr {
+            labels: texts(labels),
+            ..hub_pr(number, "Fix bar", "ABC-2/bar", "bob")
+        }
     }
 
-    fn labels_input(route_labels: &[&str], prs: Vec<serde_json::Value>) -> HubInput {
-        let mut input = input(json!([]));
+    fn labels_input(route_labels: &[&str], prs: Vec<HubPr>) -> HubInput {
+        let mut input = input(Vec::new());
         input.route_labels = route_labels.iter().map(|label| label.to_string()).collect();
-        input.opened = serde_json::from_value(json!(prs)).unwrap();
+        input.opened = prs;
         input
     }
 
@@ -1535,19 +887,11 @@ mod tests {
     fn comment_event_has_the_full_body() {
         let body = "x".repeat(300);
         let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
-            "prs": {"9": {"updated_at": "t1", "last_note_id": 300, "open_notes": []}}}))
+            "prs": {"9": {"comments": {"300": 300}, "open_comments": {}}}}))
         .unwrap();
-        let mut input = input(json!([]));
-        let pr = json!({"iid": 9, "title": "Fix bar", "state": "opened", "updated_at": "t2",
-                        "source_branch": "ABC-2/bar", "web_url": format!("{URL}/9"),
-                        "author": {"username": "bob"}});
-        input.watched = serde_json::from_value(json!([pr])).unwrap();
-        input.notes = vec![(
-            9,
-            serde_json::from_value(json!([
-            {"id": 301, "system": false, "body": body, "author": {"username": "anna"}}]))
-            .unwrap(),
-        )];
+        let mut input = input(Vec::new());
+        input.watched = vec![hub_pr(9, "Fix bar", "ABC-2/bar", "bob")];
+        input.comments = vec![commented(9, 301, &body)];
 
         let (_, events) = hub_compare(&input, Some(&old), &[]);
 
@@ -1649,18 +993,21 @@ mod tests {
         assert_eq!(state.labels, Some(BTreeMap::from([(9.to_string(), Vec::new())])));
     }
 
-    /// The newest id first, as GitLab gives them.
-    fn pipelines_input(pipelines: &[(u64, &str)]) -> HubInput {
-        let mut input = input(json!([]));
-        input.trunk_pipelines = pipelines
-            .iter()
-            .map(|(id, status)| RestPipeline {
-                id: *id,
-                status: status.to_string(),
-                web_url: format!("https://p/{id}"),
-            })
-            .collect();
+    /// The newest first. The id is also the time.
+    fn trunk_input(runs: &[(u64, CiStatus)]) -> HubInput {
+        let mut input = input(Vec::new());
+        input.trunk_ci = runs.iter().map(|(id, status)| run(*id, *status, *id as i64)).collect();
         input
+    }
+
+    fn run(id: u64, status: CiStatus, time_ms: i64) -> HubCi {
+        HubCi {
+            id: CiId::new(id),
+            status,
+            time_ms,
+            logs: id.to_string(),
+            url: format!("https://p/{id}"),
+        }
     }
 
     fn trunk_details(events: &[Event]) -> Vec<(String, Option<Option<CiStatus>>)> {
@@ -1675,9 +1022,14 @@ mod tests {
 
     #[test]
     fn hub_two_failed_trunk_pipelines_in_one_check_give_two_events() {
-        let (state, _) = hub_compare(&pipelines_input(&[(70, "success")]), Some(&HubState::default()), &[]);
+        let (state, _) = hub_compare(&trunk_input(&[(70, CiStatus::Passed)]), Some(&HubState::default()), &[]);
 
-        let input = pipelines_input(&[(73, "failed"), (72, "success"), (71, "failed"), (70, "success")]);
+        let input = trunk_input(&[
+            (73, CiStatus::Failed),
+            (72, CiStatus::Passed),
+            (71, CiStatus::Failed),
+            (70, CiStatus::Passed),
+        ]);
         let (_, events) = hub_compare(&input, Some(&state), &[]);
 
         assert_eq!(
@@ -1692,40 +1044,60 @@ mod tests {
     #[test]
     fn hub_trunk_pipeline_that_finishes_after_a_higher_id_gives_an_event() {
         let (state, _) = hub_compare(
-            &pipelines_input(&[(71, "success"), (69, "success")]),
+            &trunk_input(&[(71, CiStatus::Passed), (69, CiStatus::Passed)]),
             Some(&HubState::default()),
             &[],
         );
 
-        let input = pipelines_input(&[(71, "success"), (70, "failed"), (69, "success")]);
+        let input = trunk_input(&[(71, CiStatus::Passed), (70, CiStatus::Failed), (69, CiStatus::Passed)]);
         let (state, events) = hub_compare(&input, Some(&state), &[]);
 
         assert_eq!(trunk_details(&events), vec![("pipeline 70 failed".to_string(), PASSED)]);
         assert_eq!(
-            state.trunk_pipeline,
-            Some(PipelineState {
-                id: 71,
-                status: "success".to_string()
+            state.trunk_ci,
+            Some(TrunkCi {
+                id: CiId::new(71),
+                status: CiStatus::Passed,
+                time_ms: 71,
             })
         );
     }
 
     #[test]
-    fn hub_retried_trunk_pipeline_that_fails_again_gives_no_event() {
-        let first = pipelines_input(&[(72, "failed"), (71, "success")]);
+    fn hub_trunk_ci_uses_the_time_and_not_the_id() {
+        let mut first = input(Vec::new());
+        first.trunk_ci = vec![run(9, CiStatus::Passed, 100)];
         let (state, _) = hub_compare(&first, Some(&HubState::default()), &[]);
-        let (state, _) = hub_compare(&pipelines_input(&[(71, "success")]), Some(&state), &[]);
 
-        let (_, events) = hub_compare(&pipelines_input(&[(72, "failed"), (71, "success")]), Some(&state), &[]);
+        let mut second = input(Vec::new());
+        second.trunk_ci = vec![run(3, CiStatus::Failed, 200), run(9, CiStatus::Passed, 100)];
+        let (state, events) = hub_compare(&second, Some(&state), &[]);
+
+        assert_eq!(trunk_details(&events), vec![("pipeline 3 failed".to_string(), PASSED)]);
+        assert_eq!(state.trunk_ci.map(|ci| ci.id), Some(CiId::new(3)));
+        assert_eq!(state.status, vec![WorktreeStatus::PipelineFailed]);
+    }
+
+    #[test]
+    fn hub_retried_trunk_pipeline_that_fails_again_gives_no_event() {
+        let first = trunk_input(&[(72, CiStatus::Failed), (71, CiStatus::Passed)]);
+        let (state, _) = hub_compare(&first, Some(&HubState::default()), &[]);
+        let (state, _) = hub_compare(&trunk_input(&[(71, CiStatus::Passed)]), Some(&state), &[]);
+
+        let (_, events) = hub_compare(
+            &trunk_input(&[(72, CiStatus::Failed), (71, CiStatus::Passed)]),
+            Some(&state),
+            &[],
+        );
 
         assert!(trunk_details(&events).is_empty());
     }
 
     #[test]
     fn hub_first_trunk_check_gives_no_event() {
-        let (state, events) = hub_compare(&pipelines_input(&[(71, "failed")]), Some(&HubState::default()), &[]);
+        let (state, events) = hub_compare(&trunk_input(&[(71, CiStatus::Failed)]), Some(&HubState::default()), &[]);
 
         assert!(trunk_details(&events).is_empty());
-        assert_eq!(state.trunk_seen, Some(vec![71]));
+        assert_eq!(state.trunk_seen, Some(Seen::default().with([("71".to_string(), 71)])));
     }
 }

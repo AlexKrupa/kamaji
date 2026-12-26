@@ -30,8 +30,7 @@ use crate::core::worktrees::{
 };
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::OwnPr;
-use crate::forge::summary::{Summary, SummaryArgs, prune_details};
-use crate::forge::{CheckArgs, Forge, ForgeError, PrCache, forge_of, remote_host};
+use crate::forge::{CheckArgs, Forge, ForgeError, PrCache, Summary, SummaryArgs, forge_of, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
@@ -1286,7 +1285,7 @@ impl Daemon {
         };
         let summary = self.forge.summary(args).await;
         if let Ok(summary) = &summary {
-            block_in_place(|| prune_details(&details, &summary.project_ref, &prs));
+            block_in_place(|| summary.prune_details(&details, &prs));
         }
         PrCache::with_summary(dir, summary, full, details)
     }

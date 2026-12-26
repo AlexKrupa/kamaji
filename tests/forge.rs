@@ -103,7 +103,14 @@ fn hub_note(id: u64, author: &str, resolved: bool) -> Value {
 }
 
 fn failed_pipeline(id: u64, status: &str) -> String {
-    json!([{"id": id, "status": status, "web_url": format!("{PIPELINES}/{id}")}]).to_string()
+    let created_at = format!(
+        "1970-01-{:02}T{:02}:{:02}:{:02}Z",
+        id / 86400 + 1,
+        id / 3600 % 24,
+        id / 60 % 60,
+        id % 60
+    );
+    json!([{"id": id, "status": status, "created_at": created_at, "web_url": format!("{PIPELINES}/{id}")}]).to_string()
 }
 
 /// The fields are in the order of the forge output.
@@ -180,7 +187,7 @@ fn pushed(head: &str, old_base: &str, old_head: &str, new_base: &str) -> Line {
         .add("new_head", json!(head))
 }
 
-const EMPTY_HUB: &str = r#"{"version": 5, "todos": []}"#;
+const EMPTY_HUB: &str = r#"{"version": 6, "todos": []}"#;
 
 fn author_key(env: &TestEnv) -> String {
     format!("app-{}", env.worktree_hash())
@@ -399,8 +406,8 @@ fn trunk_pipeline() -> &'static Checks {
         c.check("trunk pipeline passed: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(69, "failed"));
         c.check("older pipeline during a retry: no events", "", env.run(&[]).out);
-        c.check("older pipeline during a retry: state keeps 72", r#"{"id":72,"status":"success"}"#,
-            field(&state, "trunk_pipeline"));
+        c.check("older pipeline during a retry: state keeps 72", r#"{"id":"72","status":"passed","time_ms":72000}"#,
+            field(&state, "trunk_ci"));
         env.fixture("pipelines", &failed_pipeline(72, "failed"));
         c.check("retried pipeline failed again: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(73, "failed"));
@@ -409,7 +416,7 @@ fn trunk_pipeline() -> &'static Checks {
         env.run(&[]);
         env.fixture("pipelines", &failed_pipeline(75, "failed"));
         c.check("failure after a pass: previous passed", "passed", each(&env.run(&[]).out, "previous"));
-        env.write_forge_state("app", r#"{"version": 5, "todos": [], "prs": {}, "trunk_pipeline": null, "trunk_seen": []}"#);
+        env.write_forge_state("app", r#"{"version": 6, "todos": [], "prs": {}, "trunk_ci": null, "trunk_seen": {}}"#);
         c.check("saved null pipeline: event with previous null", "null", each(&env.run(&[]).out, "previous"));
         env.fixture("pipelines", &failed_pipeline(88123, "failed"));
         env.fixture("jobs_88123", r#"[{"id": 501, "name": "unit-tests", "failure_reason": "script_failure"}]"#);
@@ -2141,7 +2148,7 @@ fn forge_debug_run_does_not_change_the_state() {
     let key = author_key(&env);
     env.write_forge_state(
         &key,
-        r#"{"version": 5, "prs": {"5": {"state": "opened", "text_changed_at": 0, "pipeline": {"id": 50, "status": "success"}}}}"#,
+        r#"{"version": 6, "prs": {"5": {"state": "opened", "text_changed_at": 0, "ci": {"id": "50", "status": "passed"}}}}"#,
     );
     let saved = std::fs::read(env.forge_state(&key)).unwrap();
     gql(&env, 5, pipeline(51, "SUCCESS"));
@@ -2162,7 +2169,7 @@ fn pr_check_reads_the_summary() {
     let env = TestEnv::new();
     env.write_forge_state(
         &author_key(&env),
-        r#"{"version": 5, "prs": {"5": {"state": "opened", "text_changed_at": 0, "pipeline": {"id": 50, "status": "success"}}}}"#,
+        r#"{"version": 6, "prs": {"5": {"state": "opened", "text_changed_at": 0, "ci": {"id": "50", "status": "passed"}}}}"#,
     );
     gql(&env, 5, pipeline(51, "SUCCESS"));
     env.clear_calls();
@@ -2301,7 +2308,7 @@ fn state_with_no_counts_fetches_the_notes_once() {
     let env = TestEnv::new();
     env.write_forge_state(
         "app",
-        r#"{"version": 5, "todos": [], "prs": {"9": {"updated_at": "t1", "last_note_id": 300}}}"#,
+        r#"{"version": 6, "todos": [], "prs": {"9": {"comments": {"300": 300}}}}"#,
     );
     note_events(&env, &[9]);
     commented_9(&env, "bob", "t1", 2, 0);

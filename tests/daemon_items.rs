@@ -78,7 +78,7 @@ fn hub_items() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Kamaji::new();
         let mut c = Checks::default();
-        w.fake("app", "state", r#"{"version": 5, "present": ["todo:11"]}"#);
+        w.fake("app", "state", r#"{"version": 6, "present": ["todo:11"]}"#);
         w.events("app", &[iev("todo", 5, "todo:11")]);
         let out = w.watch_wait(&[]).out;
         c.check(
@@ -108,7 +108,7 @@ fn hub_items() -> &'static Checks {
             ),
         );
         w.report(r#"{"add": [{"section": "needs", "number": 5, "what": "w"}]}"#, &[]);
-        w.fake("app", "state", r#"{"version": 5, "present": []}"#);
+        w.fake("app", "state", r#"{"version": 6, "present": []}"#);
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
         let items = || item_keys(&w.items_of("app"));
@@ -134,12 +134,12 @@ fn review_moves() -> &'static Checks {
         write_items(
             &w,
             "app",
-            r#"{"version": 5, "next": 4, "items": [{"n": 3, "item": "todo:11", "owner": "daemon", "number": 5},
+            r#"{"version": 6, "next": 4, "items": [{"n": 3, "item": "todo:11", "owner": "daemon", "number": 5},
             {"n": 2, "item": "todo:12", "owner": "daemon", "number": 6}]}"#,
         );
         w.env
-            .write_forge_state("app", r#"{"version": 5, "present": ["todo:11", "todo:12"]}"#);
-        w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+            .write_forge_state("app", r#"{"version": 6, "present": ["todo:11", "todo:12"]}"#);
+        w.fake(&review, "state", r#"{"version": 6, "present": []}"#);
         w.events(&review, &[ev("comment", 5)]);
         w.watch_wait(&["--review", "--pr", "5"]);
         c.check(
@@ -176,7 +176,7 @@ fn review_unwatch() -> &'static Checks {
         write_items(
             &w,
             "app",
-            r#"{"version": 5, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "number": 5}]}"#,
+            r#"{"version": 6, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "number": 5}]}"#,
         );
         w.events(&review, &[ev("comment", 5)]);
         w.watch_wait(&["--review", "--pr", "5"]);
@@ -200,7 +200,7 @@ fn author_rows() -> &'static Checks {
         let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+        w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
         w.events(
             &author,
             &[iev("comment", 5, "thread:d1"), iev("unaddressed", 5, "thread:d1")],
@@ -228,7 +228,7 @@ fn hub_report() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Kamaji::new();
         let mut c = Checks::default();
-        w.fake("app", "state", r#"{"version": 5, "present": ["todo:11", "trunk-failed:develop"]}"#);
+        w.fake("app", "state", r#"{"version": 6, "present": ["todo:11", "trunk-failed:develop"]}"#);
         w.events("app", &[
             json!({"kind": "todo", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5"), "actor": "anna",
                 "detail": "review_requested", "branch": "b", "item": "todo:11"}).to_string(),
@@ -356,7 +356,7 @@ fn work_report() -> &'static Checks {
         let mut c = Checks::default();
         let author = w.author_key();
         let prs = ["--pr", "123", "--pr", "124"];
-        w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1", "thread:d2", "pipeline:123"]}"#);
+        w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1", "thread:d2", "pipeline:123"]}"#);
         w.events(&author, &[work_event("comment", 124, "bob", "Is this flow cold?", Some("thread:d2"), None).to_string()]);
         w.watch_wait(&prs);
         w.report(r#"{"cells": {"1": "Yes. Answer: it starts on the first collect."}}"#, &prs);
@@ -402,7 +402,7 @@ fn pr_with_no_rows() -> &'static Checks {
         w.fake(
             &author,
             "state",
-            r#"{"version": 5, "prs": {"5": {"title": "Add foo"}, "6": {"title": "Add bar"}}, "present": []}"#,
+            r#"{"version": 6, "prs": {"5": {"title": "Add foo"}, "6": {"title": "Add bar"}}, "present": []}"#,
         );
         w.events(&author, &[ev("pushed", 5)]);
         w.watch_wait(&["--pr", "5", "--pr", "6"]);
@@ -432,7 +432,7 @@ fn hub_items_stay() -> &'static Checks {
         write_items(
             &w,
             "app",
-            r#"{"version": 5, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "number": 5}]}"#,
+            r#"{"version": 6, "next": 2, "items": [{"n": 1, "item": "todo:11", "owner": "daemon", "number": 5}]}"#,
         );
         w.events(&w.author_key(), &[ev("approved", 5)]);
         w.watch_wait(&["--pr", "5"]);
@@ -457,7 +457,7 @@ fn old_thread_since() -> &'static Checks {
         let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+        w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
         w.events(
             &author,
             &[iev("comment", 5, "thread:d1"), iev("unaddressed", 5, "thread:d1")],

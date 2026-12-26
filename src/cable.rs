@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::{self, ClientRequestBuilder, Message};
 
 use crate::daemon::store::log;
-use crate::forge::summary::Summary;
+use crate::forge::Summary;
 use crate::glab;
 use crate::paths::StateDirs;
 
@@ -118,6 +118,9 @@ impl Cables {
 }
 
 fn watched_mrs(summary: &Summary) -> Vec<Mr> {
+    let Summary::Gitlab(summary) = summary else {
+        return Vec::new();
+    };
     let Some(project_id) = summary.project_id else {
         return Vec::new();
     };

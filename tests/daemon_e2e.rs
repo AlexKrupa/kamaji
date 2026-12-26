@@ -66,7 +66,7 @@ fn hub_todo() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Kamaji::with_gitlab_forge();
         let mut c = Checks::default();
-        w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
+        w.env.write_forge_state("app", r#"{"version": 6, "todos": []}"#);
         todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Add foo", "source_branch": "ABC-1/foo"},
             "target_url": format!("{URL}/5")})]);
@@ -84,7 +84,7 @@ fn hub_manual_todo() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let w = Kamaji::with_gitlab_forge();
         let mut c = Checks::default();
-        w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
+        w.env.write_forge_state("app", r#"{"version": 6, "todos": []}"#);
         todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
             "target": {"iid": 5, "title": "Bump foo", "source_branch": "renovate/foo", "author": {"username": "renovate-bot"}},
             "target_url": format!("{URL}/5")})]);

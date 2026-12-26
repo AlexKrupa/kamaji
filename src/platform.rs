@@ -184,8 +184,12 @@ pub fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
 }
 
-/// For example `2026-10-26T07:33:20.123Z`, or with a `+02:00` offset.
 pub fn utc_seconds(text: &str) -> Option<i64> {
+    Some(utc_milliseconds(text)?.div_euclid(1000))
+}
+
+/// For example `2026-10-26T07:33:20.123Z`, or with a `+02:00` offset.
+pub fn utc_milliseconds(text: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
     if !separators
@@ -196,6 +200,9 @@ pub fn utc_seconds(text: &str) -> Option<i64> {
     }
     let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
     let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    let fraction = text[19..].strip_prefix('.').unwrap_or_default();
+    let digits: String = fraction.chars().take_while(char::is_ascii_digit).take(3).collect();
+    let millisecond: i64 = format!("{digits:0<3}").parse().ok()?;
     let zone = text[19..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
     let offset = match zone.as_bytes().first() {
         Some(b'Z') => 0,
@@ -207,7 +214,8 @@ pub fn utc_seconds(text: &str) -> Option<i64> {
         }
         _ => return None,
     };
-    Some(days_of(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - offset)
+    let seconds = days_of(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - offset;
+    Some(seconds * 1000 + millisecond)
 }
 
 pub fn utc_timestamp(seconds: i64) -> String {
@@ -247,6 +255,16 @@ mod tests {
         assert_eq!(utc_seconds("2026-10-26T09:33:20.123+02:00"), Some(1_793_000_000));
         assert_eq!(utc_seconds("2000-02-29T00:00:00Z"), Some(951_782_400));
         assert_eq!(utc_seconds("yesterday"), None);
+    }
+
+    #[test]
+    fn utc_milliseconds_reads_the_fraction_of_a_second() {
+        assert_eq!(utc_milliseconds("2026-10-26T07:33:20Z"), Some(1_793_000_000_000));
+        assert_eq!(utc_milliseconds("2026-10-26T07:33:20.5Z"), Some(1_793_000_000_500));
+        assert_eq!(
+            utc_milliseconds("2026-10-26T09:33:20.123456+02:00"),
+            Some(1_793_000_000_123)
+        );
     }
 
     #[test]

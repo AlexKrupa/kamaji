@@ -35,7 +35,7 @@ fn watch_exits_0_at_once_and_writes_the_watch_with_the_session() {
 #[test]
 fn watch_reset_deletes_the_forge_state() {
     let w = Kamaji::new();
-    w.env.write_forge_state("app", r#"{"version": 5, "todos": []}"#);
+    w.env.write_forge_state("app", r#"{"version": 6, "todos": []}"#);
     w.fake("app", "sleep", "5");
 
     let run = w.watch(&["--reset"]);
@@ -324,7 +324,7 @@ fn an_inherit_wait_takes_no_watch_of_an_away_session_with_the_same_harness_pid()
     let record = w.kamaji.join(format!("sessions/{old}.json"));
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let away =
-        json!({"version": 5, "harness_pid": w.session_pid(), "harness_gone_at": now, "replaced": [], "ended": []});
+        json!({"version": 6, "harness_pid": w.session_pid(), "harness_gone_at": now, "replaced": [], "ended": []});
     let temp = record.with_extension("tmp");
     std::fs::write(&temp, away.to_string()).unwrap();
     std::fs::rename(&temp, &record).unwrap();

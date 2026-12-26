@@ -6,7 +6,7 @@ use support::daemon::{Kamaji, ev};
 /// Returns the review key.
 fn review_watch(w: &Kamaji, role: Option<&str>) -> String {
     let review = format!("{}-review-20", w.author_key());
-    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    w.fake(&review, "state", r#"{"version": 6, "present": []}"#);
     if let Some(role) = role {
         assert_eq!(w.client_in(&w.env.repo, &["role", role]).code, 0);
     }

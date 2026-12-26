@@ -325,7 +325,7 @@ fn the_harness_process_comes_back_in_the_grace_period_the_inbox_stays() {
     w.env.set_env("KAMAJI_GRACE_SECONDS", "15");
     let id = w.session_id();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let first = session();
     let waiter = w.start(w.as_session(w.wait_command(), &id, first.id()));
@@ -361,7 +361,7 @@ fn an_away_session_does_not_make_its_worktree_watching() {
     let id = w.session_id();
     let author = w.author_key();
     let repo = w.env.repo.canonicalize().unwrap();
-    w.fake(&author, "state", r#"{"version": 5, "present": []}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": []}"#);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let first = session();
     let waiter = w.start(w.as_session(w.wait_command(), &id, first.id()));
@@ -387,7 +387,7 @@ fn no_waiter_comes_back_the_watches_end_after_the_grace_period() {
     w.env.set_env("KAMAJI_GRACE_SECONDS", "2");
     let id = w.session_id();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
     w.events(&author, &[iev("comment", 5, "thread:d1")]);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let harness = session();

@@ -12,10 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::failure::{Failure, NETWORK, finish};
-use super::lookup::{OpenPr, open_prs};
-use super::{
-    Call, ForgeError, api_json, api_pages, args, failed_jobs_path, need_glab, project_ref_of, remote_name, uri_encode,
-};
+use super::gitlab::lookup::{OpenPr, open_prs};
+use super::gitlab::{Call, api_json, api_pages, args, failed_jobs_path, need_glab, project_ref_of};
+use super::{ForgeError, remote_name, uri_encode};
 use crate::glab;
 use crate::key::digits;
 use crate::local::{FETCH_TIMEOUT, FetchError, fetch, git, list_worktrees};

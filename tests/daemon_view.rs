@@ -37,7 +37,7 @@ fn row_kinds(view: &Value) -> Vec<String> {
 
 fn reported_comment(w: &Kamaji) -> String {
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
     w.events(&author, &[comment(5)]);
     assert_eq!(w.watch_wait(&["--pr", "5"]).code, 0);
     assert_eq!(w.report("{}", &["--pr", "5"]).code, 0);
@@ -118,7 +118,7 @@ fn an_approval_reaches_the_view_and_not_the_agent() {
 fn a_comment_wakes_and_an_approval_waits_for_the_report() {
     let w = Kamaji::new();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
 
@@ -293,7 +293,7 @@ fn rows_prints_nothing_with_no_view() {
 fn report_prints_nothing_without_print() {
     let w = Kamaji::new();
     let author = w.author_key();
-    w.fake(&author, "state", r#"{"version": 5, "present": ["thread:d1"]}"#);
+    w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1"]}"#);
     w.events(&author, &[comment(5)]);
     assert_eq!(w.watch_wait(&["--pr", "5"]).code, 0);
 
@@ -348,7 +348,7 @@ fn a_handled_thread_row_keeps_its_comment_that_waits_in_the_inbox() {
 fn a_review_watch_has_a_review_view_in_place_of_the_author_view() {
     let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
-    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    w.fake(&review, "state", r#"{"version": 6, "present": []}"#);
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
 
     let (_follower, output) = w.spawn_logged(follower(&w), "follow.out");
@@ -374,7 +374,7 @@ fn a_hub_watch_has_a_hub_view() {
 fn bot_watch_has_the_bot_role() {
     let w = Kamaji::new();
     let review = format!("{}-review-5", w.author_key());
-    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    w.fake(&review, "state", r#"{"version": 6, "present": []}"#);
     assert_eq!(w.client_in(&w.env.repo, &["role", "bot"]).code, 0);
     w.events(&review, &[ev("pipeline", 5)]);
 
@@ -390,7 +390,7 @@ fn bot_watch_has_the_bot_role() {
 fn review_watch_in_a_mine_worktree_keeps_the_review_key() {
     let w = Kamaji::new();
     let review = format!("{}-review-20", w.author_key());
-    w.fake(&review, "state", r#"{"version": 5, "present": []}"#);
+    w.fake(&review, "state", r#"{"version": 6, "present": []}"#);
     assert_eq!(w.client_in(&w.env.repo, &["role", "mine"]).code, 0);
 
     assert_eq!(w.watch(&["--review", "--pr", "20"]).code, 0);
