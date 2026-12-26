@@ -110,11 +110,16 @@ no skill, put the restack under Needs you.
 A `no-ci` event is an open PR with no usable CI for its head `new_head`. The forge started no CI run,
 or the CI run of the head stopped (held, skipped, or canceled) and the merge needs CI.
 
+If the `detail` tells that a CI run waits for approval, put the event under Needs you with its
+`url`. Never approve a CI run: the approval runs code of another person. Stop here.
+
 1. If the session is not idle, put the event under Needs you as "fix waits, session not idle". Stop.
 2. Restack the stack and push it, as the skill tells. With no skill, skip this step.
-3. If `git rev-parse <branch>` still gives `new_head`, there was no push that starts CI. Run the host
-   command "Start the CI of a PR". Else do nothing more: the push started CI, and the watch gives a
-   new `no-ci` event if the forge does not show it.
+3. If `git rev-parse <branch>` does not give `new_head`, stop: the push starts CI. On GitLab, the
+   watch gives a new `no-ci` event if the forge does not show it. On GitHub, there is no second
+   event: keep the row under Needs you, not under Agent, until the item is gone.
+4. Run the command "Start the CI of a PR" of the forge file. If the forge has none, put the event
+   under Needs you with the URL of the PR.
 
 ## Pushes
 

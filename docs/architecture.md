@@ -6,7 +6,8 @@ kamaji is one binary with three parts:
   a Unix socket and print the answer. The first client starts the daemon.
 - Daemon: one process for each user. It is the only writer of the state files.
 - Forge: the checks of the forge, behind the `Forge` trait. Each forge has its own implementation,
-  which runs the CLI of the forge, for example `glab`, and tells which repos it can serve.
+  which runs the CLI of the forge: `glab` or `gh`. The host of the remote selects the forge of each
+  repo, so one daemon serves both.
 
 ```mermaid
 flowchart LR
@@ -35,9 +36,9 @@ and no multiplexer.
 - Forge round, one loop for each repo: fetches origin, fast-forwards the main worktree, finds the
   PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
   live agent, because a fetch can ask to unlock the SSH key. For a repo with no supported forge, the
-  round does only the git part.
-- Realtime socket: an event of a watched PR only starts a forge round. The rounds are the one source
-  of events.
+  round does only the git part. At a rate limit of GitHub, the next round waits for its reset.
+- Realtime socket, only for GitLab: an event of a watched PR only starts a forge round. The rounds
+  are the one source of events.
 
 A check gives events. The filter keeps those of the role. The router then selects an action for each
 event of the hub: start an agent, retry a job, ask, or show a row. The rest goes to the inbox of the

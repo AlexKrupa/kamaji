@@ -20,7 +20,9 @@ path. The [sample](../sample/README.md) tries a change with no effect on your re
 | `claude plugin test integrations/claude-code` | The tests of the band                         |
 | `./standalone.test.sh`                        | All shell tests, in a copy with an empty home |
 
-The daemon tests in `tests/` start real daemons with a fake forge and real git repos.
+The daemon tests in `tests/` start real daemons with a fake forge and real git repos. The tests of
+the forge code run the real binary with a fake `glab` or `gh`. The answers in
+`tests/fixtures/github/` are real, with the data of other people removed.
 
 `standalone.test.sh` also fails if a file depends on one personal setup. Outside the tests, do not
 write a path, a phase, a kind, or a skill of a setup: these come from the config. The script has the
@@ -31,12 +33,12 @@ list of names.
 0 is success and 1 is an error. The header of a script has its other codes. The exceptions of the
 commands, and the code that wakes an agent:
 
-| Command                            | Codes                                                                             |
-| ---------------------------------- | --------------------------------------------------------------------------------- |
-| `kamaji check`                     | 4 network, 5 permanent error                                                      |
-| `kamaji pr`, `kamaji ci`           | 2 no open PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network |
-| `kamaji job retry`                 | 4 no forge CLI or no permission, 5 network error of the retry call, 6 timeout     |
-| `integrations/claude-code/wait.sh` | 2 wakes the agent                                                                 |
+| Command                            | Codes                                                                                           |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `kamaji check`                     | 4 network or rate limit, 5 permanent error                                                      |
+| `kamaji pr`, `kamaji ci`           | 2 no open PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network or rate limit |
+| `kamaji job retry`                 | 4 no forge CLI or no permission, 5 network error or rate limit of the retry call, 6 timeout     |
+| `integrations/claude-code/wait.sh` | 2 wakes the agent                                                                               |
 
 ## Format changes
 

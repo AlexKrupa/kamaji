@@ -4,8 +4,7 @@ The terms of `kamaji`, its skills, and its integrations. Each concept has one na
 docs, the skills, and the integrations use only these names. The code name is in backticks where it
 differs from the term.
 
-Core terms do not use GitLab words. GitLab is the only forge now. Only the GitLab forge code and the
-GitLab-specific files use GitLab words.
+Core terms do not use the words of one forge. Only the code and the files of a forge use its words.
 
 ## Program
 
@@ -14,7 +13,7 @@ GitLab-specific files use GitLab words.
 | `kamaji` | The program. One binary with the daemon, the forge checks, and the client commands.                                                        |
 | daemon   | The one long-running `kamaji daemon` process for each user. It does all the work.                                                          |
 | client   | A process of any other `kamaji` command. It sends one request to the daemon. Code-only term.                                               |
-| forge    | The server that hosts the repo, its pull requests, and its CI. GitLab is the one supported forge now. A repo on another one uses only git. |
+| forge    | The server that hosts the repo, its pull requests, and its CI. GitLab or GitHub (`github.com`). A repo on another one uses only git.      |
 
 ## Agents and sessions
 
@@ -178,7 +177,7 @@ here.
 | Term         | Definition                                                                                                                 |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | role file    | `references/author.md` (`mine`), `review.md` (`theirs`), or `bot.md` (`bot`): the events of a role and the action for each |
-| forge file   | `references/gitlab.md`: the commands of one forge                                                                          |
+| forge file   | `references/gitlab.md` or `references/github.md`: the commands of one forge                                                |
 | harness file | `integrations/<harness>/watch-harness.md`: how the harness runs a watch and gets the events to the agent                   |
 
 ## Harness and forge words

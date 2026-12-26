@@ -37,7 +37,7 @@ restarts with the new program.
 | Type        | Tool                                              | Use                                                  |
 | ----------- | ------------------------------------------------- | ---------------------------------------------------- |
 | Forge       | GitLab                                            | PRs and CI, through `glab`                           |
-| Forge       | GitHub                                            | Planned                                              |
+| Forge       | GitHub (`github.com`)                             | PRs and CI, through `gh`. The hub gets no PRs or CI. |
 | Harness     | [Claude Code](integrations/claude-code/README.md) | Wakes sessions, and shows the watch above the prompt |
 | Multiplexer | [herdr](integrations/herdr/README.md)             | Workspaces of agents, notifications, sidebar         |
 | Multiplexer | [Rex](integrations/rex/README.md)                 | Workspaces of agents, notifications                  |

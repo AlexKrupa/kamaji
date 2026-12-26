@@ -20,7 +20,7 @@ Handle a `pushed` event first. Then the other events read the new code.
 | `ci`, passed       | Update the verdict                          | Info               |
 | `comment`          | See "Comments"                              | Needs you          |
 | `conflict`         | Do not rebase: the bot rebases its branch   | Needs you          |
-| `no-ci`            | Run the host command "Start the CI of a PR" | Agent              |
+| `no-ci`            | See "Missing CI"                            | Agent or Needs you |
 | `merged`           | As `common.md` tells                        | Info               |
 | `assigned`         | Push the held fix commits, then `author.md` | Agent or Needs you |
 | `unassigned`       | No action: the role stays `bot`             | Info               |
@@ -50,6 +50,13 @@ Repeat the test and fix steps of the session's skill for the new CI run, with no
 - A job failed for a cause that the PR did not make: retry it once with the command "Retry a job" of
   the forge file. If it fails again, put it under Needs you.
 - A failure that the PR caused: commit the fix, and push it as "Push" tells. Report it under Agent.
+
+## Missing CI
+
+- The `detail` tells that a CI run waits for approval: put the event under Needs you with its `url`.
+  Never approve a CI run: the approval runs code of another person.
+- Else run the command "Start the CI of a PR" of the forge file. If the forge has none, put the event
+  under Needs you with the URL of the PR.
 
 ## Push
 

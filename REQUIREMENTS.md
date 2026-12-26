@@ -70,7 +70,7 @@ design spec that the user approved.
   and `/work` can track the branch of a different person. When a `theirs` watch becomes `mine` on
   `assigned` (W29.4), the branch starts to track.
 - W2.14 For a worktree on the branch of another person, the skill gives the PR number, and with no
-  number the daemon finds the PR on GitLab by the branch name, read-only.
+  number the daemon finds the PR on the forge by the branch name, read-only.
 - W2.15 The daemon keeps the link of a worktree and its PR after the agent ends.
 - W2.16 The daemon reads a small git key of each worktree every 5 s, and it reads the stack and runs
   the conflict test only when the key changes.
@@ -95,10 +95,10 @@ design spec that the user approved.
   one whose checked-out branch is the branch of the PR, or is below or above it. With no such
   worktree or with several, a live author watch decides.
 
-## W3 Forge rounds and GitLab access
+## W3 Forge rounds and forge access
 
-- W3.1 The daemon checks GitLab for the open PRs of each worktree, with or without an agent watch.
-- W3.2 The daemon stops the GitLab checks of a worktree when all its PRs are merged or closed.
+- W3.1 The daemon checks the forge for the open PRs of each worktree, with or without an agent watch.
+- W3.2 The daemon stops the forge checks of a worktree when all its PRs are merged or closed.
 - W3.3 While a managed repo has a hub agent, the daemon checks the project target of the repo, the
   hub check. A repo with no hub agent has no hub check and sends no notification from it.
 - W3.4 While a managed repo has a hub agent, the hub check finds the open PRs of the user, and the
@@ -116,19 +116,18 @@ design spec that the user approved.
 - W3.10 A `wait` of a session sets the interval of its repos back to 120 s. The next forge round
   starts 120 s after the last forge round. A poke also sets the interval back to 120 s. Each forge
   round checks all targets of the repo.
-- W3.11 The daemon calls GitLab only through `glab api` child processes, and it uses the `glab`
-  login, and the tests can use a fake `glab`.
-- W3.12 (spec) At most 8 `glab` calls run at the same time for the daemon, and a cancelled call does
+- W3.11 The daemon calls a forge only through child processes of its CLI: `glab api` for GitLab and
+  `gh api` for GitHub. It uses the login of the CLI, and the tests can use a fake CLI.
+- W3.12 (spec) At most 8 calls of each CLI run at the same time for the daemon, and a cancelled call does
   not continue to run.
 - W3.13 The GitLab access works with a fine-grained token that has Read permission for User, Todo,
   Event, Project, Merge Request, Work Item, Pipeline, and Label, with no `read_api`.
 - W3.14 The error text of a 401 or 403 error on PR notes contains the Work Item permission.
 - W3.15 The check reads more than the oldest 100 discussions of a PR, and it sees new comments also
   on a PR with many system notes.
-- W3.16 GitLab is the only data source and forge, and the design stays open to a second forge such
-  as GitHub.
-- W3.17 The source abstraction comes with the first extra data source.
-- W3.18 A forge round with at least one target makes one summary fetch for the repo: one
+- W3.16 The forges are GitLab and GitHub (`github.com`). GitHub Enterprise is not supported.
+- W3.17 Each forge is behind one interface. Only its own code has its words, queries, and caches.
+- W3.18 On GitLab, a forge round with at least one target makes one summary fetch for the repo: one
   `glab api graphql` call for each 50 watched PRs. It gives the PR summary of each watched PR and,
   with a hub target, the open-PR list for the hub check. Each call stays under the complexity limit
   of 250. A round with no target makes no summary fetch. There is no `[forge]` key and no REST mode.
@@ -148,15 +147,36 @@ design spec that the user approved.
   with no notes for that MR and writes one `notice` event:
   `GraphQL gives no notes on !<iid>. The token needs the Work Item Read permission.` The MR keeps
   its saved state, and the next check fetches its notes again.
-- W3.24 (spec) Each managed repo has a supported forge or none. It has none if its remote (`origin`,
-  else the first remote) has no host, or if the host has `github` in its name, in any case. Each
-  other host is GitLab.
-- W3.25 (spec) For a repo with no supported forge, the daemon uses only git and makes no GitLab
+- W3.24 (spec) The host of the remote (`origin`, else the first remote) gives the forge of each repo,
+  with an SSH alias resolved. `github.com` and `ssh.github.com` are GitHub. Another host with
+  `github` in its name, in any case, and a remote with no host have no supported forge. Each other
+  host is GitLab. One daemon serves repos of both forges.
+- W3.25 (spec) For a repo with no supported forge, the daemon uses only git and makes no forge
   call. The fetch, the fast-forward, and the conflict test go on, and a hub watch stays live and
   gets their events. Each start of the managed loop logs `no supported forge (<reason>): git only`.
   The reason is the host or `no remote host`. A changed remote URL counts from the next forge round.
 - W3.26 (spec) In a repo with no supported forge, `kamaji watch` for a `mine`, `theirs`, or `bot`
-  watch exits 1 with `kamaji: no supported forge for <repo> (<reason>)`.
+  watch exits 1 with `kamaji: no supported forge for <repo> (<reason>)`. In a GitHub repo with no
+  `gh` on `PATH`, it exits 1 with `kamaji: gh is not installed, and <repo> needs it`.
+- W3.27 (spec) On GitHub, the CI of a commit is one result of its newest Actions run for each
+  workflow and event, the check runs of other apps, and the commit statuses. Runs of
+  `workflow_dispatch` and `schedule` do not count. A canceled run does not count if the commit has a
+  newer run of the same workflow for another event. The first state that a unit has gives the
+  result: running, failed, held, canceled. Else it is passed, or skipped if all units are skipped. An
+  allowed failure does not count. A run that a timeout or a runner failure canceled counts as failed.
+  More CI of the same head with the same result gives no second `ci` event, and the item of a failed
+  CI stays while it runs.
+- W3.28 (spec) If less than 20 % of the GraphQL points of the hour are left, each GitHub repo uses an
+  interval of 15 minutes until the reset. After a refused call, the next round comes at the reset.
+  The refusal does not end a watch and does not count as an error. A secondary limit with no reset
+  time counts as one minute, also if its HTTP status is 200.
+- W3.29 (spec) A GitHub query that needs too long runs again with half of its PRs.
+- W3.30 (spec) The check reuses the detail of a GitHub PR while `updatedAt`, the count of comments,
+  the count of reviews, and the resolved threads stay the same and the round is not a full round.
+- W3.31 (spec) The hub of a GitHub repo gets only the git events of the trunk. One `notice` event tells it,
+  and the hub check makes no GraphQL call.
+- W3.32 (spec) A git-spice change gives a PR only if its URL is in the project of the repo, and for a
+  GitLab host other than `gitlab.com`, the project path in the URL can also end with `/<project>`.
 
 ## W4 Errors, sleep, and network
 
@@ -164,9 +184,9 @@ design spec that the user approved.
 - W4.2 A retriable GitLab server error, for example `graphql: Internal server error`, does not stop
   the watch.
 - W4.3 A GitLab token failure ends the affected watches at once.
-- W4.4 (spec) Errors that need the user, for example a missing token permission, `glab` with no
+- W4.4 (spec) Errors that need the user, for example a missing token permission, a forge CLI with no
   login, a wrong repo, or a project that is gone, end the affected watches.
-- W4.5 (spec) A permanent GitLab error, or 5 other errors in a row, ends the watch of the key, and
+- W4.5 (spec) A permanent forge error, or 5 other errors in a row, ends the watch of the key, and
   the next `wait` of the session gets the error.
 - W4.6 (spec) An error ends only the affected watches, and the daemon continues.
 - W4.7 (spec) A network error does not count as one of the errors in a row.
@@ -183,7 +203,7 @@ design spec that the user approved.
   the fetch, and the job retry. The network test also tries the real host of an SSH
   alias.
 - W4.15 A watch has no deadline.
-- W4.16 An error while the GitLab host is unreachable is a network error, also with no network text,
+- W4.16 An error while the forge host is unreachable is a network error, also with no network text,
   for example a failed auth check. It ends no watch.
 - W4.17 A failed auth check while the host answers is not a permanent error: it ends a watch only
   after 5 errors in a row, and the error text has the text of glab.
@@ -212,11 +232,12 @@ design spec that the user approved.
   user made.
 - W5.11 A `pushed` event comes for each new push to a watched PR.
 - W5.12 (spec) The `pushed` event has `old_base`, `old_head`, `new_base`, and `new_head` from the
-  GitLab MR versions.
+  GitLab MR versions, or from the base and head commits of the GitHub PR.
 - W5.13 The daemon fetches the new commits of a PR before it sends the `pushed` event, and the agent
   can review only the interdiff.
-- W5.14 (spec) The fetch of a push gets `refs/merge-requests/<number>/head` from `origin`, also for
-  a fork PR, and it changes no local ref and no `FETCH_HEAD`.
+- W5.14 (spec) The fetch of a push gets `refs/merge-requests/<number>/head` (GitLab) or
+  `refs/pull/<number>/head` (GitHub) from `origin`, also for a fork PR, and it changes no local ref
+  and no `FETCH_HEAD`.
 - W5.15 (spec) A failed PR fetch does not stop the event, the daemon logs
   `fetch of PR <number>: <error>`, and the failure does not count as one of the 5 errors of the
   check.
@@ -247,11 +268,22 @@ design spec that the user approved.
 - W5.27 A `no-ci` event reports an open PR with no usable CI for its head. GitLab shows
   no pipeline of the head, or a manual, skipped, or canceled pipeline of the head while the merge
   status is `ci_must_pass`. A merged results or merge train pipeline is a pipeline of the head.
-- W5.28 (spec) A `no-ci` event comes only if the head is the same as at the last check, and
-  only once for each head. GitLab creates the pipeline of a push after the push.
+  GitHub shows one of W5.30.
+- W5.28 (spec) A `no-ci` event comes only if the head is the same as at the last check, because the
+  forge starts the CI of a push after the push. On GitLab, it comes only once for each head. On
+  GitHub, the next one comes only after a head had CI that finished with no missing check, so that a
+  push that starts no CI makes no loop.
 - W5.29 A `notice` event has a free-text detail from kamaji, not from the forge. It goes to the hub
   only. It has no item: it is one event, and nothing closes it. The router reports it and sends it
   to no route.
+- W5.30 (spec) On GitHub, the cause of a `no-ci` event is one of these: the head has no CI and an
+  earlier head had CI, a required check is missing at two checks in a row with no CI that runs or
+  failed, a CI run waits for approval, or the newest check with the name of a required check is
+  canceled. A PR with a conflict gives none. The URL of a CI run that waits is the URL of the event.
+- W5.31 (spec) On GitHub, a review with an empty text gives no `comment` event. Only a thread on the
+  diff can give `unaddressed` and `resolved`. The approval of a bot counts.
+- W5.32 (spec) While GitHub computes the merge status, the last known one stays. `BLOCKED` is
+  `changes-requested` if a review requests changes, else `blocked`.
 
 ## W6 Watches
 
@@ -492,11 +524,11 @@ design spec that the user approved.
 - W9.1 The items that wait for the user are called "pending items", and an event with no row is
   "dismissed".
 - W9.2 The router uses the name `ReportOnly` for an outcome that is only a report row.
-- W9.3 The daemon adds and removes pending items from events and GitLab state, and the agent adds
-  and dismisses items that have no GitLab event.
+- W9.3 The daemon adds and removes pending items from events and the state of the forge, and the
+  agent adds and dismisses items that have no event of the forge.
 - W9.4 An item that the agent added stays pending until the agent dismisses it, also after a reply
   or a reaction of the user. The end of its PR removes it by W12.20.
-- W9.5 A pending item goes away when GitLab shows that its cause is gone, for example after
+- W9.5 A pending item goes away when the forge shows that its cause is gone, for example after
   CI passes or a thread is resolved.
 - W9.6 A comment item stays pending until the user replies after it, the user reacts to the last
   comment, or the thread is resolved.
@@ -520,7 +552,7 @@ design spec that the user approved.
   `Since <HH:MM>:` for an item from an earlier forge round.
 - W9.20 (spec) The session can add its assessment to a pending item through `kamaji report`, and the
   assessment stays until the item goes away.
-- W9.21 The report, the notification, and the sidebar use the same GitLab state, and they never show
+- W9.21 The report, the notification, and the sidebar use the same forge state, and they never show
   different states of one item.
 - W9.22 (spec) A `no-ci` item stays pending while the open PR has no usable CI for its
   head.
@@ -625,10 +657,10 @@ design spec that the user approved.
 - W11.18 (spec) `kamaji pr show <URL | number | branch>` prints a PR as JSON: `number`, `title`,
   `project_path`, `source_branch`, `target_branch`, `web_url`, `state`, `draft`, `labels`, `author`,
   `assignees`, `ci_status`, and `description`. `ci_status` is `running`, `passed`, `failed`, `held`,
-  `canceled`, `skipped`, or `none`. A URL of a pipeline or a job gives the open PR
-  of its branch, and the ref of a PR pipeline gives its PR. The exit code is `2` with
-  `no open MR for branch '<ref>'` for no open PR, `3` for more than one, `4` for no glab or no
-  permission, `5` for a network error, and else `1`.
+  `canceled`, `skipped`, or `none`. A URL of a CI run or a job gives its PR, else the open PR of its
+  branch. The URL gives the forge, so a URL of another project works. The exit code is `2` with
+  `no open MR for branch '<ref>'` (`PR` on GitHub) for no open PR, `3` for more than one, `4` for no
+  forge CLI or no permission, `5` for a network error or a rate limit, and else `1`.
 - W11.19 (spec) `kamaji pr fetch <branch>` moves the local branch to the tip of the remote and
   creates it if it is missing. In a worktree that has the branch, it also moves the files. Local
   commits on top of the tip stay. A diverged branch does not move, and the error has the word
@@ -636,8 +668,9 @@ design spec that the user approved.
 - W11.20 (spec) `kamaji ci failed-logs <id>` prints the failed jobs of a CI run of
   the repo as JSON, with a verdict and an action from the failure reason. For each job whose reason
   does not show the cause, it prints the end of the trace, the lines with error words, and the
-  commands. A job with no trace does not hide the other jobs. The three GitLab commands need no
-  daemon and only read GitLab.
+  commands. A job with no trace does not hide the other jobs. On GitHub, the id is a full commit SHA
+  or the id of a workflow run, the logs are the ones of the failed steps, and a failed check of
+  another app gives its URL. `kamaji pr` and `kamaji ci` need no daemon and only read the forge.
 - W11.21 (spec) `kamaji submit-after-turn <pane> [--clear <title>] [<action>...]` gives the actions
   and the prompt on stdin to the daemon, then exits. The daemon waits until the agent in the pane
   ends its turn, at most 10 minutes. Then it submits each action and the prompt, with all lines of
@@ -664,8 +697,12 @@ design spec that the user approved.
   outage.
 - W11.29 (spec) `kamaji job retry` calls the retry only one time, also after a network error, because
   the forge can have started the job. The exit code is `0` for a finished job with any status, `4`
-  for no forge CLI or no permission, `5` for a network error of the retry call, `6` for a timeout,
-  and else `1`.
+  for no forge CLI or no permission, `5` for a network error or a rate limit of the retry call, `6`
+  for a timeout, and else `1`.
+- W11.30 (spec) GitHub refuses a retry while the CI run of the job is active. `kamaji job retry`
+  then waits for the end of the run and calls the retry again, and that wait counts for the timeout.
+  The new job is the job with the same name in the newest attempt of the run. If that job already
+  passed, it starts nothing. A failed read after the retry call does not end the command.
 
 ## W12 Reports
 
@@ -836,7 +873,9 @@ design spec that the user approved.
 - W15.26 An agent never commits or pushes on its own on the PR of a different person, unless the
   user is an assignee of the PR, and it commits or pushes when the user tells it to.
 - W15.27 After a `no-ci` event, the idle agent restacks and pushes, as the skill tells. If the
-  head did not change, or with no skill, it starts the CI of the PR.
+  head did not change, or with no skill, it starts the CI of the PR. On GitHub, no call starts it, so
+  the agent puts the PR under "Needs you". It never approves a CI run that waits, and it never closes
+  and reopens a PR.
 
 ## W16 Review agent
 
@@ -889,7 +928,8 @@ design spec that the user approved.
   "Needs you" and does not push them again.
 - W17.5 (spec) On `conflict`, the bot agent puts the conflict under Needs you and does not rebase.
   The bot rebases its own branch.
-- W17.6 (spec) On `no-ci`, the bot agent starts the CI of the PR, like a `mine` agent.
+- W17.6 (spec) On `no-ci`, the bot agent starts the CI of the PR, like a `mine` agent. On GitHub, it
+  puts the PR under "Needs you".
 - W17.7 (spec) After a foreign push, the daemon moves the local branch of a `bot` watch like that of
   a `theirs` watch (W16.19).
 
@@ -900,7 +940,8 @@ design spec that the user approved.
 - W18.2 The Claude Code instructions for the watch are in a separate file from the generic watch
   rules.
 - W18.3 The `mine` watch rules have no host-specific commands and no name of a wrapper skill.
-- W18.4 The forge commands of the watch come from one forge file, for GitLab.
+- W18.4 The forge commands of the watch come from one forge file for each forge: `gitlab.md` or
+  `github.md`. The host of the remote selects it.
 - W18.5 The role files tell the result of an action and call no git script. The skill of
   `roles.mine.skill` has the steps of the `mine` role, and the skill of the session has the
   comparison of two versions of a PR for the `theirs` role.
@@ -948,7 +989,7 @@ design spec that the user approved.
   dot.
 - W19.16 A space shows a primary glyph for the phase and a secondary glyph for the status of the
   worktree.
-- W19.17 A status glyph follows the current GitLab state and goes away when its cause is gone.
+- W19.17 A status glyph follows the current state of the forge and goes away when its cause is gone.
 - W19.18 (spec) A space shows the glyph of the first present status value over all PRs of its stack
   and all watches of its worktree, and the agents panel lists all present values.
 - W19.19 (spec) A `mine` worktree has the status values `unaddressed`, `changes-requested`,
@@ -963,9 +1004,9 @@ design spec that the user approved.
 - W19.23 A local conflict with trunk shows the same `conflict` glyph as a PR conflict, with low
   priority.
 - W19.24 The conflict glyph shows only for a worktree whose own branches conflict.
-- W19.25 `changes-requested` shows while the GitLab merge status is `requested_changes`.
-- W19.26 `mergeable` comes from the GitLab merge status `mergeable`, not only from approvals and
-  CI status.
+- W19.25 `changes-requested` shows while the merge status of the forge is `changes-requested`.
+- W19.26 `mergeable` comes from the merge status of the forge, not only from approvals and CI
+  status.
 - W19.27 A draft PR shows the `draft` value in the `watching` phase.
 - W19.28 `new-commits` shows for a review while the head changed after the last comment or approval
   of the user.
@@ -1226,7 +1267,7 @@ design spec that the user approved.
 
 ## W26 Tests
 
-- W26.1 The tests use fake `glab`, `git-spice`, and `herdr` programs where a real program is not
+- W26.1 The tests use fake `glab`, `gh`, `git-spice`, and `herdr` programs where a real program is not
   possible, and real `git` in temporary repos.
 - W26.2 The daemon tests are native tests, and the shell tests run on the default bash only, with no
   run on macOS `/bin/bash` 3.2.

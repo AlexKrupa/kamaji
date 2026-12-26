@@ -203,3 +203,11 @@ The CLI is `glab`. A fine-grained token needs these Read permissions:
 
 The realtime socket needs the scope `api` or `read_api`. Without it, kamaji still works, but events
 come only with the forge rounds.
+
+### GitHub
+
+The CLI is `gh` 2.97 or newer, with a login for `github.com`. Use the login of `gh auth login`: its
+default scopes are enough. kamaji does not use `GH_TOKEN` or `GITHUB_TOKEN`.
+
+A fine-grained token cannot read the checks of a private repo, so a watch of such a repo fails with
+it.

@@ -28,10 +28,11 @@ waiting events. If your watch is not there, look for the cause:
 | Cause                                                                  | Fix                                                                   |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | The work has no open PR                                                | Open one.                                                             |
-| git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12", with the number of the PR.                           |
+| git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12" or "watch #12", with the number of the PR.            |
 | You stopped the watch, or an error ended it                            | Say "watch". It removes the stop mark.                                |
 | The worktree has no role, because `/work` did not make it              | Say "watch". The worktree gets its role from the watch.               |
 | The repo has no [supported forge](../README.md#supported-tools)        | None: only the hub watch works there, with git events.                |
+| The repo is on GitHub, and `gh` is not installed or has no login       | Install it, and run `gh auth login`.                                  |
 | The daemon does not know the repo                                      | Run `kamaji rows` in the repo, then start a new turn.                 |
 | Another live session has a watch in the worktree                       | Use that session, or say "watch" here to take the watch.              |
 | The session is in a different folder                                   | Start the session in the worktree.                                    |
@@ -59,9 +60,25 @@ sequenceDiagram
   its open points go to the hub.
 - After `/clear`, the new session takes the watches of the old one.
 
-A repo with a live agent gets a forge round every 2 minutes, and one within seconds after an event
-on the realtime socket. With no live agent, the pause is 15 minutes. `--max-interval <minutes>` of
-`kamaji watch` lets the pause of a quiet repo grow.
+A repo with a live agent gets a forge round every 2 minutes. On GitLab, it also gets one within
+seconds after an event on the realtime socket. With no live agent, the pause is 15 minutes.
+`--max-interval <minutes>` of `kamaji watch` lets the pause of a quiet repo grow.
+
+## GitHub
+
+The events are the same as on GitLab, with these differences:
+
+- All CI of a commit has one result: the newest run of each workflow and event, the checks of other
+  apps, and the commit statuses. A manual or scheduled run does not count. An allowed failure does
+  not count.
+- With a live agent, an event comes at most 2 minutes late, or later with a longer `--max-interval`.
+  A reaction can come about 10 minutes late.
+- Only a thread on the diff can be unaddressed. A comment on the PR and a review text cannot.
+- A blocked merge has no reason, except for a review that requests changes.
+- No call starts the CI of a PR. A PR with missing CI waits under Needs you.
+- When less than 20 % of the API points of the hour are left, the pause is 15 minutes until the
+  reset.
+- The hub gets only the git events of the trunk: no to-dos, PRs, comments, or trunk CI.
 
 ## End
 
@@ -72,7 +89,7 @@ A watch ends in these cases:
 - You say "stop watch". This sets a stop mark on the work: the daemon starts no watch for it until
   you say "watch".
 - The forge gives a permanent error, or 5 other errors in a row. This also sets the stop mark.
-  Network errors do not count.
+  Network errors and a rate limit do not count.
 - Another session takes the watch. The first session gets a `replaced` event.
 
 ## Automatic actions of the hub

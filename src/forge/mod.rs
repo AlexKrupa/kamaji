@@ -69,14 +69,16 @@
 //!   no-ci                    the open PR has no usable CI for its head (new_head): no CI
 //!                            run of the head, or a held, skipped, or canceled one while
 //!                            the merge needs CI. Only if the head is the same as at the last
-//!                            check, and once for each head
+//!                            check. GitLab: once for each head. GitHub: again only after a
+//!                            head had CI that finished. url is the CI run that waits for a
+//!                            person, else the PR
 //!   assigned, unassigned     the user joined or left the assignees      the first check of the PR
 //!                                                                       (it only saves them)
 //! Comments, reactions, and threads on a diff line also have path and line. The actor of a change
 //! is the person of its newest system note (GitLab) or timeline event (GitHub), or empty.
 //!
 //! Pending items. An event that opens an item for the user has the item key in `item`. The
-//! `present` list of the state file has the item keys whose cause GitLab still shows. The daemon
+//! `present` list of the state file has the item keys whose cause the forge still shows. The daemon
 //! removes the other items.
 //!   item                     event                        present while
 //!   todo:<to-do id>          todo                         the to-do item is pending

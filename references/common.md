@@ -6,7 +6,8 @@ tells how a result arrives. Between events, the user can use the session for oth
 
 The forge file has the words of its forge.
 
-Name a PR by its title. Put `!<number>` only after the title, never alone.
+Name a PR by its title. Put its id, `!<number>` on GitLab or `#<number>` on GitHub, only after the
+title, never alone.
 
 A report row and a reply show no bare id. Each id is a URL or a name.
 
@@ -15,9 +16,12 @@ A report row and a reply show no bare id. Each id is a URL or a name.
 Read this file, the forge file, and the role file of the watch role. They are in the folder of this
 file. Paths that start with `../` are relative to that folder.
 
-- Forge file: the commands of the forge. Select it from the host of the `origin` remote: `gitlab.md`
-  for GitLab. If the prompt or a wrapper skill names a different forge file, use that file. If no
-  forge file matches the host, tell it in one line.
+- Forge file: the commands of the forge. Select it from the host of the `origin` remote. Resolve an
+  SSH alias with `ssh -G <host>`. If the prompt or a wrapper skill names a different forge file, use
+  that file.
+  - `github.com` or `ssh.github.com`: `github.md`
+  - Another host with `github` in its name: kamaji does not support it. Tell it in one line.
+  - Each other host: `gitlab.md`
 - Role file: the events of the role, and the action for each event.
 - Harness file: how the agent gets the results of the watch. For Claude Code, it is
   `../integrations/claude-code/watch-harness.md`.
@@ -140,7 +144,7 @@ success. The watch view shows the rows to the user. The JSON fields, all optiona
 The sections:
 
 - Needs you shows all pending items, also the items from earlier reports. The watch removes an item
-  when GitLab shows that its cause is gone. Examples: the thread is not in `unaddressed`, or a new
+  when the forge shows that its cause is gone. Examples: the thread is not in `unaddressed`, or a new
   CI run passed. An item keeps its id for its life.
 - Agent shows the actions that you did for the events of this result.
 - Info shows the other events of this result, also the events that did not wake you.
