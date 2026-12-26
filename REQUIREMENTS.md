@@ -577,7 +577,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `pipeline`,
+  `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`,
   `job`, `submit-after-turn`, `config`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -621,9 +621,10 @@ design spec that the user approved.
   prints the repo slug (W6.30) of the folder, by default of the current folder. Both need no daemon
   and work outside git. An invalid file of the config or a folder that does not exist is an error,
   exit code 1.
-- W11.18 (spec) `kamaji pr show <URL | number | branch>` prints a PR as JSON: `iid`, `title`,
+- W11.18 (spec) `kamaji pr show <URL | number | branch>` prints a PR as JSON: `number`, `title`,
   `project_path`, `source_branch`, `target_branch`, `web_url`, `state`, `draft`, `labels`, `author`,
-  `assignees`, `pipeline_status`, and `description`. A URL of a pipeline or a job gives the open PR
+  `assignees`, `ci_status`, and `description`. `ci_status` is `running`, `passed`, `failed`, `held`,
+  `canceled`, `skipped`, or `none`. A URL of a pipeline or a job gives the open PR
   of its branch, and the ref of a PR pipeline gives its PR. The exit code is `2` with
   `no open MR for branch '<ref>'` for no open PR, `3` for more than one, `4` for no glab or no
   permission, `5` for a network error, and else `1`.
@@ -631,7 +632,7 @@ design spec that the user approved.
   creates it if it is missing. In a worktree that has the branch, it also moves the files. Local
   commits on top of the tip stay. A diverged branch does not move, and the error has the word
   `diverged`.
-- W11.20 (spec) `kamaji pipeline failed-logs <pipeline id>` prints the failed jobs of a pipeline of
+- W11.20 (spec) `kamaji ci failed-logs <id>` prints the failed jobs of a CI run of
   the repo as JSON, with a verdict and an action from the failure reason. For each job whose reason
   does not show the cause, it prints the end of the trace, the lines with error words, and the
   commands. A job with no trace does not hide the other jobs. The three GitLab commands need no

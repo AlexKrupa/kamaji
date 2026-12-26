@@ -508,7 +508,7 @@ check "stack handoff: no PR lookup with --pr" "" "$(grep '^pr show' "$MOCK_LOG")
 
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
-MOCK_PR='{"iid":7,"web_url":"https://gl/x/-/merge_requests/7"}' HOME="$tmp/home$n" \
+MOCK_PR='{"number":7,"web_url":"https://gl/x/-/merge_requests/7"}' HOME="$tmp/home$n" \
   summary=s cwd="$d/linked" run p ABC-2 'Second part'
 check "stack PR: exit 0" 0 "$code"
 check "stack PR: PR line, no related files" \
@@ -1048,7 +1048,7 @@ check "role bot, stdin: exit 0" 0 "$code"
 check "role bot, stdin: the prompt has the classify line, no watch line" \
   $'/bump https://g/mr/5\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 
-pr_of() { printf '{"iid":5,"author":"%s"}' "$1"; }
+pr_of() { printf '{"number":5,"author":"%s"}' "$1"; }
 fresh_repo
 push_branch ABC-5/own
 MOCK_PR=$(pr_of tester) MOCK_GLAB_USER=Tester run 'task' 'Own' --branch ABC-5/own --no-track

@@ -29,9 +29,9 @@ fn lookup_gives(env: &TestEnv, iids: &[u64]) {
     env.fixture("lookup", &Value::from(prs).to_string());
 }
 
-fn iid(run: &Run) -> Value {
+fn number_of(run: &Run) -> Value {
     assert_eq!(run.code, 0, "{}", run.err);
-    serde_json::from_str::<Value>(&run.out).unwrap()["iid"].clone()
+    serde_json::from_str::<Value>(&run.out).unwrap()["number"].clone()
 }
 
 #[test]
@@ -44,12 +44,32 @@ fn pr_show_prints_the_fields_of_a_pr_url() {
     assert_eq!(run.code, 0, "{}", run.err);
     let shown: Value = serde_json::from_str(&run.out).unwrap();
     let expected = json!({
-        "iid": 5, "title": "Add foo", "project_path": "group/sub/app", "source_branch": "ABC-1/foo",
+        "number": 5, "title": "Add foo", "project_path": "group/sub/app", "source_branch": "ABC-1/foo",
         "target_branch": "main", "web_url": format!("{URL}/5"), "state": "opened", "draft": true,
-        "labels": ["bug", "ci"], "author": "ann", "assignees": ["me"], "pipeline_status": "failed",
+        "labels": ["bug", "ci"], "author": "ann", "assignees": ["me"], "ci_status": "failed",
         "description": "",
     });
     assert_eq!(shown, expected);
+}
+
+#[test]
+fn pr_show_gives_the_neutral_ci_status() {
+    let env = TestEnv::new();
+    let ci_status = |head_pipeline: Value| {
+        let pr = json!({
+            "id": 900, "iid": 5, "title": "Add foo", "description": null, "state": "opened", "draft": false,
+            "source_branch": "ABC-1/foo", "target_branch": "main", "web_url": format!("{URL}/5"),
+            "labels": [], "author": {"id": 2, "username": "ann"}, "assignees": [],
+            "head_pipeline": head_pipeline,
+        });
+        env.fixture("pr_5", &pr.to_string());
+        let run = kamaji(&env, &["pr", "show", "5"]);
+        serde_json::from_str::<Value>(&run.out).unwrap()["ci_status"].clone()
+    };
+
+    assert_eq!(ci_status(json!({"id": 70, "status": "success"})), "passed");
+    assert_eq!(ci_status(json!({"id": 70, "status": "manual"})), "held");
+    assert_eq!(ci_status(Value::Null), "none");
 }
 
 #[test]
@@ -63,7 +83,7 @@ fn pr_show_takes_a_number_and_a_branch() {
     let branch = kamaji(&env, &["pr", "show", "ABC-1/foo"]);
 
     assert_eq!(
-        (iid(&number), iid(&reference), iid(&branch)),
+        (number_of(&number), number_of(&reference), number_of(&branch)),
         (5.into(), 5.into(), 5.into())
     );
     assert!(
@@ -84,7 +104,7 @@ fn pr_show_finds_the_pr_of_a_pipeline_and_of_a_job() {
     let pipeline = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
     let job = kamaji(&env, &["pr", "show", &format!("{JOBS}/81")]);
 
-    assert_eq!((iid(&pipeline), iid(&job)), (5.into(), 5.into()));
+    assert_eq!((number_of(&pipeline), number_of(&job)), (5.into(), 5.into()));
 }
 
 #[test]
@@ -97,7 +117,7 @@ fn pr_show_reads_the_number_from_the_ref_of_a_pr_pipeline() {
     let head = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/70")]);
     let merge = kamaji(&env, &["pr", "show", &format!("{PIPELINES}/71")]);
 
-    assert_eq!((iid(&head), iid(&merge)), (5.into(), 5.into()));
+    assert_eq!((number_of(&head), number_of(&merge)), (5.into(), 5.into()));
     assert!(!env.calls().contains("source_branch="), "{}", env.calls());
 }
 
@@ -311,7 +331,7 @@ fn failed_logs_shows_the_other_jobs_when_one_has_no_trace() {
     );
     write_trace(&env, 4, "$ make docs\nall good\n");
 
-    let run = kamaji(&env, &["pipeline", "failed-logs", "70"]);
+    let run = kamaji(&env, &["ci", "failed-logs", "70"]);
 
     assert_eq!(run.code, 0, "{}", run.err);
     let list = run.out.split("\n\n== job ").next().unwrap();
@@ -348,7 +368,7 @@ fn failed_logs_saves_the_full_trace_and_prints_its_end() {
     let trace: String = (1..=300).map(|line| format!("line {line}\n")).collect();
     write_trace(&env, 1, &trace);
 
-    let run = kamaji(&env, &["pipeline", "failed-logs", "70"]);
+    let run = kamaji(&env, &["ci", "failed-logs", "70"]);
 
     let file = env.dir.join("gl-trace-1.log");
     assert!(
@@ -367,9 +387,9 @@ fn failed_logs_retries_after_a_network_error() {
     env.set_env("MOCK_FAIL_MSG", "glab: 502 Bad Gateway (HTTP 502)");
     env.set_env("MOCK_FAIL_TIMES", "1");
 
-    let once = kamaji(&env, &["pipeline", "failed-logs", "70"]);
+    let once = kamaji(&env, &["ci", "failed-logs", "70"]);
     env.set_env("MOCK_FAIL_TIMES", "9");
-    let always = kamaji(&env, &["pipeline", "failed-logs", "70"]);
+    let always = kamaji(&env, &["ci", "failed-logs", "70"]);
 
     assert_eq!((once.code, once.out.as_str()), (0, "[]"), "{}", once.err);
     assert_eq!(always.code, 5, "{}", always.err);
@@ -582,10 +602,10 @@ fn a_wrong_command_prints_the_usage() {
     let env = TestEnv::new();
 
     let pr = kamaji(&env, &["pr", "show"]);
-    let pipeline = kamaji(&env, &["pipeline", "failed-logs", "x"]);
+    let ci = kamaji(&env, &["ci", "failed-logs", "x"]);
 
     assert_eq!(pr.code, 1);
     assert!(pr.err.contains("pr show <URL | number | branch>"), "{}", pr.err);
-    assert_eq!(pipeline.code, 1);
-    assert!(pipeline.err.contains("failed-logs <pipeline id>"), "{}", pipeline.err);
+    assert_eq!(ci.code, 1);
+    assert!(ci.err.contains("ci failed-logs <id>"), "{}", ci.err);
 }

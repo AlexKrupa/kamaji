@@ -1,4 +1,4 @@
-//! The GitLab commands of the agents: `pr show`, `pr fetch`, and `pipeline failed-logs`. They only
+//! The GitLab commands of the agents: `pr show`, `pr fetch`, and `ci failed-logs`. They only
 //! read GitLab and need no daemon.
 //! Exit codes: 0 ok, 1 other error, 2 no open PR, 3 more than one open PR, 4 no glab or no
 //! permission, 5 network error.
@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::failure::{Failure, NETWORK, finish};
 use super::gitlab::lookup::{OpenPr, open_prs};
-use super::gitlab::{Call, api_json, api_pages, args, failed_jobs_path, need_glab, project_ref_of};
+use super::gitlab::{Call, api_json, api_pages, args, ci_status, failed_jobs_path, need_glab, project_ref_of};
 use super::{ForgeError, remote_name, uri_encode};
 use crate::glab;
 use crate::key::digits;
@@ -33,11 +33,11 @@ pub async fn pr(args: Vec<String>) -> i32 {
     })
 }
 
-pub async fn pipeline(args: Vec<String>) -> i32 {
+pub async fn ci(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish(match args[..] {
         ["failed-logs", id] if digits(id) => failed_logs(Path::new("."), id).await,
-        _ => Err(Failure::other("usage: kamaji pipeline failed-logs <pipeline id>")),
+        _ => Err(Failure::other("usage: kamaji ci failed-logs <id>")),
     })
 }
 
@@ -79,7 +79,7 @@ struct Mr {
 
 #[derive(Serialize)]
 struct ShownPr {
-    iid: u64,
+    number: u64,
     title: String,
     project_path: String,
     source_branch: String,
@@ -90,7 +90,7 @@ struct ShownPr {
     labels: Vec<String>,
     author: Option<String>,
     assignees: Vec<String>,
-    pipeline_status: String,
+    ci_status: String,
     description: String,
 }
 
@@ -98,7 +98,7 @@ impl From<Mr> for ShownPr {
     fn from(mr: Mr) -> ShownPr {
         let link = LINK.captures(&mr.web_url);
         ShownPr {
-            iid: mr.iid,
+            number: mr.iid,
             title: mr.title,
             project_path: link.map(|link| link[1].to_string()).unwrap_or_default(),
             source_branch: mr.source_branch,
@@ -109,7 +109,10 @@ impl From<Mr> for ShownPr {
             labels: mr.labels,
             author: mr.author.map(|user| user.username),
             assignees: mr.assignees.into_iter().map(|user| user.username).collect(),
-            pipeline_status: mr.head_pipeline.map_or_else(|| "n/a".to_string(), |head| head.status),
+            ci_status: mr
+                .head_pipeline
+                .map_or("none", |head| ci_status(&head.status).as_str())
+                .to_string(),
             description: mr.description.unwrap_or_default(),
         }
     }

@@ -80,8 +80,8 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// A pipeline of GitLab: failed-logs PIPELINE_ID.
-    Pipeline {
+    /// The CI of the forge: failed-logs ID.
+    Ci {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -151,7 +151,7 @@ async fn main() {
         Commands::ArtifactsRoot { args } => client::artifacts_root(args),
         Commands::RepoName { args } => client::repo_name(args),
         Commands::Pr { args } => forge::commands::pr(args).await,
-        Commands::Pipeline { args } => forge::commands::pipeline(args).await,
+        Commands::Ci { args } => forge::commands::ci(args).await,
         Commands::Job { args } => job::main(args).await,
         Commands::SubmitAfterTurn { args } => client::submit_after_turn(args).await,
         Commands::Report { args } => client::report(args).await,

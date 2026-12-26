@@ -100,7 +100,7 @@ fn failure_class(failure_reason: Option<&str>) -> FailureClass {
     }
 }
 
-fn ci_status(status: &str) -> CiStatus {
+pub(super) fn ci_status(status: &str) -> CiStatus {
     match status {
         "success" => CiStatus::Passed,
         "failed" => CiStatus::Failed,

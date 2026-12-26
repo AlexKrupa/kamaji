@@ -23,7 +23,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Assignees of a PR                     | `kamaji pr show <url> \| jq -r '.assignees[]'`                                                      |
 | User of the session                   | `glab api user \| jq -r .username`                                                                  |
 | URL of a commit                       | `kamaji pr show <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
-| Logs of the failed jobs of a pipeline | `kamaji pipeline failed-logs <pipeline id>`                                                         |
+| Logs of the failed jobs of a CI run   | `kamaji ci failed-logs <pipeline id>`                                                               |
 | Retry a job                           | `glab ci retry <job id>`                                                                            |
 | Start a PR pipeline                   | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                          |
 | Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                         |
@@ -37,6 +37,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
   it gets only the events of these MRs.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The
   command prints nothing on success. `--print` prints the Markdown report, for debugging.
+- A CI run is a pipeline, and its CI id is the pipeline id.
 - The id of an MR is `!<iid>`. `<number>` of the kamaji flags is the `iid` of the MR.
 - If the stderr text of a command names a token permission, tell the user to add that permission to
   the fine-grained token of `glab`.
