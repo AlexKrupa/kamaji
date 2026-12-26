@@ -114,8 +114,9 @@ design spec that the user approved.
   default cap is 2 minutes. With a cap of 120 s or less, the interval is the cap and does not
   double. A running watch keeps its stored cap.
 - W3.10 A `wait` of a session sets the interval of its repos back to 120 s. The next forge round
-  starts 120 s after the last forge round. A poke also sets the interval back to 120 s. Each forge
-  round checks all targets of the repo.
+  starts 120 s after the last forge round. A poke also sets the interval back to 120 s, and a poke
+  during a forge round starts one more forge round after it. Each forge round checks all
+  targets of the repo.
 - W3.11 The daemon calls a forge only through child processes of its CLI: `glab api` for GitLab and
   `gh api` for GitHub. It uses the login of the CLI, and the tests can use a fake CLI.
 - W3.12 (spec) At most 8 calls of each CLI run at the same time for the daemon, and a cancelled call does

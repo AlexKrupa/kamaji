@@ -204,7 +204,15 @@ impl Memory {
         }
     }
 
+    fn is_poked(&self, slug: &str) -> bool {
+        self.pokes.values().any(|poked| poked == slug)
+    }
+
+    /// A poke during the round reset the backoff, and the next round answers it.
     fn count_round(&mut self, slug: &str, round: &CheckEnd) {
+        if self.is_poked(slug) {
+            return;
+        }
         let quiet_rounds = self.quiet_rounds.entry(slug.to_string()).or_default();
         *quiet_rounds = match (round.active, round.network) {
             (true, _) => 0,
@@ -479,8 +487,7 @@ impl Daemon {
         cache: Arc<PrCache>,
     ) -> CheckEnd {
         let (item_prs, route_labels) = {
-            let mut memory = self.lock().await;
-            memory.pokes.remove(&target.key);
+            let memory = self.lock().await;
             match target.role {
                 Role::Hub => {
                     let config = block_in_place(|| memory.store.config.get(&target.repo));
@@ -871,7 +878,7 @@ impl Daemon {
     }
 
     async fn interrupted(&self, slug: &str) -> bool {
-        self.stopping() || self.lock().await.pokes.values().any(|poked| poked == slug)
+        self.stopping() || self.lock().await.is_poked(slug)
     }
 
     /// Returns true for a poke, a backoff reset, or a stop before the end of `step`.
@@ -1341,10 +1348,10 @@ impl Daemon {
         let _ = std::fs::create_dir_all(&round);
         let cache = Arc::new(self.round_cache(repo, slug, work.as_ref(), round.clone()).await);
         let mut checks = tokio::task::JoinSet::new();
-        let mut keys = HashSet::new();
+        let mut target_count = 0;
         if let Some(RoundWork { forge, targets, skip }) = work {
+            target_count = targets.len();
             for target in targets {
-                keys.insert(target.key.clone());
                 let (daemon, forge, skip, cache) = (self.clone(), forge.clone(), skip.clone(), cache.clone());
                 checks.spawn(async move { daemon.check(forge, target, skip, cache).await });
             }
@@ -1370,12 +1377,9 @@ impl Daemon {
             Ok(_) => *round_index + 1,
             Err(_) => 0,
         };
-        // No check takes the poke of a key with no target: the forge round is its answer.
-        memory.pokes.retain(|key, poked| poked != slug || keys.contains(key));
         memory.last_round.insert(slug.to_string(), now_seconds());
-        self.log(slug, "", &format!("round done: {} target(s)", keys.len()));
+        self.log(slug, "", &format!("round done: {target_count} target(s)"));
         drop(memory);
-        // After the poke cleanup of this round, so that the `welcome` poke of a new socket stays.
         self.follow_cable(repo, slug, &cache).await;
         end
     }
@@ -1459,6 +1463,9 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
             logged_error = error;
         }
+        // A later poke can be about a change that this round does not see, so it starts one more
+        // round.
+        daemon.lock().await.pokes.retain(|_, poked| *poked != slug);
         let work = match forge.clone() {
             Ok(forge) => {
                 daemon.lookups(&*forge, &repo, &slug, trunk.as_deref()).await;
@@ -1963,6 +1970,18 @@ mod tests {
         memory.quiet_rounds.insert("app".to_string(), 3);
 
         memory.poke("app-review-5", "app");
+
+        assert!(!memory.quiet_rounds.contains_key("app"));
+    }
+
+    #[tokio::test]
+    async fn a_poke_during_a_quiet_round_keeps_the_backoff_reset() {
+        let (_scratch, daemon, _) = interval_daemon("poke-during-round");
+        let mut memory = daemon.lock().await;
+        memory.quiet_rounds.insert("app".to_string(), 3);
+
+        memory.poke("app-review-5", "app");
+        memory.count_round("app", &CheckEnd::default());
 
         assert!(!memory.quiet_rounds.contains_key("app"));
     }

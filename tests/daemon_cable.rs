@@ -108,6 +108,24 @@ fn event_on_a_subscription_starts_a_forge_round() {
 }
 
 #[test]
+fn event_during_a_forge_round_starts_one_more_forge_round() {
+    let (w, cable) = with_cable(Kamaji::with_real_wait());
+    let rounds = watch_pr_5(&w, &cable);
+    let key = w.author_key();
+    let identifier = cable.identifier_of(0, NOTES);
+    let event = json!({"identifier": identifier, "message": {"event": "updated"}});
+
+    // The check waits after it read the forge.
+    w.fake(&key, "sleep", "2");
+    cable.send(0, &event);
+    let checked = wait_for(10, || !w.events.join(format!("{key}.sleep")).exists());
+    cable.send(0, &event);
+
+    assert!(checked, "{}", w.log());
+    assert!(wait_for(10, || w.rounds_of(&key) == rounds + 2), "{}", w.log());
+}
+
+#[test]
 fn silent_socket_gives_a_reconnect_new_subscriptions_and_a_forge_round() {
     let (w, cable) = with_cable(Kamaji::with_real_wait());
     let rounds = watch_pr_5(&w, &cable);
