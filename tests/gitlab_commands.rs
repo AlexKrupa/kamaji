@@ -606,3 +606,42 @@ fn a_wrong_command_prints_the_usage() {
     assert_eq!(ci.code, 1);
     assert!(ci.err.contains("ci failed-logs <id>"), "{}", ci.err);
 }
+
+#[test]
+fn pr_role_comes_from_the_author_of_the_pr() {
+    let env = TestEnv::new();
+    env.write_config("[bots]\nauthors = [\"renovate\"]\n");
+    add_pr(&env);
+    lookup_gives(&env, &[5]);
+    let role = |me: &str| {
+        env.fixture("user", &json!({"id": 1, "username": me}).to_string());
+        kamaji(&env, &["pr", "role", "ABC-1/foo"]).out
+    };
+
+    assert_eq!(role("Ann"), "mine");
+    assert_eq!(role("me"), "theirs");
+    let mut pr = support::read_json(&env.mock.join("pr_5.json"));
+    pr["author"]["username"] = json!("My-Renovate-Bot");
+    env.fixture("pr_5", &pr.to_string());
+    assert_eq!(role("me"), "bot");
+    lookup_gives(&env, &[]);
+    assert_eq!(kamaji(&env, &["pr", "role", "ABC-1/foo"]).code, 2);
+}
+
+#[test]
+fn pr_merged_finds_the_merged_mr_with_the_head() {
+    let env = TestEnv::new();
+    let head = "550e7f68bd952ea24c22991c9c2aa6cc82174e94";
+    let mr =
+        |iid: u64, state: &str, branch: &str| json!({"iid": iid, "state": state, "source_branch": branch, "sha": head});
+    let mrs = json!([mr(3, "closed", "foo"), mr(4, "merged", "bar"), mr(5, "merged", "foo")]);
+    env.fixture("commit_mrs", &mrs.to_string());
+
+    let merged = kamaji(&env, &["pr", "merged", "foo", head]);
+    let other = kamaji(&env, &["pr", "merged", "baz", head]);
+    let short = kamaji(&env, &["pr", "merged", "foo", "550e7f68"]);
+
+    assert_eq!((merged.code, merged.out.as_str()), (0, "5"), "{}", merged.err);
+    assert_eq!((other.code, short.code), (2, 1));
+    assert!(env.calls().contains(&format!("commits/{head}/merge_requests")));
+}

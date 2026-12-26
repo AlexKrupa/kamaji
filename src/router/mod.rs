@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Matcher, PrFiles, Route, Routes, fill, glob_matches};
+use crate::config::{Bots, Matcher, PrFiles, Route, Routes, fill, glob_matches};
 use crate::core::items::RowEvent;
 use crate::core::watches::HubMode;
 use crate::forge::ci::FailureClass;
@@ -98,8 +98,7 @@ pub struct Facts {
     pub worktree: bool,
     pub hub_mode: HubMode,
     pub routes: Routes,
-    /// Substrings, from `bots.authors`.
-    pub bot_authors: Vec<String>,
+    pub bots: Bots,
     /// The route and PR of each route start or ask of the hub.
     pub started: BTreeSet<(String, u64)>,
 }
@@ -316,13 +315,6 @@ struct PrRound {
     start: Option<Decision>,
 }
 
-/// The branch name does not count, because a branch rule also matches the PRs of the bot
-/// configuration.
-fn is_bot(author: &str, bot_authors: &[String]) -> bool {
-    let author = author.to_lowercase();
-    bot_authors.iter().any(|bot| author.contains(&bot.to_lowercase()))
-}
-
 pub const REQUESTED_CELL: &str = "Review requested";
 
 const WAIT_CELL: &str = "Review waits: starts at the next check if the PR is not a draft";
@@ -336,7 +328,7 @@ fn pr_round(events: &[&RowEvent], facts: &Facts) -> PrRound {
     let author = events.iter().find_map(|routed| routed.event.author.clone());
     let start = match author.as_deref() {
         None => None,
-        Some(author) if is_bot(author, &facts.bot_authors) => match facts.routes.is_on("bump") {
+        Some(author) if facts.bots.contain(author) => match facts.routes.is_on("bump") {
             true => events
                 .iter()
                 .find(|routed| routed.event.kind == EventKind::Opened)
@@ -457,7 +449,7 @@ fn todo_action(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Action {
         return Action::ReportOnly { cell: None };
     }
     let reviewed = event.number.and_then(|number| facts.reviewed.get(&number));
-    match (reviewed, is_released(event) || is_bot(author, &facts.bot_authors)) {
+    match (reviewed, is_released(event) || facts.bots.contain(author)) {
         (Some(path), _) => Action::ReportOnly {
             cell: Some(format!("Already reviewed: {}", path.display())),
         },
@@ -714,7 +706,7 @@ mod tests {
     fn facts() -> Facts {
         let config = Config::with_agents();
         Facts {
-            bot_authors: config.bots.authors,
+            bots: config.bots,
             routes: config.routes,
             ..Facts::default()
         }
@@ -934,7 +926,9 @@ mod tests {
     #[test]
     fn custom_bot_author_starts_a_bump() {
         let facts = Facts {
-            bot_authors: vec!["copy-bot".to_string()],
+            bots: Bots {
+                authors: vec!["copy-bot".to_string()],
+            },
             ..facts()
         };
         let events = [pr_event(EventKind::Opened, "opened", Some("Copy-Bot"), 1)];

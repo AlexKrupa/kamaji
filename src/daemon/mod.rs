@@ -668,7 +668,7 @@ impl Daemon {
                     },
                     hub_mode,
                     routes: config.routes.clone(),
-                    bot_authors: config.bots.authors.clone(),
+                    bots: config.bots.clone(),
                     started: memory.store.started_routes(&target.slug),
                     ..read
                 };

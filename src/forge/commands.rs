@@ -1,6 +1,6 @@
-//! The commands of the agents: `pr show`, `pr fetch`, and `ci failed-logs`. They only read the forge
-//! and need no daemon.
-//! Exit codes: 0 ok, 1 other error, 2 no open PR, 3 more than one open PR, 4 no forge CLI or no
+//! The commands of the agents and of `work-start.sh`: `kamaji pr` and `kamaji ci`. They only read the
+//! forge and need no daemon.
+//! Exit codes: 0 ok, 1 other error, 2 no such PR, 3 more than one open PR, 4 no forge CLI or no
 //! permission, 5 network error or rate limit.
 
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::failure::{Failure, NETWORK, finish};
 use super::kind::{ForgeKind, kind_of_repo, kind_of_url};
 use super::{NoForge, github, gitlab, remote_name};
+use crate::core::role::Role;
 use crate::key::digits;
 use crate::local::{FETCH_TIMEOUT, FetchError, fetch, git, list_worktrees};
 
@@ -23,8 +24,13 @@ pub async fn pr(args: Vec<String>) -> i32 {
     finish(match args[..] {
         ["show", target] if !target.is_empty() => show(Path::new("."), target).await,
         ["fetch", branch] if !branch.is_empty() => move_to_remote(Path::new("."), branch).await,
+        ["role", branch] if !branch.is_empty() => role(Path::new("."), branch).await,
+        ["merged", branch, commit] if !branch.is_empty() && is_commit(commit) => {
+            merged(Path::new("."), branch, commit).await
+        }
         _ => Err(Failure::other(
-            "usage: kamaji pr show <URL | number | branch>, or kamaji pr fetch <branch>",
+            "usage: kamaji pr show <URL | number | branch>, kamaji pr fetch <branch>, \
+             kamaji pr role <branch>, or kamaji pr merged <branch> <commit SHA>",
         )),
     })
 }
@@ -56,6 +62,44 @@ async fn show(repo: &Path, target: &str) -> Result<String, Failure> {
         ForgeKind::Github => github::commands::show(repo, target).await?,
     };
     Ok(serde_json::to_string_pretty(&pr).expect("a PR serializes"))
+}
+
+/// The role of a worktree with the open PR of `branch`.
+async fn role(repo: &Path, branch: &str) -> Result<String, Failure> {
+    let config = crate::config::load(repo).map_err(|error| Failure::other(error.to_string()))?;
+    let (author, me) = match kind_of_repo(repo).map_err(no_forge)? {
+        ForgeKind::Gitlab => (
+            gitlab::commands::show(repo, branch).await?.author,
+            gitlab::commands::user(repo).await?,
+        ),
+        ForgeKind::Github => (
+            github::commands::author(repo, branch).await?,
+            github::commands::user().await?,
+        ),
+    };
+    let role = match author {
+        Some(author) if author.eq_ignore_ascii_case(&me) => Role::Mine,
+        Some(author) if config.bots.contain(&author) => Role::Bot,
+        Some(_) => Role::Theirs,
+        None => Role::Mine,
+    };
+    Ok(role.as_str().to_string())
+}
+
+/// The number of the merged PR of `branch` whose head is `commit`. The forge keeps the head, so a
+/// local branch at `commit` has nothing that is only local.
+async fn merged(repo: &Path, branch: &str, commit: &str) -> Result<String, Failure> {
+    let (number, noun) = match kind_of_repo(repo).map_err(no_forge)? {
+        ForgeKind::Gitlab => (gitlab::commands::merged(repo, branch, commit).await?, "MR"),
+        ForgeKind::Github => (github::commands::merged(repo, branch, commit).await?, "PR"),
+    };
+    let missing = || {
+        Failure::new(
+            NO_PR,
+            format!("no merged {noun} of branch '{branch}' with the head {commit}"),
+        )
+    };
+    number.map(|number| number.to_string()).ok_or_else(missing)
 }
 
 /// The failed jobs as JSON, then the parts of the log of each job whose failure reason does not

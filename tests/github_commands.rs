@@ -507,3 +507,66 @@ fn job_retry_exits_4_with_no_login_and_1_for_a_refusal() {
     assert_eq!((refused.code, no_login.code), (1, 4), "{}", refused.err);
     assert!(refused.err.contains("over a month ago"), "{}", refused.err);
 }
+
+#[test]
+fn pr_role_comes_from_the_author_of_the_pr() {
+    let env = failed_pr();
+    env.gh_answer("pulls_state_open_head_me_3Afail_per_page_100.json", &open_prs(&[1]));
+    env.gh_answer("pulls_state_open_head_me_3Aother_per_page_100.json", &open_prs(&[]));
+    env.gh_answer("reply_Commit", "HTTP/2.0 502 Bad Gateway\r\n\r\n{}");
+    let role = |author: &str, me: &str| {
+        let path = env.mock.join("gh/pulls_1.json");
+        let mut pull = support::read_json(&path);
+        pull["user"]["login"] = json!(author);
+        env.gh_answer("pulls_1.json", &pull.to_string());
+        env.gh_answer("user.json", &json!({"login": me}).to_string());
+        kamaji(&env, &["pr", "role", "fail"]).out
+    };
+
+    assert_eq!(role("Me", "me"), "mine");
+    assert_eq!(role("anna", "me"), "theirs");
+    assert_eq!(role("dependabot[bot]", "me"), "bot");
+    assert_eq!(kamaji(&env, &["pr", "role", "other"]).code, 2);
+    assert!(!env.calls().contains("glab"), "{}", env.calls());
+}
+
+#[test]
+fn pr_merged_finds_the_merged_pr_with_the_head() {
+    let env = TestEnv::github();
+    let other = "0000000000000000000000000000000000000000";
+    let pr = |number: u64, merged_at: Value, sha: &str| json!({"number": number, "merged_at": merged_at, "head": {"ref": "fail", "sha": sha}});
+    let closed = json!([
+        pr(4, Value::Null, HEAD),
+        pr(3, json!("2026-12-25T22:49:50Z"), HEAD),
+        pr(2, Value::Null, other)
+    ]);
+    let name = "pulls_state_closed_head_me_3Afail_sort_updated_direction_desc_per_page_100.json";
+    env.gh_answer(name, &closed.to_string());
+
+    let merged = kamaji(&env, &["pr", "merged", "fail", HEAD]);
+    let closed = kamaji(&env, &["pr", "merged", "fail", other]);
+
+    assert_eq!((merged.code, merged.out.as_str()), (0, "3"), "{}", merged.err);
+    let text = format!("kamaji: no merged PR of branch 'fail' with the head {other}");
+    assert_eq!((closed.code, closed.err), (2, text));
+}
+
+#[test]
+fn pr_role_and_pr_merged_find_the_pr_after_a_transfer_of_the_repo() {
+    let env = failed_pr();
+    env.set_github_owner("team");
+    env.gh_answer("pulls_state_open_head_me_3Afail_per_page_100.json", &open_prs(&[]));
+    env.gh_answer("pulls_state_open_head_team_3Afail_per_page_100.json", &open_prs(&[1]));
+    env.gh_answer("user.json", &json!({"login": "me"}).to_string());
+    let closed = json!([{"number": 3, "merged_at": "2026-12-25T22:49:50Z", "head": {"ref": "fail", "sha": HEAD}}]);
+    for (owner, answer) in [("me", json!([])), ("team", closed)] {
+        let name = format!("pulls_state_closed_head_{owner}_3Afail_sort_updated_direction_desc_per_page_100.json");
+        env.gh_answer(&name, &answer.to_string());
+    }
+
+    let role = kamaji(&env, &["pr", "role", "fail"]);
+    let merged = kamaji(&env, &["pr", "merged", "fail", HEAD]);
+
+    assert_eq!(role.out, "theirs", "{}", role.err);
+    assert_eq!(merged.out, "3", "{}", merged.err);
+}

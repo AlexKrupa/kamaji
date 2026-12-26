@@ -85,7 +85,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// A PR of the forge: show URL|NUMBER|BRANCH, or fetch BRANCH.
+    /// A PR of the forge: show URL|NUMBER|BRANCH, fetch BRANCH, role BRANCH, or merged BRANCH COMMIT.
     Pr {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,

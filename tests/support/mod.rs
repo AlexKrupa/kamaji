@@ -94,6 +94,7 @@ case "$2" in
   projects/group%2Fsub%2Fapp/merge_requests/*) f=pr_$iid ;;
   projects/7/merge_requests/*/approvals) f=approvals_$iid ;;
   projects/7/merge_requests/*/notes\?*) f=notes_$iid ;;
+  projects/*/repository/commits/*/merge_requests) f=commit_mrs ;;
   projects/*/pipelines/*/jobs\?*) f=jobs_$(echo "$2" | cut -d/ -f4) ;;
   projects/7/pipelines\?*) f=pipelines ;;
   projects/*/pipelines/*) f=pipeline_$iid ;;

@@ -734,6 +734,12 @@ design spec that the user approved.
   same id with no `--title` keeps the title. An id that is empty or has whitespace exits 1.
   `kamaji ticket` prints the id of the ticket (W27.3) of the same work, or nothing with no ticket.
   It reads the state files and starts no daemon. Outside a git worktree, both do nothing and exit 0.
+- W11.33 (spec) `kamaji pr role <branch>` prints the role of the user for the only open PR of the
+  branch, from its author. The user of the forge CLI gives `mine`. An author that contains a line of
+  `bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore case. The exit codes
+  are the ones of `kamaji pr show`.
+- W11.34 (spec) `kamaji pr merged <branch> <commit>` prints the number of the merged PR of the branch
+  with this head. The commit is a full SHA. With no such PR, the exit code is `2`.
 
 ## W12 Reports
 

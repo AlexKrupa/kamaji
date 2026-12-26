@@ -10,11 +10,11 @@ use super::ci::{CommitCi, JobFailure};
 use super::jobs::{Job, failed_jobs, fetch_run, jobs_with_failures};
 use super::summary::{fetch_commit, fetch_failures};
 use super::{Login, Project, open_prs};
-use crate::forge::ForgeError;
 use crate::forge::ci::FailureClass;
 use crate::forge::commands::{BranchPr, CommandMark, SavedLog, ShownPr, is_commit, only_pr, save_log, shown_log};
 use crate::forge::failure::Failure;
 use crate::forge::kind::ForgeKind;
+use crate::forge::{ForgeError, uri_encode};
 use crate::gh::Gh;
 use crate::key::digits;
 use crate::parallel::{Task, parallel};
@@ -53,8 +53,7 @@ struct Label {
     name: String,
 }
 
-pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr, Failure> {
-    let gh = Gh::default();
+async fn fetch_pull(gh: &Gh, repo: &Path, target: &str) -> Result<(Project, Pull), Failure> {
     let number_of = |digits: &str| -> Result<u64, Failure> {
         let too_large = |error| Failure::other(format!("{digits}: {error}"));
         digits.parse().map_err(too_large)
@@ -64,7 +63,7 @@ pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr,
         let id = number_of(&link[3])?;
         let number = match &link[2] {
             "pull" => id,
-            _ => number_of_run(&gh, &project, id).await?,
+            _ => number_of_run(gh, &project, id).await?,
         };
         (project, number)
     } else if target.contains("://") {
@@ -76,14 +75,25 @@ pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr,
         let number = match digits(text) {
             true => number_of(text)?,
             false => {
-                let owner = project.present_owner(&gh).await?;
-                number_of_branch(&gh, &project, &owner, target).await?
+                let owner = project.present_owner(gh).await?;
+                number_of_branch(gh, &project, &owner, target).await?
             }
         };
         (project, number)
     };
     let path = project.rest(&format!("pulls/{number}"));
-    let pull: Pull = gh.get_json(&path).await.map_err(ForgeError::from)?;
+    let pull = gh.get_json(&path).await.map_err(ForgeError::from)?;
+    Ok((project, pull))
+}
+
+pub(in crate::forge) async fn author(repo: &Path, branch: &str) -> Result<Option<String>, Failure> {
+    let (_, pull) = fetch_pull(&Gh::default(), repo, branch).await?;
+    Ok(pull.user.map(|user| user.login))
+}
+
+pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr, Failure> {
+    let gh = Gh::default();
+    let (project, pull) = fetch_pull(&gh, repo, target).await?;
     let ci = commit_ci(&gh, &project, &pull.head.sha).await?;
     Ok(ShownPr {
         number: pull.number,
@@ -105,6 +115,30 @@ pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr,
         ci_status: ci.map_or("none", |ci| ci.status.as_str()).to_string(),
         description: pull.body.unwrap_or_default(),
     })
+}
+
+pub(in crate::forge) async fn user() -> Result<String, Failure> {
+    let user: Login = Gh::default().get_json("user").await.map_err(ForgeError::from)?;
+    Ok(user.login)
+}
+
+pub(in crate::forge) async fn merged(repo: &Path, branch: &str, commit: &str) -> Result<Option<u64>, Failure> {
+    #[derive(Deserialize)]
+    struct ClosedPr {
+        number: u64,
+        /// None for a PR that was closed with no merge.
+        merged_at: Option<String>,
+        head: Side,
+    }
+    let gh = Gh::default();
+    let project = Project::of_repo(repo)?;
+    let owner = project.present_owner(&gh).await?;
+    let head = uri_encode(&format!("{owner}:{branch}"));
+    let path = format!("pulls?state=closed&head={head}&sort=updated&direction=desc&per_page=100");
+    let closed: Vec<ClosedPr> = gh.get_json(&project.rest(&path)).await.map_err(ForgeError::from)?;
+    let mut closed = closed.into_iter();
+    let merged = closed.find(|pr| pr.merged_at.is_some() && pr.head.sha == commit);
+    Ok(merged.map(|pr| pr.number))
 }
 
 async fn number_of_run(gh: &Gh, project: &Project, run_id: u64) -> Result<u64, Failure> {

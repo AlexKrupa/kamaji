@@ -111,6 +111,31 @@ pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr,
     Ok(ShownPr::from(mr))
 }
 
+pub(in crate::forge) async fn user(repo: &Path) -> Result<String, Failure> {
+    let user: User = api_json(call(repo, "user")).await?;
+    Ok(user.username)
+}
+
+pub(in crate::forge) async fn merged(repo: &Path, branch: &str, commit: &str) -> Result<Option<u64>, Failure> {
+    #[derive(Deserialize)]
+    struct CommitMr {
+        iid: u64,
+        state: String,
+        source_branch: String,
+        /// The head.
+        sha: String,
+    }
+    need_glab()?;
+    let path = format!(
+        "projects/{}/repository/commits/{commit}/merge_requests",
+        project_ref_of(repo)?
+    );
+    let mrs: Vec<CommitMr> = api_json(call(repo, &path)).await?;
+    let mut mrs = mrs.into_iter();
+    let merged = mrs.find(|mr| mr.state == "merged" && mr.source_branch == branch && mr.sha == commit);
+    Ok(merged.map(|mr| mr.iid))
+}
+
 /// `kind` is `pipelines` or `jobs`.
 async fn iid_of_run(repo: &Path, project: &str, kind: &str, id: &str) -> Result<String, Failure> {
     #[derive(Deserialize)]

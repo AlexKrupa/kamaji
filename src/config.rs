@@ -153,11 +153,20 @@ impl Artifacts {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bots {
     /// A PR whose author name contains one of these substrings, in any case, is a bot PR.
     pub authors: Vec<String>,
+}
+
+impl Bots {
+    /// The branch name does not count, because a branch rule also matches the PRs of the bot
+    /// configuration.
+    pub fn contain(&self, author: &str) -> bool {
+        let author = author.to_lowercase();
+        self.authors.iter().any(|bot| author.contains(&bot.to_lowercase()))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

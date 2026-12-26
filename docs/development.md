@@ -36,7 +36,7 @@ commands, and the code that wakes an agent:
 | Command                            | Codes                                                                                           |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `kamaji check`                     | 4 network or rate limit, 5 permanent error                                                      |
-| `kamaji pr`, `kamaji ci`           | 2 no open PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network or rate limit |
+| `kamaji pr`, `kamaji ci`           | 2 no such PR, 3 more than one open PR, 4 no forge CLI or no permission, 5 network or rate limit |
 | `kamaji job retry`                 | 4 no forge CLI or no permission, 5 network error or rate limit of the retry call, 6 timeout     |
 | `integrations/claude-code/wait.sh` | 2 wakes the agent                                                                               |
 
