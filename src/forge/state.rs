@@ -102,6 +102,9 @@ pub struct HubState {
     /// The known finished CI of the trunk. `None` before the first check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trunk_seen: Option<Seen>,
+    /// The same for the runs that do not count for their commit, by their trigger.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trunk_runs_seen: BTreeMap<String, Seen>,
     #[serde(default)]
     pub status: Vec<WorktreeStatus>,
     #[serde(default)]

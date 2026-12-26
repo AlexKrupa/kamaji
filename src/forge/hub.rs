@@ -84,6 +84,9 @@ pub struct HubCi {
     /// The argument of `failed-logs`.
     pub logs: String,
     pub url: String,
+    /// Only of a run that does not count for its commit, for example a scheduled one. The forge gives
+    /// the runs of each trigger in one list, which has only the newest ones.
+    pub trigger: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -280,6 +283,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         prs,
         trunk_ci,
         trunk_seen: Some(trunk_seen(input, old)),
+        trunk_runs_seen: trunk_runs_seen(input, old),
         status,
         present,
         own_prs: input.own.iter().map(|number| OwnPr { number: *number }).collect(),
@@ -321,7 +325,35 @@ fn newest_trunk_ci(input: &HubInput, old: Option<&HubState>) -> Option<TrunkCi> 
 /// its second failure gives no event.
 fn trunk_seen(input: &HubInput, old: Option<&HubState>) -> Seen {
     let known = old.and_then(|old| old.trunk_seen.clone()).unwrap_or_default();
-    known.with(input.trunk_ci.iter().map(|ci| (ci.id.to_string(), ci.time_ms)))
+    let commits = input.trunk_ci.iter().filter(|ci| ci.trigger.is_none());
+    known.with(commits.map(|ci| (ci.id.to_string(), ci.time_ms)))
+}
+
+/// As `trunk_seen`, for the runs of each trigger.
+fn trunk_runs_seen(input: &HubInput, old: Option<&HubState>) -> BTreeMap<String, Seen> {
+    let mut seen = old.map(|old| old.trunk_runs_seen.clone()).unwrap_or_default();
+    let mut windows: BTreeMap<&str, Vec<(String, i64)>> = BTreeMap::new();
+    for ci in &input.trunk_ci {
+        if let Some(trigger) = &ci.trigger {
+            let window = windows.entry(trigger).or_default();
+            window.push((ci.id.to_string(), ci.time_ms));
+        }
+    }
+    for (trigger, window) in windows {
+        let known = seen.entry(trigger.to_string()).or_default();
+        *known = known.with(window);
+    }
+    seen
+}
+
+/// The status of the trunk CI before the one at `index`, of any kind.
+fn previous_status(input: &HubInput, old: &HubState, index: usize) -> Option<CiStatus> {
+    let saved = old
+        .trunk_ci
+        .as_ref()
+        .filter(|saved| saved.time_ms < input.trunk_ci[index].time_ms);
+    let earlier = input.trunk_ci.get(index + 1).map(|ci| ci.status);
+    earlier.or(saved.map(|saved| saved.status))
 }
 
 /// The comments of other people. `None` as the saved state gives none, because the first check only
@@ -373,21 +405,24 @@ fn hub_events(
             });
         }
     }
-    if let Some(seen) = &old.trunk_seen {
+    if let Some(commits_seen) = &old.trunk_seen {
+        let is_new = |ci: &HubCi| {
+            let seen = match &ci.trigger {
+                Some(trigger) => old.trunk_runs_seen.get(trigger),
+                None => Some(commits_seen),
+            };
+            seen.is_none_or(|seen| seen.is_new(&ci.id.to_string(), ci.time_ms))
+        };
         let failed = input
             .trunk_ci
             .iter()
             .enumerate()
             .rev()
-            .filter(|(_, ci)| ci.status == CiStatus::Failed && seen.is_new(&ci.id.to_string(), ci.time_ms));
+            .filter(|(_, ci)| ci.status == CiStatus::Failed && is_new(ci));
         for (index, ci) in failed {
-            let previous = match input.trunk_ci.get(index + 1) {
-                Some(earlier) => Some(earlier.status),
-                None => old.trunk_ci.as_ref().map(|saved| saved.status),
-            };
             events.push(Event {
                 ci: Some(ci.logs.clone()),
-                previous: Some(previous),
+                previous: Some(previous_status(input, old, index)),
                 jobs: Some(Vec::new()),
                 item: Some(format!("trunk-failed:{}", input.trunk)),
                 ..Event::new(
@@ -1007,6 +1042,14 @@ mod tests {
             time_ms,
             logs: id.to_string(),
             url: format!("https://p/{id}"),
+            trigger: None,
+        }
+    }
+
+    fn scheduled(id: u64, status: CiStatus) -> HubCi {
+        HubCi {
+            trigger: Some("schedule".to_string()),
+            ..run(id, status, id as i64)
         }
     }
 
@@ -1089,6 +1132,60 @@ mod tests {
             Some(&state),
             &[],
         );
+
+        assert!(trunk_details(&events).is_empty());
+    }
+
+    #[test]
+    fn hub_previous_is_the_ci_before_of_any_kind() {
+        let check = |old: &HubState, trunk_ci: Vec<HubCi>| {
+            let mut input = input(Vec::new());
+            input.trunk_ci = trunk_ci;
+            hub_compare(&input, Some(old), &[])
+        };
+        let first = vec![scheduled(71, CiStatus::Passed)];
+        let (state, _) = check(&HubState::default(), first.clone());
+
+        let new = vec![
+            run(74, CiStatus::Failed, 74),
+            scheduled(73, CiStatus::Failed),
+            run(72, CiStatus::Failed, 72),
+        ];
+        let (_, in_window) = check(&state, [new.clone(), first].concat());
+        let (_, saved) = check(&state, new);
+
+        let failed = Some(Some(CiStatus::Failed));
+        let expected = [
+            ("CI 72 failed", PASSED),
+            ("CI 73 failed", failed),
+            ("CI 74 failed", failed),
+        ];
+        let expected = expected.map(|(detail, previous)| (detail.to_string(), previous));
+        assert_eq!(trunk_details(&in_window), expected);
+        assert_eq!(trunk_details(&saved), expected);
+    }
+
+    /// The first commit of a repo passed. Then a late check of it failed.
+    #[test]
+    fn hub_previous_is_null_with_no_ci_before() {
+        let (state, _) = hub_compare(&trunk_input(&[(71, CiStatus::Passed)]), Some(&HubState::default()), &[]);
+
+        let mut late = trunk_input(&[(71, CiStatus::Failed)]);
+        late.trunk_ci[0].id = CiId::new("71:failed");
+        let (_, events) = hub_compare(&late, Some(&state), &[]);
+
+        assert_eq!(trunk_details(&events), [("CI 71 failed".to_string(), Some(None))]);
+    }
+
+    #[test]
+    fn hub_old_commit_that_comes_into_its_window_is_not_new_because_of_an_older_separate_run() {
+        let mut first = input(Vec::new());
+        first.trunk_ci = vec![run(72, CiStatus::Passed, 72), scheduled(10, CiStatus::Passed)];
+        let (state, _) = hub_compare(&first, Some(&HubState::default()), &[]);
+
+        let mut second = first.clone();
+        second.trunk_ci.insert(1, run(60, CiStatus::Failed, 60));
+        let (_, events) = hub_compare(&second, Some(&state), &[]);
 
         assert!(trunk_details(&events).is_empty());
     }

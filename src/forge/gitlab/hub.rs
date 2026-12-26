@@ -486,6 +486,7 @@ impl From<RestPipeline> for HubCi {
             time_ms: utc_milliseconds(&pipeline.created_at).unwrap_or_default(),
             logs: pipeline.id.to_string(),
             url: pipeline.web_url,
+            trigger: None,
         }
     }
 }
