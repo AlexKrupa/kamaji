@@ -75,6 +75,10 @@ ticket id in the message, use the placeholder id (`kamaji config get ticket.plac
 repo has one. Do not ask. If the user's instructions tell another rule for the repo, follow that
 rule.
 
+In a git repo, if the message gives a ticket id, save it with
+`kamaji ticket '<id>' [--title '<title>']` after the branch exists, with each `'` in the title
+replaced by a space. The placeholder id is no ticket.
+
 Here mode has no model or effort setting. If the user gave one, tell the user to set it in this
 session. Several works cannot run here: ask the user which one to start.
 
