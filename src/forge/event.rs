@@ -95,6 +95,9 @@ pub struct FailedJob {
     pub failure_class: FailureClass,
     /// The text of the forge, for the agent.
     pub failure_reason: Option<String>,
+    /// The CI run of the job, if the CI of the event has more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<u64>,
 }
 
 /// Why the user has a to-do. Its text is the `detail` of a `todo` event.

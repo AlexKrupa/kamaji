@@ -242,6 +242,7 @@ pub(super) struct FailedCheck {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FailedJobRef {
     pub id: u64,
+    pub run_id: u64,
     pub node_id: String,
 }
 
@@ -294,8 +295,9 @@ impl CheckRun {
         FailedCheck {
             name: self.name.clone(),
             url: self.details_url.clone(),
-            job: self.run_id().map(|_| FailedJobRef {
+            job: self.run_id().map(|run_id| FailedJobRef {
                 id: self.database_id,
+                run_id,
                 node_id: self.id.clone(),
             }),
         }

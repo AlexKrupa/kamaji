@@ -464,7 +464,8 @@ fn two_failed_runs_of_one_commit_give_one_event_after_all_ended() {
         "detail": format!("CI {COMMIT} failed"), "branch": "main", "ci": COMMIT, "previous": "passed",
         "item": "trunk-failed:main", "jobs": [".github/workflows/lint.yml", "test"],
         "failed": [{"id": test_job["databaseId"], "name": "test", "failure_class": "script",
-            "failure_reason": "Process completed with exit code 3."}]}]);
+            "failure_reason": "Process completed with exit code 3.",
+            "run_id": test_job["checkSuite"]["workflowRun"]["databaseId"]}]}]);
     assert_eq!(json!(events), expected);
     assert_eq!(hub.state()["status"], json!(["ci-failed"]));
 }

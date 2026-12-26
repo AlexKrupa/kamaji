@@ -166,7 +166,7 @@ fn failed_ci_gives_the_commit_and_the_failed_jobs() {
         ])]
     );
     let failed = json!([{"id": 160332003731u64, "name": "test", "failure_class": "script",
-        "failure_reason": "Process completed with exit code 3."}]);
+        "failure_reason": "Process completed with exit code 3.", "run_id": 51859665462u64}]);
     assert_eq!(events[0]["failed"], failed);
     assert!(pr.events().is_empty());
 }

@@ -323,6 +323,7 @@ async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> 
                 name: job.name,
                 failure_class: failure_class(job.failure_reason.as_deref()),
                 failure_reason: job.failure_reason,
+                run_id: None,
             })
             .collect();
         events[index].failed = Some(failed);

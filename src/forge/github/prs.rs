@@ -666,6 +666,7 @@ pub(super) fn set_failed_checks(event: &mut Event, checks: &[FailedCheck], mut f
             name: check.name.clone(),
             failure_class: class,
             failure_reason: reason,
+            run_id: Some(job.run_id),
         })
     });
     event.failed = Some(failed.collect());

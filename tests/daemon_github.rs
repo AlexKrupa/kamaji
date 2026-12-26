@@ -195,3 +195,110 @@ fn a_hub_of_a_github_repo_gets_events_and_saves_details() {
     assert!(opened, "{}", w.log());
     assert!(w.has_watch("hubapp"), "{}", w.log());
 }
+
+const FAILED_COMMIT: &str = "550e7f68bd952ea24c22991c9c2aa6cc82174e94";
+const LOST_RUNNER: &str = "The hosted runner lost communication with the server.";
+
+/// The trunk after a push whose CI run 71 ended with `conclusion`.
+fn save_trunk(w: &Kamaji, conclusion: &str) {
+    let page = |nodes: Value| json!({"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": nodes});
+    let job = json!({"__typename": "CheckRun", "id": "CR_11", "databaseId": 11, "name": "build",
+        "status": "COMPLETED", "conclusion": conclusion, "detailsUrl": "u",
+        "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"databaseId": 71}}});
+    let suite = json!({"status": "COMPLETED", "conclusion": conclusion, "createdAt": "2026-12-26T10:00:00Z",
+        "branch": {"name": "main"}, "workflowRun": {"databaseId": 71, "event": "push", "runAttempt": 1,
+            "url": "u", "workflow": {"databaseId": 1, "name": "CI"}}});
+    let commit = json!({"oid": FAILED_COMMIT, "committedDate": "2026-12-26T10:00:00Z", "parents": {"nodes": []},
+        "checkSuites": page(json!([suite])), "statusCheckRollup": {"contexts": page(json!([job]))}});
+    let trunk = json!({"data": {"repository": {"defaultBranchRef": {"target": {"history": {"nodes": [commit]}}}}}});
+    w.env.gh_answer("Trunk.json", &trunk.to_string());
+}
+
+/// The jobs of run 71 and the job itself, in the folder of the answers after the retry of `after`.
+fn save_job(w: &Kamaji, after: Option<u64>, id: u64, conclusion: &str) {
+    let job = json!({"id": id, "node_id": format!("CR_{id}"), "run_id": 71, "name": "build",
+        "workflow_name": "CI", "status": "completed", "conclusion": conclusion, "html_url": "u",
+        "started_at": null, "completed_at": null});
+    let folder = after.map_or(String::new(), |id| format!("actions_jobs_{id}_rerun.d/"));
+    let jobs = "actions_runs_71_jobs_filter_latest_per_page_100_page_1.json";
+    w.env
+        .gh_answer(&format!("{folder}{jobs}"), &json!({"jobs": [job]}).to_string());
+    w.env
+        .gh_answer(&format!("{folder}actions_jobs_{id}.json"), &job.to_string());
+}
+
+/// A hub that sees the runner failure of job 11. Each retry gives a job with a new id: 12, then 13.
+/// `reasons` are the annotations of the jobs.
+fn hub_with_runner_failure(reasons: &Value) -> Kamaji {
+    let mut w = Kamaji::with_real_forges();
+    w.env.set_env("KAMAJI_RETRY_INTERVAL", "0");
+    let repo = w.env.dir.join("hubapp");
+    w.env.git_repo(&repo, "https://github.com/me/app.git");
+    w.env.commit(&repo, "one");
+    let mut answer = hub_answer();
+    answer["repository"]["defaultBranchRef"] = json!({"name": "main"});
+    answer["commented"] = json!({"nodes": []});
+    save_hub(&w, &answer);
+    for trigger in ["schedule", "workflow_dispatch"] {
+        let name = format!(
+            "actions_runs_branch_main_event_{trigger}_status_completed_per_page_50_exclude_pull_requests_true.json"
+        );
+        w.env.gh_answer(&name, r#"{"workflow_runs": []}"#);
+    }
+    w.env.gh_answer("annotations.json", &reasons.to_string());
+    let run = json!({"id": 71, "status": "completed", "head_branch": "main", "pull_requests": []});
+    w.env.gh_answer("actions_runs_71.json", &run.to_string());
+    save_job(&w, None, 11, "failure");
+    save_job(&w, Some(11), 12, "failure");
+    save_job(&w, Some(12), 13, "failure");
+    save_trunk(&w, "SUCCESS");
+    assert_eq!(watch(&w, &repo, &[]).code, 0);
+    w.managed_rounds(1);
+    save_trunk(&w, "FAILURE");
+    w
+}
+
+fn rows(w: &Kamaji) -> Vec<String> {
+    let log = w.log();
+    let rows = log.lines().filter_map(|line| line.split_once(" row: "));
+    rows.map(|(_, row)| row.to_string()).collect()
+}
+
+#[test]
+fn a_runner_failure_of_the_trunk_gets_at_most_two_retries() {
+    let reasons = json!({"CR_11": [LOST_RUNNER], "CR_12": [LOST_RUNNER], "CR_13": [LOST_RUNNER]});
+    let w = hub_with_runner_failure(&reasons);
+
+    let stopped = wait_for(30, || rows(&w).len() >= 3);
+    w.managed_rounds(2);
+
+    assert!(stopped, "{}", w.log());
+    assert_eq!(
+        rows(&w),
+        [
+            "main: job build retried (runner failure), 1 of 2",
+            "main: job build retried (runner failure), 2 of 2",
+            "main: job build failed 3 times (runner failure), stopped",
+        ]
+    );
+    let calls = w.env.calls();
+    let reruns: Vec<&str> = calls.lines().filter(|line| line.contains("POST")).collect();
+    assert_eq!(reruns.len(), 2, "{reruns:?}");
+    assert_eq!(event_lines(&w, "trunk-failed"), 1, "{}", w.log());
+}
+
+#[test]
+fn a_failure_for_another_reason_after_a_retry_goes_to_the_hub() {
+    let reasons = json!({"CR_11": [LOST_RUNNER], "CR_12": ["Process completed with exit code 3."]});
+    let w = hub_with_runner_failure(&reasons);
+
+    let sent = wait_for(30, || w.inbox_of("hubapp").contains("trunk-failed"));
+
+    assert!(sent, "{}", w.log());
+    let event: Value = serde_json::from_str(&w.inbox_of("hubapp")).unwrap();
+    assert_eq!(event["ci"], FAILED_COMMIT);
+    let failed = json!([{"id": 12, "name": "build", "failure_class": "script",
+        "failure_reason": "Process completed with exit code 3.", "run_id": 71}]);
+    assert_eq!(event["failed"], failed);
+    assert_eq!(rows(&w), ["main: job build retried (runner failure), 1 of 2"]);
+}

@@ -31,7 +31,9 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
         url,
     } = retry;
     let name = job.name.clone();
-    let count_key = format!("{ci}:{name}");
+    // Two CI runs of a commit can have a job with the same name.
+    let run = job.run_id.map_or(ci.clone(), |id| id.to_string());
+    let count_key = format!("{run}:{name}");
     let forge = match daemon.forges.of(&target.repo) {
         Ok(forge) => forge,
         Err(error) => {
@@ -106,6 +108,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             name: status.name,
             failure_class: status.failure_class,
             failure_reason: status.failure_reason,
+            run_id: job.run_id,
         };
         match status.status {
             JobState::Passed => {
@@ -268,11 +271,16 @@ mod tests {
         }
 
         async fn run(&self) {
+            self.run_job_of(None).await;
+        }
+
+        async fn run_job_of(&self, run_id: Option<u64>) {
             let job = FailedJob {
                 id: 11,
                 name: "build".to_string(),
                 failure_class: FailureClass::Runner,
                 failure_reason: None,
+                run_id,
             };
             let start = Retry {
                 job,
@@ -391,7 +399,8 @@ mod tests {
                 id: 21,
                 name: "build".to_string(),
                 failure_class: FailureClass::Script,
-                failure_reason: None
+                failure_reason: None,
+                run_id: None,
             }])
         );
     }
@@ -436,6 +445,26 @@ mod tests {
         assert_eq!(
             setup.rows().first().map(String::as_str),
             Some("main: job build retried (runner failure), 2 of 2")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn jobs_with_one_name_in_two_ci_runs_have_their_own_counts() {
+        let setup = Setup::new("runs", Duration::from_secs(3600));
+        setup.daemon.lock().await.store.set_retry_count("app", "71:build", 2);
+        setup.job("retry-11.json", &["21 pending"]);
+        setup.job("job-21.json", &["21 passed"]);
+
+        setup.run_job_of(Some(71)).await;
+        setup.run_job_of(Some(72)).await;
+
+        assert_eq!(
+            setup.rows(),
+            [
+                "main: job build failed 3 times (runner failure), stopped",
+                "main: job build retried (runner failure), 1 of 2",
+                "main: job build passed after retry"
+            ]
         );
     }
 }

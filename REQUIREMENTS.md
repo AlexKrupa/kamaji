@@ -456,7 +456,8 @@ design spec that the user approved.
 - W8.34 (spec) The retry task reads the job status every 30 seconds for at most 1 hour, with no
   count of sleep time and network outages.
 - W8.35 (spec) The retry count of each job is in the hub state, and the limit of 2 retries holds
-  across a daemon restart.
+  across a daemon restart. The count is of the CI run and the job name, because each retry on GitHub
+  gives new job ids.
 - W8.36 A retry that runs during a daemon stop or restart is not dropped silently: the stop waits
   for it and writes a row.
 - W8.37 Each retry result is one short row in the Agent section: passed after retry, retried 2 of 2,

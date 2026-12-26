@@ -749,6 +749,7 @@ mod tests {
                     name: "build".to_string(),
                     failure_class: crate::forge::ci::FailureClass::Runner,
                     failure_reason: Some("api_failure".to_string()),
+                    run_id: None,
                 },
                 branch: "main".to_string(),
                 ci: "7".to_string(),

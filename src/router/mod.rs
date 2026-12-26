@@ -1035,6 +1035,7 @@ mod tests {
             name: name.to_string(),
             failure_class,
             failure_reason: None,
+            run_id: None,
         }
     }
 

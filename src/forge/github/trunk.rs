@@ -334,6 +334,7 @@ async fn checks_of_run(gh: &Gh, project: &Project, run: &Run) -> Result<(Vec<Fai
             url: job.html_url,
             job: Some(FailedJobRef {
                 id: job.id,
+                run_id: run.id,
                 node_id: job.node_id,
             }),
         };
