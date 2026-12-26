@@ -221,7 +221,13 @@ impl TestEnv {
         let test = TestEnv::new();
         let url = "https://github.com/me/app.git";
         test.git(&test.repo, &["remote", "set-url", "origin", url]);
+        test.set_github_owner("me");
         test
+    }
+
+    /// The owner that GitHub gives for the repo. After a transfer, it is not the one of the remote.
+    pub fn set_github_owner(&self, owner: &str) {
+        self.gh_answer("repos_me_app.json", &json!({"owner": {"login": owner}}).to_string());
     }
 
     /// An answer of the fake `gh`.

@@ -125,7 +125,9 @@ design spec that the user approved.
 - W3.14 The error text of a 401 or 403 error on PR notes contains the Work Item permission.
 - W3.15 The check reads more than the oldest 100 discussions of a PR, and it sees new comments also
   on a PR with many system notes.
-- W3.16 The forges are GitLab and GitHub (`github.com`). GitHub Enterprise is not supported.
+- W3.16 The forges are GitLab and GitHub (`github.com`). GitHub Enterprise is not supported. After a
+  transfer of a GitHub repo to another owner, kamaji finds the PRs of a branch also with the old
+  owner in the git remote.
 - W3.17 Each forge is behind one interface. Only its own code has its words, queries, and caches.
 - W3.18 On GitLab, a forge round with at least one target makes one summary fetch for the repo: one
   `glab api graphql` call for each 50 watched PRs. It gives the PR summary of each watched PR and,

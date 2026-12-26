@@ -118,6 +118,18 @@ fn pr_show_takes_each_form_of_a_pr() {
     }
 }
 
+#[test]
+fn pr_show_finds_the_pr_of_a_branch_after_a_transfer_of_the_repo() {
+    let env = failed_pr();
+    env.set_github_owner("team");
+    env.gh_answer("pulls_state_open_head_me_3Afail_per_page_100.json", &open_prs(&[]));
+    env.gh_answer("pulls_state_open_head_team_3Afail_per_page_100.json", &open_prs(&[1]));
+
+    let run = kamaji(&env, &["pr", "show", "fail"]);
+
+    assert_eq!(run.code, 0, "{}", run.err);
+}
+
 /// GitHub gives no PR for the run of a fork.
 #[test]
 fn pr_show_finds_the_pr_of_a_run_of_a_fork() {

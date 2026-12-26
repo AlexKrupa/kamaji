@@ -712,6 +712,20 @@ fn the_lookup_gives_the_open_pr_of_the_branch() {
     assert_eq!(env.run(&["--lookup", "other"]).out, "");
 }
 
+/// GitHub finds no PR with the old owner in `head`.
+#[test]
+fn the_lookup_finds_the_pr_after_a_transfer_of_the_repo() {
+    let env = TestEnv::github();
+    env.set_github_owner("team");
+    env.gh_answer("pulls_state_open_head_me_3Afeat_per_page_100.json", "[]");
+    env.gh_answer(
+        "pulls_state_open_head_team_3Afeat_per_page_100.json",
+        r#"[{"number": 12, "title": "T", "html_url": "u"}]"#,
+    );
+
+    assert_eq!(env.run(&["--lookup", "feat"]).out, "12");
+}
+
 #[test]
 fn the_hub_gets_no_forge_event_and_a_reason() {
     let env = TestEnv::github();

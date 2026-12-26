@@ -104,6 +104,18 @@ impl Project {
         format!("repos/{}/{}/{path}", self.owner, self.name)
     }
 
+    /// The remote has the old owner after a transfer of the repo. GitHub redirects the path of a call,
+    /// but it finds no PR with the old owner in `head`.
+    async fn present_owner(&self, gh: &Gh) -> Result<String, ForgeError> {
+        #[derive(Deserialize)]
+        struct Repository {
+            owner: Login,
+        }
+        let path = format!("repos/{}/{}", self.owner, self.name);
+        let repository: Repository = gh.get_json(&path).await?;
+        Ok(repository.owner.login)
+    }
+
     /// A GitLab project can have the same path.
     fn detail_prefix(&self) -> String {
         format!("github-{}", uri_encode(&format!("{}/{}", self.owner, self.name)))
@@ -178,7 +190,8 @@ async fn open_prs(gh: &Gh, project: &Project, owner: &str, branch: &str) -> Resu
 
 async fn lookup_pr(gh: &Gh, repo: &Path, branch: &str) -> Result<Option<u64>, ForgeError> {
     let project = Project::of_repo(repo)?;
-    let prs = open_prs(gh, &project, &project.owner, branch).await?;
+    let owner = project.present_owner(gh).await?;
+    let prs = open_prs(gh, &project, &owner, branch).await?;
     Ok(prs.first().map(|pr| pr.number))
 }
 

@@ -75,7 +75,10 @@ pub(in crate::forge) async fn show(repo: &Path, target: &str) -> Result<ShownPr,
         let text = target.strip_prefix(['#', '!']).unwrap_or(target);
         let number = match digits(text) {
             true => number_of(text)?,
-            false => number_of_branch(&gh, &project, &project.owner, target).await?,
+            false => {
+                let owner = project.present_owner(&gh).await?;
+                number_of_branch(&gh, &project, &owner, target).await?
+            }
         };
         (project, number)
     };
@@ -110,9 +113,10 @@ async fn number_of_run(gh: &Gh, project: &Project, run_id: u64) -> Result<u64, F
         return Ok(pr.number);
     }
     let branch = run.head_branch.unwrap_or_default();
-    let owner = run
-        .head_repository
-        .map_or(project.owner.clone(), |repo| repo.owner.login);
+    let owner = match run.head_repository {
+        Some(repo) => repo.owner.login,
+        None => project.present_owner(gh).await?,
+    };
     number_of_branch(gh, project, &owner, &branch).await
 }
 
