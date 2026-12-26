@@ -224,8 +224,8 @@ fn sigterm_during_check() -> &'static Checks {
         );
         c.check(
             "the daemon gets SIGTERM during a check: daemon gone",
-            "no",
-            yes_no(alive(pid.unwrap_or(0))),
+            "yes",
+            yes_no(pid.is_some_and(|pid| wait_for(10, || !alive(pid)))),
         );
         c
     })
