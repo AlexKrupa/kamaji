@@ -16,6 +16,7 @@ mod paths;
 mod persist;
 pub mod platform;
 mod protocol;
+mod reconnect;
 mod report;
 pub mod router;
 #[cfg(test)]

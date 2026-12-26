@@ -17,14 +17,10 @@ use crate::daemon::store::log;
 use crate::forge::Summary;
 use crate::glab;
 use crate::paths::StateDirs;
+use crate::reconnect::{AUTH_WAIT, Reconnect};
 
 /// Two ping intervals of GitLab.
 const SILENT: Duration = Duration::from_secs(6);
-const FIRST_WAIT: Duration = Duration::from_secs(1);
-const LONGEST_WAIT: Duration = Duration::from_secs(300);
-/// A socket that dropped sooner gets the longer wait of a failed connect.
-const STABLE: Duration = Duration::from_secs(60);
-const AUTH_WAIT: Duration = Duration::from_secs(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const STATUS_QUERY: &str = "subscription m($issuableId: IssuableID!) { mergeRequestMergeStatusUpdated(issuableId: $issuableId) { ... on MergeRequest { iid } } }";
@@ -217,7 +213,7 @@ impl Cable {
     async fn run(self, mut wanted: watch::Receiver<Wanted>) {
         // Names the provider: a second provider from a dependency makes rustls panic.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let mut wait = FIRST_WAIT;
+        let mut reconnect = Reconnect::new();
         loop {
             let token = wanted.borrow_and_update().token.clone();
             let connect = match token {
@@ -242,17 +238,12 @@ impl Cable {
             };
             let pause = match end {
                 End::Dropped(reason) => {
-                    if opened.elapsed() >= STABLE {
-                        wait = FIRST_WAIT;
-                    }
-                    let pause = wait;
-                    wait = wait.saturating_mul(2).min(LONGEST_WAIT);
+                    let pause = reconnect.wait_after(opened.elapsed());
                     self.log("", &format!("drop: {reason}. Reconnect in {} s", pause.as_secs()));
                     pause
                 }
                 End::Failed(reason) => {
-                    let pause = wait;
-                    wait = wait.saturating_mul(2).min(LONGEST_WAIT);
+                    let pause = reconnect.wait_after(Duration::ZERO);
                     self.log(
                         "",
                         &format!("connect failed: {reason}. Reconnect in {} s", pause.as_secs()),
