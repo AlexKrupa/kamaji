@@ -119,14 +119,13 @@ In manual mode, the daemon starts no agent and retries no job.
 ## Auto-debug
 
 The daemon retries each failed job of a trunk pipeline with a runner failure, 2 times at most, and
-the view shows the results. The runner reasons are `runner_system_failure`,
-`stuck_or_timeout_failure`, `scheduler_failure`, and `api_failure`. A `trunk-failed` event has only
-the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a new
+the view shows the results. The `failure_class` of such a job is `runner`. A `trunk-failed` event
+has only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a new
 `trunk-failed` event with only that job. With a placeholder id in the config (`ticket.placeholder`),
 the event has `ask`. The daemon starts the debug agent in its own herdr workspace when you answer
 with `kamaji route`. With no placeholder id, the daemon gives the row the cell
 `No placeholder id in the kamaji config, no debug agent`, and the watch gives no event. Do these
-steps for each `trunk-failed` event. The pipeline id is the last part of `url`. The row is the row
+steps for each `trunk-failed` event. The pipeline id is `ci`. The row is the row
 of the event. Do not put it in `agent` before the answer, because the answer needs the pending item
 of the row. Each result below is its cell, or an `agent` row with `number` null if it comes after
 the report.
@@ -153,9 +152,9 @@ new.
    the open debug workspaces (`*/debug-*`).
    - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
    - A debug workspace is open, and its branch ends with `-pipeline-<pipeline id>`, or `previous` of
-     the event is not `success`: this is the same incident. Answer with `--action skip`. The result
+     the event is not `passed`: this is the same incident. Answer with `--action skip`. The result
      is `A debug agent has this incident`. The user tells that agent about the new jobs.
-   - A debug workspace is open, and `previous` is `success`: this is a new incident. Answer with
+   - A debug workspace is open, and `previous` is `passed`: this is a new incident. Answer with
      "Answer the ask". The result is also `The debug agent of <old branch> is stale`. Do not close
      the old workspace, because it can contain changes.
 

@@ -34,9 +34,9 @@
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the `theirs` watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
-//! not give it. trunk-failed: number and title are null, previous is the status of the next
-//! lower fetched pipeline, else of the saved trunk pipeline, else null, and jobs are the names of
-//! the failed jobs.
+//! not give it. trunk-failed: number and title are null, ci is the pipeline id, previous is the
+//! status of the next lower fetched pipeline, else of the saved trunk pipeline, else null, and jobs
+//! are the names of the failed jobs.
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
 //!
@@ -45,7 +45,8 @@
 //! the same events. The daemon keeps the events of each role: see `src/core/filter.rs`. Events:
 //!   kind                     when                                       except
 //!   pipeline                 the head pipeline failed or passed. A failed
-//!                            pipeline has jobs: the names of the failed jobs
+//!                            pipeline has jobs: the names of the failed jobs.
+//!                            ci is the pipeline id
 //!   comment                  a new comment                              a comment of the user
 //!   own-comment              a new comment of the user
 //!   reaction                 a new reaction, on the PR or a comment     a reaction of the user
@@ -98,6 +99,7 @@
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a
 //! GraphQL error, an unknown PR, unreadable comments, no glab authentication).
 
+pub mod ci;
 pub mod commands;
 pub mod event;
 pub mod failure;
@@ -114,7 +116,8 @@ use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 
-use self::event::{Event, EventKind, FailedJob};
+use self::ci::{CiStatus, FailureClass};
+use self::event::{Event, FailedJob};
 use self::summary::{Summary, SummaryArgs};
 use crate::core::role::Role;
 use crate::glab;
@@ -246,6 +249,9 @@ pub struct JobStatus {
     pub id: u64,
     pub name: String,
     pub status: JobState,
+    #[serde(default)]
+    pub failure_class: FailureClass,
+    /// The text of the forge.
     pub failure_reason: Option<String>,
     pub url: String,
 }
@@ -342,9 +348,32 @@ impl From<GitlabJob> for JobStatus {
                 "running" | "canceling" => JobState::Running,
                 _ => JobState::Pending,
             },
+            failure_class: failure_class(job.failure_reason.as_deref()),
             failure_reason: job.failure_reason,
             url: job.web_url,
         }
+    }
+}
+
+fn failure_class(failure_reason: Option<&str>) -> FailureClass {
+    match failure_reason.unwrap_or_default() {
+        "runner_system_failure" | "stuck_or_timeout_failure" | "scheduler_failure" | "api_failure" => {
+            FailureClass::Runner
+        }
+        "job_execution_timeout" => FailureClass::Timeout,
+        "script_failure" => FailureClass::Script,
+        _ => FailureClass::Unknown,
+    }
+}
+
+fn ci_status(status: &str) -> CiStatus {
+    match status {
+        "success" => CiStatus::Passed,
+        "failed" => CiStatus::Failed,
+        "manual" => CiStatus::Held,
+        "canceled" => CiStatus::Canceled,
+        "skipped" => CiStatus::Skipped,
+        _ => CiStatus::Running,
     }
 }
 
@@ -666,18 +695,15 @@ fn failed_jobs_path(project: &str, pipeline: &str) -> String {
     format!("projects/{project}/pipelines/{pipeline}/jobs?scope[]=failed&per_page=100")
 }
 
-/// Call this before the state is saved, so that a failed call gives the events again.
+/// Adds the failed jobs to the events of failed CI. Call this before the state is saved, so that a
+/// failed call gives the events again.
 pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> Result<Vec<Event>, ForgeError> {
-    let mut calls = Vec::new();
-    for (index, event) in events.iter().enumerate() {
-        let failed = match event.kind {
-            EventKind::Pipeline | EventKind::TrunkFailed => failed_pipeline(&event.detail),
-            _ => None,
-        };
-        if let Some(id) = failed {
-            calls.push((index, failed_jobs_path(project, id)));
-        }
-    }
+    let failed = |event: &Event| event.ci.clone().filter(|_| event.jobs.is_some());
+    let calls: Vec<(usize, String)> = events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| Some((index, failed_jobs_path(project, &failed(event)?))))
+        .collect();
     let tasks = calls
         .iter()
         .map(|(_, path)| {
@@ -696,20 +722,13 @@ pub async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>)
             .map(|job| FailedJob {
                 id: job.id,
                 name: job.name,
+                failure_class: failure_class(job.failure_reason.as_deref()),
                 failure_reason: job.failure_reason,
             })
             .collect();
         events[index].failed = Some(failed);
     }
     Ok(events)
-}
-
-fn failed_pipeline(detail: &str) -> Option<&str> {
-    let id = detail.strip_prefix("pipeline ")?.strip_suffix(" failed")?;
-    match digits(id) {
-        true => Some(id),
-        false => None,
-    }
 }
 
 pub async fn run_check(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
@@ -870,6 +889,40 @@ mod tests {
             (None, no_host),
         ] {
             assert_eq!(unsupported_remote(url).as_deref(), reason, "{url:?}");
+        }
+    }
+
+    #[test]
+    fn gitlab_status_gives_the_ci_status() {
+        for (status, expected) in [
+            ("success", CiStatus::Passed),
+            ("failed", CiStatus::Failed),
+            ("manual", CiStatus::Held),
+            ("canceled", CiStatus::Canceled),
+            ("skipped", CiStatus::Skipped),
+            ("created", CiStatus::Running),
+            ("pending", CiStatus::Running),
+            ("running", CiStatus::Running),
+            ("canceling", CiStatus::Running),
+            ("scheduled", CiStatus::Running),
+        ] {
+            assert_eq!(ci_status(status), expected, "{status}");
+        }
+    }
+
+    #[test]
+    fn gitlab_failure_reason_gives_the_failure_class() {
+        for (reason, expected) in [
+            (Some("runner_system_failure"), FailureClass::Runner),
+            (Some("stuck_or_timeout_failure"), FailureClass::Runner),
+            (Some("scheduler_failure"), FailureClass::Runner),
+            (Some("api_failure"), FailureClass::Runner),
+            (Some("job_execution_timeout"), FailureClass::Timeout),
+            (Some("script_failure"), FailureClass::Script),
+            (Some("missing_dependency_failure"), FailureClass::Unknown),
+            (None, FailureClass::Unknown),
+        ] {
+            assert_eq!(failure_class(reason), expected, "{reason:?}");
         }
     }
 

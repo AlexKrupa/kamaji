@@ -233,7 +233,7 @@ fn hub_report() -> &'static Checks {
             json!({"kind": "todo", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5"), "actor": "anna",
                 "detail": "review_requested", "branch": "b", "item": "todo:11"}).to_string(),
             json!({"kind": "trunk-failed", "number": null, "title": null, "url": format!("{PL_URL}/88123"), "actor": "",
-                "detail": "pipeline 88123 failed", "branch": "develop", "previous": "success",
+                "detail": "pipeline 88123 failed", "branch": "develop", "ci": "88123", "previous": "passed",
                 "item": "trunk-failed:develop", "jobs": ["unit-tests"]}).to_string(),
             json!({"kind": "reaction", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5#note_7"), "actor": "bob",
                 "detail": ":tada: on your comment", "branch": "b"}).to_string(),

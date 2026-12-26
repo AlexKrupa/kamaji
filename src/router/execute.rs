@@ -151,17 +151,7 @@ pub async fn execute(
                     lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::None)));
                 }
             }
-            Action::RetryJob {
-                job,
-                branch,
-                pipeline,
-                url,
-            } => (ctx.spawn_retry)(Retry {
-                job,
-                branch,
-                pipeline,
-                url,
-            }),
+            Action::RetryJob { job, branch, ci, url } => (ctx.spawn_retry)(Retry { job, branch, ci, url }),
             Action::ReportOnly { .. } | Action::AskAgent => {}
         }
     }
@@ -753,10 +743,11 @@ mod tests {
                 job: crate::forge::event::FailedJob {
                     id: 11,
                     name: "build".to_string(),
+                    failure_class: crate::forge::ci::FailureClass::Runner,
                     failure_reason: Some("api_failure".to_string()),
                 },
                 branch: "main".to_string(),
-                pipeline: 7,
+                ci: "7".to_string(),
                 url: "u".to_string(),
             },
         };

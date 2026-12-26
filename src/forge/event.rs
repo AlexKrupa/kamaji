@@ -1,5 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::ci::{CiStatus, FailureClass};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EventKind {
@@ -43,8 +45,11 @@ pub struct Event {
     pub actor: String,
     pub detail: String,
     pub branch: String,
+    /// The argument of `failed-logs` for the CI of the event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<String>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
-    pub previous: Option<Option<String>>,
+    pub previous: Option<Option<CiStatus>>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub old_base: Option<Option<String>>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -65,6 +70,7 @@ pub struct Event {
     pub you_commented: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<bool>,
+    /// Only for failed CI: the names of the failed jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,7 +92,45 @@ pub struct Event {
 pub struct FailedJob {
     pub id: u64,
     pub name: String,
+    #[serde(default)]
+    pub failure_class: FailureClass,
+    /// The text of the forge, for the agent.
     pub failure_reason: Option<String>,
+}
+
+/// Why the user has a to-do. Its text is the `detail` of a `todo` event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TodoReason {
+    ReviewRequested,
+    Mentioned,
+    Assigned,
+    ApprovalRequired,
+    /// Words with `_` between them.
+    Other(String),
+}
+
+impl TodoReason {
+    pub fn as_str(&self) -> &str {
+        match self {
+            TodoReason::ReviewRequested => "review_requested",
+            TodoReason::Mentioned => "mentioned",
+            TodoReason::Assigned => "assigned",
+            TodoReason::ApprovalRequired => "approval_required",
+            TodoReason::Other(text) => text,
+        }
+    }
+}
+
+impl From<&str> for TodoReason {
+    fn from(text: &str) -> TodoReason {
+        match text {
+            "review_requested" => TodoReason::ReviewRequested,
+            "mentioned" => TodoReason::Mentioned,
+            "assigned" => TodoReason::Assigned,
+            "approval_required" => TodoReason::ApprovalRequired,
+            other => TodoReason::Other(other.to_string()),
+        }
+    }
 }
 
 /// The question of a route to the hub agent before the start of its agent.
@@ -130,6 +174,7 @@ impl Event {
             actor: actor.to_string(),
             detail: detail.to_string(),
             branch: branch.to_string(),
+            ci: None,
             previous: None,
             old_base: None,
             old_head: None,
@@ -149,6 +194,10 @@ impl Event {
             ask: None,
             body: None,
         }
+    }
+
+    pub fn is_review_request(&self) -> bool {
+        self.kind == EventKind::Todo && TodoReason::from(self.detail.as_str()) == TodoReason::ReviewRequested
     }
 }
 
@@ -185,13 +234,14 @@ mod tests {
     #[test]
     fn trunk_failed_event_serializes_like_jq() {
         let event = Event {
-            previous: Some(Some("success".to_string())),
+            ci: Some("9".to_string()),
+            previous: Some(Some(CiStatus::Passed)),
             item: Some("trunk-failed:main".to_string()),
             ..Event::new(EventKind::TrunkFailed, None, None, "u", "", "pipeline 9 failed", "main")
         };
         assert_eq!(
             serde_json::to_string(&event).unwrap(),
-            r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u","actor":"","detail":"pipeline 9 failed","branch":"main","previous":"success","item":"trunk-failed:main"}"#
+            r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u","actor":"","detail":"pipeline 9 failed","branch":"main","ci":"9","previous":"passed","item":"trunk-failed:main"}"#
         );
     }
 

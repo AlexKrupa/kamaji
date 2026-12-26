@@ -16,8 +16,9 @@ use crate::report::{Add, AddSection, ReportInput};
 pub struct Retry {
     pub job: FailedJob,
     pub branch: String,
-    pub pipeline: u64,
-    /// Of the pipeline, not of the job.
+    /// The `ci` field of the event.
+    pub ci: String,
+    /// Of the CI run, not of the job.
     pub url: String,
 }
 
@@ -26,11 +27,11 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
     let Retry {
         mut job,
         branch,
-        pipeline,
+        ci,
         url,
     } = retry;
     let name = job.name.clone();
-    let count_key = format!("{pipeline}:{name}");
+    let count_key = format!("{ci}:{name}");
     loop {
         let count = daemon.lock().await.store.retry_count(&target.slug, &count_key);
         if count >= 2 {
@@ -88,6 +89,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
         let failed = FailedJob {
             id: status.id,
             name: status.name,
+            failure_class: status.failure_class,
             failure_reason: status.failure_reason,
         };
         match status.status {
@@ -101,7 +103,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
                 .await;
             }
             JobState::Failed if is_runner_failure(&failed) => job = failed,
-            JobState::Failed => return ask_agent(&daemon, &target, failed, &branch, pipeline, &url).await,
+            JobState::Failed => return ask_agent(&daemon, &target, failed, &branch, &ci, &url).await,
             state @ (JobState::Canceled | JobState::Skipped | JobState::Pending | JobState::Running) => {
                 return add_row(
                     &daemon,
@@ -152,8 +154,9 @@ async fn add_row(daemon: &Daemon, target: &Target, text: String, url: &str) {
     daemon.changed.notify_waiters();
 }
 
-async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &str, pipeline: u64, url: &str) {
+async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &str, ci: &str, url: &str) {
     let event = Event {
+        ci: Some(ci.to_string()),
         item: Some(format!("trunk-failed:{branch}")),
         jobs: Some(vec![job.name.clone()]),
         failed: Some(vec![job]),
@@ -163,7 +166,7 @@ async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &st
             None,
             url,
             "",
-            &format!("pipeline {pipeline} failed"),
+            &format!("pipeline {ci} failed"),
             branch,
         )
     };
@@ -184,6 +187,7 @@ mod tests {
     use crate::core::role::Role;
     use crate::core::watches::{HubMode, Watch};
     use crate::daemon::store::Store;
+    use crate::forge::ci::FailureClass;
     use crate::forge::fake::FakeForge;
     use crate::paths::StateDirs;
     use crate::scratch::Scratch;
@@ -219,15 +223,15 @@ mod tests {
             }
         }
 
-        /// `lines` are `id status failure_reason`, one for each status read.
+        /// `lines` are `id status failure_class`, one for each status read.
         fn job(&self, file: &str, lines: &[&str]) {
             let text: Vec<String> = lines
                 .iter()
                 .map(|line| {
                     let fields: Vec<&str> = line.split(' ').collect();
-                    let reason = fields.get(2).map_or(serde_json::Value::Null, |reason| (*reason).into());
+                    let class = fields.get(2).copied().unwrap_or("unknown");
                     serde_json::json!({"id": fields[0].parse::<u64>().unwrap(), "name": "build",
-                                       "status": fields[1], "failure_reason": reason, "url": "https://g/-/jobs/1"})
+                                       "status": fields[1], "failure_class": class, "url": "https://g/-/jobs/1"})
                     .to_string()
                 })
                 .collect();
@@ -248,12 +252,13 @@ mod tests {
             let job = FailedJob {
                 id: 11,
                 name: "build".to_string(),
-                failure_reason: Some("runner_system_failure".to_string()),
+                failure_class: FailureClass::Runner,
+                failure_reason: None,
             };
             let start = Retry {
                 job,
                 branch: "main".to_string(),
-                pipeline: 7,
+                ci: "7".to_string(),
                 url: "https://g/-/pipelines/7".to_string(),
             };
             retry(self.daemon.clone(), self.target(), start).await;
@@ -293,7 +298,7 @@ mod tests {
     async fn second_runner_failure_retries_again() {
         let setup = Setup::new("again", Duration::from_secs(3600));
         setup.job("retry-11.json", &["21 pending"]);
-        setup.job("job-21.json", &["21 failed runner_system_failure"]);
+        setup.job("job-21.json", &["21 failed runner"]);
         setup.job("retry-21.json", &["22 pending"]);
         setup.job("job-22.json", &["22 passed"]);
 
@@ -313,9 +318,9 @@ mod tests {
     async fn third_runner_failure_stops() {
         let setup = Setup::new("stops", Duration::from_secs(3600));
         setup.job("retry-11.json", &["21 pending"]);
-        setup.job("job-21.json", &["21 failed scheduler_failure"]);
+        setup.job("job-21.json", &["21 failed runner"]);
         setup.job("retry-21.json", &["22 pending"]);
-        setup.job("job-22.json", &["22 failed api_failure"]);
+        setup.job("job-22.json", &["22 failed runner"]);
 
         setup.run().await;
 
@@ -346,7 +351,7 @@ mod tests {
             hub_mode: HubMode::Auto,
         });
         setup.job("retry-11.json", &["21 pending"]);
-        setup.job("job-21.json", &["21 failed script_failure"]);
+        setup.job("job-21.json", &["21 failed script"]);
 
         setup.run().await;
 
@@ -366,7 +371,8 @@ mod tests {
             Some(vec![FailedJob {
                 id: 21,
                 name: "build".to_string(),
-                failure_reason: Some("script_failure".to_string())
+                failure_class: FailureClass::Script,
+                failure_reason: None
             }])
         );
     }

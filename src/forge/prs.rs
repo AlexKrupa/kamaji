@@ -829,13 +829,23 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
     if let Some(pipeline) = &new.pipeline
         && new.pipeline != old.pipeline
     {
-        let detail = |result: &str| format!("pipeline {} {result}", pipeline.id);
+        let finished = |result: &str| Event {
+            ci: Some(pipeline.id.to_string()),
+            ..event(
+                EventKind::Pipeline,
+                pr,
+                "",
+                &format!("pipeline {} {result}", pipeline.id),
+                None,
+            )
+        };
         match pipeline.status.as_str() {
-            "failed" => events.push(with_item(
-                event(EventKind::Pipeline, pr, "", &detail("failed"), None),
-                format!("pipeline:{}", pr.number),
-            )),
-            "success" => events.push(event(EventKind::Pipeline, pr, "", &detail("passed"), None)),
+            "failed" => events.push(Event {
+                jobs: Some(Vec::new()),
+                item: Some(format!("pipeline:{}", pr.number)),
+                ..finished("failed")
+            }),
+            "success" => events.push(finished("passed")),
             _ => {}
         }
     }
@@ -1239,7 +1249,7 @@ pub(super) mod tests {
         assert_eq!(
             lines(&events),
             vec![
-                r#"{"kind":"pipeline","number":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 failed","branch":"b","item":"pipeline:5"}"#,
+                r#"{"kind":"pipeline","number":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 failed","branch":"b","ci":"7","item":"pipeline:5","jobs":[]}"#,
                 r#"{"kind":"conflict","number":5,"title":"T","url":"u","actor":"","detail":"merge conflict","branch":"b","item":"conflict:5"}"#,
                 r#"{"kind":"unaddressed","number":5,"title":"T","url":"u#note_1","actor":"anna","detail":"Nit","branch":"b","item":"thread:d1","you_commented":false}"#,
             ]

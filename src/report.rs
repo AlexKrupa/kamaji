@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::core::items::{Item, Items, Owner, RowEvent, is_pull_item};
 use crate::core::role::Role;
-use crate::forge::event::{Event, EventKind};
+use crate::forge::event::{Event, EventKind, TodoReason};
 use crate::platform::local_time;
 
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
@@ -332,12 +332,17 @@ pub fn sentence(event: &Event) -> String {
     let actor = event.actor.as_str();
     let detail = event.detail.as_str();
     match event.kind {
-        EventKind::Todo => match detail {
-            "review_requested" => by(actor, "requested your review"),
-            "mentioned" | "directly_addressed" => by(actor, "mentioned you"),
-            "approval_required" => by(actor, "requested your approval"),
-            _ if actor.is_empty() => capital(&detail.replace('_', " ")),
-            _ => format!("@{actor}: {}", detail.replace('_', " ")),
+        EventKind::Todo => match TodoReason::from(detail) {
+            TodoReason::ReviewRequested => by(actor, "requested your review"),
+            TodoReason::Mentioned => by(actor, "mentioned you"),
+            TodoReason::ApprovalRequired => by(actor, "requested your approval"),
+            reason @ (TodoReason::Assigned | TodoReason::Other(_)) => {
+                let text = reason.as_str().replace('_', " ");
+                match actor.is_empty() {
+                    true => capital(&text),
+                    false => format!("@{actor}: {text}"),
+                }
+            }
         },
         EventKind::Comment | EventKind::Unaddressed => match event.path {
             Some(_) => by(actor, &format!("on {}: \"{detail}\"", line_of(event))),
@@ -545,6 +550,7 @@ pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String 
 mod tests {
     use super::*;
     use crate::core::items::assign_rows;
+    use crate::forge::ci::CiStatus;
 
     const PR_URL: &str = "https://gitlab.example.com/app/-/merge_requests";
     const PL_URL: &str = "https://gitlab.example.com/app/-/pipelines";
@@ -612,7 +618,7 @@ mod tests {
             ..pr_event(EventKind::Todo, 5, "anna", "review_requested", &format!("{PR_URL}/5"))
         };
         let failed = Event {
-            previous: Some(Some("success".to_string())),
+            previous: Some(Some(CiStatus::Passed)),
             item: Some("trunk-failed:develop".to_string()),
             jobs: Some(vec!["unit-tests".to_string()]),
             ..Event::new(

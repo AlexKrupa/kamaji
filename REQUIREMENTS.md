@@ -404,7 +404,7 @@ design spec that the user approved.
 - W8.31 The hub starts agents with no prompt and no keys in the hub pane or in worktree agents, and
   nothing mixes with the typing of the user.
 - W8.32 When a trunk job fails for a runner reason, the daemon retries it at most 2 times.
-- W8.33 (spec) The runner reasons are `runner_system_failure`, `stuck_or_timeout_failure`,
+- W8.33 (spec) The runner reasons of GitLab are `runner_system_failure`, `stuck_or_timeout_failure`,
   `scheduler_failure`, and `api_failure`, and a job log with no script steps is not a runner
   failure.
 - W8.34 (spec) The retry task reads the job status every 30 seconds for at most 1 hour, with no

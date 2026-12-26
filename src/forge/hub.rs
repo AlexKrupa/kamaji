@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::event::{Event, EventKind, short};
+use super::event::{Event, EventKind, TodoReason, short};
 use super::prs::{GqlEmoji, Nodes, Username, num};
 use super::state::{self, ENDED_KEEP_SECONDS, HubPrState, HubState, OwnPr, PipelineState, WorktreeStatus};
 use super::summary::{OpenedMr, graphql};
-use super::{CheckContext, ForgeError, add_jobs, all_ok, api_json, api_pages, uri_encode};
+use super::{CheckContext, ForgeError, add_jobs, all_ok, api_json, api_pages, ci_status, uri_encode};
 use crate::glab::{self, Task};
 use crate::platform::{now_seconds, utc_date, utc_seconds};
 
@@ -122,7 +122,7 @@ impl GqlTodo {
         let target = self.target_entity?;
         Some(Todo {
             id: num(&self.id),
-            action_name: self.action,
+            action_name: todo_reason(&self.action).as_str().to_string(),
             author: self.author,
             target: TodoTarget {
                 iid: num(&target.iid),
@@ -133,6 +133,13 @@ impl GqlTodo {
             },
             target_url: self.target_url,
         })
+    }
+}
+
+fn todo_reason(action: &str) -> TodoReason {
+    match action {
+        "directly_addressed" => TodoReason::Mentioned,
+        same => TodoReason::from(same),
     }
 }
 
@@ -829,7 +836,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
             .chain(label_events)
             .filter(|event| match event.kind {
                 EventKind::Opened | EventKind::TrunkFailed | EventKind::Labels => true,
-                EventKind::Todo if event.detail == "review_requested" => true,
+                EventKind::Todo if event.is_review_request() => true,
                 _ => !event.number.is_some_and(|number| reviewed.contains(&number)),
             })
             .collect(),
@@ -904,11 +911,13 @@ fn hub_events(
         });
         for (index, pipeline) in failed {
             let previous = match input.trunk_pipelines.get(index + 1) {
-                Some(lower) => Some(lower.status.clone()),
-                None => saved.as_ref().map(|saved| saved.status.clone()),
+                Some(lower) => Some(ci_status(&lower.status)),
+                None => saved.as_ref().map(|saved| ci_status(&saved.status)),
             };
             events.push(Event {
+                ci: Some(pipeline.id.to_string()),
                 previous: Some(previous),
+                jobs: Some(Vec::new()),
                 item: Some(format!("trunk-failed:{}", input.trunk)),
                 ..Event::new(
                     EventKind::TrunkFailed,
@@ -1029,6 +1038,7 @@ fn todo_event(todo: &Todo) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::ci::CiStatus;
     use crate::forge::prs::tests::fake_glab;
     use crate::forge::summary::Summary;
     use crate::forge::{CheckArgs, PrCache};
@@ -1231,6 +1241,20 @@ mod tests {
     #[test]
     fn notes_changed_is_true_for_a_state_with_no_counts() {
         assert!(notes_changed(&counted_mr(0, 0), Some(&saved_counts(None, None))));
+    }
+
+    #[test]
+    fn gitlab_action_gives_the_todo_reason() {
+        for (action, expected) in [
+            ("review_requested", TodoReason::ReviewRequested),
+            ("mentioned", TodoReason::Mentioned),
+            ("directly_addressed", TodoReason::Mentioned),
+            ("assigned", TodoReason::Assigned),
+            ("approval_required", TodoReason::ApprovalRequired),
+            ("build_failed", TodoReason::Other("build_failed".to_string())),
+        ] {
+            assert_eq!(todo_reason(action), expected, "{action}");
+        }
     }
 
     #[test]
@@ -1639,17 +1663,15 @@ mod tests {
         input
     }
 
-    fn trunk_details(events: &[Event]) -> Vec<(String, Option<Option<String>>)> {
+    fn trunk_details(events: &[Event]) -> Vec<(String, Option<Option<CiStatus>>)> {
         events
             .iter()
             .filter(|event| event.kind == EventKind::TrunkFailed)
-            .map(|event| (event.detail.clone(), event.previous.clone()))
+            .map(|event| (event.detail.clone(), event.previous))
             .collect()
     }
 
-    fn previous(status: &str) -> Option<Option<String>> {
-        Some(Some(status.to_string()))
-    }
+    const PASSED: Option<Option<CiStatus>> = Some(Some(CiStatus::Passed));
 
     #[test]
     fn hub_two_failed_trunk_pipelines_in_one_check_give_two_events() {
@@ -1661,8 +1683,8 @@ mod tests {
         assert_eq!(
             trunk_details(&events),
             vec![
-                ("pipeline 71 failed".to_string(), previous("success")),
-                ("pipeline 73 failed".to_string(), previous("success")),
+                ("pipeline 71 failed".to_string(), PASSED),
+                ("pipeline 73 failed".to_string(), PASSED),
             ]
         );
     }
@@ -1678,10 +1700,7 @@ mod tests {
         let input = pipelines_input(&[(71, "success"), (70, "failed"), (69, "success")]);
         let (state, events) = hub_compare(&input, Some(&state), &[]);
 
-        assert_eq!(
-            trunk_details(&events),
-            vec![("pipeline 70 failed".to_string(), previous("success"))]
-        );
+        assert_eq!(trunk_details(&events), vec![("pipeline 70 failed".to_string(), PASSED)]);
         assert_eq!(
             state.trunk_pipeline,
             Some(PipelineState {

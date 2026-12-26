@@ -384,7 +384,7 @@ fn the_process_group_of_the_client_gets_sigterm_the_daemon_stays() {
 }
 
 const PULL_BLOCKED: &str = r#"{"kind":"pull-blocked","number":null,"title":null,"url":"","actor":"","detail":"changes in tracked files","branch":"main","item":"pull:main"}"#;
-const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main"}"#;
+const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main"}"#;
 
 fn live_hub(w: &Kamaji) {
     w.events("app", &[ev("todo", 5)]);
@@ -431,7 +431,7 @@ fn mixed_round_gives_the_model_only_its_events() {
 }
 
 /// A trunk failure with a job that the router does not retry.
-const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main","jobs":["test"],"failed":[{"id":11,"name":"test","failure_reason":"script_failure"}]}"#;
+const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["test"],"failed":[{"id":11,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
 
 #[test]
 fn trunk_failure_asks_the_hub_with_the_debug_route() {
@@ -904,7 +904,7 @@ fn second_label_in_one_round_asks() {
 }
 
 /// A trunk failure with a `detekt` job for the route `lint` and a `test` job for `debug`.
-const TRUNK_LINT_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","previous":"success","item":"trunk-failed:main","jobs":["detekt","test"],"failed":[{"id":11,"name":"detekt","failure_reason":"script_failure"},{"id":12,"name":"test","failure_reason":"script_failure"}]}"#;
+const TRUNK_LINT_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["detekt","test"],"failed":[{"id":11,"name":"detekt","failure_class":"script","failure_reason":"script_failure"},{"id":12,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
 
 #[test]
 fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
@@ -926,9 +926,10 @@ fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
 #[test]
 fn trunk_pipeline_with_only_jobs_of_a_route_starts_the_route() {
     let w = hub_with_config("\n[routes.lint]\nmatch = { trunk-job = \"detekt*\" }\nprompt = \"Fix lint {url}\"\n");
-    let detekt_only = TRUNK_LINT_FAILED
-        .replace(r#","test"]"#, "]")
-        .replace(r#",{"id":12,"name":"test","failure_reason":"script_failure"}"#, "");
+    let detekt_only = TRUNK_LINT_FAILED.replace(r#","test"]"#, "]").replace(
+        r#",{"id":12,"name":"test","failure_class":"script","failure_reason":"script_failure"}"#,
+        "",
+    );
 
     w.events("app", &[detekt_only]);
 

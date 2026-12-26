@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Matcher, PrFiles, Route, Routes, fill, glob_matches};
 use crate::core::items::RowEvent;
 use crate::core::watches::HubMode;
+use crate::forge::ci::FailureClass;
 use crate::forge::event::{Ask, Event, EventKind, FailedJob};
 use crate::report::ReportInput;
 
@@ -31,7 +32,7 @@ pub enum Action {
     RetryJob {
         job: FailedJob,
         branch: String,
-        pipeline: u64,
+        ci: String,
         url: String,
     },
     StartRoute(RouteStart),
@@ -325,10 +326,6 @@ pub const REQUESTED_CELL: &str = "Review requested";
 
 const WAIT_CELL: &str = "Review waits: starts at the next check if the PR is not a draft";
 
-fn is_review_request(event: &Event) -> bool {
-    event.kind == EventKind::Todo && event.detail == "review_requested"
-}
-
 /// The hub gives a review request a second event, its release, after the wait.
 fn is_released(event: &Event) -> bool {
     event.waited == Some(true)
@@ -349,7 +346,7 @@ fn pr_round(events: &[&RowEvent], facts: &Facts) -> PrRound {
         Some(_) if !facts.routes.is_on("review") => None,
         Some(_) => events
             .iter()
-            .find(|routed| is_review_request(&routed.event) && is_released(&routed.event))
+            .find(|routed| routed.event.is_review_request() && is_released(&routed.event))
             .filter(|routed| {
                 routed
                     .event
@@ -455,7 +452,7 @@ fn todo_action(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Action {
     if pr.start.is_some() {
         return Action::Dismiss;
     }
-    if !is_review_request(event) {
+    if !event.is_review_request() {
         return Action::ReportOnly { cell: None };
     }
     let reviewed = event.number.and_then(|number| facts.reviewed.get(&number));
@@ -479,7 +476,7 @@ fn todo_action(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Action {
 /// The user starts each agent: a review request is a row, also for a bot PR.
 fn manual_todo_action(routed: &RowEvent, facts: &Facts) -> Action {
     let event = &routed.event;
-    if !is_review_request(event) {
+    if !event.is_review_request() {
         return Action::ReportOnly { cell: None };
     }
     // A release also gives the cell, because a request held in auto mode has the wait cell.
@@ -500,26 +497,8 @@ fn opened_action(routed: &RowEvent, pr: &PrRound) -> Action {
     }
 }
 
-const RUNNER_REASONS: [&str; 4] = [
-    "runner_system_failure",
-    "stuck_or_timeout_failure",
-    "scheduler_failure",
-    "api_failure",
-];
-
 fn is_runner_failure(job: &FailedJob) -> bool {
-    job.failure_reason
-        .as_deref()
-        .is_some_and(|reason| RUNNER_REASONS.contains(&reason))
-}
-
-fn pipeline_id(event: &Event) -> Option<u64> {
-    event
-        .detail
-        .strip_prefix("pipeline ")?
-        .strip_suffix(" failed")?
-        .parse()
-        .ok()
+    job.failure_class == FailureClass::Runner
 }
 
 fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
@@ -542,7 +521,7 @@ fn pipeline_route<'a>(failed: &[FailedJob], routes: &'a Routes) -> Option<&'a st
 }
 
 fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
-    let (Some(failed), Some(pipeline)) = (event.failed.as_deref(), pipeline_id(event)) else {
+    let (Some(failed), Some(ci)) = (event.failed.as_deref(), event.ci.as_deref()) else {
         return vec![Action::AskAgent];
     };
     let mut actions: Vec<Action> = failed
@@ -551,15 +530,15 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
         .map(|job| Action::RetryJob {
             job: job.clone(),
             branch: event.branch.clone(),
-            pipeline,
+            ci: ci.to_string(),
             url: event.url.clone(),
         })
         .collect();
     let has_jobs = failed.iter().any(|job| !is_runner_failure(job));
     if has_jobs || actions.is_empty() {
         let (route, title) = match pipeline_route(failed, routes) {
-            Some(route) => (route, format!("route {route} pipeline {pipeline}")),
-            None if routes.is_on("debug") => ("debug", format!("debug {} pipeline {pipeline}", event.branch)),
+            Some(route) => (route, format!("route {route} pipeline {ci}")),
+            None if routes.is_on("debug") => ("debug", format!("debug {} pipeline {ci}", event.branch)),
             None => {
                 if actions.is_empty() {
                     actions.push(Action::ReportOnly { cell: None });
@@ -1041,11 +1020,12 @@ mod tests {
         );
     }
 
-    fn failed_job(id: u64, name: &str, reason: &str) -> FailedJob {
+    fn failed_job(id: u64, name: &str, failure_class: FailureClass) -> FailedJob {
         FailedJob {
             id,
             name: name.to_string(),
-            failure_reason: Some(reason.to_string()),
+            failure_class,
+            failure_reason: None,
         }
     }
 
@@ -1054,6 +1034,7 @@ mod tests {
             event: Event {
                 jobs: Some(jobs.iter().map(|job| job.name.clone()).collect()),
                 failed: Some(jobs),
+                ci: Some("7".to_string()),
                 item: Some("trunk-failed:main".to_string()),
                 ..Event::new(
                     EventKind::TrunkFailed,
@@ -1073,7 +1054,7 @@ mod tests {
         Action::RetryJob {
             job,
             branch: "main".to_string(),
-            pipeline: 7,
+            ci: "7".to_string(),
             url: "https://g/-/pipelines/7".to_string(),
         }
     }
@@ -1108,8 +1089,8 @@ mod tests {
 
     #[test]
     fn off_debug_route_starts_no_debug_agent() {
-        let build = failed_job(11, "build", "runner_system_failure");
-        let lint = failed_job(12, "lint", "script_failure");
+        let build = failed_job(11, "build", FailureClass::Runner);
+        let lint = failed_job(12, "lint", FailureClass::Script);
 
         assert_eq!(
             actions(&[trunk_failed(vec![lint.clone()])], &off()),
@@ -1123,9 +1104,9 @@ mod tests {
 
     #[test]
     fn trunk_failure_with_other_jobs_starts_the_debug_route() {
-        let build = failed_job(11, "build", "runner_system_failure");
-        let lint = failed_job(12, "lint", "script_failure");
-        let test = failed_job(13, "test", "stuck_or_timeout_failure");
+        let build = failed_job(11, "build", FailureClass::Runner);
+        let lint = failed_job(12, "lint", FailureClass::Script);
+        let test = failed_job(13, "test", FailureClass::Runner);
         let events = [trunk_failed(vec![build.clone(), lint.clone(), test.clone()])];
 
         let actions = actions(&events, &facts());
@@ -1147,7 +1128,7 @@ mod tests {
 
     #[test]
     fn trunk_failed_with_only_runner_jobs_is_an_agent_row() {
-        let events = [trunk_failed(vec![failed_job(11, "build", "api_failure")])];
+        let events = [trunk_failed(vec![failed_job(11, "build", FailureClass::Runner)])];
 
         let routing = routing(&decide(&events, &facts()));
 
@@ -1261,8 +1242,8 @@ mod tests {
 
     #[test]
     fn trunk_failure_in_manual_mode_is_dismissed() {
-        let runner = [trunk_failed(vec![failed_job(11, "build", "api_failure")])];
-        let script = [trunk_failed(vec![failed_job(12, "test", "script_failure")])];
+        let runner = [trunk_failed(vec![failed_job(11, "build", FailureClass::Runner)])];
+        let script = [trunk_failed(vec![failed_job(12, "test", FailureClass::Script)])];
 
         assert_eq!(actions(&runner, &manual()), [(3, Action::Dismiss)]);
         assert_eq!(actions(&script, &manual()), [(3, Action::Dismiss)]);
@@ -1512,11 +1493,11 @@ mod tests {
 
     #[test]
     fn trunk_job_route_takes_a_pipeline_with_only_its_jobs() {
-        let runner = failed_job(11, "test", "runner_system_failure");
+        let runner = failed_job(11, "test", FailureClass::Runner);
         let events = [trunk_failed(vec![
             runner.clone(),
-            failed_job(12, "detekt", "script_failure"),
-            failed_job(13, "detekt-ios", "script_failure"),
+            failed_job(12, "detekt", FailureClass::Script),
+            failed_job(13, "detekt-ios", FailureClass::Script),
         ])];
 
         assert_eq!(
@@ -1527,8 +1508,8 @@ mod tests {
 
     #[test]
     fn pipeline_with_jobs_of_a_route_and_other_jobs_goes_to_debug() {
-        let detekt = failed_job(12, "detekt", "script_failure");
-        let test = failed_job(13, "test", "script_failure");
+        let detekt = failed_job(12, "detekt", FailureClass::Script);
+        let test = failed_job(13, "test", FailureClass::Script);
         let events = [trunk_failed(vec![detekt.clone(), test.clone()])];
 
         let actions = actions(&events, &lint_jobs());
@@ -1545,7 +1526,7 @@ mod tests {
             hub_mode: HubMode::Manual,
             ..lint_jobs()
         };
-        let events = [trunk_failed(vec![failed_job(12, "detekt", "script_failure")])];
+        let events = [trunk_failed(vec![failed_job(12, "detekt", FailureClass::Script)])];
 
         assert_eq!(
             actions(&events, &facts),

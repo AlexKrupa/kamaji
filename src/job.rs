@@ -217,6 +217,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::forge::ci::FailureClass;
     use crate::forge::fake::FakeForge;
     use crate::scratch::Scratch;
 
@@ -277,6 +278,7 @@ mod tests {
             id: 12,
             name: "build".to_string(),
             status: JobState::Pending,
+            failure_class: FailureClass::Unknown,
             failure_reason: None,
             url: "u".to_string(),
         };

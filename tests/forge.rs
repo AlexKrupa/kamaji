@@ -392,7 +392,7 @@ fn trunk_pipeline() -> &'static Checks {
         c.check("state with no trunk pipeline: no events", "", out);
         env.fixture("pipelines", &failed_pipeline(71, "failed"));
         c.check("trunk pipeline failed",
-            u(r#"{"kind":"trunk-failed","number":null,"title":null,"url":"$pipelines/71","actor":"","detail":"pipeline 71 failed","branch":"dev/x","previous":"failed","item":"trunk-failed:dev/x","jobs":[],"failed":[]}"#),
+            u(r#"{"kind":"trunk-failed","number":null,"title":null,"url":"$pipelines/71","actor":"","detail":"pipeline 71 failed","branch":"dev/x","ci":"71","previous":"failed","item":"trunk-failed:dev/x","jobs":[],"failed":[]}"#),
             env.run(&[]).out);
         c.check("same trunk pipeline: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(72, "success"));
@@ -408,7 +408,7 @@ fn trunk_pipeline() -> &'static Checks {
         env.fixture("pipelines", &failed_pipeline(74, "success"));
         env.run(&[]);
         env.fixture("pipelines", &failed_pipeline(75, "failed"));
-        c.check("failure after a pass: previous success", "success", each(&env.run(&[]).out, "previous"));
+        c.check("failure after a pass: previous passed", "passed", each(&env.run(&[]).out, "previous"));
         env.write_forge_state("app", r#"{"version": 5, "todos": [], "prs": {}, "trunk_pipeline": null, "trunk_seen": []}"#);
         c.check("saved null pipeline: event with previous null", "null", each(&env.run(&[]).out, "previous"));
         env.fixture("pipelines", &failed_pipeline(88123, "failed"));
@@ -416,8 +416,8 @@ fn trunk_pipeline() -> &'static Checks {
         let out = env.run(&[]).out;
         c.check("trunk-failed: jobs", r#"["unit-tests"]"#, each(&out, "jobs"));
         c.check(
-            "trunk-failed: failed jobs with id and reason",
-            r#"[{"failure_reason":"script_failure","id":501,"name":"unit-tests"}]"#,
+            "trunk-failed: failed jobs with id, class, and reason",
+            r#"[{"failure_class":"script","failure_reason":"script_failure","id":501,"name":"unit-tests"}]"#,
             each(&out, "failed"),
         );
         c
@@ -518,6 +518,7 @@ fn author_basics() -> &'static Checks {
         c.check(
             "author: pipeline failed",
             Line::sev("pipeline", 5, "", "pipeline 50 failed")
+                .add("ci", json!("50"))
                 .item("pipeline:5")
                 .add("jobs", json!([]))
                 .add("failed", json!([])),
@@ -529,7 +530,7 @@ fn author_basics() -> &'static Checks {
         gql(&env, 5, pipeline(51, "SUCCESS"));
         c.check(
             "author: pipeline passed, number with !",
-            Line::sev("pipeline", 5, "", "pipeline 51 passed"),
+            Line::sev("pipeline", 5, "", "pipeline 51 passed").add("ci", json!("51")),
             env.run(&["--pr", "!5"]).out,
         );
         gql(&env, 5, pipeline(4567, "FAILED"));
@@ -1581,8 +1582,8 @@ fn failure_after_a_failure_previous_failed() {
 }
 
 #[test]
-fn failure_after_a_pass_previous_success() {
-    trunk_pipeline().assert("failure after a pass: previous success");
+fn failure_after_a_pass_previous_passed() {
+    trunk_pipeline().assert("failure after a pass: previous passed");
 }
 
 #[test]
@@ -1597,7 +1598,7 @@ fn trunk_failed_jobs() {
 
 #[test]
 fn trunk_failed_has_the_failed_jobs_with_id_and_reason() {
-    trunk_pipeline().assert("trunk-failed: failed jobs with id and reason");
+    trunk_pipeline().assert("trunk-failed: failed jobs with id, class, and reason");
 }
 
 #[test]
@@ -2144,7 +2145,9 @@ fn forge_debug_run_does_not_change_the_state() {
     );
     let saved = std::fs::read(env.forge_state(&key)).unwrap();
     gql(&env, 5, pipeline(51, "SUCCESS"));
-    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed").to_string();
+    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed")
+        .add("ci", json!("51"))
+        .to_string();
 
     let first = env.run(&["--pr", "5"]);
     let again = env.run(&["--pr", "5"]);
@@ -2166,7 +2169,9 @@ fn pr_check_reads_the_summary() {
 
     let run = env.run(&["--pr", "5"]);
 
-    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed").to_string();
+    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed")
+        .add("ci", json!("51"))
+        .to_string();
     assert_eq!((run.code, run.out.as_str()), (0, event.as_str()), "{}", run.err);
     let graphql = env.calls_with("api graphql");
     assert_eq!(graphql.lines().count(), 1, "{}", env.calls());

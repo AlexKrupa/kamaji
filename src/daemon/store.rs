@@ -938,7 +938,7 @@ impl Store {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
-    /// `job` is `<pipeline id>:<job name>`.
+    /// `job` is `<ci field of the event>:<job name>`.
     pub fn retry_count(&self, key: &str, job: &str) -> u32 {
         self.retry_counts(key).get(job).copied().unwrap_or(0)
     }

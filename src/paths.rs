@@ -83,7 +83,7 @@ impl StateDirs {
         self.kamaji.join(format!("items/{key}.json"))
     }
 
-    /// The retry count of each failed job, as `<pipeline id>:<job name>`.
+    /// The retry count of each failed job, as `<ci field of the event>:<job name>`.
     pub fn retries(&self, key: &str) -> PathBuf {
         self.kamaji.join(format!("items/{key}.retries"))
     }
