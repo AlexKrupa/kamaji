@@ -29,12 +29,13 @@ use crate::core::worktrees::{
     targets,
 };
 use crate::forge::event::{Event, EventKind};
+use crate::forge::kind::{ForgeKind, project_of_repo};
 use crate::forge::state::OwnPr;
-use crate::forge::{CheckArgs, Forge, ForgeError, PrCache, Summary, SummaryArgs, forge_of, remote_host};
+use crate::forge::{CheckArgs, Forge, ForgeError, Forges, PrCache, Summary, SummaryArgs, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
-    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_pr_head, file_time, follow_head,
+    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_head, file_time, follow_head,
     has_commits_since, list_worktrees, merged_commit_time, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::StateDirs;
@@ -88,7 +89,7 @@ pub struct Daemon {
     grace_seconds: u64,
     /// The test value of both intervals of the managed loops.
     test_interval: Option<Duration>,
-    pub forge: Box<dyn Forge>,
+    pub forges: Forges,
     workspaces: Box<dyn Workspaces>,
     pub retry_interval: Duration,
     /// The longest wait for a retried job, with no sleep time and no network outages.
@@ -209,7 +210,7 @@ impl Memory {
 
 impl Daemon {
     /// The caller gives the pokes of `cables` to `forward_pokes`.
-    pub fn new(store: Store, forge: Box<dyn Forge>, workspaces: Box<dyn Workspaces>, cables: Cables) -> Daemon {
+    pub fn new(store: Store, forges: Forges, workspaces: Box<dyn Workspaces>, cables: Cables) -> Daemon {
         Daemon {
             dirs: store.dirs.clone(),
             memory: Mutex::new(Memory::new(store)),
@@ -229,7 +230,7 @@ impl Daemon {
             idle_seconds: env_seconds("KAMAJI_IDLE_SECONDS", 600),
             grace_seconds: env_seconds("KAMAJI_GRACE_SECONDS", 1800),
             test_interval: env_duration("KAMAJI_MANAGED_SECONDS"),
-            forge,
+            forges,
             workspaces,
             retry_interval: Duration::from_secs(env_seconds("KAMAJI_RETRY_INTERVAL", 30)),
             retry_timeout: Duration::from_secs(3600),
@@ -453,7 +454,13 @@ impl Daemon {
 
     /// Returns whether the check had a network error and whether the forge found an event. A
     /// permanent error, or 5 other errors in a row, ends the watch of the key, if any.
-    async fn check(self: &Arc<Self>, mut target: Target, skip: Vec<u64>, cache: Arc<PrCache>) -> CheckEnd {
+    async fn check(
+        self: &Arc<Self>,
+        forge: Arc<dyn Forge>,
+        mut target: Target,
+        skip: Vec<u64>,
+        cache: Arc<PrCache>,
+    ) -> CheckEnd {
         let (item_prs, route_labels) = {
             let mut memory = self.lock().await;
             memory.pokes.remove(&target.key);
@@ -490,8 +497,8 @@ impl Daemon {
             key: Some(target.key.clone()),
             lookup: None,
         };
-        let result = match self.forge.check(args, cache).await {
-            Ok(events) => Ok(self.mark_pushes(&target, events).await),
+        let result = match forge.check(args, cache).await {
+            Ok(events) => Ok(self.mark_pushes(forge.kind(), &target, events).await),
             Err(ForgeError::Network(text)) => Err(ForgeError::Network(text)),
             // Some errors of an outage have no network text, for example a failed `glab auth status`.
             Err(error) => match online(remote_host(&target.repo).as_deref()).await {
@@ -566,7 +573,7 @@ impl Daemon {
 
     /// Fetches the PR head of a push from elsewhere, so that the agent has its commits. It runs
     /// with no lock, because a fetch can take minutes.
-    async fn mark_pushes(&self, target: &Target, mut events: Vec<Event>) -> Vec<Event> {
+    async fn mark_pushes(&self, kind: ForgeKind, target: &Target, mut events: Vec<Event>) -> Vec<Event> {
         for event in &mut events {
             let (EventKind::Pushed, Some(number), Some(Some(head))) =
                 (event.kind, event.number, event.new_head.clone())
@@ -578,7 +585,7 @@ impl Daemon {
                 continue;
             }
             if let Err(FetchError::Network(text) | FetchError::Other(text)) =
-                fetch_pr_head(&target.repo, number, FETCH_TIMEOUT).await
+                fetch_head(&target.repo, &kind.head_ref(number), FETCH_TIMEOUT).await
             {
                 self.log(&target.slug, &target.key, &format!("fetch of PR {number}: {text}"));
                 continue;
@@ -1023,6 +1030,7 @@ impl Daemon {
             };
             let refs = shared_refs(&repo);
             let mut spice: Option<Vec<SpiceBranch>> = None;
+            let mut kind: Option<Option<ForgeKind>> = None;
             let checkouts: Vec<String> = worktrees
                 .iter()
                 .filter_map(|worktree| worktree.branch.clone())
@@ -1042,10 +1050,13 @@ impl Daemon {
                 if known.get(&worktree.path).is_some_and(|state| state.key == key) {
                     continue;
                 }
+                let kind = *kind.get_or_insert_with(|| self.forges.of(&repo).ok().map(|forge| forge.kind()));
                 let branches = match (&refs.spice, stack_branches.is_empty()) {
                     (Some(_), false) => {
                         let all = spice.get_or_insert_with(|| {
-                            spice_log(&worktree.path).unwrap_or_else(|text| {
+                            let project = project_of_repo(&repo);
+                            let pr_of_url = |url: &str| kind?.pr_of_url(url, project.as_deref()?);
+                            spice_log(&worktree.path, &pr_of_url).unwrap_or_else(|text| {
                                 self.log("", "", &format!("{}: {}", repo.display(), first_line(&text)));
                                 Vec::new()
                             })
@@ -1063,6 +1074,7 @@ impl Daemon {
                     .flat_map(|work| work.branches.iter().cloned())
                     .partition(|branch| refs.heads.contains_key(branch));
                 let mut state = WorktreeState::new(worktree.path, repo.clone(), worktree.branch, key, &branches);
+                state.forge = kind.unwrap_or_default();
                 state.ended_branches = ended_branches;
                 state.deleted_branches = deleted_branches;
                 // A new branch goes to a work only after this read.
@@ -1222,7 +1234,7 @@ impl Daemon {
         (targets, skip)
     }
 
-    async fn lookups(&self, repo: &Path, slug: &str, trunk: Option<&str>) {
+    async fn lookups(&self, forge: &dyn Forge, repo: &Path, slug: &str, trunk: Option<&str>) {
         let (states, reviews) = {
             let memory = self.lock().await;
             let states: Vec<WorktreeState> = memory
@@ -1237,7 +1249,7 @@ impl Daemon {
             let Some(branch) = lookup_branch(state, trunk, &reviews) else {
                 continue;
             };
-            let result = self.forge.lookup(state.path.clone(), branch.to_string()).await;
+            let result = forge.lookup(state.path.clone(), branch.to_string()).await;
             let memory = self.lock().await;
             let number = match result {
                 Ok(number) => number,
@@ -1265,15 +1277,15 @@ impl Daemon {
 
     /// The cache has the summary of the round. A failed summary fetch fails each check of the
     /// round.
-    async fn round_cache(self: &Arc<Self>, repo: &Path, slug: &str, targets: &[Target], dir: PathBuf) -> PrCache {
+    async fn round_cache(self: &Arc<Self>, repo: &Path, slug: &str, work: Option<&RoundWork>, dir: PathBuf) -> PrCache {
         let full = {
             let memory = self.lock().await;
             memory.round_index.get(slug).copied().unwrap_or(0) % 5 == 0
         };
         let details = self.dirs.details.clone();
-        if targets.is_empty() {
+        let Some(RoundWork { forge, targets, .. }) = work.filter(|work| !work.targets.is_empty()) else {
             return PrCache::with_summary(dir, Ok(Summary::default()), full, details);
-        }
+        };
         let hub = targets.iter().any(|target| target.role == Role::Hub);
         let mut prs: Vec<u64> = targets.iter().flat_map(|target| target.prs.iter().copied()).collect();
         prs.sort_unstable();
@@ -1283,7 +1295,7 @@ impl Daemon {
             prs: prs.clone(),
             hub,
         };
-        let summary = self.forge.summary(args).await;
+        let summary = forge.summary(args).await;
         if let Ok(summary) = &summary {
             block_in_place(|| summary.prune_details(&details, &prs));
         }
@@ -1300,14 +1312,19 @@ impl Daemon {
         self.notice(slug, repo, text).await;
     }
 
-    async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str, targets: Vec<Target>, skip: Vec<u64>) -> CheckEnd {
+    /// `work` is None for a repo with no supported forge.
+    async fn forge_round(self: &Arc<Self>, repo: &Path, slug: &str, work: Option<RoundWork>) -> CheckEnd {
         let round = self.dirs.rounds().join(format!("{slug}-{}", now_seconds()));
         let _ = std::fs::create_dir_all(&round);
-        let cache = Arc::new(self.round_cache(repo, slug, &targets, round.clone()).await);
+        let cache = Arc::new(self.round_cache(repo, slug, work.as_ref(), round.clone()).await);
         let mut checks = tokio::task::JoinSet::new();
-        for target in targets.iter().cloned() {
-            let (daemon, skip, cache) = (self.clone(), skip.clone(), cache.clone());
-            checks.spawn(async move { daemon.check(target, skip, cache).await });
+        let mut keys = HashSet::new();
+        if let Some(RoundWork { forge, targets, skip }) = work {
+            for target in targets {
+                keys.insert(target.key.clone());
+                let (daemon, forge, skip, cache) = (self.clone(), forge.clone(), skip.clone(), cache.clone());
+                checks.spawn(async move { daemon.check(forge, target, skip, cache).await });
+            }
         }
         let mut end = CheckEnd::default();
         while let Some(result) = checks.join_next().await {
@@ -1331,11 +1348,9 @@ impl Daemon {
             Err(_) => 0,
         };
         // No check takes the poke of a key with no target: the forge round is its answer.
-        memory
-            .pokes
-            .retain(|key, poked| poked != slug || targets.iter().any(|target| target.key == *key));
+        memory.pokes.retain(|key, poked| poked != slug || keys.contains(key));
         memory.last_round.insert(slug.to_string(), now_seconds());
-        self.log(slug, "", &format!("round done: {} target(s)", targets.len()));
+        self.log(slug, "", &format!("round done: {} target(s)", keys.len()));
         drop(memory);
         // After the poke cleanup of this round, so that the `welcome` poke of a new socket stays.
         self.follow_cable(repo, slug, &cache).await;
@@ -1357,6 +1372,13 @@ async fn forward_pokes(daemon: Arc<Daemon>, mut slugs: tokio::sync::mpsc::Unboun
     while let Some(slug) = slugs.recv().await {
         daemon.lock().await.poke(&slug, &slug);
     }
+}
+
+struct RoundWork {
+    forge: Arc<dyn Forge>,
+    targets: Vec<Target>,
+    /// The review PRs that the hub check skips.
+    skip: Vec<u64>,
 }
 
 fn hub_target(slug: &str, repo: &Path) -> Target {
@@ -1406,21 +1428,23 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
             Some(_) => no_trunk_logged = false,
         }
-        let unsupported = block_in_place(|| daemon.forge.unsupported(&repo));
+        let forge = daemon.forges.of(&repo);
+        let unsupported = forge.as_ref().err().cloned();
         if unsupported != logged_reason {
             if let Some(reason) = &unsupported {
                 daemon.log(&slug, "", &format!("no supported forge ({reason}): git only"));
             }
-            logged_reason = unsupported.clone();
+            logged_reason = unsupported;
         }
-        let (targets, skip) = match unsupported {
-            None => {
-                daemon.lookups(&repo, &slug, trunk.as_deref()).await;
-                daemon.round_targets(&repo, &slug).await
+        let work = match forge {
+            Ok(forge) => {
+                daemon.lookups(&*forge, &repo, &slug, trunk.as_deref()).await;
+                let (targets, skip) = daemon.round_targets(&repo, &slug).await;
+                Some(RoundWork { forge, targets, skip })
             }
-            Some(_) => Default::default(),
+            Err(_) => None,
         };
-        let mut round = daemon.forge_round(&repo, &slug, targets, skip).await;
+        let mut round = daemon.forge_round(&repo, &slug, work).await;
         round.active |= moved;
         if daemon.stopping() {
             break;
@@ -1569,7 +1593,7 @@ pub async fn main() -> i32 {
     let _ = std::fs::write(dirs.pid(), format!("{pid}\n"));
     store.log("", "", &format!("daemon start {pid}"));
     let (cables, pokes) = Cables::new(dirs.clone());
-    let daemon = Arc::new(Daemon::new(store, forge_of(&dirs), workspaces_of(), cables));
+    let daemon = Arc::new(Daemon::new(store, Forges::new(&dirs), workspaces_of(), cables));
     tokio::spawn(forward_pokes(daemon.clone(), pokes));
     let submits = daemon.lock().await.store.submits();
     for (id, submit) in submits {
@@ -1736,8 +1760,8 @@ mod tests {
         let workspaces = crate::workspaces::FakeWorkspaces { dir: fake };
         let (cables, _) = Cables::new(dirs.clone());
         let daemon = Arc::new(Daemon::new(
-            Store::new(dirs),
-            Box::new(forge),
+            Store::new(dirs.clone()),
+            Forges::with_fake(forge, &dirs),
             Box::new(workspaces),
             cables,
         ));

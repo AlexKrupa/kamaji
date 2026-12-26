@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::forge::failure::{Failure, finish};
-use crate::forge::{Forge, ForgeError, JobState, JobStatus, forge_of, remote_host};
+use crate::forge::{Forge, ForgeError, Forges, JobState, JobStatus, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::digits;
 use crate::paths::StateDirs;
@@ -57,11 +57,9 @@ fn retry_args(args: &[String]) -> Option<(u64, Wait)> {
 
 async fn retry(job_id: u64, times: Wait) -> Result<String, Failure> {
     let repo = std::env::current_dir().map_err(|error| Failure::other(format!("the current folder: {error}")))?;
-    let forge = forge_of(&StateDirs::from_env());
-    if let Some(reason) = tokio::task::block_in_place(|| forge.unsupported(&repo)) {
-        let text = format!("no supported forge for {} ({reason})", repo.display());
-        return Err(Failure::other(text));
-    }
+    let forge = Forges::new(&StateDirs::from_env())
+        .of(&repo)
+        .map_err(|reason| Failure::other(format!("no supported forge for {} ({reason})", repo.display())))?;
     let new = forge
         .retry_job(repo.clone(), job_id)
         .await

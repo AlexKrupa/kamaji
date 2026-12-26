@@ -4,6 +4,7 @@ export type View = {
   path: string
   hub: boolean
   main: boolean
+  forge: 'gitlab' | 'github'
   /** The session of the watch of `key`, or `null` with no watch. */
   session: string | null
   /** The ticket that all branches of the view share. */

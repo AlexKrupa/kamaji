@@ -305,7 +305,7 @@ async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
     // `--repo` can name a repo other than the folder of the client.
     let repo = block_in_place(|| repo_of(&request.repo));
     if request.role != Role::Hub
-        && let Some(reason) = block_in_place(|| daemon.forge.unsupported(&request.repo))
+        && let Err(reason) = daemon.forges.of(&request.repo)
     {
         let shown = repo.as_deref().unwrap_or(&request.repo).display();
         let text = format!("no supported forge for {shown} ({reason})");
@@ -694,6 +694,7 @@ mod tests {
             path: std::path::PathBuf::from("/r"),
             hub: false,
             main: false,
+            forge: crate::forge::kind::ForgeKind::Gitlab,
             session: Some(session.to_string()),
             ticket: None,
             stack_count: 0,

@@ -82,7 +82,7 @@ pub fn repo_of(folder: &Path) -> Option<PathBuf> {
 }
 
 /// Increase it for a new field of the read: each worktree then gets one new read.
-const READ_VERSION: u32 = 2;
+const READ_VERSION: u32 = 3;
 
 /// A new HEAD, branch, git-spice data, `origin/HEAD`, local branch name, branch of `stack_branches`,
 /// or head of a branch of `merged_branches` changes the key.
@@ -176,9 +176,8 @@ pub async fn fetch(repo: &Path, remote: &str, branch: &str, timeout: Duration) -
 }
 
 /// The agent needs only the commits: the fetch writes no ref and no `FETCH_HEAD`.
-pub async fn fetch_pr_head(repo: &Path, number: u64, timeout: Duration) -> Result<(), FetchError> {
-    let head = format!("refs/merge-requests/{number}/head");
-    git_fetch(repo, &["--no-write-fetch-head", "origin", &head], timeout).await
+pub async fn fetch_head(repo: &Path, head_ref: &str, timeout: Duration) -> Result<(), FetchError> {
+    git_fetch(repo, &["--no-write-fetch-head", "origin", head_ref], timeout).await
 }
 
 /// No prompt for credentials: the daemon has no terminal. At the timeout, the fetch and its child
@@ -326,8 +325,8 @@ pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &st
     }
 }
 
-/// The same in each worktree.
-pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
+/// The same in each worktree. `pr_of_url` gives the PR number of the URL of a change.
+pub fn spice_log(worktree: &Path, pr_of_url: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<SpiceBranch>, String> {
     let output = Command::new("git-spice")
         .args(["log", "short", "--all", "--json", "--no-cr-status", "--no-cr-comments"])
         .current_dir(worktree)
@@ -341,7 +340,7 @@ pub fn spice_log(worktree: &Path) -> Result<Vec<SpiceBranch>, String> {
         Err(error) => return Err(format!("git-spice: {error}")),
     };
     match output.status.success() {
-        true => Ok(parse_spice_log(&String::from_utf8_lossy(&output.stdout))),
+        true => Ok(parse_spice_log(&String::from_utf8_lossy(&output.stdout), pr_of_url)),
         false => Err(format!(
             "git-spice log: {}",
             String::from_utf8_lossy(&output.stderr).trim_end()
@@ -523,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_pr_head_gets_the_commits() {
+    fn fetch_head_gets_the_commits() {
         let (_scratch, pusher, clone) = origin_and_clones("pr-head");
         git(&pusher, &["switch", "-q", "-c", "feature"]);
         std::fs::write(pusher.join("g"), "feature\n").unwrap();
@@ -532,17 +531,17 @@ mod tests {
         let head = git(&pusher, &["rev-parse", "HEAD"]);
         git(&pusher, &["push", "-q", "origin", "HEAD:refs/heads/tmp"]);
         let origin = pusher.parent().unwrap().join("origin.git");
-        git(&origin, &["update-ref", "refs/merge-requests/5/head", &head]);
+        git(&origin, &["update-ref", "refs/pull/5/head", &head]);
         git(&origin, &["update-ref", "-d", "refs/heads/tmp"]);
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
-        let fetch_head = std::fs::read_to_string(clone.join(".git/FETCH_HEAD")).unwrap();
+        let file_before = std::fs::read_to_string(clone.join(".git/FETCH_HEAD")).unwrap();
 
-        block_on(fetch_pr_head(&clone, 5, FETCH_TIMEOUT)).unwrap();
+        block_on(fetch_head(&clone, "refs/pull/5/head", FETCH_TIMEOUT)).unwrap();
 
         git(&clone, &["cat-file", "-e", &head]);
         assert_eq!(
             std::fs::read_to_string(clone.join(".git/FETCH_HEAD")).unwrap(),
-            fetch_head
+            file_before
         );
     }
 

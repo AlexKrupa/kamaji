@@ -21,6 +21,7 @@ use crate::core::worktrees::{
     EndedWatch, PhaseSource, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, set_role, stack_ended,
 };
 use crate::forge::event::{Ask, Event, EventKind};
+use crate::forge::kind::kind_of_url;
 use crate::forge::state::{PrsState, WorktreeStatus};
 use crate::key::{author_key, is_review_key, is_worktree_key, review_key};
 use crate::local::{file_time, repo_of};
@@ -510,7 +511,7 @@ impl Store {
             self.log(
                 "",
                 "",
-                &format!("review link: {} !{}", link.worktree.display(), link.number),
+                &format!("review link: {} PR {}", link.worktree.display(), link.number),
             );
             reviews.push(link);
             self.write_reviews(reviews);
@@ -1576,6 +1577,7 @@ impl Store {
             .map_err(|_| unreadable())?
             .unwrap_or_default();
         let mut titles = BTreeMap::new();
+        let mut known_url = String::new();
         if let Some(forge) = self.forge_value(key)
             && let Some(prs) = forge["prs"].as_object()
         {
@@ -1583,13 +1585,19 @@ impl Store {
                 if let (Ok(number), Some(title)) = (number.parse(), pr["title"].as_str()) {
                     titles.insert(number, title.to_string());
                 }
+                if let Some(url) = pr["url"].as_str() {
+                    known_url = url.to_string();
+                }
             }
         }
         let (items, data) = build_report(input, &items, delivery, &titles, now_seconds());
         save(&path, &items).map_err(|error| format!("report: {}: {error}", path.display()))?;
         let (hour, minute, _) = local_time(now_seconds());
         let time = format!("{hour:02}:{minute:02}");
-        let text = render(role, &time, prs, &data);
+        // The state has no ended PR, but the links have it.
+        let link = data.links.iter().find(|link| link.number.is_some());
+        let forge = kind_of_url(link.map_or(&known_url, |link| &link.url)).unwrap_or_default();
+        let text = render(role, &time, prs, &data, forge);
         if let Err(error) = write_json(&self.dirs.rows(key), &data.rows) {
             self.log("", key, &format!("rows not written: {error}"));
         }
@@ -1667,9 +1675,10 @@ impl Store {
         }
         for watch in watches.iter().filter(|watch| watch.role == Role::Hub) {
             let own = self.forge_state(&format!("{}-own", watch.slug));
+            let forge = state_of(&watch.repo).map(|state| state.forge).unwrap_or_default();
             views.insert(
                 watch.key.clone(),
-                compose_hub(&watch.key, &watch.repo, &self.rows(&watch.key), &own),
+                compose_hub(&watch.key, &watch.repo, forge, &self.rows(&watch.key), &own),
             );
         }
         for watch in &watches {

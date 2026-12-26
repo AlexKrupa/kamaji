@@ -86,6 +86,10 @@ spice() { # spice <worktree> <jsonl>: the output of the fake git-spice in all wo
   git -C "$repo" update-ref refs/spice/data "$object"
 }
 
+change() { # change <number>: the `change` field of git-spice for a PR of the origin
+  printf '"change": {"id": "!%s", "url": "https://gitlab.example.com/%s/-/merge_requests/%s"}' "$1" "${origin%.git}" "$1"
+}
+
 commit() { # commit <folder> <file> <text>: writes the text to the file and commits it
   printf '%s\n' "$3" >"$1/$2" && git -C "$1" add "$2" && git -C "$1" commit -q -m "$3"
 }
@@ -103,7 +107,7 @@ open_branch() { # the branch `feature` in the worktree of the role branch, with 
   git -C "$repo" worktree add -q -b feature "$SAMPLE_ROOT/repo-branch"
   commit "$SAMPLE_ROOT/repo-branch" feature.txt "Add feature"
   spice "$SAMPLE_ROOT/repo-branch" '{"name": "main", "ups": [{"name": "feature"}]}
-{"name": "feature", "current": true, "down": {"name": "main"}, "change": {"id": "!5"}}'
+{"name": "feature", "current": true, "down": {"name": "main"}, '"$(change 5)"'}'
   (cd "$SAMPLE_ROOT/repo-branch" && "$kamaji" role mine)
 }
 

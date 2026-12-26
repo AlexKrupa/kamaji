@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::OnceLock;
 
+use kamaji::forge::project_of_url;
 use serde_json::{Value, json};
 use support::Checks;
 use support::daemon::{Kamaji, end, sleep, wait_for};
@@ -25,7 +26,7 @@ fn sidebar_lines(w: &Kamaji) -> Vec<Value> {
 }
 
 const STACK: &str = r#"{"name":"main","ups":[{"name":"a"}]}
-{"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"u"}}
+{"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/12"}}
 {"name":"b","current":true,"down":{"name":"a"}}
 "#;
 
@@ -115,6 +116,23 @@ fn local_state_follows_git_spice() {
     ] {
         local_state().assert(name);
     }
+}
+
+#[test]
+fn a_change_of_another_project_gives_no_pr() {
+    let w = Kamaji::new();
+    let wt = stacked_worktree(&w);
+    let fork = STACK.replace("group/sub/app", "group/app");
+    w.env.fake_spice(&wt, &fork);
+
+    let follow = w.follower(&w.env.dir);
+    w.client_in(&wt, &["status"]);
+    let found = wait_for(5, || !w.worktree_state(&wt).is_null());
+
+    let state = w.worktree_state(&wt);
+    assert!(found, "{}", w.log());
+    assert_eq!((&state["stack"], &state["prs"]), (&json!(["a", "b"]), &json!([])));
+    end(follow);
 }
 
 fn path_without_spice(w: &Kamaji) -> String {
@@ -509,8 +527,8 @@ fn commit_f(w: &Kamaji, folder: &Path, text: &str) {
 }
 
 const LOWER_AND_UPPER: &str = r#"{"name":"main","ups":[{"name":"lower"}]}
-{"name":"lower","down":{"name":"main"},"ups":[{"name":"upper"}],"change":{"id":"!12","url":"u"}}
-{"name":"upper","current":true,"down":{"name":"lower"},"change":{"id":"!13","url":"u"}}
+{"name":"lower","down":{"name":"main"},"ups":[{"name":"upper"}],"change":{"id":"!12","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/12"}}
+{"name":"upper","current":true,"down":{"name":"lower"},"change":{"id":"!13","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/13"}}
 "#;
 
 #[test]
@@ -521,6 +539,8 @@ fn merged_lower_branch_leaves_the_conflict_test() {
     commit_f(&w, &pusher, "1\n2\n3\n4\n5\n");
     w.env.git(&pusher, &["push", "-q", "origin", "main"]);
     w.env.git(&work, &["pull", "-q"]);
+    let project = project_of_url(w.env.dir.join("origin.git").to_str().unwrap());
+    let spice = LOWER_AND_UPPER.replace("group/sub/app", &project);
     let wt = w.env.dir.join("wt");
     w.env
         .git(&work, &["worktree", "add", "-q", "-b", "lower", wt.to_str().unwrap()]);
@@ -528,7 +548,7 @@ fn merged_lower_branch_leaves_the_conflict_test() {
     w.env.git(&wt, &["switch", "-q", "-c", "upper"]);
     commit_f(&w, &wt, "1\nB\n3\n4\nE\n");
     w.env.git(&work, &["update-ref", "refs/spice/data", "HEAD"]);
-    w.env.fake_spice(&wt, LOWER_AND_UPPER);
+    w.env.fake_spice(&wt, &spice);
     commit_f(&w, &pusher, "A\n2\n3\n4\n5\n");
     commit_f(&w, &pusher, "A\nB\n3\n4\n5\n");
     w.env.git(&pusher, &["push", "-q", "origin", "main"]);
@@ -626,16 +646,16 @@ fn checks_of_a_worktree_stop_after_merge() {
 }
 
 /// Branches 1-2-3-4-5, and 3a on top of 3. 3a has PR 6.
-const FORK: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
-{"name":"3a","down":{"name":"3"},"change":{"id":"!6"}}
-{"name":"4","down":{"name":"3"},"ups":[{"name":"5"}],"change":{"id":"!4"}}
+const FORK: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/5"}}
+{"name":"3a","down":{"name":"3"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
+{"name":"4","down":{"name":"3"},"ups":[{"name":"5"}],"change":{"id":"!4","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/4"}}
 {"name":"main","ups":[{"name":"1"}]}
-{"name":"3","down":{"name":"2"},"ups":[{"name":"4"},{"name":"3a"}],"change":{"id":"!3"}}
-{"name":"2","down":{"name":"1"},"ups":[{"name":"3"}],"change":{"id":"!2"}}
-{"name":"1","down":{"name":"main"},"ups":[{"name":"2"}],"change":{"id":"!1"}}
+{"name":"3","down":{"name":"2"},"ups":[{"name":"4"},{"name":"3a"}],"change":{"id":"!3","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/3"}}
+{"name":"2","down":{"name":"1"},"ups":[{"name":"3"}],"change":{"id":"!2","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/2"}}
+{"name":"1","down":{"name":"main"},"ups":[{"name":"2"}],"change":{"id":"!1","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/1"}}
 "#;
 
-const FORK_AFTER_SYNC: &str = r#"{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+const FORK_AFTER_SYNC: &str = r#"{"name":"3a","down":{"name":"main"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
 {"name":"main","ups":[{"name":"3a"}]}
 "#;
 
@@ -646,9 +666,9 @@ fn merged(number: u64, branch: &str) -> String {
     .to_string()
 }
 
-const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
-{"name":"4","down":{"name":"main"},"ups":[{"name":"5"}],"change":{"id":"!4"}}
-{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/5"}}
+{"name":"4","down":{"name":"main"},"ups":[{"name":"5"}],"change":{"id":"!4","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/4"}}
+{"name":"3a","down":{"name":"main"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
 {"name":"main","ups":[{"name":"4"},{"name":"3a"}]}
 "#;
 
@@ -902,8 +922,8 @@ fn no_live_hub_no_routing() {
 }
 
 const TWO_PRS: &str = r#"{"name":"main","ups":[{"name":"a"}]}
-{"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"u"}}
-{"name":"b","current":true,"down":{"name":"a"},"change":{"id":"!13","url":"u"}}
+{"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/12"}}
+{"name":"b","current":true,"down":{"name":"a"},"change":{"id":"!13","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/13"}}
 "#;
 
 fn pushed(number: u64) -> String {
@@ -1007,8 +1027,13 @@ fn worktree_whose_prs_go_away_loses_their_status() {
     w.client_in(&wt, &["status"]);
     let found = wait_for(10, || !w.worktree_state(&wt)["status"].is_null());
 
-    w.env
-        .fake_spice(&wt, &STACK.replace(r#","change":{"id":"!12","url":"u"}"#, ""));
+    w.env.fake_spice(
+        &wt,
+        &STACK.replace(
+            r#","change":{"id":"!12","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/12"}"#,
+            "",
+        ),
+    );
     w.env.commit(&w.env.repo, "two");
     w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
     let gone = wait_for(10, || w.worktree_state(&wt)["status"].is_null());
@@ -1468,10 +1493,10 @@ fn a_hub_with_no_supported_forge_stays_live_and_gets_the_trunk_with_no_forge_cal
 }
 
 #[test]
-fn a_repo_on_github_gets_no_glab_call() {
+fn a_repo_on_github_enterprise_gets_no_glab_call() {
     let mut w = Kamaji::with_gitlab_forge();
     w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
-    let url = "git@github.com:me/app.git";
+    let url = "https://github.example.com/me/app.git";
     w.env.git(&w.env.repo, &["remote", "set-url", "origin", url]);
     let wt = review_worktree(&w, "b");
     let follow = w.follower(&w.env.dir);
@@ -1481,7 +1506,8 @@ fn a_repo_on_github_gets_no_glab_call() {
     w.managed_rounds(3);
 
     assert_eq!(w.env.calls(), "");
-    assert_eq!(w.log_count("no supported forge (github.com): git only"), 1);
+    let line = "no supported forge (github.example.com): git only";
+    assert_eq!(w.log_count(line), 1);
     end(follow);
 }
 

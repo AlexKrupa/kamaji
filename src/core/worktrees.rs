@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Watch};
+use crate::forge::kind::ForgeKind;
 use crate::forge::state::{OwnPr, WorktreeStatus};
 use crate::key::review_key;
 use crate::view::StoredArtifact;
@@ -32,6 +33,8 @@ pub struct WorktreeState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parents: BTreeMap<String, String>,
     pub prs: Vec<u64>,
+    #[serde(default)]
+    pub forge: ForgeKind,
     #[serde(default)]
     pub branch_prs: BTreeMap<String, u64>,
     #[serde(default)]
@@ -294,6 +297,7 @@ impl WorktreeState {
                 .filter_map(|branch| Some((branch.name.clone(), branch.down.clone().filter(in_stack)?)))
                 .collect(),
             prs: stack.clone().filter_map(|branch| branch.pr).collect(),
+            forge: ForgeKind::default(),
             branch_prs: stack
                 .filter_map(|branch| Some((branch.name.clone(), branch.pr?)))
                 .collect(),
@@ -468,6 +472,7 @@ impl WorktreeState {
     /// works.
     pub fn set_local(&mut self, read: WorktreeState, trunk: Option<&str>) {
         self.repo = read.repo;
+        self.forge = read.forge;
         self.branch = read.branch;
         // A PR that ended during the git calls makes the next local round test again.
         self.key = match self.ended_branches == read.ended_branches {
@@ -598,7 +603,7 @@ struct Named {
 
 #[derive(Deserialize)]
 struct Change {
-    id: String,
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -610,14 +615,16 @@ struct SpiceLine {
     change: Option<Change>,
 }
 
-pub fn parse_spice_log(text: &str) -> Vec<SpiceBranch> {
+/// The PR of a change has its number from `pr_of_url`, because git-spice can also have changes of
+/// another project.
+pub fn parse_spice_log(text: &str, pr_of_url: &dyn Fn(&str) -> Option<u64>) -> Vec<SpiceBranch> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<SpiceLine>(line).ok())
         .map(|line| SpiceBranch {
             name: line.name,
             down: line.down.map(|down| down.name),
             ups: line.ups.into_iter().map(|up| up.name).collect(),
-            pr: line.change.and_then(|change| change.id.strip_prefix('!')?.parse().ok()),
+            pr: line.change.and_then(|change| pr_of_url(&change.url)),
         })
         .collect()
 }
@@ -719,6 +726,11 @@ pub fn conflict_tests(
         tip: tip.to_string(),
     }));
     tests
+}
+
+#[cfg(test)]
+pub(crate) fn spice_branches(text: &str) -> Vec<SpiceBranch> {
+    parse_spice_log(text, &|url| ForgeKind::Gitlab.pr_of_url(url, "group/sub/app"))
 }
 
 #[cfg(test)]
@@ -916,7 +928,7 @@ mod tests {
     #[test]
     fn a_pr_in_the_stacks_of_two_worktrees_goes_to_the_worktree_that_has_its_branch() {
         let in_worktree = |path: &str, branch: Option<&str>| {
-            let stack = stack_trees(&parse_spice_log(FORK_AFTER_LOWER_MERGE), &strings(&["5", "3a"]));
+            let stack = stack_trees(&spice_branches(FORK_AFTER_LOWER_MERGE), &strings(&["5", "3a"]));
             WorktreeState::new(path.into(), "/r".into(), branch.map(str::to_string), "k".into(), &stack)
         };
         let prs = |worktrees: &[WorktreeState], watches: &[Watch]| {
@@ -941,7 +953,7 @@ mod tests {
 
     #[test]
     fn a_new_pr_of_the_branch_of_an_ended_pr_keeps_the_branch_open() {
-        let stack = stack_trees(&parse_spice_log(FORK_AFTER_LOWER_MERGE), &strings(&["3a"]));
+        let stack = stack_trees(&spice_branches(FORK_AFTER_LOWER_MERGE), &strings(&["3a"]));
         let mut state = WorktreeState::new("/w".into(), "/r".into(), None, "k".into(), &stack);
         state.start_work(Some("3a".into()), None, 1);
         state.ended_branches = strings(&["3a"]);
@@ -1077,13 +1089,13 @@ mod tests {
     }
 
     const STACK: &str = r#"{"name":"main","ups":[{"name":"a"}]}
-{"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"u"}}
+{"name":"a","down":{"name":"main"},"ups":[{"name":"b"}],"change":{"id":"!12","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/12"}}
 {"name":"b","current":true,"down":{"name":"a"}}
 "#;
 
     #[test]
     fn parse_spice_log_reads_stack_and_change() {
-        let branches = parse_spice_log(STACK);
+        let branches = spice_branches(STACK);
 
         assert_eq!(top_branches(&branches), ["b"]);
         let prs: Vec<Option<u64>> = branches.iter().map(|branch| branch.pr).collect();
@@ -1093,7 +1105,7 @@ mod tests {
 
     #[test]
     fn parse_spice_log_with_one_branch_has_one_top_branch() {
-        let branches = parse_spice_log(
+        let branches = spice_branches(
             "{\"name\":\"main\",\"ups\":[{\"name\":\"a\"}]}\n{\"name\":\"a\",\"current\":true,\"down\":{\"name\":\"main\"}}\n",
         );
 
@@ -1109,7 +1121,7 @@ mod tests {
 
     #[test]
     fn conflict_tests_start_above_the_highest_ended_branch() {
-        let branches = parse_spice_log(STACK);
+        let branches = spice_branches(STACK);
 
         assert_eq!(
             conflict_tests(Some("b"), "main", &branches, &[]),
@@ -1123,7 +1135,7 @@ mod tests {
 
     #[test]
     fn conflict_tests_end_at_the_highest_open_branch() {
-        let branches = parse_spice_log(STACK);
+        let branches = spice_branches(STACK);
 
         assert_eq!(
             conflict_tests(Some("b"), "main", &branches, &["b".to_string()]),
@@ -1159,7 +1171,7 @@ mod tests {
 {"name":"main","ups":[{"name":"a"},{"name":"b"}]}
 "#;
 
-        let stack = stack_trees(&parse_spice_log(log), &strings(&["a"]));
+        let stack = stack_trees(&spice_branches(log), &strings(&["a"]));
 
         assert_eq!(names(&stack), ["a"]);
         assert_eq!(top_branches(&stack), ["a"]);
@@ -1175,7 +1187,7 @@ mod tests {
 "#;
 
         assert_eq!(
-            names(&stack_trees(&parse_spice_log(log), &strings(&["b"]))),
+            names(&stack_trees(&spice_branches(log), &strings(&["b"]))),
             ["a", "b", "c"]
         );
     }
@@ -1192,15 +1204,15 @@ mod tests {
 "#;
 
     /// The fork after the merge of 1-3 and a sync.
-    const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
-{"name":"4","down":{"name":"main"},"ups":[{"name":"5"}],"change":{"id":"!4"}}
-{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+    const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/5"}}
+{"name":"4","down":{"name":"main"},"ups":[{"name":"5"}],"change":{"id":"!4","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/4"}}
+{"name":"3a","down":{"name":"main"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
 {"name":"main","ups":[{"name":"4"},{"name":"3a"}]}
 "#;
 
     #[test]
     fn stack_trees_have_both_sides_of_a_fork_from_each_branch() {
-        let branches = parse_spice_log(FORK);
+        let branches = spice_branches(FORK);
 
         for name in ["1", "3", "3a", "5"] {
             let stack = stack_trees(&branches, &strings(&[name]));
@@ -1216,7 +1228,7 @@ mod tests {
     #[test]
     fn a_new_branch_goes_to_the_work_of_its_parent_in_a_fork() {
         let log = format!("{FORK}{}\n", r#"{"name":"3b","down":{"name":"3a"}}"#);
-        let stack = stack_trees(&parse_spice_log(&log), &strings(&["5"]));
+        let stack = stack_trees(&spice_branches(&log), &strings(&["5"]));
         let read = WorktreeState::new("/w".into(), "/r".into(), Some("5".into()), "k".into(), &stack);
         let mut state = worktree("/w", &[], &[]);
         state.start_work(Some("1".into()), None, 1);
@@ -1275,7 +1287,7 @@ mod tests {
         let mut state = worktree("/w", &[], &[]);
         state.start_work(Some("3a".into()), None, 1);
         state.start_work(None, None, 2);
-        let stack = stack_trees(&parse_spice_log(FORK_AFTER_LOWER_MERGE), &strings(&["loose", "3a"]));
+        let stack = stack_trees(&spice_branches(FORK_AFTER_LOWER_MERGE), &strings(&["loose", "3a"]));
         let read = WorktreeState::new("/w".into(), "/r".into(), Some("loose".into()), "k".into(), &stack);
 
         state.set_local(read, Some("main"));
@@ -1318,7 +1330,7 @@ mod tests {
             "/r".into(),
             Some("main".into()),
             "k".into(),
-            &stack_trees(&parse_spice_log(STACK), &strings(&["main"])),
+            &stack_trees(&spice_branches(STACK), &strings(&["main"])),
         );
 
         assert_eq!((state.stack, state.prs), (Vec::<String>::new(), Vec::<u64>::new()));
@@ -1331,7 +1343,7 @@ mod tests {
             "/r".into(),
             Some("b".into()),
             "k".into(),
-            &stack_trees(&parse_spice_log(STACK), &strings(&["b"])),
+            &stack_trees(&spice_branches(STACK), &strings(&["b"])),
         );
 
         assert_eq!(
@@ -1345,7 +1357,7 @@ mod tests {
     fn parse_spice_log_skips_bad_lines() {
         let text = format!("not json\n{STACK}");
 
-        let names: Vec<String> = parse_spice_log(&text).into_iter().map(|branch| branch.name).collect();
+        let names: Vec<String> = spice_branches(&text).into_iter().map(|branch| branch.name).collect();
 
         assert_eq!(names, ["main", "a", "b"]);
     }

@@ -13,7 +13,7 @@ const NO_PR: &str = r#"{"name":"main","ups":[{"name":"b"}]}
 "#;
 
 const PR_12: &str = r#"{"name":"main","ups":[{"name":"b"}]}
-{"name":"b","current":true,"down":{"name":"main"},"change":{"id":"!12","url":"u"}}
+{"name":"b","current":true,"down":{"name":"main"},"change":{"id":"!12","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/12"}}
 "#;
 
 /// A linked worktree on branch `b` with the role `mine` and a work, as `work-start.sh` makes it.

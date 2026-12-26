@@ -32,13 +32,20 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
     } = retry;
     let name = job.name.clone();
     let count_key = format!("{ci}:{name}");
+    let forge = match daemon.forges.of(&target.repo) {
+        Ok(forge) => forge,
+        Err(reason) => {
+            let text = format!("{branch}: job {name}: no supported forge ({reason})");
+            return add_row(&daemon, &target, text, &url).await;
+        }
+    };
     loop {
         let count = daemon.lock().await.store.retry_count(&target.slug, &count_key);
         if count >= 2 {
             let text = format!("{branch}: job {name} failed 3 times (runner failure), stopped");
             return add_row(&daemon, &target, text, &url).await;
         }
-        let new = match daemon.forge.retry_job(target.repo.clone(), job.id).await {
+        let new = match forge.retry_job(target.repo.clone(), job.id).await {
             Ok(new) => new,
             Err(error) => {
                 return add_row(
@@ -66,7 +73,7 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             interval: daemon.retry_interval,
             timeout: daemon.retry_timeout,
         };
-        let status = match wait(&*daemon.forge, &target.repo, &new, times, &context).await {
+        let status = match wait(&*forge, &target.repo, &new, times, &context).await {
             WaitEnd::Finished(status) => status,
             WaitEnd::Timeout(_) => {
                 return add_row(
@@ -187,6 +194,7 @@ mod tests {
     use crate::core::role::Role;
     use crate::core::watches::{HubMode, Watch};
     use crate::daemon::store::Store;
+    use crate::forge::Forges;
     use crate::forge::ci::FailureClass;
     use crate::forge::fake::FakeForge;
     use crate::paths::StateDirs;
@@ -208,10 +216,13 @@ mod tests {
             std::fs::create_dir_all(&fake).unwrap();
             let mut daemon = Daemon::new(
                 store,
-                Box::new(FakeForge {
-                    dir: fake.clone(),
-                    forge_dir: base.join("kamaji/forge"),
-                }),
+                Forges::with_fake(
+                    FakeForge {
+                        dir: fake.clone(),
+                        forge_dir: base.join("kamaji/forge"),
+                    },
+                    &dirs,
+                ),
                 Box::new(FakeWorkspaces { dir: fake }),
                 crate::cable::Cables::new(dirs).0,
             );

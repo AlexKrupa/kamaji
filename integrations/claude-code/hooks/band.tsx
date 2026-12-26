@@ -313,8 +313,9 @@ export const register: Register = on => {
         </Text>,
       )
     }
+    const prText = (number: number) => `${view.forge === 'github' ? '#' : '!'}${number}`
     const endedLine = (key: string, branch: Branch) => {
-      const text = [branch.ended, branch.title, ...(branch.number === null ? [] : [`!${branch.number}`])].join(' ')
+      const text = [branch.ended, branch.title, ...(branch.number === null ? [] : [prText(branch.number)])].join(' ')
       const url = branch.artifacts.find(artifact => artifact.kind === 'PR')?.target
       return line(
         key,
@@ -327,7 +328,7 @@ export const register: Register = on => {
       if (branch.ended !== null) {
         return endedLine(`branch-${index}`, branch)
       }
-      const meta = [...(branch.number === null ? [] : [`!${branch.number}`]), ...branch.pr_status]
+      const meta = [...(branch.number === null ? [] : [prText(branch.number)]), ...branch.pr_status]
       return (
         <Box key={`branch-${index}`} flexDirection="column">
           <Text wrap="wrap">

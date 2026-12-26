@@ -55,7 +55,7 @@ fn write_work(w: &Kamaji, work: Value) {
 
 /// Branch `b` has the PR of the `ev` events, and branch `c` above it has no PR.
 const STACK: &str = r#"{"name":"main","ups":[{"name":"b"}]}
-{"name":"b","down":{"name":"main"},"ups":[{"name":"c"}],"change":{"id":"!5","url":"u"}}
+{"name":"b","down":{"name":"main"},"ups":[{"name":"c"}],"change":{"id":"!5","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/5"}}
 {"name":"c","current":true,"down":{"name":"b"}}
 "#;
 

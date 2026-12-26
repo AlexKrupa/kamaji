@@ -11,6 +11,7 @@ use crate::core::phase::Phase;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
 use crate::forge::ci::CiStatus;
 use crate::forge::event::EventKind;
+use crate::forge::kind::ForgeKind;
 use crate::forge::state::{MergeStatus, PrStage, PrState, PrsState};
 use crate::report::{Row, RowSection, sentence, without_anchor};
 
@@ -22,6 +23,8 @@ pub struct View {
     /// The path is the main worktree of the repo.
     #[serde(default)]
     pub main: bool,
+    #[serde(default)]
+    pub forge: ForgeKind,
     /// `None` with no watch.
     #[serde(default)]
     pub session: Option<String>,
@@ -106,6 +109,7 @@ fn ticket_text(ticket: &Ticket) -> String {
 pub fn view_text(view: &View) -> String {
     let artifact_line = |artifact: &Artifact| format!("  {}  {}", artifact.kind, artifact.target);
     let one_work = view.works.len() == 1;
+    let prefix = view.forge.pr_prefix();
     let mut lines: Vec<String> = view.ticket.iter().map(ticket_text).collect();
     let stack = (view.stack_count > 1).then(|| format!("stack of {}", view.stack_count));
     let phase = view
@@ -129,7 +133,10 @@ pub fn view_text(view: &View) -> String {
         lines.extend(work.artifacts.iter().map(artifact_line));
         for branch in &work.branches {
             if let Some(ended) = &branch.ended {
-                let number = branch.number.map(|number| format!(" !{number}")).unwrap_or_default();
+                let number = branch
+                    .number
+                    .map(|number| format!(" {prefix}{number}"))
+                    .unwrap_or_default();
                 lines.push(format!("  PR  {ended} {}{number}", branch.title));
                 continue;
             }
@@ -140,7 +147,7 @@ pub fn view_text(view: &View) -> String {
             let parts: Vec<String> = [title]
                 .into_iter()
                 .chain(branch.ticket.iter().map(ticket_text))
-                .chain(branch.number.map(|number| format!("!{number}")))
+                .chain(branch.number.map(|number| format!("{prefix}{number}")))
                 .chain(branch.pr_status.iter().cloned())
                 .collect();
             lines.push(format!("  {}", parts.join(" · ")));
@@ -244,7 +251,10 @@ pub fn compose(
             .or_else(|| ended_watch.and_then(|ended| ended.title.clone()))
             .or_else(|| name.and_then(|name| drafts.get(name).cloned()))
             .or_else(|| name.map(str::to_string))
-            .or_else(|| branch.number.map(|number| format!("!{number}")))
+            .or_else(|| {
+                let number = branch.number?;
+                Some(format!("{}{number}", worktree.forge.pr_prefix()))
+            })
             .unwrap_or_default();
         branch.ended = ended_watch
             .map(|ended| ended.state.clone())
@@ -292,6 +302,7 @@ pub fn compose(
         path: worktree.path.clone(),
         hub: false,
         main: worktree.path == worktree.repo,
+        forge: worktree.forge,
         session: None,
         ticket,
         stack_count: open_stack.len(),
@@ -426,7 +437,7 @@ fn empty_work(id: u64, phase: Option<String>) -> ViewWork {
 
 /// One branch for each PR and for each CI run of the trunk, in the order of their first row.
 /// Only a PR of the user has a status.
-pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View {
+pub fn compose_hub(key: &str, path: &Path, forge: ForgeKind, rows: &[Row], own: &PrsState) -> View {
     let mut branches: Vec<Branch> = Vec::new();
     for row in rows {
         let trunk = match (row.number, &row.event) {
@@ -453,7 +464,7 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
                     .clone()
                     .or_else(|| pr.and_then(|pr| pr.title.clone()))
                     .or_else(|| trunk.clone())
-                    .or_else(|| row.number.map(|number| format!("!{number}")))
+                    .or_else(|| row.number.map(|number| format!("{}{number}", forge.pr_prefix())))
                     .unwrap_or_else(|| OTHER.to_string());
                 branches.push(Branch {
                     name: trunk,
@@ -479,6 +490,7 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
         path: path.to_path_buf(),
         hub: true,
         main: true,
+        forge,
         session: None,
         ticket: None,
         stack_count: 0,
@@ -1318,6 +1330,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_of_github_has_a_hash_before_its_number() {
+        let worktree = WorktreeState {
+            forge: ForgeKind::Github,
+            ..worktree(&["a", "b"], &[("a", 7)])
+        };
+
+        let view = compose("app", &worktree, &[], &PrsState::default(), &[], &no_drafts(), None);
+
+        assert_eq!(view_text(&view), "stack of 2\n  1 a · #7\n  2 b\n");
+    }
+
+    #[test]
     fn status_parts_lists_the_parts() {
         let open = PrState {
             draft: Some(true),
@@ -1377,7 +1401,13 @@ mod tests {
             failed,
         ];
 
-        let view = compose_hub("app-hub", Path::new("/r"), &rows, &PrsState::default());
+        let view = compose_hub(
+            "app-hub",
+            Path::new("/r"),
+            ForgeKind::Gitlab,
+            &rows,
+            &PrsState::default(),
+        );
 
         assert!(view.hub);
         assert_eq!((view.works.len(), view.ticket.is_none()), (1, true));

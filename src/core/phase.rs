@@ -261,7 +261,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::core::watches::HubMode;
-    use crate::core::worktrees::{EndedWatch, parse_spice_log, stack_branches, stack_ended, stack_trees};
+    use crate::core::worktrees::{EndedWatch, spice_branches, stack_branches, stack_ended, stack_trees};
 
     fn workflow(name: &str) -> Option<Phase> {
         Some(Phase::Workflow(name.to_string()))
@@ -748,21 +748,21 @@ mod tests {
     }
 
     /// Branches 1-2-3-4-5, and 3a on top of 3. PRs 1-5 merged, and 3a has PR 6.
-    const FORK: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
-{"name":"4","down":{"name":"3"},"change":{"id":"!4"}}
-{"name":"3a","down":{"name":"3"},"change":{"id":"!6"}}
-{"name":"3","down":{"name":"2"},"change":{"id":"!3"}}
-{"name":"2","down":{"name":"1"},"change":{"id":"!2"}}
-{"name":"1","down":{"name":"main"},"change":{"id":"!1"}}
+    const FORK: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/5"}}
+{"name":"4","down":{"name":"3"},"change":{"id":"!4","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/4"}}
+{"name":"3a","down":{"name":"3"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
+{"name":"3","down":{"name":"2"},"change":{"id":"!3","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/3"}}
+{"name":"2","down":{"name":"1"},"change":{"id":"!2","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/2"}}
+{"name":"1","down":{"name":"main"},"change":{"id":"!1","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/1"}}
 {"name":"main"}
 "#;
     /// The fork after the merge of 1-3 and a sync.
-    const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5"}}
-{"name":"4","down":{"name":"main"},"change":{"id":"!4"}}
-{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+    const FORK_AFTER_LOWER_MERGE: &str = r#"{"name":"5","down":{"name":"4"},"change":{"id":"!5","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/5"}}
+{"name":"4","down":{"name":"main"},"change":{"id":"!4","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/4"}}
+{"name":"3a","down":{"name":"main"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
 {"name":"main"}
 "#;
-    const FORK_AFTER_SYNC: &str = r#"{"name":"3a","down":{"name":"main"},"change":{"id":"!6"}}
+    const FORK_AFTER_SYNC: &str = r#"{"name":"3a","down":{"name":"main"},"change":{"id":"!6","url":"https://gitlab.example.com/group/sub/app/-/merge_requests/6"}}
 {"name":"main"}
 "#;
 
@@ -779,7 +779,7 @@ mod tests {
     }
 
     fn local_read(log: &str, branch: Option<&str>, names: &[String]) -> WorktreeState {
-        let stack = stack_trees(&parse_spice_log(log), names);
+        let stack = stack_trees(&spice_branches(log), names);
         WorktreeState::new(
             "/r/a".into(),
             "/r".into(),

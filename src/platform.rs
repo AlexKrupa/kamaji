@@ -39,7 +39,7 @@ async fn answers(host: &str) -> bool {
 }
 
 /// The timeout is for a `Match exec` command of the SSH config that does not end.
-async fn ssh_hostname(host: &str) -> Option<String> {
+pub(crate) async fn ssh_hostname(host: &str) -> Option<String> {
     let mut command = tokio::process::Command::new("ssh");
     command.args(["-G", host]);
     let output = output_of(command, Duration::from_secs(5)).await.ok()??;

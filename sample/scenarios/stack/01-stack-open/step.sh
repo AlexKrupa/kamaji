@@ -3,7 +3,7 @@ commit "$SAMPLE_ROOT/repo-stack" a.txt "Add part A"
 git -C "$SAMPLE_ROOT/repo-stack" switch -q -c feature-b
 commit "$SAMPLE_ROOT/repo-stack" b.txt "Add part B"
 spice "$SAMPLE_ROOT/repo-stack" '{"name": "main", "ups": [{"name": "feature-a"}]}
-{"name": "feature-a", "down": {"name": "main"}, "ups": [{"name": "feature-b"}], "change": {"id": "!3"}}
-{"name": "feature-b", "current": true, "down": {"name": "feature-a"}, "change": {"id": "!4"}}'
+{"name": "feature-a", "down": {"name": "main"}, "ups": [{"name": "feature-b"}], '"$(change 3)"'}
+{"name": "feature-b", "current": true, "down": {"name": "feature-a"}, '"$(change 4)"'}'
 (cd "$SAMPLE_ROOT/repo-stack" && "$kamaji" role mine)
 agent start stack

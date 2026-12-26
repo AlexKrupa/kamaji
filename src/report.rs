@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::core::items::{Item, Items, Owner, RowEvent, is_pull_item};
 use crate::core::role::Role;
 use crate::forge::event::{Event, EventKind, TodoReason};
+use crate::forge::kind::ForgeKind;
 use crate::platform::local_time;
 
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
@@ -477,7 +478,8 @@ fn work_table(rows: &[&Row]) -> Vec<String> {
     table(&["#", "Section", "What happened", "Proposal or result"], &cells)
 }
 
-pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String {
+pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData, forge: ForgeKind) -> String {
+    let prefix = forge.pr_prefix();
     let mut lines = vec![time.to_string()];
     match role {
         Role::Hub => {
@@ -505,7 +507,7 @@ pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String 
             lines.push(String::new());
             for link in &data.links {
                 lines.push(match link.number {
-                    Some(number) => format!("- {} (!{number}) {}", title_text(&link.title), link.url),
+                    Some(number) => format!("- {} ({prefix}{number}) {}", title_text(&link.title), link.url),
                     None => format!("- {} {}", title_text(&link.title), link.url),
                 });
             }
@@ -526,7 +528,7 @@ pub fn render(role: Role, time: &str, prs: &[u64], data: &ReportData) -> String 
                     .filter(|url| !url.is_empty())
                     .map(|url| format!(" {url}"))
                     .unwrap_or_default();
-                lines.push(format!("{} (!{number}){url}", title_text(&pr.title)));
+                lines.push(format!("{} ({prefix}{number}){url}", title_text(&pr.title)));
                 if !pr_rows.is_empty() {
                     lines.push(String::new());
                     lines.extend(work_table(&pr_rows));
@@ -659,7 +661,7 @@ mod tests {
             200,
         );
         assert_eq!(
-            render(Role::Hub, "10:00", &[], &data),
+            render(Role::Hub, "10:00", &[], &data, ForgeKind::Gitlab),
             format!(
                 "10:00
 
@@ -686,7 +688,7 @@ mod tests {
         let titles = BTreeMap::from([(5, "Add foo".to_string()), (6, "Add bar".to_string())]);
         let (_, data) = build_report(&input("{}"), &Items::default(), &delivery, &titles, 200);
         assert_eq!(
-            render(Role::Mine, "10:00", &[5, 6], &data),
+            render(Role::Mine, "10:00", &[5, 6], &data, ForgeKind::Gitlab),
             "10:00
 
 Add foo (!5) u
@@ -709,10 +711,10 @@ Add bar (!6)"
         let (_, data) = build_report(&input("{}"), &Items::default(), &delivery, &titles, 200);
 
         assert_eq!(
-            render(Role::Mine, "10:00", &[], &data),
-            render(Role::Mine, "10:00", &[5, 10], &data)
+            render(Role::Mine, "10:00", &[], &data, ForgeKind::Gitlab),
+            render(Role::Mine, "10:00", &[5, 10], &data, ForgeKind::Gitlab)
         );
-        assert_ne!(render(Role::Mine, "10:00", &[], &data), "10:00");
+        assert_ne!(render(Role::Mine, "10:00", &[], &data, ForgeKind::Gitlab), "10:00");
     }
 
     #[test]

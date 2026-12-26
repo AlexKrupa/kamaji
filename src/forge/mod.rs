@@ -40,7 +40,7 @@
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
 //!
-//! The `mine` role (--pr, one for each PR, `!` prefix allowed) watches the PRs of a worktree.
+//! The `mine` role (--pr, one for each PR, a `!` or `#` prefix allowed) watches the PRs of a worktree.
 //! The `theirs` role (--review and one --pr) watches one PR for its reviewer. The two roles give
 //! the same events. The daemon keeps the events of each role: see `src/core/filter.rs`. Events:
 //!   kind                     when                                       except
@@ -107,6 +107,7 @@ pub mod failure;
 pub mod fake;
 pub mod gitlab;
 pub mod hub;
+pub mod kind;
 pub mod prs;
 pub mod state;
 
@@ -116,6 +117,7 @@ use std::sync::Arc;
 use self::ci::FailureClass;
 use self::event::Event;
 use self::gitlab::Gitlab;
+use self::kind::{ForgeKind, kind_of_repo};
 use crate::core::role::Role;
 use crate::key::{digits, watch_key};
 use crate::paths::StateDirs;
@@ -181,7 +183,7 @@ impl CheckArgs {
 
 pub fn pr_number(arg: Option<String>) -> Option<u64> {
     let arg = arg?;
-    let number = arg.strip_prefix('!').unwrap_or(&arg);
+    let number = arg.strip_prefix(['!', '#']).unwrap_or(&arg);
     match digits(number) {
         true => number.parse().ok(),
         false => None,
@@ -292,9 +294,7 @@ impl JobState {
 }
 
 pub trait Forge: Send + Sync {
-    /// None if the forge can serve the repo, else the reason, for example the host of the remote.
-    /// It runs git.
-    fn unsupported(&self, repo: &Path) -> Option<String>;
+    fn kind(&self) -> ForgeKind;
 
     /// The text of an error is a line for stderr.
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_>;
@@ -308,15 +308,53 @@ pub trait Forge: Send + Sync {
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_>;
 }
 
-pub fn forge_of(dirs: &StateDirs) -> Box<dyn Forge> {
+pub struct Forges {
+    gitlab: Arc<dyn Forge>,
     #[cfg(feature = "test-support")]
-    if let Some(dir) = std::env::var_os("KAMAJI_FAKE_FORGE").filter(|value| !value.is_empty()) {
-        return Box::new(fake::FakeForge {
-            dir: dir.into(),
-            forge_dir: dirs.forge.clone(),
-        });
+    fake: Option<Arc<fake::FakeForge>>,
+}
+
+impl Forges {
+    pub fn new(dirs: &StateDirs) -> Forges {
+        Forges {
+            gitlab: Arc::new(Gitlab { dirs: dirs.clone() }),
+            #[cfg(feature = "test-support")]
+            fake: std::env::var_os("KAMAJI_FAKE_FORGE")
+                .filter(|value| !value.is_empty())
+                .map(|dir| fake::FakeForge {
+                    dir: dir.into(),
+                    forge_dir: dirs.forge.clone(),
+                })
+                .map(Arc::new),
+        }
     }
-    Box::new(Gitlab { dirs: dirs.clone() })
+
+    #[cfg(feature = "test-support")]
+    pub fn with_fake(fake: fake::FakeForge, dirs: &StateDirs) -> Forges {
+        Forges {
+            fake: Some(Arc::new(fake)),
+            ..Forges::new(dirs)
+        }
+    }
+
+    /// The error is the reason why no forge serves the repo, for example the host of the remote.
+    pub fn of(&self, repo: &Path) -> Result<Arc<dyn Forge>, String> {
+        #[cfg(feature = "test-support")]
+        if let Some(fake) = &self.fake {
+            return match fake.unsupported() {
+                Some(reason) => Err(reason),
+                None => Ok(fake.clone()),
+            };
+        }
+        match kind_of_repo(repo)? {
+            ForgeKind::Gitlab => Ok(self.gitlab.clone()),
+            ForgeKind::Github => Err("github.com".to_string()),
+        }
+    }
+}
+
+fn no_forge(reason: String) -> ForgeError {
+    ForgeError::Permanent(format!("no supported forge ({reason})"))
 }
 
 /// The summary of a forge round, for its checks. The checks of one PR wait for each other, so that
@@ -446,7 +484,9 @@ async fn debug_check(args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
         true => StateDirs::from_env(),
         false => StateDirs::from_base(&base),
     };
-    let forge = forge_of(&dirs);
+    let forge = Forges::new(&dirs)
+        .of(&repo)
+        .map_err(|reason| no_forge(reason).into_stderr_line())?;
     let prepared = async {
         let cache = debug_cache(&*forge, &args, &repo, &base).await?;
         if !saves_state() {
@@ -505,7 +545,8 @@ fn copy_state(args: &CheckArgs, repo: &Path, dirs: &StateDirs) -> Result<(), For
 async fn debug_lookup(repo: Option<PathBuf>, branch: String) -> Result<Option<u64>, ForgeError> {
     let current = std::env::current_dir().unwrap_or_default();
     let repo = repo.map_or(current.clone(), |repo| current.join(repo));
-    forge_of(&StateDirs::from_env()).lookup(repo, branch).await
+    let forge = Forges::new(&StateDirs::from_env()).of(&repo).map_err(no_forge)?;
+    forge.lookup(repo, branch).await
 }
 
 pub async fn main(args: Vec<String>) -> i32 {
@@ -612,8 +653,8 @@ mod tests {
     }
 
     #[test]
-    fn forge_args_strip_the_bang_prefix_of_pr() {
-        assert_eq!(parse(&["--pr", "!12"]).unwrap().prs, vec![12]);
+    fn forge_args_strip_the_prefix_of_each_forge_from_a_pr() {
+        assert_eq!(parse(&["--pr", "!12", "--pr", "#13"]).unwrap().prs, vec![12, 13]);
         assert_eq!(parse(&["--pr", "x"]).unwrap_err(), "--pr needs a PR number");
     }
 }

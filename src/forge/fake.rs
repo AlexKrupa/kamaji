@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::event::Event;
+use super::kind::ForgeKind;
 use super::{
     CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, Summary, SummaryArgs,
     SummaryFuture,
@@ -74,6 +75,10 @@ fn arguments(args: &CheckArgs) -> Vec<String> {
 }
 
 impl FakeForge {
+    pub fn unsupported(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.join("no-forge")).ok()
+    }
+
     fn log(&self, line: &str) {
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -145,8 +150,8 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    fn unsupported(&self, _repo: &Path) -> Option<String> {
-        std::fs::read_to_string(self.dir.join("no-forge")).ok()
+    fn kind(&self) -> ForgeKind {
+        ForgeKind::Gitlab
     }
 
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {

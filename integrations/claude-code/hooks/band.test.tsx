@@ -27,6 +27,7 @@ function stack(): View {
     path: '/r-wt',
     hub: false,
     main: false,
+    forge: 'gitlab',
     session: null,
     ticket: { id: 'APP-1', title: null, url: 'https://t/APP-1' },
     stack_count: 2,
@@ -128,6 +129,18 @@ test('draws_a_stack_view', async ($, on) => {
     expect(all).not.toContain('work 1')
     await ui.unmount()
   }
+})
+
+test('draws_a_hash_before_the_number_of_a_github_pr', async ($, on) => {
+  const clock = mock.clock(on)
+  follow(on, [line({ ...stack(), forge: 'github' })])
+  await start($, '/r-wt')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  expect((await texts(ui)).join('\n')).toContain('1 Extract repo · #410')
+  await ui.unmount()
 })
 
 test('draws_the_ticket_title_as_a_link', async ($, on) => {
