@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use kamaji::daemon::store::UPGRADE_TEXT;
 use serde_json::json;
 use support::Checks;
-use support::daemon::{Kamaji, alive, ev, is_daemon, norow, wait_for};
+use support::daemon::{Kamaji, alive, end, ev, is_daemon, norow, wait_for};
 
 fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
@@ -399,6 +399,110 @@ fn the_first_check_after_a_reset_sends_no_event() {
 #[test]
 fn a_kept_watch_gets_events_after_a_format_change() {
     format_change().assert("a kept watch gets events after a format change with no new watch command");
+}
+
+/// The state file of a worktree of an older format, with a value in `status` that no format has.
+fn old_worktree(w: &Kamaji, path: &Path, facts: serde_json::Value) {
+    let mut state = json!({
+        "version": 5, "path": path, "repo": w.env.repo.canonicalize().unwrap(), "branch": "b", "key": "old",
+        "stack": [], "prs": [7], "status": {"app": ["unknown"]},
+    });
+    state
+        .as_object_mut()
+        .unwrap()
+        .extend(facts.as_object().unwrap().clone());
+    let file = format!("worktrees/{}.json", support::hash12(path));
+    w.write_state(&file, &state.to_string());
+}
+
+#[test]
+fn a_format_change_keeps_the_worktree_facts_and_the_review_links_of_a_repo_with_no_watch() {
+    let w = Kamaji::new();
+    w.env.commit(&w.env.repo, "one");
+    let linked = w.env.dir.join("wt");
+    w.env.git(
+        &w.env.repo,
+        &["worktree", "add", "-q", "-b", "b", linked.to_str().unwrap()],
+    );
+    let (main, linked) = (w.env.repo.canonicalize().unwrap(), linked.canonicalize().unwrap());
+    let artifacts = json!([{"target": "/plans/a.md", "work": 3, "branch": "b"}]);
+    let work = json!({"id": 3, "started_at": 5, "branches": ["b"], "kind": "change", "phase": {"unknown": 1}});
+    let merged = json!({"id": 1, "started_at": 3, "branches": ["gone"], "kind": "change", "phase": "done"});
+    let report = json!({"id": 2, "started_at": 4, "branches": [], "kind": "question", "phase": "report"});
+    old_worktree(
+        &w,
+        &linked,
+        json!({
+            "role": "mine", "first_role": "bot", "works": [merged, report, work], "artifacts": artifacts,
+            "merged_branches": ["gone"], "stage": "stopped",
+        }),
+    );
+    let hub = json!({"session": "s1", "mode": "manual"});
+    old_worktree(
+        &w,
+        &main,
+        json!({"role": "hub", "first_role": 3, "works": [], "hub": hub}),
+    );
+    w.write_state("worktrees/list.json", "[]");
+    let reviews = json!([{"worktree": linked, "number": 20}]);
+    w.write_state("reviews.json", &json!({"version": 5, "reviews": reviews}).to_string());
+    std::fs::write(w.kamaji.join("format"), "5\n").unwrap();
+
+    let follow = w.follower(&w.env.dir);
+    wait_for(10, || w.log_count("local round end") > 0);
+    w.local_rounds(2);
+    end(follow);
+
+    assert_eq!(w.log_count("state reset: format 5 to 6"), 1, "{}", w.log());
+    let state = w.worktree_state(&linked);
+    let work = &state["works"][2];
+    assert_eq!(
+        (&state["role"], &state["first_role"], &work["kind"], &state["artifacts"]),
+        (&json!("mine"), &json!("bot"), &json!("change"), &artifacts),
+        "{state}"
+    );
+    assert_eq!(
+        (&state["merged_branches"], &state["stage"]),
+        (&json!(["gone"]), &json!("stopped")),
+        "{state}"
+    );
+    assert_eq!(
+        (&state["works"][0]["phase"], &state["works"][1]["phase"]),
+        (&json!("done"), &json!("report")),
+        "{state}"
+    );
+    assert!(work["phase"].is_string(), "the rounds compute the phase: {state}");
+    assert_eq!(state["prs"], json!([]), "the rounds compute the PRs");
+    let state = w.worktree_state(&main);
+    assert_eq!(
+        (&state["role"], &state["first_role"], &state["hub"]),
+        (&json!("hub"), &json!(null), &hub),
+        "{state}"
+    );
+    assert_eq!(support::read_json(&w.kamaji.join("reviews.json"))["reviews"], reviews);
+}
+
+#[test]
+fn a_hub_session_with_an_unreadable_watch_gets_the_upgrade_error_before_a_new_watch() {
+    let w = Kamaji::new();
+    old_state(&w, Some("5"));
+    std::fs::remove_file(w.kamaji.join("watches/app.json")).unwrap();
+    let main = w.env.repo.canonicalize().unwrap();
+    old_worktree(&w, &main, json!({"role": "hub", "hub": {"session": "s8"}}));
+    std::fs::write(w.kamaji.join("format"), "5\n").unwrap();
+    let wait = || {
+        let mut command = w.as_session(w.wait_command(), "s8", std::process::id());
+        command.args(["--dir", w.env.repo.to_str().unwrap()]);
+        w.run(command)
+    };
+
+    let first = wait();
+    let second = wait();
+
+    assert_eq!(first.code, 1, "{}", first.out);
+    assert!(first.err.contains(UPGRADE_TEXT), "{}", first.err);
+    assert_eq!(second.code, 0, "{}", second.err);
+    assert!(second.out.contains("watch-started"), "{}", second.out);
 }
 
 fn inode_of(path: &Path) -> u64 {

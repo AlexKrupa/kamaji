@@ -290,6 +290,48 @@ fn a_stop_mark_blocks_the_start_also_after_a_restart_and_watch_removes_it() {
 }
 
 #[test]
+fn a_stop_mark_blocks_the_start_also_after_a_format_change() {
+    let w = Kamaji::new();
+    let wt = mine_worktree(&w, PR_12);
+    let id = w.session_id();
+    assert_eq!(w.run(command_in(&w, &wt, &["unwatch", "--session", &id])).code, 0);
+    w.stop_daemon();
+    std::fs::write(w.kamaji.join("format"), "5\n").unwrap();
+
+    let waiter = wait_in(&w, &wt);
+    wait_for(5, || w.waiting(&id));
+    w.local_rounds(3);
+
+    assert_eq!(w.log_count("state reset: format 5 to 6"), 1, "{}", w.log());
+    assert_eq!(active_work(&w, &wt)["stop_mark"], json!(true));
+    assert_eq!(session_keys(&w, &id), Vec::<String>::new(), "{}", w.log());
+    assert!(waiter.running());
+}
+
+#[test]
+fn an_ended_pr_gets_no_new_watch_after_a_format_change() {
+    let w = Kamaji::new();
+    let (wt, key) = started_mine(&w);
+    w.events(&key, &[ev("merged", 12)]);
+    assert!(wait_for(10, || !w.has_watch(&key)), "{}", w.log());
+    assert_eq!(
+        w.run(wait_command_in(&w, &w.session_id(), w.session_pid(), &wt)).code,
+        0
+    );
+    w.stop_daemon();
+    std::fs::write(w.kamaji.join("format"), "5\n").unwrap();
+
+    let waiter = wait_in(&w, &wt);
+    wait_for(5, || w.waiting(&w.session_id()));
+    w.local_rounds(3);
+
+    assert_eq!(w.log_count("state reset: format 5 to 6"), 1, "{}", w.log());
+    assert!(!w.has_watch(&key), "{}", w.log());
+    assert_eq!(w.worktree_state(&wt)["ended"], json!([12]));
+    assert!(waiter.running());
+}
+
+#[test]
 fn a_watch_with_no_open_pr_gets_the_events_when_the_pr_opens() {
     let w = Kamaji::new();
     let wt = mine_worktree(&w, NO_PR);

@@ -45,7 +45,8 @@ commands, and the code that wakes an agent:
 There are no migrations and no second code path for an old format.
 
 - State files: if you change their format, increase `FORMAT_VERSION` in `src/persist.rs`. The new
-  daemon then deletes the state at its start. It keeps the forge state and the watches that it can
-  still read. A session with a deleted watch gets an error that tells it to run `kamaji watch`
-  again.
+  daemon then deletes the state at its start. It keeps the forge state, and the watches, the review
+  links, and the facts of each worktree that it can still read. If you add a worktree field that the
+  daemon cannot compute again, add it to `WorktreeState::from_facts`. A session with a deleted watch
+  gets an error that tells it to run `kamaji watch` again.
 - Socket and commands: the daemon answers an old client with an error.

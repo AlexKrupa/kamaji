@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
@@ -322,6 +324,41 @@ impl WorktreeState {
             ended_watches: Vec::new(),
             hub: None,
         }
+    }
+
+    /// Only the facts that the daemon cannot compute again, from the raw state file of any format.
+    /// A fact that this format cannot read stays empty. None with no readable path or repo.
+    pub fn from_facts(mut raw: Value) -> Option<WorktreeState> {
+        fn fact<T: DeserializeOwned>(raw: &Value, name: &str) -> Option<T> {
+            serde_json::from_value(raw[name].clone()).ok()
+        }
+        let works = raw.get_mut("works").and_then(Value::as_array_mut).into_iter().flatten();
+        for work in works.filter_map(Value::as_object_mut) {
+            // The rounds compute the phase of the active work, but an older work keeps its last phase.
+            // An unreadable phase must not drop the work.
+            if work
+                .get("phase")
+                .is_some_and(|phase| Phase::deserialize(phase).is_err())
+            {
+                work.remove("phase");
+            }
+        }
+        let state = WorktreeState::new(fact(&raw, "path")?, fact(&raw, "repo")?, None, String::new(), &[]);
+        Some(WorktreeState {
+            role: fact(&raw, "role"),
+            first_role: fact(&raw, "first_role"),
+            works: fact(&raw, "works").unwrap_or_default(),
+            artifacts: fact(&raw, "artifacts").unwrap_or_default(),
+            // The forge gives no second event for an ended PR.
+            ended: fact(&raw, "ended").unwrap_or_default(),
+            ended_branches: fact(&raw, "ended_branches").unwrap_or_default(),
+            ended_watches: fact(&raw, "ended_watches").unwrap_or_default(),
+            // A deleted branch has no reflog that shows its merge.
+            merged_branches: fact(&raw, "merged_branches").unwrap_or_default(),
+            stage: fact(&raw, "stage"),
+            hub: fact(&raw, "hub"),
+            ..state
+        })
     }
 
     pub fn active_work(&self) -> Option<&Work> {

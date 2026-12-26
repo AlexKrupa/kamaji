@@ -580,7 +580,11 @@ design spec that the user approved.
 - W10.12 After any restart, each session that had a watch has the watch again, with no user input
   and no agent turn, except for a watch that a format change cannot keep (W10.13).
 - W10.13 An upgrade has no migrations: at a change of the format version, the daemon deletes all
-  state, except the watches that the new format can read. A first check fetches the PR state again.
+  state, except the watches, the review links, and the facts of each worktree that the new format
+  can read. The facts are the path, repo, role, works with their last phases, artifacts, ended PRs,
+  merged branches, end stage, and hub session, because the daemon cannot compute them again. A fact
+  that the new format cannot read does not drop the others. The rounds compute the rest, for example
+  the phase of the active work. A first check fetches the PR state again.
 - W10.14 After a format change deletes a watch, the next `wait` of its session gets the upgrade
   error of W10.17, and the agent runs `kamaji watch` again.
 - W10.15 A change of the client API keeps no old path for old clients, and the skills change to the
@@ -588,8 +592,8 @@ design spec that the user approved.
 - W10.16 After a change of the client API, an old watch client gets an error from the daemon, and
   the user starts each old watch again one time.
 - W10.17 At a change of the state format version, the new daemon deletes all state at its first
-  start, except the watches that the new format can read. The next `wait` of each session with a
-  deleted watch then gets an error that tells the agent to run `kamaji watch` again.
+  start, except the state that W10.13 keeps. The next `wait` of each session with a deleted watch
+  then gets an error that tells the agent to run `kamaji watch` again.
 - W10.18 The event log has one line for each event with the key, repo, PR title, time, and a sound
   class, and any program can read it.
 - W10.19 (spec) The event log keeps 7 days of events.

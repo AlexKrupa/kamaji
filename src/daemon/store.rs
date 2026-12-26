@@ -176,9 +176,10 @@ impl Store {
         log(&self.dirs, slug, key, message);
     }
 
-    /// No migrations: at a different format, all state goes away, except the watches that the
-    /// current format can read. Each session of a watch that it cannot read gets the upgrade
-    /// error at its next wait. A new folder only gets the format file.
+    /// No migrations: at a different format, all state goes away, except the watches, the review
+    /// links, and the facts of each worktree that the current format can read. Each session of a
+    /// watch that it cannot read gets the upgrade error at its next wait. A new folder only gets
+    /// the format file.
     pub fn reset_on_format_change(&self) {
         let format_path = self.dirs.kamaji.join(FORMAT_FILE);
         let format = std::fs::read_to_string(&format_path)
@@ -248,6 +249,12 @@ impl Store {
                 (id, pid)
             })
             .collect();
+        let worktrees: Vec<WorktreeState> = std::fs::read_dir(self.dirs.kamaji.join("worktrees"))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| WorktreeState::from_facts(raw(entry.ok()?.path())?))
+            .collect();
+        let reviews: Option<Reviews> = raw(self.dirs.reviews()).and_then(|value| serde_json::from_value(value).ok());
         let mut failed = false;
         for path in entries {
             let removed = match path.is_dir() {
@@ -259,7 +266,7 @@ impl Store {
                 failed = true;
             }
         }
-        for folder in ["sessions", "watches"] {
+        for folder in ["sessions", "watches", "worktrees"] {
             let _ = std::fs::create_dir_all(self.dirs.kamaji.join(folder));
         }
         for (id, harness_pid) in kept_sessions {
@@ -276,6 +283,14 @@ impl Store {
                 ..Session::default()
             };
             self.write_session(&id, &session);
+        }
+        for worktree in worktrees {
+            // A local round removes a worktree that is in no known repo.
+            self.add_repo(&worktree.repo);
+            self.write_worktree(&worktree);
+        }
+        if let Some(Reviews { reviews }) = reviews {
+            self.write_reviews(reviews);
         }
         for watch in kept {
             self.write_watch(&watch);

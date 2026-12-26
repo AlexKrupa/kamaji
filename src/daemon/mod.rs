@@ -390,6 +390,10 @@ impl Daemon {
     /// Only if no watch of the worktree is of the session or of another live session. A hub session
     /// with a new mode gets its watch again. Returns true if a watch started.
     pub fn start_for(self: &Arc<Self>, memory: &mut Memory, session: &str, worktree: &Path) -> bool {
+        // A start clears the upgrade error, and the next wait must give it first.
+        if memory.store.session(session).is_some_and(|session| session.upgraded) {
+            return false;
+        }
         let Some(state) = memory.store.worktree(worktree) else {
             return false;
         };
