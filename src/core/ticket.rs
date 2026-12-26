@@ -4,6 +4,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::config::fill;
+use crate::core::worktrees::Work;
 use crate::view::Ticket;
 
 const TICKET_ID: &str = "{ticket-id}";
@@ -74,9 +75,27 @@ impl Tickets {
         }
     }
 
-    pub fn id_in(&self, branch: &str) -> Option<String> {
+    pub fn id_of(&self, work: Option<&Work>, branch: Option<&str>) -> Option<String> {
+        self.saved_id(work).or_else(|| self.id_in(branch?))
+    }
+
+    pub fn saved_id(&self, work: Option<&Work>) -> Option<String> {
+        work?.ticket.clone().filter(|id| !self.is_placeholder(id))
+    }
+
+    /// The id that `ticket_title` of the work belongs to.
+    pub fn title_id(&self, work: &Work) -> Option<String> {
+        let in_branch = || self.id_in(work.branches.first()?);
+        work.ticket.clone().or_else(in_branch)
+    }
+
+    fn id_in(&self, branch: &str) -> Option<String> {
         let id = self.branch_regex.as_ref()?.captures(branch)?[1].to_string();
-        (self.placeholder.as_ref() != Some(&id)).then_some(id)
+        (!self.is_placeholder(&id)).then_some(id)
+    }
+
+    fn is_placeholder(&self, id: &str) -> bool {
+        self.placeholder.as_deref() == Some(id)
     }
 
     pub fn ticket(&self, id: String, title: Option<String>) -> Ticket {
@@ -112,7 +131,7 @@ mod tests {
     fn id_of_a_branch_needs_the_full_format() {
         let id_in = |text: &str, branch: &str| {
             let tickets = Tickets::new(&format(text), Some("ABC-0".to_string()), None);
-            tickets.id_in(branch)
+            tickets.id_of(None, Some(branch))
         };
 
         assert_eq!(id_in("{ticket-id}/{slug}", "ABC-123/login").as_deref(), Some("ABC-123"));

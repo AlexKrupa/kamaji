@@ -156,6 +156,11 @@ pub fn worktree_top(repo: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(top.trim_end()))
 }
 
+/// With no symlinks. Outside a git worktree, none.
+pub fn canonical_top(folder: &Path) -> Option<PathBuf> {
+    worktree_top(folder).ok()?.canonicalize().ok()
+}
+
 /// The worktree hash keeps the key of a `mine` watch apart from the hub watch of the same repo.
 pub fn author_key(slug: &str, top: &Path) -> String {
     format!("{slug}-{}", shasum12(&top.to_string_lossy()))

@@ -14,6 +14,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Unwatch                               | `kamaji unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command          |
 | Daemon status                         | `kamaji status`                                                                                     |
 | Config value                          | `kamaji config get <key>`, for example `branch.format` or `ticket.url`                              |
+| Ticket of the work                    | `kamaji ticket`. Save it: `kamaji ticket <id> [--title <title>]`                                    |
 | Route action                          | `kamaji route --pr <number> --action <bump\|review\|none>`                                          |
 | Answer an ask                         | `kamaji route --row <row> --action <start\|skip> [--note <text>] [--reset-local]`                   |
 | Report                                | `printf '%s' '<json>' \| kamaji report <flags of the watch command>`                                |

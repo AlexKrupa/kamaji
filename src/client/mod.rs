@@ -15,8 +15,8 @@ use crate::core::worktrees::PhaseSource;
 use crate::daemon::store::Store;
 use crate::forge::event::EventKind;
 use crate::forge::pr_number;
-use crate::key::{digits, repo_slug, watch_key, worktree_top};
-use crate::local::{git, repo_of, shared_refs};
+use crate::key::{canonical_top, digits, repo_slug, watch_key, worktree_top};
+use crate::local::{git, repo_of, shared_refs, work_branch};
 use crate::next_phase;
 use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
@@ -505,16 +505,69 @@ fn known_kind(args: Vec<String>) -> Result<(String, Config), String> {
 }
 
 pub async fn work(args: Vec<String>) -> i32 {
+    let request = || -> Result<Request, String> {
+        let mut args = args.into_iter();
+        let (mut ticket, mut title) = (None, None);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--ticket" => ticket = Some(ticket_id(args.next())?),
+                "--title" => title = Some(args.next().ok_or("--title needs a title")?),
+                _ => return Err(format!("unexpected argument: {arg}")),
+            }
+        }
+        Ok(Request::Work { ticket, title })
+    };
+    match request() {
+        Ok(request) => ask_ok(&current_client(), &request).await,
+        Err(text) => die(&text),
+    }
+}
+
+/// With no arguments, it prints the ticket id from the state files, so that a script starts no
+/// daemon.
+pub async fn ticket(args: Vec<String>) -> i32 {
+    if args.is_empty() {
+        return match current_ticket() {
+            Ok(id) => {
+                id.iter().for_each(|id| println!("{id}"));
+                0
+            }
+            Err(text) => die(&text),
+        };
+    }
+    match ticket_request(args) {
+        Ok(request) => ask_ok(&current_client(), &request).await,
+        Err(text) => die(&text),
+    }
+}
+
+fn ticket_request(args: Vec<String>) -> Result<Request, String> {
     let mut args = args.into_iter();
-    let mut title = None;
+    let (mut id, mut title) = (None, None);
     while let Some(arg) = args.next() {
-        match (arg.as_str(), args.next()) {
-            ("--title", Some(text)) => title = Some(text),
-            ("--title", None) => return die("--title needs a title"),
-            (other, _) => return die(&format!("unexpected argument: {other}")),
+        match arg.as_str() {
+            "--title" => title = Some(args.next().ok_or("--title needs a title")?),
+            _ if id.is_none() && !arg.starts_with("--") => id = Some(ticket_id(Some(arg))?),
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
     }
-    ask_ok(&current_client(), &Request::Work { title }).await
+    let id = id.ok_or("--title needs a ticket id")?;
+    Ok(Request::Ticket { id, title })
+}
+
+/// Outside a git worktree, none.
+fn current_ticket() -> Result<Option<String>, String> {
+    let Some(top) = canonical_top(Path::new(".")) else {
+        return Ok(None);
+    };
+    let tickets = crate::config::load(&top).map_err(|error| error.to_string())?.tickets();
+    let state = Store::new(current_client().dirs).worktree(&top);
+    let branch = work_branch(&top);
+    let work = state
+        .as_ref()
+        .and_then(|state| state.work_of_checkout(branch.as_deref()));
+    let branch = branch.or_else(|| work?.branches.first().cloned());
+    Ok(tickets.id_of(work, branch.as_deref()))
 }
 
 fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> Result<T, String> {

@@ -2346,7 +2346,7 @@ mod tests {
         let (_scratch, store, path) = artifact_store("artifact-branch");
 
         store.add_artifact(&path, "/s.md".to_string(), Some("a/x".to_string()), false);
-        store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1));
+        store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1).id);
         store.add_artifact(&path, "/d.md".to_string(), Some("a/y".to_string()), false);
         store.add_artifact(&path, "/s.md".to_string(), None, false);
 

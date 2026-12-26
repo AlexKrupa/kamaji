@@ -88,9 +88,18 @@ folder = "tickets"
 | `{slug}-{ticket-id}` | `add-login-ABC-123`      | `add-login`                  |
 
 - With `{ticket-id}`, kamaji also finds the ticket of a branch in its name. The full name must match
-  the format, and the id must look like `ABC-123`.
-- With `{ticket-id}`, an agent of a route that starts on a new branch needs `ticket.placeholder`.
+  the format, and the id must look like `ABC-123`. Save an id of another form, for example `123`,
+  with `kamaji ticket`.
+- With `{ticket-id}`, `/work` with no ticket uses `ticket.placeholder` as the id, for example
+  `ABC-0/add-login`. An agent of a route that starts on a new branch needs a placeholder.
 - `kamaji branch-name [--ticket <id>] <slug>` prints the name of a new branch.
+
+### Ticket of a work
+
+`kamaji ticket <id> [--title <title>]` saves the ticket of the work of the checked-out branch, at
+any time: also for a branch with no id in its name, and after the PR is open. A new id replaces the
+old one. The saved ticket comes before an id in a branch name. `kamaji ticket` prints the id.
+`/work` saves the ticket of a new work.
 
 ## Routes
 

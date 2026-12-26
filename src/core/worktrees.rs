@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
+use crate::core::ticket::Tickets;
 use crate::core::watches::{HubMode, Watch};
 use crate::forge::kind::ForgeKind;
 use crate::forge::state::{OwnPr, WorktreeStatus};
@@ -91,7 +92,10 @@ pub struct Work {
     /// The first branch is first.
     #[serde(default)]
     pub branches: Vec<String>,
-    /// The title of the ticket id of the first branch.
+    /// From `kamaji ticket` or `kamaji work --ticket`. With none, the branch names can have an id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    /// The title of `ticket`, else of the ticket id of the first branch.
     #[serde(default)]
     pub ticket_title: Option<String>,
     /// A kind of the config at the time of `kamaji kind`.
@@ -390,7 +394,7 @@ impl WorktreeState {
     }
 
     /// `first` leaves the work that has it: a branch is in one work. Its merge was of that work.
-    pub fn start_work(&mut self, first: Option<String>, ticket_title: Option<String>, now: i64) {
+    pub fn start_work(&mut self, first: Option<String>, ticket_title: Option<String>, now: i64) -> &mut Work {
         if let Some(first) = &first {
             for work in &mut self.works {
                 work.branches.retain(|branch| branch != first);
@@ -402,12 +406,60 @@ impl WorktreeState {
             id,
             started_at: now,
             branches: first.into_iter().collect(),
+            ticket: None,
             ticket_title,
             kind: None,
             phase: None,
             stop_mark: false,
             watched: false,
         });
+        self.works.last_mut().expect("a work was started")
+    }
+
+    /// With no `ticket`, a work that starts again on its first branch keeps the saved ticket.
+    pub fn start_work_with_ticket(
+        &mut self,
+        first: Option<String>,
+        ticket: Option<String>,
+        title: Option<String>,
+        now: i64,
+    ) {
+        let old = first.as_ref().and_then(|first| {
+            self.works
+                .iter()
+                .find(|work| work.ticket.is_some() && work.branches.first() == Some(first))
+        });
+        let (ticket, title) = match (ticket, old) {
+            (None, Some(old)) => (old.ticket.clone(), title.or_else(|| old.ticket_title.clone())),
+            (ticket, _) => (ticket, title),
+        };
+        self.start_work(first, title, now).ticket = ticket;
+    }
+
+    /// Saves the ticket on the work of `branch`, else on the active work. A title stays only with
+    /// its id.
+    pub fn set_ticket(
+        &mut self,
+        id: String,
+        title: Option<String>,
+        branch: Option<String>,
+        tickets: &Tickets,
+        now: i64,
+    ) {
+        let known = self.work_of_checkout(branch.as_deref()).map(|work| work.id);
+        let work = match self.works.iter_mut().find(|work| Some(work.id) == known) {
+            Some(work) => work,
+            None => self.start_work(branch, None, now),
+        };
+        if title.is_some() || tickets.title_id(work).as_ref() != Some(&id) {
+            work.ticket_title = title;
+        }
+        work.ticket = Some(id);
+    }
+
+    /// The work of the checked-out branch, else the active work.
+    pub fn work_of_checkout(&self, branch: Option<&str>) -> Option<&Work> {
+        branch.and_then(|branch| self.work_of(branch)).or(self.active_work())
     }
 
     pub fn set_kind(&mut self, kind: String, first: Option<String>, now: i64) {
@@ -1410,6 +1462,79 @@ mod tests {
             [(1, strings(&[])), (2, strings(&[])), (3, strings(&["a"]))]
         );
         assert_eq!(state.works[0].ticket_title.as_deref(), Some("Add login"));
+    }
+
+    #[test]
+    fn a_work_that_starts_again_on_its_first_branch_keeps_the_saved_ticket() {
+        let restarted = |first: Option<&str>, ticket: Option<&str>| {
+            let mut state = worktree("/w", &[], &[]);
+            state.start_work_with_ticket(Some("a".into()), Some("123".into()), Some("Add login".into()), 1);
+            state.works[0].branches.push("b".into());
+            state.start_work_with_ticket(first.map(str::to_string), ticket.map(str::to_string), None, 2);
+            let work = &state.works[1];
+            (work.ticket.clone(), work.ticket_title.clone())
+        };
+
+        assert_eq!(
+            restarted(Some("a"), None),
+            (Some("123".into()), Some("Add login".into()))
+        );
+        assert_eq!(restarted(Some("a"), Some("124")), (Some("124".into()), None));
+        assert_eq!(
+            restarted(Some("b"), None),
+            (None, None),
+            "a branch on top of the first one"
+        );
+        assert_eq!(restarted(None, None), (None, None));
+    }
+
+    #[test]
+    fn a_ticket_goes_to_the_work_of_the_branch_and_keeps_only_its_own_title() {
+        let mut config = crate::config::Config::default();
+        config.branch.format = serde_json::from_value("{ticket-id}/{slug}".into()).unwrap();
+        let tickets = config.tickets();
+        let mut state = worktree("/w", &[], &[]);
+        let ticket = |state: &WorktreeState, index: usize| {
+            let work = &state.works[index];
+            (
+                work.ticket.clone().unwrap_or_default(),
+                work.ticket_title.clone().unwrap_or_default(),
+            )
+        };
+        let set = |state: &mut WorktreeState, id: &str, title: Option<&str>, branch: Option<&str>| {
+            state.set_ticket(
+                id.into(),
+                title.map(str::to_string),
+                branch.map(str::to_string),
+                &tickets,
+                1,
+            )
+        };
+
+        set(&mut state, "123", None, Some("ABC-1/a"));
+        assert_eq!(
+            work_branches(&state),
+            [(1, strings(&["ABC-1/a"]))],
+            "with no work, one starts"
+        );
+
+        state.start_work(Some("ABC-2/b".into()), Some("Add login".into()), 1);
+        set(&mut state, "ABC-2", None, Some("ABC-2/b"));
+        assert_eq!(
+            ticket(&state, 1),
+            ("ABC-2".into(), "Add login".into()),
+            "the title of the branch id"
+        );
+        set(&mut state, "7", Some("Seven"), Some("ABC-1/a"));
+        set(&mut state, "7", None, Some("ABC-1/a"));
+        assert_eq!(
+            ticket(&state, 0),
+            ("7".into(), "Seven".into()),
+            "the same id keeps the title"
+        );
+        set(&mut state, "8", None, None);
+        assert_eq!(ticket(&state, 1), ("8".into(), "".into()), "the active work, a new id");
+        assert_eq!(state.works.len(), 2);
     }
 
     #[test]

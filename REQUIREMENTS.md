@@ -610,7 +610,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -709,6 +709,12 @@ design spec that the user approved.
   `kamaji branch-name [--ticket <id>] <slug>` prints the name of a new branch, and `work-start.sh`
   uses it. If the format has `{ticket-id}` and there is no `--ticket`, the name is only the slug.
   The command reads only the config. A ticket id that is empty or has whitespace exits 1.
+- W11.32 (spec) `kamaji ticket <id> [--title <title>]` saves the ticket on the work that has the
+  checked-out branch, else on the active work. With no work, it starts one, as `kamaji kind` does. A
+  new id replaces the old one. If the id changes and there is no `--title`, the old title goes. The
+  same id with no `--title` keeps the title. An id that is empty or has whitespace exits 1.
+  `kamaji ticket` prints the id of the ticket (W27.3) of the same work, or nothing with no ticket.
+  It reads the state files and starts no daemon. Outside a git worktree, both do nothing and exit 0.
 
 ## W12 Reports
 
@@ -1061,15 +1067,18 @@ design spec that the user approved.
   works ended. An older work is open while it is not `done` and has a local branch that has no ended
   PR and is not merged.
 
-- W19.34 (spec) `kamaji work [--title <ticket title>]` starts a new work in the worktree of the
-  current folder. Its first branch is the checked-out branch, or none on trunk. The branch leaves
-  the work that had it. `kamaji kind <kind>` sets the kind of the active work, the newest work of
-  the worktree. With no work, it starts one, as `kamaji work` with no title does. Outside a git
-  worktree, both do nothing and exit 0. A kind that is not in the config exits 1 with an error that
-  has the value and lists the kinds. Each local round puts each stack branch that is in no work into
-  the work of the nearest branch below it in the git-spice tree that has a work, else of the nearest
-  branch above it, else into the active work. A branch that is not in the git-spice stack goes to
-  the active work. A branch stays in its work after it leaves the stack.
+- W19.34 (spec) `kamaji work [--ticket <id>] [--title <ticket title>]` starts a new work in the
+  worktree of the current folder, with the saved ticket `<id>`. With no `--ticket`, a work whose
+  first branch is the first branch of an older work gets the saved ticket and the title of that
+  work. `work-start.sh` gives it the ticket id in each mode, but never the placeholder id. Its first
+  branch is the checked-out branch, or none on trunk. The branch leaves the work that had it.
+  `kamaji kind <kind>` sets the kind of the active work, the newest work of the worktree. With no
+  work, it starts one, as `kamaji work` with no flags does. Outside a git worktree, both do nothing
+  and exit 0. A kind that is not in the config exits 1 with an error that has the value and lists
+  the kinds. Each local round puts each stack branch that is in no work into the work of the nearest
+  branch below it in the git-spice tree that has a work, else of the nearest branch above it, else
+  into the active work. A branch that is not in the git-spice stack goes to the active work. A
+  branch stays in its work after it leaves the stack.
 - W19.35 (spec) If the config of a phase has the patterns `task` and `done_task`, the daemon counts
   the lines of its newest file that match each pattern. `N` done tasks of `M` give `N/M` after the
   phase with `starts_on`. A file with no task gives no counter.
@@ -1345,13 +1354,16 @@ design spec that the user approved.
   branch.
 - W27.2 (spec) kamaji adds the PR link, and the CI link of an open PR while CI runs and after it
   fails. Passed CI has no link.
-- W27.3 (spec) A branch name has a ticket id only if `branch.format` has `{ticket-id}`, the full
-  name matches the format, and the id has the form `[A-Z][A-Z0-9]+-[0-9]+`. The placeholder id
-  (`ticket.placeholder`) is never a ticket. The view has the ticket at the highest level that all
-  branches below that level share: the view, the work, or the branch. Its text is `[<id>] <title>`
-  with a title, else the bare `<id>`. The title is the ticket title of the work whose first branch
-  has that id. The ticket text links to the URL of `ticket.url` of the config of the repo, a URL
-  with `{id}`. With no value, it is plain text. Each build of the views uses the config of the repo,
+- W27.3 (spec) The ticket of a branch is the ticket that is saved on its work (W11.32, W19.34), else
+  the ticket id in the branch name. A branch name has a ticket id only if `branch.format` has
+  `{ticket-id}`, the full name matches the format, and the id has the form `[A-Z][A-Z0-9]+-[0-9]+`.
+  The placeholder id (`ticket.placeholder`) is never a ticket, also if it is saved. The view has the
+  ticket at the highest level that all branches below that level share: the view, the work, or the
+  branch. Its text is `[<id>] <title>` with a title, else the bare `<id>`. A work with a saved
+  ticket and no branch shows its ticket. The title is the ticket title of the work whose saved
+  ticket, else whose first branch, has that id. If several works have a title for the id, the newest
+  title wins. The ticket text links to the URL of `ticket.url` of the config of the repo, a URL with
+  `{id}`. With no value, it is plain text. Each build of the views uses the config of the repo,
   which the daemon reads again after a change.
 - W27.4 (spec) `kamaji artifact <path>` records an artifact for the active work of the worktree of
   the current folder, with the branch that `git branch --show-current` gives at the time of the

@@ -37,8 +37,8 @@
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
-# `kamaji pr show`), the files with the ticket id of the current branch in the folders that
-# `kamaji artifact --folders` prints (no search for the placeholder ID), and the summary on fd 3.
+# `kamaji pr show`), the files with the ticket id of the old work (`kamaji ticket`) in the folders
+# that `kamaji artifact --folders` prints, and the summary on fd 3.
 # Then calls `kamaji submit-after-turn`: after the turn, kamaji clears this agent session, renames
 # it, and submits the prompt.
 # Mode "existing" (--branch, from any worktree): fast-forwards the local branch NAME to origin, or
@@ -49,7 +49,8 @@
 # from origin moves to the origin tip only if it is the head of a merged MR of NAME and its
 # worktree has no local changes: a bot can reuse the branch name of a merged MR.
 # In each mode, `kamaji work` starts a new work in the worktree of the branch, before `kamaji role`.
-# --ticket-title TITLE gives it the title of the ticket, with `--title`.
+# It gets the ticket id with `--ticket`, except the placeholder ID. --ticket-title TITLE gives it
+# the title of the ticket, with `--title`.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `kamaji role`. With no
 # --role, existing mode gets the role from the author of the open PR of the branch. The glab user
 # gives mine. An author that contains a line of `kamaji config get bots.authors` gives bot. Another
@@ -106,9 +107,10 @@ short_slug() {
 # The work and the role are only for the herdr sidebar, the band, and the watch: an error does not
 # stop the work.
 register_work() {
-  local title_args=()
-  [[ -z $ticket_title ]] || title_args=(--title "$ticket_title")
-  (cd "$1" && "$watch_client" work "${title_args[@]}") >/dev/null 2>&1 || true
+  local work_args=()
+  [[ -z $ticket || $ticket == "$placeholder" ]] || work_args+=(--ticket "$ticket")
+  [[ -z $ticket_title ]] || work_args+=(--title "$ticket_title")
+  (cd "$1" && "$watch_client" work "${work_args[@]}") >/dev/null 2>&1 || true
   (cd "$1" && "$watch_client" role "$role") >/dev/null 2>&1 || true
 }
 
@@ -268,6 +270,8 @@ if [[ -z $existing$split && $(mode_of) == stack ]]; then
   [[ -z $(git status --porcelain) ]] || die "the worktree has changes: the old work is not done"
   old=$(git branch --show-current)
   [[ -n $old ]] || die "detached HEAD: check out a branch first"
+  # `kamaji ticket` prints the ticket of the new work after `register_work`.
+  old_ticket=$("$watch_client" ticket 2>/dev/null) || old_ticket=""
 
   base=${onto:-$old}
   create=(git-spice branch create "$branch" --no-commit)
@@ -289,12 +293,16 @@ trunk."
     pr=$("$watch_client" pr show "$old" 2>/dev/null | jq -r .web_url) || pr=""
   fi
   [[ -z $pr ]] || handoff+=$'\n'"- PR of \`$old\`: $pr"
-  key=${old%%/*}
-  if [[ $old == */* && $key != "$placeholder" ]]; then
+  if [[ -n $old_ticket ]]; then
     ai=$("$watch_client" artifacts-root)
     files=()
     while IFS= read -r folder; do
-      for f in "$ai/$folder"/*-"$key"-*; do [[ ! -e $f ]] || files+=("$f"); done
+      for f in "$ai/$folder"/*-"$old_ticket"-*; do
+        # An id such as `12` can also match the date at the start of the name.
+        name=${f##*/}
+        name=-${name#[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-}
+        [[ ! -e $f || $name != *-"$old_ticket"-* ]] || files+=("$f")
+      done
     done < <("$watch_client" artifact --folders)
     if ((${#files[@]})); then
       handoff+=$'\n- Related files:'

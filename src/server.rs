@@ -22,7 +22,7 @@ use crate::core::worktrees::{WorktreeState, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
 use crate::forge::NoForge;
-use crate::key::worktree_top;
+use crate::key::{canonical_top, worktree_top};
 use crate::local::{repo_of, work_branch};
 use crate::paths::session_id;
 use crate::platform::{now_seconds, process_alive};
@@ -177,16 +177,24 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             Response::Ok { work: None }
         }
         Request::Kind { kind } => {
-            let work = update_work(&daemon, folder.as_deref(), |state, first| {
+            let work = update_work(&daemon, folder.as_deref(), |_, state, first| {
                 state.set_kind(kind, first, now_seconds());
                 state.phase_source()
             })
             .await;
             Response::Ok { work: work.flatten() }
         }
-        Request::Work { title } => {
-            update_work(&daemon, folder.as_deref(), |state, first| {
-                state.start_work(first, title, now_seconds())
+        Request::Work { ticket, title } => {
+            update_work(&daemon, folder.as_deref(), |_, state, first| {
+                state.start_work_with_ticket(first, ticket, title, now_seconds());
+            })
+            .await;
+            Response::Ok { work: None }
+        }
+        Request::Ticket { id, title } => {
+            update_work(&daemon, folder.as_deref(), |store, state, branch| {
+                let tickets = store.config.get(&state.repo).tickets();
+                state.set_ticket(id, title, branch, &tickets, now_seconds());
             })
             .await;
             Response::Ok { work: None }
@@ -265,19 +273,15 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
 async fn update_work<T>(
     daemon: &Arc<Daemon>,
     folder: Option<&Path>,
-    change: impl FnOnce(&mut WorktreeState, Option<String>) -> T,
+    change: impl FnOnce(&Store, &mut WorktreeState, Option<String>) -> T,
 ) -> Option<T> {
     let top = folder.and_then(|folder| block_in_place(|| canonical_top(folder)))?;
     let first = block_in_place(|| work_branch(&top));
     let memory = daemon.lock().await;
-    let result = memory.store.update_worktree(&top, |state| change(state, first));
+    let store = &memory.store;
+    let result = block_in_place(|| store.update_worktree(&top, |state| change(store, state, first)));
     daemon.changed.notify_waiters();
     Some(result)
-}
-
-/// With no symlinks. Outside a git worktree, none.
-fn canonical_top(folder: &Path) -> Option<std::path::PathBuf> {
-    worktree_top(folder).ok()?.canonicalize().ok()
 }
 
 /// The session ID is a file name of the daemon. A request that does not come from the client can
@@ -291,6 +295,7 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::Status
         | Request::Kind { .. }
         | Request::Work { .. }
+        | Request::Ticket { .. }
         | Request::Route { .. }
         | Request::Answer { .. }
         | Request::Artifact { .. }

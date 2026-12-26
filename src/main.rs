@@ -50,8 +50,13 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Start a new work in the worktree of the current folder: [--title TICKET_TITLE].
+    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE].
     Work {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Save the ticket of the work of the checked-out branch, or print its id with no arguments: [ID [--title TICKET_TITLE]].
+    Ticket {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -149,6 +154,7 @@ async fn main() {
         Commands::Role { args } => client::role(args).await,
         Commands::Kind { args } => client::kind(args).await,
         Commands::Work { args } => client::work(args).await,
+        Commands::Ticket { args } => client::ticket(args).await,
         Commands::BranchName { args } => client::branch_name(args),
         Commands::Config { args } => client::config(args),
         Commands::Root => client::root(),

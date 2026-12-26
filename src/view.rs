@@ -381,33 +381,43 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
 }
 
 /// The ticket goes to the highest level that all branches below it share: the view, the work, or
-/// the branch. Returns the ticket of the view.
+/// the branch. A saved ticket counts also for a work with no branch. Returns the ticket of the view.
 fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], tickets: &Tickets) -> Option<Ticket> {
     let ticket_of = |id: String| {
         let title = worktree
             .works
             .iter()
-            .filter(|work| work.branches.first().and_then(|first| tickets.id_in(first)).as_ref() == Some(&id))
+            .rev()
+            .filter(|work| tickets.title_id(work).as_ref() == Some(&id))
             .find_map(|work| work.ticket_title.clone());
         tickets.ticket(id, title)
     };
-    let key_of = |branch: &Branch| branch.name.as_deref().and_then(|name| tickets.id_in(name));
-    let shared = |branches: Vec<&Branch>| -> Option<String> {
-        let first = key_of(branches.first()?)?;
-        branches
-            .iter()
-            .all(|branch| key_of(branch).as_ref() == Some(&first))
-            .then_some(first)
+    let ids_of = |work: &ViewWork| -> Vec<Option<String>> {
+        let stored = worktree.works.iter().find(|stored| stored.id == work.id);
+        match work.branches.is_empty() {
+            true => tickets.saved_id(stored).into_iter().map(Some).collect(),
+            false => {
+                let branches = work.branches.iter();
+                branches
+                    .map(|branch| tickets.id_of(stored, branch.name.as_deref()))
+                    .collect()
+            }
+        }
     };
-    if let Some(id) = shared(works.iter().flat_map(|work| &work.branches).collect()) {
+    let shared = |ids: &[Option<String>]| -> Option<String> {
+        let first = ids.first()?.as_ref()?;
+        ids.iter().all(|id| id.as_ref() == Some(first)).then(|| first.clone())
+    };
+    let ids: Vec<Vec<Option<String>>> = works.iter().map(ids_of).collect();
+    if let Some(id) = shared(&ids.concat()) {
         return Some(ticket_of(id));
     }
-    for work in works.iter_mut() {
-        match shared(work.branches.iter().collect()) {
+    for (work, ids) in works.iter_mut().zip(ids) {
+        match shared(&ids) {
             Some(id) => work.ticket = Some(ticket_of(id)),
             None => {
-                for branch in &mut work.branches {
-                    branch.ticket = key_of(branch).map(ticket_of);
+                for (branch, id) in work.branches.iter_mut().zip(ids) {
+                    branch.ticket = id.map(ticket_of);
                 }
             }
         }
@@ -670,6 +680,7 @@ mod tests {
             id,
             started_at: 0,
             branches: branches.iter().map(|name| name.to_string()).collect(),
+            ticket: None,
             ticket_title: ticket_title.map(str::to_string),
             kind: Some("change".into()),
             phase: None,
@@ -750,6 +761,7 @@ mod tests {
         let mut config = Config::default();
         config.branch.format = serde_json::from_value("{ticket-id}-{slug}".into()).unwrap();
         config.ticket.url = Some("https://t/{id}".to_string());
+        config.ticket.placeholder = Some("APP-0".to_string());
         config.tickets()
     }
 
@@ -1000,6 +1012,100 @@ mod tests {
         assert_eq!(view.works[1].ticket, None);
         let tickets: Vec<&Option<Ticket>> = view.works[1].branches.iter().map(|branch| &branch.ticket).collect();
         assert_eq!(tickets, [&ticket("APP-2", None), &None]);
+    }
+
+    fn view_with_saved(first: Option<&str>, second: Option<&str>) -> View {
+        let saved = |work: Work, id: Option<&str>| Work {
+            ticket: id.map(str::to_string),
+            ..work
+        };
+        let worktree = WorktreeState {
+            works: vec![
+                saved(work(1, &["APP-1-x"], Some("Add login")), first),
+                saved(work(2, &["APP-2-y"], None), second),
+            ],
+            ..worktree(&["APP-1-x", "APP-2-y"], &[])
+        };
+        plain(&worktree, &PrsState::default(), &[])
+    }
+
+    #[test]
+    fn a_saved_ticket_comes_before_the_id_in_the_branch() {
+        let two = view_with_saved(Some("123"), None);
+        let same = view_with_saved(None, Some("APP-1"));
+
+        assert_eq!(two.ticket, None);
+        assert_eq!(two.works[0].ticket, ticket("123", Some("Add login")));
+        assert_eq!(two.works[1].ticket, ticket("APP-2", None));
+        assert_eq!(
+            same.ticket,
+            ticket("APP-1", Some("Add login")),
+            "the title of the first branch"
+        );
+    }
+
+    #[test]
+    fn the_newest_title_of_a_ticket_wins() {
+        let saved = |id: u64, branch: &str, title: Option<&str>| Work {
+            ticket: Some("7".to_string()),
+            ..work(id, &[branch], title)
+        };
+        let worktree = WorktreeState {
+            works: vec![
+                saved(1, "x", Some("Old")),
+                saved(2, "y", Some("New")),
+                saved(3, "z", None),
+            ],
+            ..worktree(&["x", "y", "z"], &[])
+        };
+
+        let view = plain(&worktree, &PrsState::default(), &[]);
+
+        assert_eq!(view.ticket, ticket("7", Some("New")));
+    }
+
+    #[test]
+    fn a_saved_placeholder_id_is_no_ticket() {
+        let view = view_with_saved(Some("APP-0"), None);
+
+        assert_eq!(view.works[0].ticket, ticket("APP-1", None));
+    }
+
+    #[test]
+    fn a_work_with_a_saved_ticket_and_no_branch_shows_it() {
+        let saved = |id: u64, branches: &[&str], ticket: &str| Work {
+            ticket: Some(ticket.to_string()),
+            ..work(id, branches, None)
+        };
+        let new = WorktreeState {
+            works: vec![saved(1, &[], "123")],
+            ..worktree(&[], &[])
+        };
+        let second = WorktreeState {
+            works: vec![saved(1, &["x"], "123"), saved(2, &[], "124")],
+            ..worktree(&["x"], &[])
+        };
+
+        let new = plain(&new, &PrsState::default(), &[]);
+        let second = plain(&second, &PrsState::default(), &[]);
+
+        assert_eq!(new.ticket, ticket("123", None));
+        assert_eq!(second.ticket, None);
+        assert_eq!(second.works[0].ticket, ticket("123", None));
+        assert_eq!(second.works[1].ticket, ticket("124", None));
+    }
+
+    #[test]
+    fn a_work_of_an_older_state_file_has_the_ticket_of_its_branch() {
+        let work = serde_json::json!({"id": 1, "started_at": 0, "branches": ["APP-1-x"], "ticket_title": "Add login"});
+        let worktree = WorktreeState {
+            works: vec![serde_json::from_value(work).unwrap()],
+            ..worktree(&["APP-1-x"], &[])
+        };
+
+        let view = plain(&worktree, &PrsState::default(), &[]);
+
+        assert_eq!(view.ticket, ticket("APP-1", Some("Add login")));
     }
 
     fn ended(branch: &str, number: u64) -> EndedWatch {

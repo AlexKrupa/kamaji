@@ -95,10 +95,11 @@ printf 'start-fake'  >>"$MOCK_LOG"
 printf ' [%s]' "$@" >>"$MOCK_LOG"
 echo >>"$MOCK_LOG"
 EOF
-# Fake kamaji: the real program runs `pr fetch` and `branch-name`, which need no daemon. `submit-after-turn` writes
-# its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of
-# `config get kinds` (default: one kind), and MOCK_CONFIG_FAIL is its error. MOCK_PR is the output of
-# `pr show` (default: no open PR).
+# Fake kamaji: the real program runs `pr fetch` and `branch-name`, which need no daemon.
+# `submit-after-turn` writes its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error.
+# MOCK_KINDS is the output of `config get kinds` (default: one kind), and MOCK_CONFIG_FAIL is its
+# error. MOCK_PR is the output of `pr show` (default: no open PR). MOCK_TICKET is the ticket of the
+# old work: `ticket` prints it only before `work`.
 REAL_KAMAJI=${KAMAJI:-$HOME/.local/bin/kamaji}
 export REAL_KAMAJI
 cat >"$tmp/bin/kamaji" <<'EOF'
@@ -118,6 +119,9 @@ if [ "$1 $2" = "pr show" ]; then
   printf 'pr show %s\n' "$3" >>"$MOCK_LOG"
   [ -n "${MOCK_PR:-}" ] || exit 2
   echo "$MOCK_PR"; exit 0
+fi
+if [ "$*" = ticket ]; then
+  grep -q '^kamaji work' "$MOCK_LOG" || printf '%s\n' "${MOCK_TICKET:-}"; exit 0
 fi
 if [ "$*" = "artifact --folders" ]; then printf 'specs\nplans\nreviews\n'; exit 0; fi
 if [ "$*" = artifacts-root ]; then echo "$HOME/.ai/work"; exit 0; fi
@@ -292,6 +296,8 @@ check "no ticket: the slug text is the session name" \
 fresh_repo
 branch_format '{slug}'
 run p ABC-7 'Add login'
+check "slug format: kamaji work has the ticket id" "kamaji work --ticket ABC-7" \
+  "$(grep '^kamaji work' "$MOCK_LOG")"
 check "slug format: the branch has no ticket id" "add-login" "$(jq -r .branch <<<"$out")"
 check "slug format: the session name has the ticket id" \
   "herdr agent start add-login-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-7] Add login" \
@@ -463,7 +469,7 @@ Summary of the previous session:
 s" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 check "stack: no worktree create" "" "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "stack: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "stack: sets the role mine" "kamaji work
+check "stack: sets the ticket and the role mine" "kamaji work --ticket ABC-2
 kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 
 fresh_repo
@@ -508,7 +514,7 @@ ai="$tmp/home$n/.ai/work"
 mkdir -p "$ai/specs" "$ai/plans" "$ai/reviews"
 touch "$ai/specs/2026-09-30-ABC-1-foo-design.md" "$ai/plans/2026-09-30-ABC-1-foo.md" \
   "$ai/plans/2026-09-30-ABC-12-other.md" "$ai/reviews/2026-09-29-bar.md"
-HOME="$tmp/home$n" summary=$'Done: foo.\nOpen: bar.' cwd="$d/linked" run p ABC-2 'Second part' \
+MOCK_TICKET=ABC-1 HOME="$tmp/home$n" summary=$'Done: foo.\nOpen: bar.' cwd="$d/linked" run p ABC-2 'Second part' \
   --pr https://gl/x/-/merge_requests/7
 check "stack handoff: exit 0" 0 "$code"
 check "stack handoff: content" "p
@@ -552,6 +558,17 @@ check "stack placeholder: rename with the slug text only" "rename Second part" \
 check "stack placeholder: no PR line, no related files" \
   $'- Previous session: "ABC-0/old", id sid-1\n\nSummary of the previous session:\ns' \
   "$(cat "$MOCK_SUBMIT" | tail -n4)"
+
+fresh_repo
+git -C "$work" worktree add -q "$d/linked" -b old-part
+ai="$tmp/home$n/.ai/work"
+mkdir -p "$ai/plans"
+touch "$ai/plans/2026-10-01-12-foo.md" "$ai/plans/2026-10-01-123-bar.md" \
+  "$ai/plans/2026-12-12-other.md"
+MOCK_TICKET=12 HOME="$tmp/home$n" summary=s cwd="$d/linked" run p 'Second part'
+check "stack saved ticket: related files of the ticket" \
+  $'- Related files:\n  - '"$ai/plans/2026-10-01-12-foo.md" \
+  "$(grep -A9 'Related files' "$MOCK_SUBMIT" | sed '/^$/,$d')"
 
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b old-part
@@ -695,7 +712,7 @@ herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep -E '^(git-spice|herdr worktree create)' "$MOCK_LOG")"
 check "existing: main not moved" "$before" "$(git -C "$work" rev-parse main)"
 check "existing: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "existing: sets the role mine in the worktree" "kamaji work
+check "existing: sets the ticket and the role mine in the worktree" "kamaji work --ticket ABC-5
 kamaji role mine $tmp/wt-path" \
   "$(grep '^kamaji' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
@@ -1110,25 +1127,25 @@ push_branch ABC-5/no-pr
 MOCK_GLAB_USER=tester run 'task' 'No PR' --branch ABC-5/no-pr --no-track
 check "no PR: no user lookup" "" "$(grep '^glab api' "$MOCK_LOG")"
 
-# --ticket-title: `kamaji work` gets the title in each mode.
+# `kamaji work` gets the ticket id and its title in each mode.
 fresh_repo
 run 'task' ABC-7 'Add login' --ticket-title 'Add login form'
-check "new with a ticket title: kamaji work has the title" \
-  "kamaji work --title Add login form" "$(grep '^kamaji work' "$MOCK_LOG")"
+check "new with a ticket title: kamaji work has the id and the title" \
+  "kamaji work --ticket ABC-7 --title Add login form" "$(grep '^kamaji work' "$MOCK_LOG")"
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-8 'Next part' --ticket-title 'Next part'
-check "stack with a ticket title: kamaji work has the title" \
-  "kamaji work --title Next part" "$(grep '^kamaji work' "$MOCK_LOG")"
+check "stack with a ticket title: kamaji work has the id and the title" \
+  "kamaji work --ticket ABC-8 --title Next part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-9 'Other part' --split --ticket-title 'Other part'
-check "split with a ticket title: kamaji work has the title" \
-  "kamaji work --title Other part" "$(grep '^kamaji work' "$MOCK_LOG")"
+check "split with a ticket title: kamaji work has the id and the title" \
+  "kamaji work --ticket ABC-9 --title Other part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 push_branch ABC-5/titled
 MOCK_GLAB_USER=tester run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'
-check "existing with a ticket title: kamaji work has the title" \
-  "kamaji work --title Titled" "$(grep '^kamaji work' "$MOCK_LOG")"
+check "existing with a ticket title: kamaji work has the id and the title" \
+  "kamaji work --ticket ABC-5 --title Titled" "$(grep '^kamaji work' "$MOCK_LOG")"
 
 fresh_repo
 run 'task' 'Fix typo'

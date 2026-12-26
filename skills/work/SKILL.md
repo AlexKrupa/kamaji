@@ -127,8 +127,9 @@ session. Several works cannot run here: ask the user which one to start.
      ask the user which id is the ticket.
    - Else, in existing mode: if the format has `{ticket-id}` and the full branch name matches it,
      the text at that place is the ticket id. It must have the form `[A-Z][A-Z0-9]+-[0-9]+`. For
-     example, `{slug}-{ticket-id}` gives `ABC-123` for `login-ABC-123`.
-   - Else, use the placeholder id.
+     example, `{slug}-{ticket-id}` gives `ABC-123` for `login-ABC-123`. The placeholder id is no
+     ticket id here.
+   - Else, in the other modes: use the placeholder id.
    - Else, there is no ticket id. Do not ask the user for one.
 
    If `ticket.url` printed nothing, and the message has a ticket id or the name of the existing

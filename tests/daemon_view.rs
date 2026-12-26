@@ -405,3 +405,84 @@ fn follower(w: &Kamaji) -> std::process::Command {
     command.current_dir(&w.env.repo).arg("follow");
     command
 }
+
+fn in_folder(w: &Kamaji, folder: &std::path::Path, args: &[&str]) -> (i32, String) {
+    let run = w.client_in(folder, args);
+    (run.code, format!("{}{}", run.out, run.err))
+}
+
+#[test]
+fn a_ticket_is_saved_and_replaced_at_any_time() {
+    let w = Kamaji::new();
+    w.env.git(&w.env.repo, &["checkout", "-q", "-b", "login"]);
+    let ticket = |args: &[&str]| in_folder(&w, &w.env.repo, &[&["ticket"], args].concat());
+    let first_line = || {
+        w.client_in(&w.env.repo, &["rows", "--pr", "5"])
+            .out
+            .lines()
+            .next()
+            .map(str::to_string)
+    };
+    let ok = |text: &str| (0, text.to_string());
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+
+    assert_eq!(ticket(&[]), ok(""));
+    assert_eq!(ticket(&["ABC-1", "--title", "Add login"]), ok(""));
+    assert_eq!(ticket(&[]), ok("ABC-1"));
+    assert_eq!(first_line().as_deref(), Some("[ABC-1] Add login"));
+    assert_eq!(ticket(&["ABC-1"]), ok(""));
+    assert_eq!(first_line().as_deref(), Some("[ABC-1] Add login"));
+    assert_eq!(ticket(&["123"]), ok(""));
+    assert_eq!(first_line().as_deref(), Some("123"));
+
+    assert_eq!(
+        in_folder(&w, &w.env.repo, &["work", "--ticket", "ABC-2", "--title", "Next"]),
+        ok("")
+    );
+    assert_eq!(ticket(&[]), ok("ABC-2"));
+    w.env
+        .git(&w.env.repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    w.env.git(&w.env.repo, &["checkout", "-q", "--detach"]);
+    assert_eq!(ticket(&[]), ok("ABC-2"), "the active work with no branch");
+    let works = w.worktree_state(&w.env.repo)["works"].clone();
+    assert_eq!(
+        (works[1]["ticket"].as_str(), works[1]["ticket_title"].as_str()),
+        (Some("ABC-2"), Some("Next"))
+    );
+}
+
+#[test]
+fn a_ticket_id_has_no_whitespace() {
+    let w = Kamaji::new();
+
+    for id in ["", "ABC 1", "ABC-1\n"] {
+        assert_eq!(in_folder(&w, &w.env.repo, &["ticket", id]).0, 1, "{id:?}");
+        assert_eq!(in_folder(&w, &w.env.repo, &["work", "--ticket", id]).0, 1, "{id:?}");
+    }
+    assert_eq!(in_folder(&w, &w.env.repo, &["ticket", "--title", "Add login"]).0, 1);
+    assert_eq!(w.daemon_pid(), None);
+}
+
+#[test]
+fn the_read_of_a_ticket_starts_no_daemon() {
+    let w = Kamaji::new();
+    w.env
+        .write_config("[branch]\nformat = \"{ticket-id}/{slug}\"\n\n[ticket]\nplaceholder = \"ABC-0\"\n");
+    let read = |branch: &str| {
+        w.env.git(&w.env.repo, &["checkout", "-q", "-b", branch]);
+        in_folder(&w, &w.env.repo, &["ticket"])
+    };
+
+    assert_eq!(read("ABC-1/login"), (0, "ABC-1".to_string()));
+    assert_eq!(read("ABC-0/login"), (0, String::new()));
+    assert_eq!(in_folder(&w, &w.env.dir, &["ticket"]), (0, String::new()));
+    assert_eq!(w.daemon_pid(), None);
+}
+
+#[test]
+fn a_ticket_outside_a_git_worktree_does_nothing() {
+    let w = Kamaji::new();
+
+    assert_eq!(in_folder(&w, &w.env.dir, &["ticket", "ABC-1"]), (0, String::new()));
+    assert_eq!(w.state()["worktrees"], serde_json::json!({}));
+}

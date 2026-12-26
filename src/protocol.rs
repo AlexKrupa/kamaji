@@ -64,6 +64,12 @@ pub enum Request {
     },
     Work {
         #[serde(default)]
+        ticket: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    Ticket {
+        id: String,
         title: Option<String>,
     },
     Route {

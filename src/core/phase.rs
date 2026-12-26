@@ -441,6 +441,7 @@ mod tests {
             id,
             started_at: 0,
             branches: branches.iter().map(|name| name.to_string()).collect(),
+            ticket: None,
             ticket_title: None,
             kind: kind.map(str::to_string),
             phase: None,
