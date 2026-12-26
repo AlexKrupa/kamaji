@@ -2,9 +2,12 @@
 
 mod ci;
 pub(super) mod commands;
+mod hub;
 mod jobs;
 mod prs;
 mod summary;
+mod todos;
+mod trunk;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -146,9 +149,6 @@ impl CheckContext {
     }
 }
 
-const NO_HUB: &str = "kamaji does not read the to-dos, PRs, and trunk CI of a GitHub repo for the hub. \
-                      The hub gets only the git events of the trunk.";
-
 impl Github {
     pub fn new(dirs: &StateDirs) -> Github {
         Github {
@@ -159,10 +159,7 @@ impl Github {
 
     async fn run_check(&self, args: CheckArgs, cache: Arc<PrCache>) -> Result<Vec<Event>, ForgeError> {
         let (repo, state) = check_place(&args, &self.dirs)?;
-        if args.role() == Role::Hub {
-            cache.record_notice(NO_HUB.to_string());
-            return Ok(Vec::new());
-        }
+        let role = args.role();
         let context = CheckContext {
             project: Project::of_repo(&repo)?,
             args,
@@ -170,7 +167,11 @@ impl Github {
             gh: self.gh.clone(),
             cache,
         };
-        prs::check_prs(&Arc::new(context)).await
+        let context = Arc::new(context);
+        match role {
+            Role::Hub => hub::check_hub(&context).await,
+            Role::Mine | Role::Theirs | Role::Bot => prs::check_prs(&context).await,
+        }
     }
 }
 
@@ -226,12 +227,8 @@ impl Forge for Github {
 
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
         Box::pin(async move {
-            // The hub has no check: with no PR, there is no call.
-            if args.prs.is_empty() {
-                return Ok(super::Summary::Empty);
-            }
             let project = Project::of_repo(&args.repo)?;
-            let summary = summary::fetch_summary(&self.gh, &project, &args.prs).await?;
+            let summary = summary::fetch_summary(&self.gh, &project, &args.prs, args.hub).await?;
             Ok(super::Summary::Github(summary))
         })
     }

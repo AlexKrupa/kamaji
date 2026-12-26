@@ -26,7 +26,7 @@ of an `opened` event is the PR author.
 
 Each event has `row`: the id of its row. The user does not see it. An event that waits for the user
 is a pending item, for example a to-do item or a failed CI run. The watch keeps the pending items
-and removes them when GitLab shows that their cause is gone.
+and removes them when the forge shows that their cause is gone.
 
 For each result with exit `0`, do these steps:
 

@@ -145,17 +145,53 @@ fn a_watch_in_a_github_repo_with_no_gh_fails_with_its_name() {
     assert_eq!((run.code, run.err), (1, text));
 }
 
+/// The answers of the hub check: the user commented on the open PR 5 and the merged PR 6.
+fn save_hub(w: &Kamaji, answer: &Value) {
+    w.env.gh_answer("Hub.json", &json!({"data": answer}).to_string());
+}
+
+fn hub_answer() -> Value {
+    let numbers = |numbers: &[u64]| -> Value {
+        let nodes: Vec<Value> = numbers.iter().map(|number| json!({"number": number})).collect();
+        json!({"nodes": nodes})
+    };
+    json!({"viewer": {"login": "me"},
+        "repository": {"nameWithOwner": "me/app", "defaultBranchRef": null, "pullRequests": {"nodes": []}},
+        "own": numbers(&[]), "commented": numbers(&[5, 6]), "requested": numbers(&[]),
+        "assigned": numbers(&[]), "mentioned": numbers(&[])})
+}
+
+fn commented_pr(number: u64, state: &str) -> Value {
+    let mut answer = github_pr("hub-assigned");
+    answer["HubPr"]["number"] = json!(number);
+    answer["HubPr"]["state"] = json!(state);
+    answer
+}
+
 #[test]
-fn a_hub_of_a_github_repo_stays_live_and_makes_no_forge_call() {
+fn a_hub_of_a_github_repo_gets_events_and_saves_details() {
     let w = Kamaji::with_real_forges();
     let repo = w.env.dir.join("hubapp");
     w.env.git_repo(&repo, "https://github.com/me/app.git");
     w.env.commit(&repo, "one");
+    let mut answer = hub_answer();
+    save_hub(&w, &answer);
+    for (number, state) in [(5, "OPEN"), (6, "MERGED")] {
+        let name = format!("pr_{number}.json");
+        w.env.gh_answer(&name, &commented_pr(number, state).to_string());
+    }
     assert_eq!(watch(&w, &repo, &[]).code, 0);
 
-    w.managed_rounds(3);
+    w.managed_rounds(7);
+    let details = calls(&w, "Detail");
+    let new = json!({"number": 8, "title": "Add foo", "url": "https://github.com/me/app/pull/8",
+        "headRefName": "foo", "author": {"login": "bob"}, "labels": {"nodes": []}});
+    answer["repository"]["pullRequests"]["nodes"] = json!([new]);
+    save_hub(&w, &answer);
+    let opened = wait_for(10, || event_lines(&w, "/pull/8") == 1);
 
+    // Each fifth round is full: it fetches the detail of the open PR again, but not of the merged one.
+    assert_eq!(details, 3, "{}", w.env.calls());
+    assert!(opened, "{}", w.log());
     assert!(w.has_watch("hubapp"), "{}", w.log());
-    assert_eq!(w.env.calls_with("gh graphql"), "");
-    assert_eq!(event_lines(&w, "The hub gets only the git events"), 1, "{}", w.log());
 }

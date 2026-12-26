@@ -33,10 +33,20 @@
 //!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the `theirs` watch reports the other events.
+//! GitHub has no list of to-do items, so kamaji makes them from the open PRs of other people:
+//!   review_requested   a review request of the user or of a team of the user, until it is gone
+//!   assigned           an assignment, until the user comments, reviews, or reacts later, or is not
+//!                      an assignee any more
+//!   mentioned          @user in the description, a comment, or a review of the last 14 days, until
+//!                      the user comments, reviews, or reacts later. One for each PR
+//! On GitHub, all CI of a trunk commit gives one event: the runs of its push, the checks of other apps,
+//! and the commit statuses. It is of the newest 20 commits. Each scheduled or manual run gives its own
+//! event, of the newest 50 of each kind.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
 //! not give it. trunk-failed: number and title are null, ci is the CI id, previous is the
-//! status of the earlier fetched CI run, else of the saved CI run of the trunk, else null, and
-//! jobs are the names of the failed jobs.
+//! status of the earlier fetched CI run, else of an earlier saved CI run of the trunk, else null, and
+//! jobs are the names of the failed jobs. failed has no entry for a failure with no job, for example
+//! of a check of another app.
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
 //!
@@ -83,7 +93,8 @@
 //!   item                     event                        present while
 //!   todo:<to-do id>          todo                         the to-do item is pending
 //!   todo:review-<PR number>  todo (review request with    the open PR waits for the review of
-//!                            no to-do item)               the user
+//!                            no to-do item, and each one  the user
+//!                            on GitHub)
 //!   comment:<comment id>     comment of the hub           the PR is open, the comment is not
 //!                                                         resolved, the user has no reaction on
 //!                                                         it, and the user has no later comment on
@@ -263,7 +274,7 @@ impl Summary {
         match self {
             Summary::Empty => {}
             Summary::Gitlab(summary) => prune_details(dir, &summary.project_ref, keep),
-            Summary::Github(summary) => prune_details(dir, &summary.detail_prefix, keep),
+            Summary::Github(summary) => prune_details(dir, &summary.detail_prefix, &summary.with_hub_prs(keep)),
         }
     }
 }
@@ -453,7 +464,7 @@ pub struct PrCache {
     pub dir: PathBuf,
     locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     summary: Result<Summary, ForgeError>,
-    /// A full round fetches the detail of each PR.
+    /// See `is_full`.
     full: bool,
     details: PathBuf,
     notice: std::sync::OnceLock<String>,
@@ -484,8 +495,13 @@ impl PrCache {
         let _ = self.notice.set(text);
     }
 
-    /// The PR detail of the file `name`. The detail of an earlier round stays while `is_current`,
-    /// except in a full round. In one round, each PR has one `fetch`.
+    /// A full round fetches the detail of each PR, because some changes do not show in the summary.
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
+    /// The PR detail of the file `name`. The detail of an earlier round stays while `is_current`. In
+    /// one round, each PR has one `fetch`.
     pub async fn detail<T: serde::Serialize + serde::de::DeserializeOwned>(
         &self,
         name: &str,
@@ -499,7 +515,7 @@ impl PrCache {
         if let Some(detail) = read(&self.dir) {
             return Ok(detail);
         }
-        let saved = read(&self.details).filter(|_| !self.full).filter(is_current);
+        let saved = read(&self.details).filter(is_current);
         let detail = match saved {
             Some(detail) => detail,
             None => fetch.await?,

@@ -141,6 +141,7 @@
    "nodes": [
     {
      "content": "HEART",
+     "createdAt": "2026-12-25T23:30:00Z",
      "user": {
       "login": "me"
      }
@@ -166,6 +167,7 @@
       "nodes": [
        {
         "content": "EYES",
+        "createdAt": "2026-12-25T23:30:00Z",
         "user": {
          "login": "me"
         }

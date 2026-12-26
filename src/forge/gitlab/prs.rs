@@ -272,8 +272,9 @@ async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
         .prs
         .get(&iid)
         .ok_or_else(|| ForgeError::Permanent(format!("graphql: !{iid} missing")))?;
-    let is_current =
-        |detail: &PrDetail| detail.updated_at == pr.updated_at && detail.user_notes_count == pr.user_notes_count;
+    let is_current = |detail: &PrDetail| {
+        !ctx.cache.is_full() && detail.updated_at == pr.updated_at && detail.user_notes_count == pr.user_notes_count
+    };
     let fetch = async {
         let rest = rest_detail(ctx, iid, rest_fetch(ctx, iid).await).await?;
         Ok(rest.into_detail(&pr.base.web_url, pr.updated_at.clone(), pr.user_notes_count))

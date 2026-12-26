@@ -14,12 +14,17 @@ use crate::platform::shasum12;
 /// the suites give the runs.
 macro_rules! commit_fields {
     ($after_suites:literal, $after_contexts:literal) => {
+        commit_fields!($after_suites, $after_contexts, "")
+    };
+    ($after_suites:literal, $after_contexts:literal, $more_suite_fields:literal) => {
         concat!(
             "oid checkSuites(first: 100",
             $after_suites,
-            ") { pageInfo { hasNextPage endCursor } nodes { status conclusion
+            ") { pageInfo { hasNextPage endCursor } nodes { ",
+            $more_suite_fields,
+            "status conclusion
       workflowRun { databaseId event runAttempt url workflow { databaseId name } } } }
-    statusCheckRollup { contexts(first: 100",
+    statusCheckRollup { state contexts(first: 100",
             $after_contexts,
             ") { pageInfo { hasNextPage endCursor } nodes { __typename
       ... on CheckRun { id databaseId name status conclusion detailsUrl
@@ -40,6 +45,8 @@ pub(super) struct Commit {
 
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct Rollup {
+    /// Of all pages of the contexts.
+    state: Option<String>,
     pub contexts: Page<Context>,
 }
 
@@ -48,7 +55,15 @@ pub(super) struct Rollup {
 pub(super) struct Suite {
     status: String,
     conclusion: Option<String>,
+    /// Only the query of the trunk has the next two fields.
+    created_at: Option<String>,
+    branch: Option<Branch>,
     workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Branch {
+    name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -250,7 +265,7 @@ struct Unit {
 }
 
 /// None for a state that does not count: GitHub makes old checks stale.
-fn state(status: &str, conclusion: Option<&str>) -> Option<CiStatus> {
+pub(super) fn state(status: &str, conclusion: Option<&str>) -> Option<CiStatus> {
     match (status, conclusion) {
         ("COMPLETED", Some("STALE")) => None,
         ("COMPLETED", Some("FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE")) => Some(CiStatus::Failed),
@@ -287,7 +302,48 @@ impl CheckRun {
     }
 }
 
+impl Suite {
+    fn is_push_to(&self, branch: &str) -> bool {
+        self.workflow_run.as_ref().is_some_and(|run| run.event == "push") && self.is_on(branch)
+    }
+
+    fn is_on(&self, branch: &str) -> bool {
+        self.branch.as_ref().is_some_and(|known| known.name == branch)
+    }
+}
+
 impl Commit {
+    /// Keeps the CI of the push of the commit to `trunk`, and gives the time of its first run. With no
+    /// such run and a run of another branch, the other checks are of the PR of the commit.
+    pub fn keep_trunk_push(&mut self, trunk: &str) -> Option<String> {
+        let page = self.check_suites.as_mut()?;
+        // The oldest suites come first, and the push starts them. Later ones are for example of issues.
+        page.page_info.has_next_page = false;
+        let suites = &mut page.nodes;
+        let is_of_pr = suites
+            .iter()
+            .any(|suite| suite.workflow_run.is_some() && !suite.is_on(trunk));
+        suites.retain(|suite| suite.is_push_to(trunk));
+        if suites.is_empty() && is_of_pr {
+            self.status_check_rollup = None;
+        }
+        suites.iter().filter_map(|suite| suite.created_at.clone()).min()
+    }
+
+    /// The other pages of the checks cannot change CI that passed if all checks passed.
+    pub fn needs_other_pages(&self) -> bool {
+        let all_passed = self
+            .status_check_rollup
+            .as_ref()
+            .is_some_and(|rollup| rollup.state.as_deref() == Some("SUCCESS"));
+        match self.ci(&Failures::new()).map(|ci| ci.status) {
+            // More checks do not end the CI of this commit.
+            Some(CiStatus::Running) => false,
+            Some(CiStatus::Passed) => !all_passed,
+            Some(CiStatus::Failed | CiStatus::Held | CiStatus::Canceled | CiStatus::Skipped) | None => true,
+        }
+    }
+
     /// The newest run of each workflow and event. A manual or scheduled run does not count for the
     /// commit.
     fn runs(&self) -> Vec<(&WorkflowRun, Option<CiStatus>)> {

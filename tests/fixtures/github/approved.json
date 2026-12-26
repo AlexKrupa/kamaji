@@ -368,6 +368,7 @@
          "nodes": [
           {
            "content": "THUMBS_DOWN",
+           "createdAt": "2026-12-25T23:30:00Z",
            "user": {
             "login": "anna"
            }

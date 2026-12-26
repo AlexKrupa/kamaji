@@ -44,7 +44,6 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
   `merged` and `closed` always come, because they end the watch. They wake you only if the role file
   has them.
 - The events are in the doc comment of `../src/forge/mod.rs`.
-- The hub of a GitHub repo gets only the git events of the trunk.
 
 ## CI
 
@@ -56,6 +55,19 @@ commit statuses. An event has their combined result, and its CI id is the full c
 - GitHub refuses a retry while the CI run of the job is active. `kamaji job retry` waits for the end
   of the run. `gh run rerun` fails.
 - A retry gives each job of the CI run a new id. `kamaji job retry` also accepts an old id.
+- A scheduled or manual run on the trunk gives its own `trunk-failed` event. Its CI id is the run
+  id.
+
+## To-dos
+
+GitHub has no list of to-dos, so kamaji makes them from the open PRs of other people. A to-do ends
+with the PR, or earlier:
+
+| `detail` of the `todo` event | Ends when                                                                         |
+| ---------------------------- | --------------------------------------------------------------------------------- |
+| `review_requested`           | The request, also of a team of the user, is gone, for example after a review      |
+| `assigned`                   | The user comments, reviews, or reacts later, or is not an assignee any more       |
+| `mentioned`                  | The user comments, reviews, or reacts later, or the mention is older than 14 days |
 
 ## Missing CI
 

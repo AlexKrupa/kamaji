@@ -142,8 +142,8 @@ design spec that the user approved.
   after a failed summary fetch is a full round, then every 5th round.
 - W3.21 A failed summary fetch fails each check of the round with its error. A network error takes
   the network path. The next round tries again.
-- W3.22 The hub check reads todos, MRs, notes, and note emoji with the GraphQL queries `HubTodos`,
-  `HubMrs`, `HubNotes`, and `HubEmoji`. Each query stays under the complexity limit of 250: at most
+- W3.22 On GitLab, the hub check reads todos, MRs, notes, and note emoji with the GraphQL queries
+  `HubTodos`, `HubMrs`, `HubNotes`, and `HubEmoji`. Each query stays under the complexity limit of 250: at most
   100 MRs for `HubMrs` and `HubNotes`, and at most 30 notes for `HubEmoji`.
 - W3.23 If an MR has `userNotesCount > 0` and the notes call gives no notes, the hub check goes on
   with no notes for that MR and writes one `notice` event:
@@ -175,10 +175,21 @@ design spec that the user approved.
 - W3.29 (spec) A GitHub query that needs too long runs again with half of its PRs.
 - W3.30 (spec) The check reuses the detail of a GitHub PR while `updatedAt`, the count of comments,
   the count of reviews, and the resolved threads stay the same and the round is not a full round.
-- W3.31 (spec) The hub of a GitHub repo gets only the git events of the trunk. One `notice` event tells it,
-  and the hub check makes no GraphQL call.
+- W3.31 (spec) On GitHub, the hub makes the to-dos from the open PRs of other people. A review
+  request of the user, or of a team of the user, ends when it is gone. An assignment ends when the
+  user comments, reviews, or reacts later, or is not an assignee any more. A mention of the last 14
+  days in the description, a comment, or a review ends when the user comments, reviews, or reacts
+  later. A PR has at most one to-do for its mentions. A mention of a team, a part of a longer name,
+  an email address, and a name in code or in an HTML comment give none.
 - W3.32 (spec) A git-spice change gives a PR only if its URL is in the project of the repo, and for a
   GitLab host other than `gitlab.com`, the project path in the URL can also end with `/<project>`.
+- W3.33 (spec) On GitHub, the trunk CI of the hub is of the newest 20 commits. The CI of a commit has
+  only the runs of its push to trunk, the checks of other apps, and the commit statuses. A commit
+  that came with a merge has no trunk CI. Each run of `schedule` and `workflow_dispatch` on trunk is
+  a CI run of its own, of the newest 50 of each. Runs of other events do not count. `previous` of a
+  `trunk-failed` event is the status of the trunk CI before it, of a commit or of a run, as on GitLab.
+- W3.34 (spec) In a full round, the hub check does not fetch the detail of a GitHub PR that ended and
+  did not change.
 
 ## W4 Errors, sleep, and network
 
@@ -535,9 +546,10 @@ design spec that the user approved.
 - W9.6 A comment item stays pending until the user replies after it, the user reacts to the last
   comment, or the thread is resolved.
 - W9.7 A new comment from a different user in the thread opens the item again.
-- W9.8 At each hub check, the daemon reads the reactions of each pending comment of other users, with
-  `HubEmoji` GraphQL queries, and removes the item of a comment that the user reacted to.
-- W9.9 A hub `todo` item stays pending until GitLab marks the to-do done.
+- W9.8 At each hub check, the daemon reads the reactions of each pending comment of other users, on
+  GitLab with `HubEmoji` GraphQL queries, and removes the item of a comment that the user reacted to.
+- W9.9 A hub `todo` item stays pending until GitLab marks the to-do done, or on GitHub until the
+  to-do ends (W3.31).
 - W9.10 A hub `trunk-failed` item stays pending until a later CI run of trunk passes.
 - W9.11 `reaction` and `opened` events never become pending hub items.
 - W9.12 (spec) A review request with no agent start is a pending hub item.
@@ -758,7 +770,7 @@ design spec that the user approved.
 - W12.19 When the daemon removes a pending item, for example after the user reacts to the last
   comment of a thread or resolves the thread, the view drops its Needs you row with no new report.
 - W12.20 The pending items of a merged or closed PR, also the items that the agent added, stay for
-  24 hours after the merge or close time from GitLab, then the daemon removes them. A merged or
+  24 hours after the merge or close time from the forge, then the daemon removes them. A merged or
   closed PR with no pending items goes away from the hub view at the next check.
 
 ## W13 Band

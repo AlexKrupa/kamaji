@@ -9,15 +9,16 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::ci::{BaseRules, Commit, CommitCi, Failures, JobFailure, commit_fields};
+use super::hub::{HubSummary, fetch_hub_summary};
 use super::{Login, Nodes, Page, Project};
 use crate::forge::ForgeError;
 use crate::gh::{ApiError, Gh};
 use crate::parallel::{Task, parallel};
 
-struct PrQuery {
-    name: &'static str,
-    fields: &'static str,
-    prs_per_call: usize,
+pub(super) struct PrQuery {
+    pub name: &'static str,
+    pub fields: &'static str,
+    pub prs_per_call: usize,
 }
 
 const BASE: PrQuery = PrQuery {
@@ -73,8 +74,6 @@ pub(super) struct Base {
     pub state: String,
     pub is_draft: bool,
     pub body: String,
-    pub updated_at: String,
-    pub total_comments_count: Option<u64>,
     pub assignees: Nodes<Login>,
     pub labels: Option<Nodes<Label>>,
     pub head_ref_name: String,
@@ -84,6 +83,16 @@ pub(super) struct Base {
     pub mergeable: String,
     pub merged_by: Option<Login>,
     pub latest_opinionated_reviews: Option<Nodes<Opinion>>,
+    #[serde(flatten)]
+    pub activity: Activity,
+}
+
+/// The values that change with the detail of a PR.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Activity {
+    pub updated_at: String,
+    pub total_comments_count: Option<u64>,
     pub reviews: Option<Count>,
     pub review_threads: Nodes<ThreadState>,
 }
@@ -148,8 +157,18 @@ pub(super) struct PrSummary {
 pub struct Summary {
     pub(super) me: String,
     pub(super) prs: BTreeMap<u64, PrSummary>,
+    /// None for a round with no hub.
+    pub(super) hub: Option<HubSummary>,
     /// The start of the names of the detail files of the project.
     pub(crate) detail_prefix: String,
+}
+
+impl Summary {
+    /// `prs` and the PRs whose detail the hub check reads.
+    pub(crate) fn with_hub_prs(&self, prs: &[u64]) -> Vec<u64> {
+        let of_hub = self.hub.iter().flat_map(HubSummary::with_detail);
+        prs.iter().copied().chain(of_hub).collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -159,7 +178,7 @@ struct Answer<T> {
     repository: BTreeMap<String, Option<T>>,
 }
 
-type PrAnswers<T> = (String, BTreeMap<u64, T>);
+pub(super) type PrAnswers<T> = (String, BTreeMap<u64, T>);
 
 async fn fetch_batch<T: DeserializeOwned + Send + 'static>(
     gh: Arc<Gh>,
@@ -199,7 +218,7 @@ fragment {name} on PullRequest {{ {fields} }}",
     }
 }
 
-async fn fetch_prs<T: DeserializeOwned + Send + 'static>(
+pub(super) async fn fetch_prs<T: DeserializeOwned + Send + 'static>(
     gh: &Arc<Gh>,
     project: &Project,
     query: &'static PrQuery,
@@ -218,8 +237,20 @@ async fn fetch_prs<T: DeserializeOwned + Send + 'static>(
     Ok(all)
 }
 
-pub(super) async fn fetch_summary(gh: &Arc<Gh>, project: &Project, prs: &[u64]) -> Result<Summary, ForgeError> {
-    let (base, merge, ci) = tokio::join!(
+pub(super) async fn fetch_summary(
+    gh: &Arc<Gh>,
+    project: &Project,
+    prs: &[u64],
+    with_hub: bool,
+) -> Result<Summary, ForgeError> {
+    let hub = async {
+        match with_hub {
+            true => Ok(Some(fetch_hub_summary(gh, project).await?)),
+            false => Ok::<_, ForgeError>(None),
+        }
+    };
+    let (hub, base, merge, ci) = tokio::join!(
+        hub,
         fetch_prs::<Base>(gh, project, &BASE, prs),
         fetch_prs::<Merge>(gh, project, &MERGE, prs),
         fetch_prs::<HeadCi>(gh, project, &CI, prs),
@@ -258,6 +289,7 @@ pub(super) async fn fetch_summary(gh: &Arc<Gh>, project: &Project, prs: &[u64]) 
     Ok(Summary {
         me,
         prs,
+        hub: hub?,
         detail_prefix: project.detail_prefix(),
     })
 }
@@ -286,8 +318,11 @@ async fn commit_page(
     answer.repository.object.ok_or_else(missing)
 }
 
-async fn fetch_other_pages(gh: &Gh, project: &Project, commit: &mut Commit) -> Result<(), ForgeError> {
+pub(super) async fn fetch_other_pages(gh: &Gh, project: &Project, commit: &mut Commit) -> Result<(), ForgeError> {
     fn append<T>(all: &mut Page<T>, next: Option<Page<T>>) {
+        if !all.page_info.has_next_page {
+            return;
+        }
         match next {
             Some(next) => {
                 all.nodes.extend(next.nodes);

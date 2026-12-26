@@ -4,7 +4,10 @@
 # - `annotations.json`: the texts of the failed jobs by node id.
 # - `<path>.json` or `<path>.txt`: a REST answer. The path is in the repo, with `_` for each other
 #   character. A POST moves the files of `<path>.d/` to the answers.
-# - `reply_<name>`: the full output of a call, for example with an error status.
+# - `reply_<name>`: the full output of a call, for example with an error status. With `_<count>` at
+#   its end, only for the calls with this variable.
+# - `<Name>.json`: the full answer of another query.
+# It writes the variables of the last hub query to `Hub.variables`.
 data="$MOCK_DIR/gh"
 reply() {
   printf 'HTTP/2.0 %s\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4000\r\n' "$1"
@@ -29,8 +32,10 @@ if [ -n "${MOCK_NOAUTH:-}" ]; then
   echo "To get started with GitHub CLI, please run:  gh auth login" >&2
   exit 4
 fi
-if [ -f "$data/reply_$name" ]; then
-  cat "$data/reply_$name"
+count=$(printf '%s' "$input" | jq -r '.variables.count // empty' 2>/dev/null)
+refusal="$data/reply_$name${count:+_$count}"
+if [ -f "$refusal" ]; then
+  cat "$refusal"
   echo "gh: refused" >&2
   exit 1
 fi
@@ -52,7 +57,7 @@ fi
 reply "200 OK"
 variables=$(printf '%s' "$input" | jq -c .variables)
 case "$name" in
-  Base|Merge|Ci)
+  Base|Merge|Ci|HubPr)
     for number in $(printf '%s' "$query" | grep -o 'number: [0-9]*' | cut -d' ' -f2); do
       if [ -f "$data/pr_$number.json" ]; then
         jq -c --arg number "$number" --arg name "$name" '{("p" + $number): .[$name]}' "$data/pr_$number.json"
@@ -67,5 +72,7 @@ case "$name" in
     texts=$(cat "$data/annotations.json" 2>/dev/null || echo '{}')
     printf '%s' "$variables" | jq -c --argjson texts "$texts" '{data: {nodes: [.ids[] | {id: .,
       annotations: {nodes: [($texts[.] // [])[] | {annotationLevel: "FAILURE", message: .}]}}]}}' ;;
-  *) cat "$data/$name.json" 2>/dev/null || echo '{"data": null, "errors": [{"type": "NOT_FOUND", "message": "no answer"}]}' ;;
+  *)
+    [ "$name" != Hub ] || printf '%s' "$variables" >"$data/Hub.variables"
+    cat "$data/$name.json" 2>/dev/null || echo '{"data": null, "errors": [{"type": "NOT_FOUND", "message": "no answer"}]}' ;;
 esac

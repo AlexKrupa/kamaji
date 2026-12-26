@@ -524,7 +524,8 @@ fn a_thread_that_another_person_resolves_gives_resolved() {
 #[test]
 fn a_reaction_gives_its_gitlab_name() {
     let mut pr = Pr::known("failed");
-    let reaction = |content: &str| json!([{"content": content, "user": {"login": "anna"}}]);
+    let reaction =
+        |content: &str| json!([{"content": content, "createdAt": "2026-12-26T12:00:00Z", "user": {"login": "anna"}}]);
 
     let events = pr.after(|pr| {
         pr.detail()["reactions"]["nodes"] = reaction("THUMBS_UP");
@@ -724,14 +725,4 @@ fn the_lookup_finds_the_pr_after_a_transfer_of_the_repo() {
     );
 
     assert_eq!(env.run(&["--lookup", "feat"]).out, "12");
-}
-
-#[test]
-fn the_hub_gets_no_forge_event_and_a_reason() {
-    let env = TestEnv::github();
-
-    let run = env.run(&[]);
-
-    assert_eq!((run.code, run.out.as_str()), (0, ""), "{}", run.err);
-    assert_eq!(env.calls_with("gh"), "");
 }

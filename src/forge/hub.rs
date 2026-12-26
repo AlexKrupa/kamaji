@@ -6,6 +6,9 @@ use super::ci::{CiId, CiStatus};
 use super::event::{Event, EventKind, TodoReason, short};
 use super::state::{ENDED_KEEP_SECONDS, HubPrState, HubState, OwnPr, PrStage, Seen, TrunkCi, WorktreeStatus};
 
+/// Comments and mentions count for this time.
+pub const WINDOW_SECONDS: i64 = 14 * 24 * 3600;
+
 /// A request of the forge for the user to act. The forge has the rule for its end.
 #[derive(Clone, Debug)]
 pub struct Todo {
@@ -98,7 +101,7 @@ pub struct HubInput {
     pub reviews: Vec<Todo>,
     pub opened: Vec<HubPr>,
     pub watched: Vec<HubPr>,
-    /// Only the PRs of other authors with a changed `comments_key`.
+    /// Only the PRs of other authors. A forge that sets `comments_key` gives only the changed ones.
     pub comments: Vec<HubComments>,
     /// The PRs whose comments the token cannot read. Their saved state stays, so that the next check
     /// fetches the comments again and a first readable fetch gives no events for old comments.

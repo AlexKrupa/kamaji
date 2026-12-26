@@ -1,0 +1,246 @@
+{
+ "HubPr": {
+  "number": 15233,
+  "title": "Bump foo",
+  "url": "https://github.com/me/app/pull/15233",
+  "state": "OPEN",
+  "isDraft": false,
+  "body": "Text of the PR",
+  "createdAt": "2026-12-04T14:02:14Z",
+  "mergedAt": null,
+  "closedAt": null,
+  "headRefName": "bump/foo",
+  "author": {
+   "login": "dependabot"
+  },
+  "assignees": {
+   "nodes": [
+    {
+     "login": "bob"
+    },
+    {
+     "login": "me"
+    }
+   ]
+  },
+  "reviewRequests": {
+   "nodes": [
+    {
+     "requestedReviewer": {
+      "__typename": "User",
+      "login": "bob"
+     }
+    }
+   ]
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "ReviewRequestedEvent",
+     "createdAt": "2026-12-04T14:02:15Z",
+     "actor": {
+      "login": "dependabot"
+     },
+     "requestedReviewer": null
+    },
+    {
+     "__typename": "ReviewRequestedEvent",
+     "createdAt": "2026-12-04T14:02:15Z",
+     "actor": {
+      "login": "dependabot"
+     },
+     "requestedReviewer": {
+      "__typename": "User",
+      "login": "bob"
+     }
+    },
+    {
+     "__typename": "ReviewRequestedEvent",
+     "createdAt": "2026-12-04T14:02:17Z",
+     "actor": {
+      "login": "dependabot"
+     },
+     "requestedReviewer": {
+      "__typename": "Bot"
+     }
+    },
+    {
+     "__typename": "AssignedEvent",
+     "createdAt": "2026-12-08T12:49:59Z",
+     "actor": {
+      "login": "anna"
+     },
+     "assignee": {
+      "login": "bob"
+     }
+    },
+    {
+     "__typename": "AssignedEvent",
+     "createdAt": "2026-12-08T12:49:59Z",
+     "actor": {
+      "login": "anna"
+     },
+     "assignee": {
+      "login": "me"
+     }
+    }
+   ]
+  },
+  "updatedAt": "2026-12-23T17:47:15Z",
+  "totalCommentsCount": 7,
+  "reviews": {
+   "totalCount": 2
+  },
+  "reviewThreads": {
+   "nodes": []
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": [
+    {
+     "editor": {
+      "login": "dependabot"
+     }
+    }
+   ]
+  },
+  "reactions": {
+   "nodes": []
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "fullDatabaseId": "7414278932",
+     "url": "https://github.com/me/app/pull/15233#issuecomment-7414278932",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-04T14:24:17Z",
+     "publishedAt": "2026-12-04T14:24:17Z",
+     "author": {
+      "login": "triage"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "7517470729",
+     "url": "https://github.com/me/app/pull/15233#issuecomment-7517470729",
+     "body": "@me and @bob, can you look at this?",
+     "createdAt": "2026-12-08T12:49:58Z",
+     "publishedAt": "2026-12-08T12:49:58Z",
+     "author": {
+      "login": "anna"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "7750955431",
+     "url": "https://github.com/me/app/pull/15233#issuecomment-7750955431",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-15T21:48:46Z",
+     "publishedAt": "2026-12-15T21:48:46Z",
+     "author": {
+      "login": "triage"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "7779406596",
+     "url": "https://github.com/me/app/pull/15233#issuecomment-7779406596",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-16T17:18:16Z",
+     "publishedAt": "2026-12-16T17:18:16Z",
+     "author": {
+      "login": "triage"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "8002754996",
+     "url": "https://github.com/me/app/pull/15233#issuecomment-8002754996",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-23T17:47:15Z",
+     "publishedAt": "2026-12-23T17:47:15Z",
+     "author": {
+      "login": "triage"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-04T14:04:07Z",
+     "fullDatabaseId": "6190332173",
+     "url": "https://github.com/me/app/pull/15233#pullrequestreview-6190332173",
+     "body": "Text of the review",
+     "createdAt": "2026-12-04T14:04:07Z",
+     "publishedAt": "2026-12-04T14:04:07Z",
+     "author": {
+      "login": "copilot-pull-request-reviewer"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "state": "CHANGES_REQUESTED",
+     "submittedAt": "2026-12-23T17:08:10Z",
+     "fullDatabaseId": "6483610581",
+     "url": "https://github.com/me/app/pull/15233#pullrequestreview-6483610581",
+     "body": "Text of the review",
+     "createdAt": "2026-12-23T17:08:10Z",
+     "publishedAt": "2026-12-23T17:08:10Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "LabeledEvent",
+     "actor": {
+      "login": "dependabot"
+     }
+    },
+    {
+     "__typename": "LabeledEvent",
+     "actor": {
+      "login": "dependabot"
+     }
+    }
+   ]
+  }
+ }
+}

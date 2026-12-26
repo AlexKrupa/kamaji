@@ -14,7 +14,7 @@ mod next_phase;
 mod parallel;
 mod paths;
 mod persist;
-mod platform;
+pub mod platform;
 mod protocol;
 mod report;
 pub mod router;

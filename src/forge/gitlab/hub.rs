@@ -9,7 +9,8 @@ use crate::forge::ForgeError;
 use crate::forge::ci::CiId;
 use crate::forge::event::{Event, TodoReason};
 use crate::forge::hub::{
-    CommentReactions, HubCi, HubComment, HubComments, HubInput, HubPr, HubReaction, Todo, TodoPr, hub_compare,
+    CommentReactions, HubCi, HubComment, HubComments, HubInput, HubPr, HubReaction, Todo, TodoPr, WINDOW_SECONDS,
+    hub_compare,
 };
 use crate::forge::state::{self, HubPrState, HubState};
 use crate::parallel::{Task, parallel};
@@ -542,7 +543,7 @@ pub(super) async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeErr
     let me = user.username;
     let pid = project.id;
     let old: Option<HubState> = state::load(&ctx.state)?;
-    let since = utc_date(now_seconds() - 14 * 86400);
+    let since = utc_date(now_seconds() - WINDOW_SECONDS);
     let (todos, events, trunk_pipelines) = tokio::join!(
         fetch_todos(ctx, pid, &me),
         api_pages::<UserEvent>(ctx.call(&[

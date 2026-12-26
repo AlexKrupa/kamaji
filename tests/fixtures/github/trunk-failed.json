@@ -1,0 +1,341 @@
+{
+ "data": {
+  "repository": {
+   "defaultBranchRef": {
+    "target": {
+     "history": {
+      "nodes": [
+       {
+        "committedDate": "2026-12-26T15:06:27Z",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "fb104de8d30177ddc9b50862090b286d418d066b"
+          }
+         ]
+        },
+        "oid": "550e7f68bd952ea24c22991c9c2aa6cc82174e94",
+        "checkSuites": {
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOnYyOpHPAAAAILUXZs4="
+         },
+         "nodes": [
+          {
+           "createdAt": "2026-12-26T15:06:30Z",
+           "branch": {
+            "name": "main"
+           },
+           "status": "COMPLETED",
+           "conclusion": "FAILURE",
+           "workflowRun": {
+            "databaseId": 51965623672,
+            "event": "push",
+            "runAttempt": 1,
+            "url": "https://github.com/me/app/actions/runs/51965623672",
+            "workflow": {
+             "databaseId": 469285832,
+             "name": ".github/workflows/lint.yml"
+            }
+           }
+          },
+          {
+           "createdAt": "2026-12-26T15:06:31Z",
+           "branch": {
+            "name": "main"
+           },
+           "status": "COMPLETED",
+           "conclusion": "FAILURE",
+           "workflowRun": {
+            "databaseId": 51965624942,
+            "event": "push",
+            "runAttempt": 1,
+            "url": "https://github.com/me/app/actions/runs/51965624942",
+            "workflow": {
+             "databaseId": 468528530,
+             "name": "CI"
+            }
+           }
+          }
+         ]
+        },
+        "statusCheckRollup": {
+         "contexts": {
+          "pageInfo": {
+           "hasNextPage": false,
+           "endCursor": "Mw"
+          },
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlaJg71g",
+            "databaseId": 160668597206,
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51965624942/job/160668597206",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51965624942
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlaJg9Ng",
+            "databaseId": 160668597558,
+            "name": "slow",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51965624942/job/160668597558",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51965624942
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlaJldbw",
+            "databaseId": 160668671343,
+            "name": "after",
+            "status": "COMPLETED",
+            "conclusion": "SKIPPED",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51965624942/job/160668671343",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51965624942
+             }
+            }
+           }
+          ]
+         }
+        }
+       },
+       {
+        "committedDate": "2026-12-25T22:49:49Z",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "8ba8aba47c84d163518a2527de713379804b4921"
+          }
+         ]
+        },
+        "oid": "fb104de8d30177ddc9b50862090b286d418d066b",
+        "checkSuites": {
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+         },
+         "nodes": []
+        },
+        "statusCheckRollup": null
+       },
+       {
+        "committedDate": "2026-12-25T22:47:13Z",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "d063322a4889a2dbc6568a149d3c7347e9b279ac"
+          }
+         ]
+        },
+        "oid": "8ba8aba47c84d163518a2527de713379804b4921",
+        "checkSuites": {
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOnYyOpHPAAAAIKL4JEY="
+         },
+         "nodes": [
+          {
+           "createdAt": "2026-12-25T22:47:18Z",
+           "branch": {
+            "name": "main"
+           },
+           "status": "COMPLETED",
+           "conclusion": "SUCCESS",
+           "workflowRun": {
+            "databaseId": 51859652488,
+            "event": "push",
+            "runAttempt": 1,
+            "url": "https://github.com/me/app/actions/runs/51859652488",
+            "workflow": {
+             "databaseId": 468528530,
+             "name": "CI"
+            }
+           }
+          }
+         ]
+        },
+        "statusCheckRollup": {
+         "contexts": {
+          "pageInfo": {
+           "hasNextPage": false,
+           "endCursor": "Mw"
+          },
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlVH7shA",
+            "databaseId": 160331394180,
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51859652488/job/160331394180",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51859652488
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlVH7rbA",
+            "databaseId": 160331393900,
+            "name": "slow",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51859652488/job/160331393900",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51859652488
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlVH_YAw",
+            "databaseId": 160331454467,
+            "name": "after",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51859652488/job/160331454467",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51859652488
+             }
+            }
+           }
+          ]
+         }
+        }
+       },
+       {
+        "committedDate": "2026-12-25T22:47:11Z",
+        "parents": {
+         "nodes": []
+        },
+        "oid": "d063322a4889a2dbc6568a149d3c7347e9b279ac",
+        "checkSuites": {
+         "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "Y3Vyc29yOnYyOpHPAAAAIKL4HdQ="
+         },
+         "nodes": [
+          {
+           "createdAt": "2026-12-25T22:47:18Z",
+           "branch": {
+            "name": "main"
+           },
+           "status": "COMPLETED",
+           "conclusion": "SUCCESS",
+           "workflowRun": {
+            "databaseId": 51859651959,
+            "event": "push",
+            "runAttempt": 1,
+            "url": "https://github.com/me/app/actions/runs/51859651959",
+            "workflow": {
+             "databaseId": 468528530,
+             "name": "CI"
+            }
+           }
+          }
+         ]
+        },
+        "statusCheckRollup": {
+         "contexts": {
+          "pageInfo": {
+           "hasNextPage": false,
+           "endCursor": "Mw"
+          },
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlVH7j-g",
+            "databaseId": 160331391994,
+            "name": "test",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51859651959/job/160331391994",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51859651959
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlVH7k6A",
+            "databaseId": 160331392232,
+            "name": "slow",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51859651959/job/160331392232",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51859651959
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "id": "CR_kwDOWh2HHM8AAAAlVH_vlA",
+            "databaseId": 160331460500,
+            "name": "after",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/me/app/actions/runs/51859651959/job/160331460500",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions"
+             },
+             "workflowRun": {
+              "databaseId": 51859651959
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

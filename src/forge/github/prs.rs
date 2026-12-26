@@ -6,8 +6,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::ci::{CommitCi, JobFailure};
-use super::summary::{Base, PrSummary, Summary, fetch_failures};
+use super::ci::{CommitCi, FailedCheck, Failures, JobFailure};
+use super::summary::{Activity, Base, PrSummary, Summary, fetch_failures};
 use super::{CheckContext, Login, Nodes, Page, Project, login};
 use crate::forge::ForgeError;
 use crate::forge::ci::CiStatus;
@@ -23,7 +23,11 @@ use crate::platform::{now_seconds, utc_milliseconds};
 
 macro_rules! reactions {
     ($count:literal) => {
-        concat!("reactions(last: ", $count, ") { nodes { content user { login } } }")
+        concat!(
+            "reactions(last: ",
+            $count,
+            ") { nodes { content createdAt user { login } } }"
+        )
     };
 }
 
@@ -159,9 +163,25 @@ struct Edit {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Reaction {
+#[serde(rename_all = "camelCase")]
+pub(super) struct Reaction {
     content: String,
+    created_at: String,
     user: Option<Login>,
+}
+
+impl Reaction {
+    pub fn name(&self) -> String {
+        reaction_name(&self.content)
+    }
+
+    pub fn user(&self) -> String {
+        login(&self.user)
+    }
+
+    fn time_ms(&self) -> i64 {
+        utc_milliseconds(&self.created_at).unwrap_or_default()
+    }
 }
 
 /// An issue comment, a review, or a comment of a review thread. Only the last two have a state.
@@ -212,12 +232,12 @@ struct DetailKey {
 }
 
 impl DetailKey {
-    fn of(base: &Base) -> DetailKey {
-        let resolved = base.review_threads.nodes.iter().filter(|thread| thread.is_resolved);
+    fn of(activity: &Activity) -> DetailKey {
+        let resolved = activity.review_threads.nodes.iter().filter(|thread| thread.is_resolved);
         DetailKey {
-            updated_at: base.updated_at.clone(),
-            comment_count: base.total_comments_count,
-            review_count: base.reviews.as_ref().map(|reviews| reviews.total_count),
+            updated_at: activity.updated_at.clone(),
+            comment_count: activity.total_comments_count,
+            review_count: activity.reviews.as_ref().map(|reviews| reviews.total_count),
             resolved_threads: resolved.map(|thread| thread.id.clone()).collect(),
         }
     }
@@ -225,7 +245,7 @@ impl DetailKey {
 
 /// Also the format of a detail cache file.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct PrDetail {
+pub(super) struct PrDetail {
     key: DetailKey,
     body_editor: Option<Login>,
     reactions: Vec<Reaction>,
@@ -233,6 +253,68 @@ struct PrDetail {
     reviews: Vec<Comment>,
     threads: Vec<Thread>,
     timeline: Vec<TimelineItem>,
+}
+
+/// A comment, or a review with a text.
+pub(super) struct ShownComment<'a> {
+    pub comment: NormComment,
+    pub is_resolved: bool,
+    pub reactions: &'a [Reaction],
+}
+
+impl PrDetail {
+    fn norm_threads(&self) -> Vec<NormThread<'_>> {
+        self.threads.iter().filter_map(norm_thread).collect()
+    }
+
+    fn submitted_reviews(&self) -> impl Iterator<Item = (&Comment, NormComment)> {
+        let submitted = self.reviews.iter().filter(|review| !is_pending(review));
+        submitted.map(|review| (review, norm_comment("review", review, "", None)))
+    }
+
+    /// The oldest first.
+    fn norm_comments<'a>(&'a self, threads: &[NormThread<'a>]) -> Vec<(&'a Comment, NormComment)> {
+        // A comment on a line also makes a review with no text.
+        let reviews = self.submitted_reviews().filter(|(review, _)| !review.body.is_empty());
+        let mut comments: Vec<(&Comment, NormComment)> = self
+            .comments
+            .iter()
+            .map(|comment| (comment, norm_comment("comment", comment, "", None)))
+            .chain(reviews)
+            .chain(threads.iter().flat_map(|thread| thread.comments.iter().cloned()))
+            .collect();
+        comments.sort_by_key(|(_, comment)| comment.order);
+        comments
+    }
+
+    /// The oldest first.
+    pub fn shown_comments(&self) -> Vec<ShownComment<'_>> {
+        let is_resolved = |thread: &str| self.threads.iter().any(|known| known.is_resolved && known.id == thread);
+        self.norm_comments(&self.norm_threads())
+            .into_iter()
+            .map(|(comment, norm)| ShownComment {
+                is_resolved: is_resolved(&norm.thread),
+                reactions: &comment.reactions.nodes,
+                comment: norm,
+            })
+            .collect()
+    }
+
+    /// The time of the last comment or review of the user, also of an approval with no text.
+    pub fn last_comment_ms(&self, me: &str) -> Option<i64> {
+        let reviews = self.submitted_reviews().map(|(_, review)| review);
+        let comments = self.shown_comments().into_iter().map(|shown| shown.comment);
+        let own = reviews.chain(comments).filter(|comment| comment.author == me);
+        own.map(|comment| comment.order).max()
+    }
+
+    /// As `last_comment_ms`, also with the reactions of the user.
+    pub fn last_activity_ms(&self, me: &str) -> Option<i64> {
+        let on_comments = self.shown_comments().into_iter().flat_map(|shown| shown.reactions);
+        let reactions = self.reactions.iter().chain(on_comments);
+        let own = reactions.filter(|reaction| reaction.user() == me);
+        own.map(Reaction::time_ms).max().max(self.last_comment_ms(me))
+    }
 }
 
 /// The items of all pages, the oldest first.
@@ -284,7 +366,7 @@ async fn fetch_detail(gh: &Gh, project: &Project, number: u64, key: DetailKey) -
     })
 }
 
-fn stage(state: &str) -> PrStage {
+pub(super) fn stage(state: &str) -> PrStage {
     match state {
         "MERGED" => PrStage::Merged,
         "CLOSED" => PrStage::Closed,
@@ -419,11 +501,7 @@ fn norm_thread(thread: &Thread) -> Option<NormThread<'_>> {
 
 fn unaddressed(thread: &NormThread, me: &str) -> Option<Unaddressed> {
     let (comment, last) = thread.comments.last()?;
-    let reacted = comment
-        .reactions
-        .nodes
-        .iter()
-        .any(|reaction| login(&reaction.user) == me);
+    let reacted = comment.reactions.nodes.iter().any(|reaction| reaction.user() == me);
     (!thread.thread.is_resolved && last.author != me && !reacted).then(|| Unaddressed {
         last: last.clone(),
         position: last.position.clone(),
@@ -444,22 +522,10 @@ fn resolved_by_other(thread: &NormThread, me: &str) -> Option<ResolvedThread> {
 /// `old` is the state of the last check.
 fn normalize(pr: &PrSummary, detail: &PrDetail, me: &str, old: Option<&PrState>) -> NormPr {
     let base = &pr.base;
-    let threads: Vec<NormThread> = detail.threads.iter().filter_map(norm_thread).collect();
-    // A comment on a line also makes a review with no text.
-    let reviews = detail
-        .reviews
-        .iter()
-        .filter(|review| !is_pending(review) && !review.body.is_empty());
-    let mut comments: Vec<(&Comment, NormComment)> = detail
-        .comments
-        .iter()
-        .map(|comment| (comment, norm_comment("comment", comment, "", None)))
-        .chain(reviews.map(|review| (review, norm_comment("review", review, "", None))))
-        .chain(threads.iter().flat_map(|thread| thread.comments.iter().cloned()))
-        .collect();
-    comments.sort_by_key(|(_, comment)| comment.order);
+    let threads = detail.norm_threads();
+    let comments = detail.norm_comments(&threads);
     let on_pr = detail.reactions.iter().map(|reaction| {
-        let (name, user) = (reaction_name(&reaction.content), login(&reaction.user));
+        let (name, user) = (reaction.name(), reaction.user());
         NormReaction {
             key: format!("pr:{name}:{user}"),
             name,
@@ -471,7 +537,7 @@ fn normalize(pr: &PrSummary, detail: &PrDetail, me: &str, old: Option<&PrState>)
     });
     let on_comments = comments.iter().flat_map(|(comment, norm)| {
         comment.reactions.nodes.iter().map(|reaction| {
-            let (name, user) = (reaction_name(&reaction.content), login(&reaction.user));
+            let (name, user) = (reaction.name(), reaction.user());
             NormReaction {
                 key: format!("{}:{name}:{user}", norm.id),
                 name,
@@ -554,9 +620,19 @@ async fn fetch_pr(context: &CheckContext, summary: &Summary, number: u64) -> Res
         .prs
         .get(&number)
         .ok_or_else(|| ForgeError::Permanent(format!("PR #{number}: not found, or no access")))?;
-    let key = DetailKey::of(&pr.base);
-    let name = format!("{}-{number}.json", summary.detail_prefix);
-    let is_current = |detail: &PrDetail| detail.key == key;
+    cached_detail(context, number, &pr.base.activity, !context.cache.is_full()).await
+}
+
+/// `can_reuse`: the detail of an earlier round with the same activity is good enough.
+pub(super) async fn cached_detail(
+    context: &CheckContext,
+    number: u64,
+    activity: &Activity,
+    can_reuse: bool,
+) -> Result<PrDetail, ForgeError> {
+    let key = DetailKey::of(activity);
+    let name = format!("{}-{number}.json", context.project.detail_prefix());
+    let is_current = |detail: &PrDetail| can_reuse && detail.key == key;
     let fetch = fetch_detail(&context.gh, &context.project, number, key.clone());
     context.cache.detail(&name, is_current, fetch).await
 }
@@ -570,28 +646,33 @@ async fn add_jobs(gh: &Gh, summary: &Summary, events: &mut [Event]) -> Result<()
     {
         let ci = event.number.and_then(|number| summary.prs.get(&number)?.ci.as_ref());
         let checks = ci.map(|ci| ci.failed.as_slice()).unwrap_or_default();
-        let node_ids: Vec<String> = checks
-            .iter()
-            .filter_map(|check| Some(check.job.as_ref()?.node_id.clone()))
-            .collect();
-        let mut failures = fetch_failures(gh, &node_ids).await?;
-        let failed = checks.iter().filter_map(|check| {
-            let job = check.job.as_ref()?;
-            let JobFailure { class, reason } = failures.remove(&job.node_id).unwrap_or_default();
-            Some(FailedJob {
-                id: job.id,
-                name: check.name.clone(),
-                failure_class: class,
-                failure_reason: reason,
-            })
-        });
-        event.failed = Some(failed.collect());
-        let mut names: Vec<String> = checks.iter().map(|check| check.name.clone()).collect();
-        names.sort();
-        names.dedup();
-        event.jobs = Some(names);
+        let failures = fetch_failures(gh, &job_nodes(checks)).await?;
+        set_failed_checks(event, checks, failures);
     }
     Ok(())
+}
+
+pub(super) fn job_nodes(checks: &[FailedCheck]) -> Vec<String> {
+    let jobs = checks.iter().filter_map(|check| check.job.as_ref());
+    jobs.map(|job| job.node_id.clone()).collect()
+}
+
+pub(super) fn set_failed_checks(event: &mut Event, checks: &[FailedCheck], mut failures: Failures) {
+    let failed = checks.iter().filter_map(|check| {
+        let job = check.job.as_ref()?;
+        let JobFailure { class, reason } = failures.remove(&job.node_id).unwrap_or_default();
+        Some(FailedJob {
+            id: job.id,
+            name: check.name.clone(),
+            failure_class: class,
+            failure_reason: reason,
+        })
+    });
+    event.failed = Some(failed.collect());
+    let mut names: Vec<String> = checks.iter().map(|check| check.name.clone()).collect();
+    names.sort();
+    names.dedup();
+    event.jobs = Some(names);
 }
 
 pub(super) async fn check_prs(context: &Arc<CheckContext>) -> Result<Vec<Event>, ForgeError> {
@@ -654,12 +735,12 @@ mod tests {
                 base["reviewThreads"] = json!({"nodes": [{"id": "T", "isResolved": true}]});
             }),
         ];
-        let known = DetailKey::of(&summary(|_| {}).base);
+        let known = DetailKey::of(&summary(|_| {}).base.activity);
 
         for (name, change) in changes {
-            assert_ne!(DetailKey::of(&summary(change).base), known, "{name}");
+            assert_ne!(DetailKey::of(&summary(change).base.activity), known, "{name}");
         }
-        assert_eq!(DetailKey::of(&summary(|_| {}).base), known);
+        assert_eq!(DetailKey::of(&summary(|_| {}).base.activity), known);
     }
 
     #[test]

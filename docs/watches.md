@@ -69,8 +69,8 @@ seconds after an event on the realtime socket. With no live agent, the pause is 
 The events are the same as on GitLab, with these differences:
 
 - All CI of a commit has one result: the newest run of each workflow and event, the checks of other
-  apps, and the commit statuses. A manual or scheduled run does not count. An allowed failure does
-  not count.
+  apps, and the commit statuses. A manual or scheduled run does not count for the commit. An allowed
+  failure does not count.
 - With a live agent, an event comes at most 2 minutes late, or later with a longer `--max-interval`.
   A reaction can come about 10 minutes late.
 - Only a thread on the diff can be unaddressed. A comment on the PR and a review text cannot.
@@ -78,7 +78,12 @@ The events are the same as on GitLab, with these differences:
 - No call starts the CI of a PR. A PR with missing CI waits under Needs you.
 - When less than 20 % of the API points of the hour are left, the pause is 15 minutes until the
   reset.
-- The hub gets only the git events of the trunk: no to-dos, PRs, comments, or trunk CI.
+- GitHub has no list of to-dos. The hub makes them from the review requests of you or of a team of
+  yours, and the assignments and mentions of you, on open PRs of other people. Comment, review, or
+  react to end an assignment or a mention. A mention of a team and a mention that is older than 14
+  days give no to-do.
+- All CI of a trunk commit gives one failure. Each scheduled or manual run on the trunk gives its
+  own.
 
 ## End
 
