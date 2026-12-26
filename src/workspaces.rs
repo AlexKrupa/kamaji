@@ -9,7 +9,7 @@ use crate::paths::root;
 pub trait Workspaces: Send + Sync {
     fn start_agent(&self, repo: &Path, start: &AgentStart) -> Result<(), StartError>;
 
-    /// The new branch has the placeholder name. Gives the branch.
+    /// Gives the new branch.
     fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError>;
 
     /// Only the linked worktrees of the repo.
@@ -26,7 +26,8 @@ pub struct AgentStart {
 }
 
 pub struct NewStart {
-    pub placeholder: String,
+    /// None if the branch format has no ticket id.
+    pub placeholder: Option<String>,
     pub title: String,
     pub role: Role,
     pub launch: Launch,
@@ -149,12 +150,16 @@ impl Workspaces for ScriptWorkspaces {
     }
 
     fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError> {
-        let args: Vec<&std::ffi::OsStr> = vec![
-            start.placeholder.as_ref(),
-            start.title.as_ref(),
-            "--placeholder".as_ref(),
-            start.placeholder.as_ref(),
-        ];
+        let title: &std::ffi::OsStr = start.title.as_ref();
+        let args = match &start.placeholder {
+            Some(placeholder) => vec![
+                placeholder.as_ref(),
+                title,
+                "--placeholder".as_ref(),
+                placeholder.as_ref(),
+            ],
+            None => vec![title],
+        };
         let output = self.run_launch(args, start.role, &start.launch, repo)?;
         serde_json::from_str::<serde_json::Value>(&output)
             .ok()
@@ -230,8 +235,11 @@ impl Workspaces for FakeWorkspaces {
 
     fn start_new(&self, _repo: &Path, start: &NewStart) -> Result<String, StartError> {
         self.call(&format!("start_new {} {}", start.title, launch_text(&start.launch)));
-        self.start_result()
-            .map(|()| format!("{}/{}", start.placeholder, start.title.replace(' ', "-")))
+        let slug = start.title.replace(' ', "-");
+        self.start_result().map(|()| match &start.placeholder {
+            Some(placeholder) => format!("{placeholder}/{slug}"),
+            None => slug,
+        })
     }
 
     /// The file `<dir>/branches` gives one branch on each line, and the file `<dir>/branches-error`
@@ -390,7 +398,7 @@ mod tests {
             scripts: folder.to_path_buf(),
         };
         let new_start = |launch| NewStart {
-            placeholder: "route-x-1".to_string(),
+            placeholder: Some("route-x-1".to_string()),
             title: "route x mr 1".to_string(),
             role: Role::Bot,
             launch,
@@ -419,5 +427,27 @@ mod tests {
             prompt_args,
             "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--role\nbot\n"
         );
+    }
+
+    #[test]
+    fn start_new_with_no_placeholder_passes_only_the_title() {
+        let folder = scripts("new-no-placeholder", 0, "");
+        let workspaces = ScriptWorkspaces {
+            scripts: folder.to_path_buf(),
+        };
+
+        let result = workspaces.start_new(
+            &folder,
+            &NewStart {
+                placeholder: None,
+                title: "debug main ci 7".to_string(),
+                role: Role::Mine,
+                launch: Launch::Prompt("do it".to_string()),
+            },
+        );
+        let args = std::fs::read_to_string(folder.join("args")).unwrap();
+
+        assert!(result.is_ok());
+        assert_eq!(args, "debug main ci 7\n--role\nmine\n");
     }
 }

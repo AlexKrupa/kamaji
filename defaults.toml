@@ -14,6 +14,9 @@ notify = true
 ask = "Find the cause of each failed job. If an open debug workspace has this incident, skip."
 notify = false
 
+[branch]
+format = "{slug}"
+
 [ticket]
 
 [workflow]

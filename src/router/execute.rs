@@ -194,14 +194,15 @@ pub fn queue(decisions: &[Decision], config: &Config) -> Routing {
 /// `debug` asks always, because its prompt needs the findings of the hub agent. Another route with
 /// an ask asks only with an open workspace of the route, or with no list of the workspaces.
 fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String>) -> Option<Ask> {
-    // With no placeholder id, no answer can start the agent.
-    config.ticket.placeholder.as_ref()?;
+    // With an error, no answer can start the agent.
+    new_branch_id(config, &start.route).ok()?;
     let text = config.routes.get(&start.route)?.ask.clone()?;
     // `-mr-` and `-ci-` keep a route `a` from matching the workspaces of a route `a-b`.
     let patterns = match start.route.as_str() {
-        "debug" => vec!["*/debug-*".to_string()],
-        name => vec![format!("*/route-{name}-mr-*"), format!("*/route-{name}-ci-*")],
+        "debug" => vec!["debug-*".to_string()],
+        name => vec![format!("route-{name}-mr-*"), format!("route-{name}-ci-*")],
     };
+    let patterns: Vec<String> = patterns.iter().map(|slug| config.branch.format.glob(slug)).collect();
     let (workspaces, error): (Vec<String>, _) = match open {
         Ok(branches) => (
             branches
@@ -234,6 +235,15 @@ fn failed_ask(route: &str, error: &str) -> Ask {
     }
 }
 
+/// The placeholder id, or none if the branch format has no ticket id.
+fn new_branch_id(config: &Config, route: &str) -> Result<Option<String>, String> {
+    match (config.branch.format.has_ticket_id(), &config.ticket.placeholder) {
+        (false, _) => Ok(None),
+        (true, Some(placeholder)) => Ok(Some(placeholder.clone())),
+        (true, None) => Err(format!("No placeholder id in the kamaji config, no {route} agent")),
+    }
+}
+
 pub enum RouteLaunch {
     Existing(AgentStart),
     New(NewStart),
@@ -241,7 +251,7 @@ pub enum RouteLaunch {
 
 /// The error of a config that cannot start the route is the cell of the row. The bump and review
 /// agents and a route with the role `bot` work on the PR branch. The other routes start a new
-/// branch, which needs the placeholder id. `reset_local` applies only to the PR branch.
+/// branch (`new_branch_id`). `reset_local` applies only to the PR branch.
 pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: bool) -> Result<RouteLaunch, String> {
     let Some(route) = config.routes.get(&start.route) else {
         return Err(format!("No route {} in the kamaji config", start.route));
@@ -253,15 +263,9 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: b
             Role::Bot | Role::Theirs => true,
             Role::Mine | Role::Hub => start.route == "bump",
         };
-    let placeholder = match on_pr_branch {
+    let new_branch = match on_pr_branch {
         true => None,
-        false => Some(
-            config
-                .ticket
-                .placeholder
-                .clone()
-                .ok_or_else(|| format!("No placeholder id in the kamaji config, no {} agent", start.route))?,
-        ),
+        false => Some(new_branch_id(config, &start.route)?),
     };
     let number = start.number.map(|number| number.to_string()).unwrap_or_default();
     let vars = Vars {
@@ -273,7 +277,7 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: b
     };
     let launch = route.launch(&vars).map_err(|error| error.to_string())?;
     let title = start.title.clone();
-    Ok(match placeholder {
+    Ok(match new_branch {
         None => RouteLaunch::Existing(AgentStart {
             title,
             branch: start.branch.clone(),
@@ -784,9 +788,14 @@ mod tests {
         start_route_at(row, trunk_start("lint", "route lint ci 7"))
     }
 
+    fn set_format(setup: &mut Setup, format: &str) {
+        setup.config.branch.format = serde_json::from_value(json!(format)).unwrap();
+    }
+
     fn route_setup(name: &str, start: &str, ask: Option<&str>) -> Setup {
         let mut setup = Setup::new(name, start);
         setup.config.ticket.placeholder = Some("ABC-0".to_string());
+        set_format(&mut setup, "{ticket-id}/{slug}");
         setup.config.routes.0.insert(
             "lint".to_string(),
             Route {
@@ -912,7 +921,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn start_with_no_placeholder_gives_the_cell() {
-        let setup = Setup::new("no-placeholder", "ok");
+        let mut setup = Setup::new("no-placeholder", "ok");
+        set_format(&mut setup, "{ticket-id}/{slug}");
 
         let (routing, lines) = execute(vec![debug_start(3)], &[], &setup.context()).await;
 
@@ -925,6 +935,26 @@ mod tests {
         assert_eq!(routing.handled, [3]);
         assert!(routing.input.agent.is_empty());
         assert!(routing.asks.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn format_with_no_ticket_id_needs_no_placeholder() {
+        let mut setup = route_setup("slug-format", "ok", Some("Same test?"));
+        setup.config.ticket.placeholder = None;
+        set_format(&mut setup, "{slug}");
+        std::fs::write(
+            setup.base.join("fake/branches"),
+            "debug-main-ci-5\nroute-lint-b-ci-6\nfix-debug-main\n",
+        )
+        .unwrap();
+
+        let decisions = vec![debug_start(3), lint_start(4), lint_start(5)];
+        let (routing, _) = execute(decisions, &[], &setup.context()).await;
+
+        assert_eq!(routing.asks[&3].workspaces, ["debug-main-ci-5"]);
+        assert_eq!(setup.starts().len(), 1);
+        assert_eq!(routing.input.cells["4"], "Route lint: agent started");
+        assert_eq!(routing.asks[&5].workspaces, ["route-lint-ci-7"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

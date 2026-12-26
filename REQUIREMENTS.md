@@ -610,8 +610,8 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`,
-  `job`, `submit-after-turn`, `config`, and `follow`.
+  `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `submit-after-turn`, `config`, `branch-name`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `kamaji status` and in the sidebar JSON means that the session is not away.
@@ -703,6 +703,12 @@ design spec that the user approved.
   then waits for the end of the run and calls the retry again, and that wait counts for the timeout.
   The new job is the job with the same name in the newest attempt of the run. If that job already
   passed, it starts nothing. A failed read after the retry call does not end the command.
+- W11.31 (spec) `branch.format` of the config is the template of the names of new branches, with the
+  default `{slug}`. It has the variable `{slug}` exactly one time and `{ticket-id}` at most one
+  time. Another variable or count is a config error with the key `branch.format`.
+  `kamaji branch-name [--ticket <id>] <slug>` prints the name of a new branch, and `work-start.sh`
+  uses it. If the format has `{ticket-id}` and there is no `--ticket`, the name is only the slug.
+  The command reads only the config. A ticket id that is empty or has whitespace exits 1.
 
 ## W12 Reports
 
@@ -1335,16 +1341,18 @@ design spec that the user approved.
 
 - W27.1 (spec) An artifact is a file of a work in `<folder>/` of the artifact folder (W8.69), with a
   target. Its kind is the name of the phase or of the `[artifacts]` entry with the folder. A link is
-  a URL that kamaji derives: PR, CI, and ticket. A client never sends a link, and its scope is
-  a branch.
-- W27.2 (spec) kamaji adds the PR link, and the CI link of an open PR while CI runs and after
-  it fails. Passed CI has no link.
-- W27.3 (spec) The ticket id of a branch name is the first match of `[A-Z][A-Z0-9]+-[0-9]+`. The
-  view has the ticket at the highest level that all branches below that level share: the view, the
-  work, or the branch. Its text is `[<id>] <title>` with a title, else the bare `<id>`. The title is
-  the ticket title of the work whose first branch has that id. The ticket text links to the URL of
-  `ticket.url` of the config of the repo, a URL with `{id}`. With no value, it is plain text. Each
-  build of the views uses the config of the repo, which the daemon reads again after a change.
+  a URL that kamaji derives: PR, CI, and ticket. A client never sends a link, and its scope is a
+  branch.
+- W27.2 (spec) kamaji adds the PR link, and the CI link of an open PR while CI runs and after it
+  fails. Passed CI has no link.
+- W27.3 (spec) A branch name has a ticket id only if `branch.format` has `{ticket-id}`, the full
+  name matches the format, and the id has the form `[A-Z][A-Z0-9]+-[0-9]+`. The placeholder id
+  (`ticket.placeholder`) is never a ticket. The view has the ticket at the highest level that all
+  branches below that level share: the view, the work, or the branch. Its text is `[<id>] <title>`
+  with a title, else the bare `<id>`. The title is the ticket title of the work whose first branch
+  has that id. The ticket text links to the URL of `ticket.url` of the config of the repo, a URL
+  with `{id}`. With no value, it is plain text. Each build of the views uses the config of the repo,
+  which the daemon reads again after a change.
 - W27.4 (spec) `kamaji artifact <path>` records an artifact for the active work of the worktree of
   the current folder, with the branch that `git branch --show-current` gives at the time of the
   call, never a cached branch. A path in no artifact folder of the config records nothing, exit
@@ -1378,11 +1386,13 @@ design spec that the user approved.
   exists, so the tool that writes the file does not matter. After the first record of a file of a
   phase by a `Write` or an `Edit`, the main session reads the text of W27.12 with the result of the
   tool. A subagent gets no text.
-- W27.9 (spec) The skills read the placeholder id and the URL template of a ticket with
-  `kamaji config get ticket.placeholder` and `kamaji config get ticket.url`. With no placeholder,
-  there is no ticket id. A tracker URL in the message still gives the ticket and its site. A repo
-  with no `ticket.url` gets a hint to add the ticket config in two cases: `/work` gets a ticket id
-  from the message or the branch name, or a branch name has a ticket id when `/hub` starts.
+- W27.9 (spec) The skills read the placeholder id, the URL template of a ticket, and the branch
+  format with `kamaji config get ticket.placeholder`, `kamaji config get ticket.url`, and
+  `kamaji config get branch.format`. With no placeholder, there is no ticket id. A tracker URL in
+  the message still gives the ticket and its site. For an existing branch, `/work` finds the ticket
+  id by the format. A repo with no `ticket.url` gets a hint to add the ticket config and
+  `branch.format` in two cases: `/work` gets a ticket id from the message or the branch name, or a
+  branch name has a ticket id when `/hub` starts.
 - W27.10 (spec) If a file of branch scope, for example a PR draft, of a branch with an open PR is
   newer than the last change of the PR title or description, it shows. Else it hides. The forge
   state of a PR has the time of that change, and the time of the first check for a new PR. Such a
@@ -1424,12 +1434,12 @@ design spec that the user approved.
 - W28.5 (spec) The built-in route `debug` has an `ask` and `notify = false`. The user file gives its
   `prompt`, the debug prompt of the hub. The prompt starts with `kamaji kind problem`, and the
   worktree gets the role `mine` from `work-start.sh`. A failed trunk job that is not a runner
-  failure starts this route, with the title `debug <branch> ci <id>` and a new branch from
-  `ticket.placeholder`, if no custom route takes the CI run (W28.15).
-- W28.6 (spec) With `ticket.placeholder` in the config, the route `debug` always asks. The event
-  goes to the hub inbox as a `trunk-failed` event with `ask`: `route`, `text`, and `workspaces`, the
-  branches of the open `*/debug-*` workspaces. If the list of workspaces failed, `ask` has `error`
-  with the error text in place of the branches.
+  failure starts this route, with the title `debug <branch> ci <id>` and a new branch, if no custom
+  route takes the CI run (W28.15).
+- W28.6 (spec) The route `debug` always asks, except in the case of W28.11. The event goes to the
+  hub inbox as a `trunk-failed` event with `ask`: `route`, `text`, and `workspaces`, the branches of
+  the open debug workspaces (W28.23). If the list of workspaces failed, `ask` has `error` with the
+  error text in place of the branches.
 - W28.7 (spec)
   `kamaji route --row <row> --action start|skip [--note <text>] [--reset-local] [--repo PATH]`
   answers an ask. `--pr` and `--row` exclude each other.
@@ -1440,10 +1450,12 @@ design spec that the user approved.
 - W28.9 (spec) `skip` removes the ask and prints nothing. `--note` is ignored.
 - W28.10 (spec) An unknown row, a row that is resolved, or a row with an answer exits 1, and the
   error text has the row number.
-- W28.11 (spec) With no `ticket.placeholder`, the daemon asks no question. The row is a handled row
-  with the cell `No placeholder id in the kamaji config, no <name> agent`, and the hub agent gets no
-  event. If the config loses the placeholder id before the answer to a route that starts a new
-  branch, the daemon starts no agent and writes no `start-failed` line. The command prints the cell
+- W28.11 (spec) A route that starts a new branch needs `ticket.placeholder` only if `branch.format`
+  has `{ticket-id}`. Else it starts with no ticket id. If the placeholder id is needed and missing,
+  the daemon asks no question. The row is a handled row with the cell
+  `No placeholder id in the kamaji config, no <name> agent`, and the hub agent gets no event. If the
+  config loses the placeholder id before the answer to a route that starts a new branch, the daemon
+  starts no agent and writes no `start-failed` line. The command prints the cell
   `No placeholder id in the kamaji config, no <name> agent` on stderr and exits 1, and the ask
   stays.
 - W28.12 (spec) A failed start, or exit code 5, writes a `start-failed` line (W10.26). The cell is
@@ -1494,11 +1506,11 @@ design spec that the user approved.
   those of the MR. For `trunk-job` and `debug`, `{url}` is the URL of the CI run and `{branch}` is the
   trunk. `{number}` and `{title}` are empty.
 - W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> ci <id>`, and
-  `debug <branch> ci <id>`. The branch patterns are `*/route-<name>-mr-*`,
-  `*/route-<name>-ci-*`, and `*/debug-*`.
+  `debug <branch> ci <id>`. The branch pattern of an open workspace is `branch.format` with `*` for
+  `{ticket-id}`, and `route-<name>-mr-*`, `route-<name>-ci-*`, or `debug-*` for `{slug}`.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
-  list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With no
-  `ticket.placeholder` there is no ask (W28.11).
+  list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With a
+  missing placeholder id there is no ask (W28.11).
 - W28.25 (spec) An agent start of any route that fails (exit code 1, not 5) is an ask. The event
   goes to the hub inbox and wakes the hub agent. Its `ask` has `route`, `text`, and `failed`, the
   stderr text of the start. The stderr text is the cell of the row. An asked row with no hub item

@@ -59,8 +59,11 @@ args = "{url}"
 [routes.debug]            # A trunk job fails
 prompt = "Find why the CI run {url} fails. Triage: {note}"
 
+[branch]
+format = "{ticket-id}/{slug}"   # The names of new branches. Default: "{slug}"
+
 [ticket]
-placeholder = "ABC-0"     # The ticket id of work with no ticket. The debug agent needs it.
+placeholder = "ABC-0"           # The id in the branch name of work with no ticket
 ```
 
 [docs/config.md](docs/config.md) has all keys and the permissions of the forge token.

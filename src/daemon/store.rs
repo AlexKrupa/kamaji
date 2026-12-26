@@ -1625,7 +1625,7 @@ impl Store {
             &self.forge_state(key),
             &self.rows(key),
             &draft_titles(&dated),
-            config.ticket.url.as_deref(),
+            &config.tickets(),
         )
     }
 
@@ -1943,7 +1943,11 @@ mod tests {
         std::fs::create_dir_all(base.join("repo")).unwrap();
         let repo = base.join("repo").canonicalize().unwrap();
         crate::local::git(&repo, &["init", "-q"]).unwrap();
-        std::fs::write(repo.join(".kamaji.toml"), "[ticket]\nurl = \"https://t/{id}\"\n").unwrap();
+        std::fs::write(
+            repo.join(".kamaji.toml"),
+            "[branch]\nformat = \"{ticket-id}-{slug}\"\n\n[ticket]\nurl = \"https://t/{id}\"\n",
+        )
+        .unwrap();
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let hub = Watch {

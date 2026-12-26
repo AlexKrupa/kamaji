@@ -529,6 +529,38 @@ fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> R
         .map_err(|_| format!("unknown {name}: {value}"))
 }
 
+/// It reads only the config.
+pub fn branch_name(args: Vec<String>) -> i32 {
+    let name = || -> Result<String, String> {
+        let mut ticket = None;
+        let mut slug = None;
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--ticket" => ticket = Some(ticket_id(args.next())?),
+                _ if slug.is_none() && !arg.starts_with("--") => slug = Some(arg),
+                _ => return Err(format!("unexpected argument: {arg}")),
+            }
+        }
+        let slug = slug.filter(|slug| !slug.is_empty()).ok_or("branch-name needs a slug")?;
+        let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
+        Ok(config.branch.format.name(ticket.as_deref(), &slug))
+    };
+    match name() {
+        Ok(name) => {
+            println!("{name}");
+            0
+        }
+        Err(message) => die(&message),
+    }
+}
+
+fn ticket_id(value: Option<String>) -> Result<String, String> {
+    value
+        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+        .ok_or_else(|| "a ticket id has one or more characters and no whitespace".to_string())
+}
+
 /// It needs no daemon and no repo.
 pub fn root() -> i32 {
     println!("{}", crate::paths::root().display());

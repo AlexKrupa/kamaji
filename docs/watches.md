@@ -120,5 +120,5 @@ asks in these cases:
 - A custom route that matches on a watched PR while no hub runs: the next hub session gets the ask.
 - A failed start of any agent: the agent can fix the cause and start again.
 
-With no `ticket.placeholder`, `debug` and the custom routes that need a new branch start no agent,
-and the row tells it.
+If `branch.format` has `{ticket-id}` and there is no `ticket.placeholder`, `debug` and the custom
+routes that need a new branch start no agent, and the row tells it.

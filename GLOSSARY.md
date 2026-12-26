@@ -153,11 +153,13 @@ here.
 
 ## Tickets
 
-| Term      | Definition                                                              |
-| --------- | ----------------------------------------------------------------------- |
-| tracker   | The system that keeps the tickets of a repo, for example Jira or Linear |
-| ticket    | One work item in the tracker                                            |
-| ticket id | The id of a ticket, for example `ABC-123`                               |
+| Term           | Definition                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| tracker        | The system that keeps the tickets of a repo, for example Jira or Linear                          |
+| ticket         | One work item in the tracker                                                                     |
+| ticket id      | The id of a ticket, for example `ABC-123`                                                        |
+| branch format  | The template of the names of new branches (`branch.format`), for example `{ticket-id}/{slug}`    |
+| placeholder id | The id in a new branch name of work with no ticket (`ticket.placeholder`). It is never a ticket. |
 
 ## `/work` and handoff
 

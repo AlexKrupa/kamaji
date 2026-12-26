@@ -118,22 +118,21 @@ In manual mode, the daemon starts no agent and retries no job.
 
 ## Auto-debug
 
-The daemon retries each failed job of a trunk CI run with a runner failure, 2 times at most, and
-the view shows the results. The `failure_class` of such a job is `runner`. A `trunk-failed` event
-has only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a new
-`trunk-failed` event with only that job. With a placeholder id in the config (`ticket.placeholder`),
-the event has `ask`. The daemon starts the debug agent in its own herdr workspace when you answer
-with `kamaji route`. With no placeholder id, the daemon gives the row the cell
-`No placeholder id in the kamaji config, no debug agent`, and the watch gives no event. Do these
-steps for each `trunk-failed` event. The CI id is `ci`. The row is the row
-of the event. Do not put it in `agent` before the answer, because the answer needs the pending item
-of the row. Each result below is its cell, or an `agent` row with `number` null if it comes after
-the report.
+The daemon retries each failed job of a trunk CI run with a runner failure, 2 times at most, and the
+view shows the results. The `failure_class` of such a job is `runner`. A `trunk-failed` event has
+only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a
+new `trunk-failed` event with only that job. The event has `ask`. The daemon starts the debug agent
+in its own herdr workspace when you answer with `kamaji route`. If `branch.format` of the config has
+`{ticket-id}`, but the config has no placeholder id (`ticket.placeholder`), the daemon gives the row
+the cell `No placeholder id in the kamaji config, no debug agent`, and the watch gives no event. Do
+these steps for each `trunk-failed` event. The CI id is `ci`. The row is the row of the event. Do
+not put it in `agent` before the answer, because the answer needs the pending item of the row. Each
+result below is its cell, or an `agent` row with `number` null if it comes after the report.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
-open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-ci-*`, or `*/debug-*`
-for `debug`). If the branch list failed, it has `error` in its place. Then treat the incident as
-new.
+open workspaces of the route: the slug in `branch.format` is `route-<name>-mr-*` or
+`route-<name>-ci-*`, or `debug-*` for `debug`). If the branch list failed, it has `error` in its
+place. Then treat the incident as new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
    command for the logs of the failed jobs, with its absolute path. `<jobs>` is the `jobs` list of
@@ -149,9 +148,9 @@ new.
    Do not wait for the result. When it comes, do step 2.
 
 2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
-   the open debug workspaces (`*/debug-*`).
+   the open debug workspaces.
    - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
-   - A debug workspace is open, and its branch ends with `-ci-<CI id>`, or `previous` of
+   - A debug workspace is open, and the slug of its branch ends with `-ci-<CI id>`, or `previous` of
      the event is not `passed`: this is the same incident. Answer with `--action skip`. The result
      is `A debug agent has this incident`. The user tells that agent about the new jobs.
    - A debug workspace is open, and `previous` is `passed`: this is a new incident. Answer with
@@ -178,6 +177,7 @@ Run the command "Answer an ask" of the forge file, in the repo:
 - The same incident: `kamaji route --row <row> --action skip`. It prints nothing. The cell is
   `A debug agent has this incident`.
 
-If the config loses the placeholder id before the answer, the daemon starts no agent. The command
-exits `1` and prints `No placeholder id in the kamaji config, no debug agent` on stderr, with no
-`start-failed` line. That text is the cell. The ask stays.
+If `branch.format` has `{ticket-id}` and the config loses the placeholder id before the answer, the
+daemon starts no agent. The command exits `1` and prints
+`No placeholder id in the kamaji config, no debug agent` on stderr, with no `start-failed` line.
+That text is the cell. The ask stays.

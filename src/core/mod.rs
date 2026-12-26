@@ -6,5 +6,6 @@ pub mod kind;
 pub mod phase;
 pub mod role;
 pub mod start;
+pub mod ticket;
 pub mod watches;
 pub mod worktrees;

@@ -33,7 +33,7 @@ Then check the ticket config. If `kamaji config get ticket.url` prints nothing, 
 `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
 (`[A-Z][A-Z0-9]+-[0-9]+`), the repo has a tracker but no ticket config. Add this line to the first
 status report:
-`No ticket config for this repo: add [ticket] url and placeholder to .kamaji.toml in the main checkout.`
+`No ticket config for this repo: add [ticket] url and placeholder, and [branch] format, to .kamaji.toml in the main checkout.`
 
 ## Mode
 
@@ -47,9 +47,8 @@ For any other word, tell the user the two modes and stop.
 ## Role
 
 - Do no code work in this session, unless the user asks for it.
-- If a hub task needs edits, for example a test, tell the user to start it with `/work` and the
-  placeholder id (`kamaji config get ticket.placeholder`). The work then happens in a short-lived
-  worktree.
+- If a hub task needs edits, for example a test, tell the user to start it with `/work`. The work
+  then happens in a short-lived worktree.
 - Do not send prompts or keys to the worktree agents. The user talks to each agent in its pane.
 
 ## Status

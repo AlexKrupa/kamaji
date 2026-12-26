@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::fill;
 use crate::core::artifacts::{Dated, Scope};
 use crate::core::phase::Phase;
+use crate::core::ticket::Tickets;
 use crate::core::worktrees::{EndedWatch, WorktreeState};
 use crate::forge::ci::CiStatus;
 use crate::forge::event::EventKind;
@@ -179,7 +179,7 @@ pub fn compose(
     forge: &PrsState,
     rows: &[Row],
     drafts: &BTreeMap<String, String>,
-    ticket_url: Option<&str>,
+    tickets: &Tickets,
 ) -> View {
     let ended_of = |name: &str| worktree.ended_watches.iter().rev().find(|ended| ended.branch == name);
     let mut branches: Vec<Branch> = worktree
@@ -296,7 +296,7 @@ pub fn compose(
         }
     }
     let mut works = view_works(worktree, dated, branches);
-    let ticket = place_tickets(worktree, &mut works, ticket_url);
+    let ticket = place_tickets(worktree, &mut works, tickets);
     View {
         key: key.to_string(),
         path: worktree.path.clone(),
@@ -382,17 +382,16 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
 
 /// The ticket goes to the highest level that all branches below it share: the view, the work, or
 /// the branch. Returns the ticket of the view.
-fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], url: Option<&str>) -> Option<Ticket> {
+fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], tickets: &Tickets) -> Option<Ticket> {
     let ticket_of = |id: String| {
         let title = worktree
             .works
             .iter()
-            .filter(|work| work.branches.first().and_then(|first| ticket_key(first)).as_ref() == Some(&id))
+            .filter(|work| work.branches.first().and_then(|first| tickets.id_in(first)).as_ref() == Some(&id))
             .find_map(|work| work.ticket_title.clone());
-        let url = url.and_then(|url| fill(url, &[("id", &id)]).ok());
-        Ticket { id, title, url }
+        tickets.ticket(id, title)
     };
-    let key_of = |branch: &Branch| branch.name.as_deref().and_then(ticket_key);
+    let key_of = |branch: &Branch| branch.name.as_deref().and_then(|name| tickets.id_in(name));
     let shared = |branches: Vec<&Branch>| -> Option<String> {
         let first = key_of(branches.first()?)?;
         branches
@@ -539,25 +538,6 @@ fn is_branch_file_shown(file: &Dated, pr: Option<&PrState>) -> bool {
         Some(pr) => file.modified > pr.text_changed_at,
         None => true,
     }
-}
-
-/// The first match of `[A-Z][A-Z0-9]+-[0-9]+`.
-fn ticket_key(branch: &str) -> Option<String> {
-    let bytes = branch.as_bytes();
-    let in_class = |index: usize| {
-        bytes
-            .get(index)
-            .is_some_and(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-    };
-    let digit = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_digit);
-    (0..bytes.len())
-        .filter(|start| bytes[*start].is_ascii_uppercase())
-        .find_map(|start| {
-            let dash = (start + 1..=bytes.len()).find(|index| !in_class(*index))?;
-            let end = (dash + 1..=bytes.len()).find(|index| !digit(*index))?;
-            let matches = dash > start + 1 && bytes.get(dash) == Some(&b'-') && end > dash + 1;
-            matches.then(|| branch[start..end].to_string())
-        })
 }
 
 fn file_artifact(file: &Dated) -> Artifact {
@@ -766,8 +746,15 @@ mod tests {
         BTreeMap::new()
     }
 
+    fn tickets() -> Tickets {
+        let mut config = Config::default();
+        config.branch.format = serde_json::from_value("{ticket-id}-{slug}".into()).unwrap();
+        config.ticket.url = Some("https://t/{id}".to_string());
+        config.tickets()
+    }
+
     fn plain(worktree: &WorktreeState, forge: &PrsState, rows: &[Row]) -> View {
-        compose("app", worktree, &[], forge, rows, &no_drafts(), None)
+        compose("app", worktree, &[], forge, rows, &no_drafts(), &tickets())
     }
 
     fn branches(view: &View) -> Vec<&Branch> {
@@ -787,7 +774,7 @@ mod tests {
         let at = |phase, progress| {
             let mut worktree = WorktreeState {
                 progress,
-                ..worktree(&["a/APP-1-x"], &[])
+                ..worktree(&["APP-1-x"], &[])
             };
             worktree.works[0].phase = phase;
             plain(&worktree, &PrsState::default(), &[]).works[0].phase.clone()
@@ -803,8 +790,8 @@ mod tests {
     #[test]
     fn one_work_has_its_artifacts_its_numbered_branches_and_the_shared_ticket() {
         let worktree = WorktreeState {
-            works: vec![work(1, &["a/APP-1-x", "a/APP-1-y"], Some("Retry requests"))],
-            ..worktree(&["a/APP-1-x", "a/APP-1-y"], &[("a/APP-1-x", 410)])
+            works: vec![work(1, &["APP-1-x", "APP-1-y"], Some("Retry requests"))],
+            ..worktree(&["APP-1-x", "APP-1-y"], &[("APP-1-x", 410)])
         };
         let forge = forge(410, open_pr(Some((7, CiStatus::Running))));
         let recorded = [
@@ -812,15 +799,7 @@ mod tests {
             dated("/ai/app/reviews/review.md", 1, None, 2),
         ];
 
-        let view = compose(
-            "app",
-            &worktree,
-            &recorded,
-            &forge,
-            &[],
-            &no_drafts(),
-            Some("https://t/{id}"),
-        );
+        let view = compose("app", &worktree, &recorded, &forge, &[], &no_drafts(), &tickets());
 
         assert_eq!(view.ticket, ticket("APP-1", Some("Retry requests")));
         assert_eq!(view.stack_count, 2);
@@ -966,7 +945,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            None,
+            &tickets(),
         );
 
         let summary: Vec<(u64, Vec<&str>, Vec<&str>)> = view
@@ -1013,7 +992,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            Some("https://t/{id}"),
+            &tickets(),
         );
 
         assert_eq!(view.ticket, None);
@@ -1061,7 +1040,7 @@ mod tests {
             &PrsState::default(),
             &rows,
             &no_drafts(),
-            None,
+            &tickets(),
         );
 
         assert_eq!(view.stack_count, 1);
@@ -1092,7 +1071,15 @@ mod tests {
         let mut kept = dated("/ai/app/prs/draft.md", 1, Some("APP-1-x"), 4);
         std::sync::Arc::make_mut(&mut kept.folder).keep_after_end = true;
 
-        let view = compose("app", &worktree, &[kept], &PrsState::default(), &[], &no_drafts(), None);
+        let view = compose(
+            "app",
+            &worktree,
+            &[kept],
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            &tickets(),
+        );
 
         assert_eq!(view.works[0].artifacts, [artifact("pr-draft", "/ai/app/prs/draft.md")]);
     }
@@ -1121,7 +1108,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            None,
+            &tickets(),
         );
 
         assert_eq!(view.works[0].artifacts, [artifact("spec", "/ai/app/specs/spec.md")]);
@@ -1184,13 +1171,21 @@ mod tests {
         );
         let kinds_at = |modified: i64| {
             let recorded = [dated("/ai/app/prs/draft.md", 1, Some("a/x"), modified)];
-            let view = compose("app", &worktree, &recorded, &forge, &[], &no_drafts(), None);
+            let view = compose("app", &worktree, &recorded, &forge, &[], &no_drafts(), &tickets());
             kinds(&branches(&view)[0].artifacts).join(" ")
         };
         let no_pr = super::tests::worktree(&["a/x"], &[]);
         let recorded = [dated("/ai/app/prs/draft.md", 1, Some("a/x"), 1)];
 
-        let without_pr = compose("app", &no_pr, &recorded, &PrsState::default(), &[], &no_drafts(), None);
+        let without_pr = compose(
+            "app",
+            &no_pr,
+            &recorded,
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            &tickets(),
+        );
 
         assert_eq!(kinds(&branches(&without_pr)[0].artifacts), ["pr-draft"]);
         assert_eq!(kinds_at(50), "PR");
@@ -1209,7 +1204,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            None,
+            &tickets(),
         );
 
         assert!(view.works.iter().all(|work| work.artifacts.is_empty()));
@@ -1222,7 +1217,7 @@ mod tests {
 
         let plain_view = plain(&worktree, &PrsState::default(), &[]);
         let drafts = BTreeMap::from([("a/sync".to_string(), "Show sync".to_string())]);
-        let drafted = compose("app", &worktree, &[], &PrsState::default(), &[], &drafts, None);
+        let drafted = compose("app", &worktree, &[], &PrsState::default(), &[], &drafts, &tickets());
 
         let branch = branches(&plain_view)[0];
         assert_eq!(
@@ -1320,7 +1315,7 @@ mod tests {
             &PrsState::default(),
             &[],
             &no_drafts(),
-            None,
+            &tickets(),
         );
 
         assert_eq!(
@@ -1336,7 +1331,15 @@ mod tests {
             ..worktree(&["a", "b"], &[("a", 7)])
         };
 
-        let view = compose("app", &worktree, &[], &PrsState::default(), &[], &no_drafts(), None);
+        let view = compose(
+            "app",
+            &worktree,
+            &[],
+            &PrsState::default(),
+            &[],
+            &no_drafts(),
+            &tickets(),
+        );
 
         assert_eq!(view_text(&view), "stack of 2\n  1 a · #7\n  2 b\n");
     }
@@ -1370,13 +1373,6 @@ mod tests {
         );
         assert_eq!(pr_status_parts(&merged, true), ["merged"]);
         assert!(pr_status_parts(&PrState::default(), false).is_empty());
-    }
-
-    #[test]
-    fn ticket_key_takes_the_first_match() {
-        assert_eq!(ticket_key("alex/APP-12-sync").as_deref(), Some("APP-12"));
-        assert_eq!(ticket_key("A-1/X2Y-3").as_deref(), Some("X2Y-3"));
-        assert_eq!(ticket_key("app-1"), None);
     }
 
     #[test]

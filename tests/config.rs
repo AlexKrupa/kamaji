@@ -59,6 +59,36 @@ fn artifacts_root_is_a_template_that_a_project_file_can_set() {
 }
 
 #[test]
+fn branch_name_uses_the_format_of_the_repo() {
+    let env = TestEnv::new();
+    let name = |args: &[&str]| {
+        let mut command = env.command();
+        command.current_dir(&env.repo).arg("branch-name").args(args);
+        Run::of(command.output().unwrap())
+    };
+
+    let default = name(&["--ticket", "ABC-1", "login"]);
+    std::fs::write(
+        env.repo.join(".kamaji.toml"),
+        "[branch]\nformat = \"{ticket-id}/{slug}\"\n",
+    )
+    .unwrap();
+    let with_ticket = name(&["--ticket", "ABC-1", "login"]);
+    let with_none = name(&["login"]);
+    let bad_id = name(&["--ticket", "", "login"]);
+    let no_slug = name(&["--ticket", "ABC-1"]);
+
+    assert_eq!((default.code, default.out.as_str()), (0, "login"), "{}", default.err);
+    assert_eq!(with_ticket.out, "ABC-1/login", "{}", with_ticket.err);
+    assert_eq!(with_none.out, "login", "{}", with_none.err);
+    assert_eq!((bad_id.code, bad_id.out.as_str()), (1, ""));
+    assert_eq!(
+        (no_slug.code, no_slug.err.as_str()),
+        (1, "kamaji: branch-name needs a slug")
+    );
+}
+
+#[test]
 fn config_get_prints_nothing_for_unset_key() {
     let env = TestEnv::new();
 

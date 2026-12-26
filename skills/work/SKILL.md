@@ -70,8 +70,10 @@ Do these steps in place of the sections below:
 3. Start the entry phase of the kind.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
-before the first commit. Do not ask. If the user's instructions tell another rule for the repo,
-follow that rule.
+before the first commit. `kamaji branch-name [--ticket <id>] <slug>` prints the name. With no
+ticket id in the message, use the placeholder id (`kamaji config get ticket.placeholder`), if the
+repo has one. Do not ask. If the user's instructions tell another rule for the repo, follow that
+rule.
 
 Here mode has no model or effort setting. If the user gave one, tell the user to set it in this
 session. Several works cannot run here: ask the user which one to start.
@@ -112,22 +114,27 @@ session. Several works cannot run here: ask the user which one to start.
    - If the branch is the current branch (`git branch --show-current`) or the trunk
      (`git symbolic-ref --short refs/remotes/origin/HEAD` without `origin/`), there is no existing
      branch. The URL or name in the message is task text for the new work.
-2. Ticket id. In the repo, run `kamaji config get ticket.placeholder` and
-   `kamaji config get ticket.url`. The first prints the placeholder id, for example `ABC-0`. The
-   second prints the URL template of a ticket, with `{id}` in place of the ticket id, for example
-   `https://<site>.atlassian.net/browse/{id}`. If the repo has no value, each prints nothing.
+2. Ticket id. In the repo, run `kamaji config get ticket.placeholder`,
+   `kamaji config get ticket.url`, and `kamaji config get branch.format`. The first prints the
+   placeholder id, for example `ABC-0`. The second prints the URL template of a ticket, with `{id}`
+   in place of the ticket id, for example `https://<site>.atlassian.net/browse/{id}`. If the repo
+   has no value, each of these two prints nothing. The third prints the format of the branch names,
+   for example `{ticket-id}/{slug}`.
    - A ticket id of the repo's tracker in the message, as an id or in a tracker URL, for example
      `ABC-123` or `https://<site>.atlassian.net/browse/ABC-123`. The URL template gives the tracker
      site, and a tracker URL in the message also gives the ticket and its site. With several works,
      the ticket id of a work is its item. With one work and more than one ticket id in the message,
      ask the user which id is the ticket.
-   - Else, in existing mode: if the branch name starts with a ticket id, that id is the ticket id.
+   - Else, in existing mode: if the format has `{ticket-id}` and the full branch name matches it,
+     the text at that place is the ticket id. It must have the form `[A-Z][A-Z0-9]+-[0-9]+`. For
+     example, `{slug}-{ticket-id}` gives `ABC-123` for `login-ABC-123`.
    - Else, use the placeholder id.
-   - Else, there is no ticket id. Do not ask the user for one. The branch has no ticket prefix.
+   - Else, there is no ticket id. Do not ask the user for one.
 
-   If the ticket id comes from the message or the branch name, and `ticket.url` printed nothing, the
-   repo has a tracker but no ticket config. Step 8 then adds this line to the report:
-   `No ticket config for this repo: add [ticket] url and placeholder to .kamaji.toml in the main checkout.`
+   If `ticket.url` printed nothing, and the message has a ticket id or the name of the existing
+   branch has text of the form `[A-Z][A-Z0-9]+-[0-9]+`, the repo has a tracker but no ticket config.
+   Step 8 then adds this line to the report:
+   `No ticket config for this repo: add [ticket] url and placeholder, and [branch] format, to .kamaji.toml in the main checkout.`
 
 3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a
    branch, it is existing mode. Else, run `work-start.sh mode` in the skill folder. Stack mode: run
@@ -216,7 +223,8 @@ session. Several works cannot run here: ask the user which one to start.
 
    If the user named a base, add `--base <ref>` before `--`. In new, split, and stack mode, if step
    2 found a placeholder id, add `--placeholder <id>` before `--`. If the placeholder id is the
-   ticket id, it is also the first argument, and the branch gets its prefix:
+   ticket id, it is also the first argument. The script makes the branch name from the ticket id and
+   the slug text, with the branch format:
 
    ```sh
    <skill folder>/work-start.sh ABC-0 'Fix flaky test' --placeholder ABC-0 -- --effort low <<'PROMPT'

@@ -95,7 +95,7 @@ printf 'start-fake'  >>"$MOCK_LOG"
 printf ' [%s]' "$@" >>"$MOCK_LOG"
 echo >>"$MOCK_LOG"
 EOF
-# Fake kamaji: the real program runs `pr fetch`, which needs no daemon. `submit-after-turn` writes
+# Fake kamaji: the real program runs `pr fetch` and `branch-name`, which need no daemon. `submit-after-turn` writes
 # its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of
 # `config get kinds` (default: one kind), and MOCK_CONFIG_FAIL is its error. MOCK_PR is the output of
 # `pr show` (default: no open PR).
@@ -104,6 +104,10 @@ export REAL_KAMAJI
 cat >"$tmp/bin/kamaji" <<'EOF'
 #!/bin/sh
 [ "$1 $2" != "pr fetch" ] || exec "$REAL_KAMAJI" "$@"
+if [ "$1" = branch-name ]; then
+  if [ -n "${MOCK_CONFIG_FAIL:-}" ]; then echo "kamaji: $MOCK_CONFIG_FAIL" >&2; exit 1; fi
+  exec "$REAL_KAMAJI" "$@"
+fi
 if [ "$1" = submit-after-turn ]; then
   if [ -n "${MOCK_SUBMIT_FAIL:-}" ]; then echo "kamaji: $MOCK_SUBMIT_FAIL" >&2; exit 1; fi
   shift
@@ -164,7 +168,8 @@ git config --global user.email tester@example.com
 git config --global init.defaultBranch main
 
 # fresh_repo [trunk]: a new repo whose local trunk (main if not given) is one commit
-# behind origin, with git-spice set up. Sets $d and $work. Makes the home $tmp/home$n.
+# behind origin, with git-spice set up. The branch format has the ticket id. Sets $d and $work.
+# Makes the home $tmp/home$n.
 n=0
 fresh_repo() {
   local b=${1:-main}
@@ -181,9 +186,13 @@ fresh_repo() {
   git -C "$d/other" push -q origin "$b"
   git -C "$d/work" update-ref refs/spice/data HEAD
   work="$d/work"
+  echo .kamaji.toml >>"$work/.git/info/exclude"
+  branch_format '{ticket-id}/{slug}'
   export MOCK_LOG="$d/calls.log" MOCK_PROMPT="$d/prompt.txt" MOCK_SUBMIT="$d/submit.txt"
   : >"$MOCK_LOG"
 }
+
+branch_format() { printf '[branch]\nformat = "%s"\n' "$1" >"$work/.kamaji.toml"; }
 
 classify_line="Before the entry phase, read \`$(cd "$here/../.." && pwd -P)/references/workflow.md\` and run \`classify\`, then record the kind with \`kamaji kind <kind>\`."
 
@@ -279,6 +288,20 @@ check "no ticket: branch name is the slug" "fix-readme-typo" "$(jq -r .branch <<
 check "no ticket: the slug text is the session name" \
   "herdr agent start fix-readme-typo-wt-p1 --kind fake --pane wT:p1 -- --fake-name Fix README typo" \
   "$(grep '^herdr agent start' "$MOCK_LOG")"
+
+fresh_repo
+branch_format '{slug}'
+run p ABC-7 'Add login'
+check "slug format: the branch has no ticket id" "add-login" "$(jq -r .branch <<<"$out")"
+check "slug format: the session name has the ticket id" \
+  "herdr agent start add-login-wt-p1 --kind fake --pane wT:p1 -- --fake-name [ABC-7] Add login" \
+  "$(grep '^herdr agent start' "$MOCK_LOG")"
+run p ABC-0 'Fix typo' --placeholder ABC-0
+check "slug format: the branch has no placeholder id" "fix-typo" "$(jq -r .branch <<<"$out")"
+git -C "$work" worktree add -q "$d/linked" -b old
+summary=s cwd="$d/linked" run p ABC-8 'Next part'
+check "slug format, stack: branch and base" "next-part old" \
+  "$(jq -r '"\(.branch) \(.base)"' <<<"$out")"
 
 # The ticket URL comes from the config of kamaji, not from a flag.
 fresh_repo

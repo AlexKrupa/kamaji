@@ -28,6 +28,9 @@ skill = "fix-flaky"
 args = "{url}"
 match = { label = "flaky" }
 
+[branch]
+format = "{ticket-id}/{slug}"
+
 [ticket]
 url = "https://acme.atlassian.net/browse/{id}"
 placeholder = "ABC-0"
@@ -68,10 +71,26 @@ folder = "tickets"
 | -------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `artifacts.root`     | `~/.ai/{repo}`               | The folder of specs, reviews, and other files. `kamaji repo-name` prints `{repo}`.                          |
 | `bots.authors`       | `["renovate", "dependabot"]` | A PR is a bot PR if its author name contains one of these texts, in any case.                               |
-| `ticket.url`         | none                         | The link of a ticket id in a branch name. Variable: `{id}`.                                                 |
-| `ticket.placeholder` | none                         | The ticket id of work with no ticket. An agent that starts on a new branch needs it.                        |
+| `branch.format`      | `{slug}`                     | The name of a new branch (see [Branch names](#branch-names))                                                |
+| `ticket.url`         | none                         | The link of a ticket. Variable: `{id}`.                                                                     |
+| `ticket.placeholder` | none                         | The id in a new branch name of work with no ticket. It is never a ticket.                                   |
 | `roles.mine.skill`   | none                         | The skill that fixes, restacks, and pushes your PRs. With none, the agent makes a normal commit and pushes. |
 | `skills.<name>`      | `<name>`                     | The skill that runs in place of the skill of a phase, for example a wrapper.                                |
+
+### Branch names
+
+`branch.format` has the variable `{slug}` exactly one time, and `{ticket-id}` at most one time.
+
+| Format               | New branch for `ABC-123` | New branch with no ticket id |
+| -------------------- | ------------------------ | ---------------------------- |
+| `{slug}`             | `add-login`              | `add-login`                  |
+| `{ticket-id}/{slug}` | `ABC-123/add-login`      | `add-login`                  |
+| `{slug}-{ticket-id}` | `add-login-ABC-123`      | `add-login`                  |
+
+- With `{ticket-id}`, kamaji also finds the ticket of a branch in its name. The full name must match
+  the format, and the id must look like `ABC-123`.
+- With `{ticket-id}`, an agent of a route that starts on a new branch needs `ticket.placeholder`.
+- `kamaji branch-name [--ticket <id>] <slug>` prints the name of a new branch.
 
 ## Routes
 

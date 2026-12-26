@@ -10,9 +10,10 @@
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
 #          [--harness HARNESS] [--skill SKILL ARGS] [--role ROLE] [--ticket-title TITLE]
 #          [-- <agent flags>...]
-# Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin. Branch:
-# <ticket-id>/<slug>, or <slug> with no ticket id. Session name: "[<ticket-id>] <slug-text>", only
-# "<slug-text>" for the placeholder ID or no ticket id. One positional argument is the slug text.
+# Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin.
+# `kamaji branch-name` gives the name of a new branch from the ticket id, if any, and the slug.
+# Session name: "[<ticket-id>] <slug-text>", only "<slug-text>" for the placeholder ID or no ticket
+# id. One positional argument is the slug text.
 # In existing mode: "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument
 # is the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
 # "<ticket-id>: ", "<ticket-id> ") of the title go.
@@ -198,9 +199,11 @@ else
     || die "--harness and --skill need the new mode with no --split"
   slug=$(short_slug "$text" 40)
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
-  if [[ -z $ticket ]]; then branch=$slug title=$text
-  elif [[ $ticket == "$placeholder" ]]; then branch="$ticket/$slug" title=$text
-  else branch="$ticket/$slug" title="[$ticket] $text"; fi
+  if [[ -z $ticket || $ticket == "$placeholder" ]]; then title=$text
+  else title="[$ticket] $text"; fi
+  id_args=()
+  [[ -z $ticket ]] || id_args=(--ticket "$ticket")
+  branch=$("$watch_client" branch-name "${id_args[@]}" "$slug" 2>&1) || die "$branch"
 fi
 git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "not a valid branch name: $branch"
 # An invalid config stops the script before the first change.

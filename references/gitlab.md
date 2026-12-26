@@ -13,7 +13,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Watch command, longest interval       | `--max-interval <minutes>` after the flags of the watch command. Default: 2                         |
 | Unwatch                               | `kamaji unwatch --session <id>`, with the `--review` and `--pr` flags of the watch command          |
 | Daemon status                         | `kamaji status`                                                                                     |
-| Config value                          | `kamaji config get <key>`, for example `ticket.placeholder` or `ticket.url`                         |
+| Config value                          | `kamaji config get <key>`, for example `branch.format` or `ticket.url`                              |
 | Route action                          | `kamaji route --pr <number> --action <bump\|review\|none>`                                          |
 | Answer an ask                         | `kamaji route --row <row> --action <start\|skip> [--note <text>] [--reset-local]`                   |
 | Report                                | `printf '%s' '<json>' \| kamaji report <flags of the watch command>`                                |

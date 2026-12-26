@@ -55,6 +55,11 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// The name of a new branch, from `branch.format` of the config of the repo of the current folder: [--ticket ID] SLUG.
+    BranchName {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// One value of the merged config of the repo of the current folder: get KEY [--repo PATH].
     Config {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -144,6 +149,7 @@ async fn main() {
         Commands::Role { args } => client::role(args).await,
         Commands::Kind { args } => client::kind(args).await,
         Commands::Work { args } => client::work(args).await,
+        Commands::BranchName { args } => client::branch_name(args),
         Commands::Config { args } => client::config(args),
         Commands::Root => client::root(),
         Commands::Route { args } => client::route(args).await,

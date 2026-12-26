@@ -433,10 +433,12 @@ fn mixed_round_gives_the_model_only_its_events() {
 /// A trunk failure with a job that the router does not retry.
 const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"CI 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["test"],"failed":[{"id":11,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
 
+const PLACEHOLDER: &str = "[branch]\nformat = \"{ticket-id}/{slug}\"\n\n[ticket]\nplaceholder = \"ABC-0\"\n";
+
 #[test]
 fn trunk_failure_asks_the_hub_with_the_debug_route() {
     let w = Kamaji::new();
-    w.env.write_config("[ticket]\nplaceholder = \"ABC-0\"\n");
+    w.env.write_config(PLACEHOLDER);
     std::fs::write(w.workspaces().join("branches"), "ABC-0/debug-main-ci-80\n").unwrap();
     live_hub(&w);
     let hub = w.start(w.wait_command());
@@ -460,8 +462,7 @@ fn trunk_failure_asks_the_hub_with_the_debug_route() {
 
 fn hub_with_config(config: &str) -> Kamaji {
     let w = Kamaji::new();
-    w.env
-        .write_config(&format!("[ticket]\nplaceholder = \"ABC-0\"\n{config}"));
+    w.env.write_config(&format!("{PLACEHOLDER}{config}"));
     live_hub(&w);
     w
 }
@@ -591,7 +592,7 @@ fn answer_with_no_placeholder_gives_the_cell_and_no_start_failed_line() {
     let w = hub_with_config("");
     w.events("app", &[TRUNK_TEST_FAILED.to_string()]);
     let row = asked_row(&w);
-    w.env.write_config("");
+    w.env.write_config("[branch]\nformat = \"{ticket-id}/{slug}\"\n");
 
     let run = w.client(&["route", "--row", &row, "--action", "start"]);
 
@@ -1045,8 +1046,7 @@ fn label_on_a_watched_mr_and_on_the_hub_starts_one_agent() {
 #[test]
 fn label_on_a_watched_mr_with_no_hub_waits_for_the_next_hub_session() {
     let w = Kamaji::new();
-    w.env
-        .write_config(&format!("[ticket]\nplaceholder = \"ABC-0\"\n{FLAKY_ROUTE}"));
+    w.env.write_config(&format!("{PLACEHOLDER}{FLAKY_ROUTE}"));
     let author = w.author_key();
     assert_eq!(w.watch(&["--pr", "5"]).code, 0);
     let items = || std::fs::read_to_string(w.kamaji.join("items/app.json")).unwrap_or_default();

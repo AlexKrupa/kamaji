@@ -12,6 +12,7 @@ use crate::core::artifacts::{ArtifactFolder, ArtifactFolders, HANDOFF, Scope, Ta
 use crate::core::kind::PhaseList;
 use crate::core::phase::Phase;
 use crate::core::role::Role;
+use crate::core::ticket::{BranchFormat, Tickets};
 use crate::local::git;
 use crate::paths::home;
 
@@ -25,6 +26,7 @@ pub struct Config {
     pub artifacts: Artifacts,
     pub bots: Bots,
     pub routes: Routes,
+    pub branch: Branch,
     pub ticket: Ticket,
     pub workflow: Workflow,
     pub kinds: Kinds,
@@ -73,6 +75,14 @@ impl Config {
             counter: None,
         });
         phases.chain(entries).chain([ArtifactFolder::handoffs()]).collect()
+    }
+
+    pub fn tickets(&self) -> Tickets {
+        Tickets::new(
+            &self.branch.format,
+            self.ticket.placeholder.clone(),
+            self.ticket.url.clone(),
+        )
     }
 
     /// `slug` is the repo.
@@ -386,6 +396,12 @@ impl Skills {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Branch {
+    pub format: BranchFormat,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ticket {
     /// A template with the variable `id`.
     pub url: Option<String>,
@@ -528,6 +544,8 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
         }
     }
     fill(&config.artifacts.root, &[("repo", "")]).map_err(|text| error("artifacts.root", text))?;
+    let format = config.branch.format.check();
+    format.map_err(|text| error("branch.format", ConfigError::new(path, text)))?;
     if let Some(url) = &config.ticket.url {
         fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
     }
@@ -926,6 +944,44 @@ mod tests {
         let text = project_error("phase-name", "[phases.pr_draft]\nskill = \"draft-pr\"\n");
 
         assert!(text.contains("phases.pr_draft"), "{text}");
+    }
+
+    #[test]
+    fn branch_format_is_only_the_slug_by_default() {
+        assert_eq!(Config::default().branch.format.name(Some("ABC-1"), "login"), "login");
+    }
+
+    #[test]
+    fn valid_branch_formats_load() {
+        let dir = scratch("branch-format");
+        let repo = repo(&dir);
+
+        for format in ["{slug}", "{ticket-id}/{slug}", "{slug}-{ticket-id}", "alex/{slug}"] {
+            write(
+                &repo.join(".kamaji.toml"),
+                &format!("[branch]\nformat = \"{format}\"\n"),
+            );
+            let config = load_from(&dir.join("user.toml"), &repo);
+            assert_eq!(config.map(|_| ()), Ok(()), "{format}");
+        }
+    }
+
+    #[test]
+    fn branch_format_with_a_wrong_variable_or_count_is_an_error() {
+        let formats = [
+            ("", "needs {slug} exactly one time"),
+            ("{ticket-id}", "needs {slug} exactly one time"),
+            ("{slug}/{slug}", "needs {slug} exactly one time"),
+            ("{ticket-id}/{ticket-id}/{slug}", "has {ticket-id} more than one time"),
+            ("{kind}/{slug}", "unknown variable: {kind}"),
+        ];
+        for (index, (format, expected)) in formats.into_iter().enumerate() {
+            let text = project_error(
+                &format!("bad-branch-format-{index}"),
+                &format!("[branch]\nformat = \"{format}\"\n"),
+            );
+            assert!(text.contains(&format!("branch.format: {expected}")), "{format}: {text}");
+        }
     }
 
     fn project_error(name: &str, text: &str) -> String {
