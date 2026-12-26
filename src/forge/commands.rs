@@ -37,7 +37,7 @@ pub async fn ci(args: Vec<String>) -> i32 {
     })
 }
 
-pub(super) fn is_commit(id: &str) -> bool {
+pub fn is_commit(id: &str) -> bool {
     id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 

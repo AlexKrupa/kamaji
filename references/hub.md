@@ -150,9 +150,10 @@ place. Then treat the incident as new.
 2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
    the open debug workspaces.
    - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
-   - A debug workspace is open, and the slug of its branch ends with `-ci-<CI id>`, or `previous` of
-     the event is not `passed`: this is the same incident. Answer with `--action skip`. The result
-     is `A debug agent has this incident`. The user tells that agent about the new jobs.
+   - A debug workspace is open, and the slug of its branch ends with `-ci-<CI id>` (for a commit SHA,
+     its first 8 characters), or `previous` of the event is not `passed`: this is the same incident.
+     Answer with `--action skip`. The result is `A debug agent has this incident`. The user tells
+     that agent about the new jobs.
    - A debug workspace is open, and `previous` is `passed`: this is a new incident. Answer with
      "Answer the ask". The result is also `The debug agent of <old branch> is stale`. Do not close
      the old workspace, because it can contain changes.

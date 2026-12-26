@@ -9,6 +9,7 @@ use crate::config::{Matcher, PrFiles, Route, Routes, fill, glob_matches};
 use crate::core::items::RowEvent;
 use crate::core::watches::HubMode;
 use crate::forge::ci::FailureClass;
+use crate::forge::commands::is_commit;
 use crate::forge::event::{Ask, Event, EventKind, FailedJob};
 use crate::report::ReportInput;
 
@@ -520,6 +521,14 @@ fn ci_route<'a>(failed: &[FailedJob], routes: &'a Routes) -> Option<&'a str> {
     job_routes.all(|route| route == Some(first)).then_some(first)
 }
 
+/// The text of a CI id in a title, which gives the branch name. A full commit SHA has no place there.
+fn short_ci(ci: &str) -> &str {
+    match is_commit(ci) {
+        true => &ci[..8],
+        false => ci,
+    }
+}
+
 fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
     let (Some(failed), Some(ci)) = (event.failed.as_deref(), event.ci.as_deref()) else {
         return vec![Action::AskAgent];
@@ -537,8 +546,8 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
     let has_jobs = failed.iter().any(|job| !is_runner_failure(job));
     if has_jobs || actions.is_empty() {
         let (route, title) = match ci_route(failed, routes) {
-            Some(route) => (route, format!("route {route} ci {ci}")),
-            None if routes.is_on("debug") => ("debug", format!("debug {} ci {ci}", event.branch)),
+            Some(route) => (route, format!("route {route} ci {}", short_ci(ci))),
+            None if routes.is_on("debug") => ("debug", format!("debug {} ci {}", event.branch, short_ci(ci))),
             None => {
                 if actions.is_empty() {
                     actions.push(Action::ReportOnly { cell: None });
@@ -1124,6 +1133,23 @@ mod tests {
         narrow(&mut agent, &[]);
         assert_eq!(agent[0].event.jobs, Some(vec!["lint".to_string()]));
         assert_eq!(agent[0].event.failed, Some(vec![lint]));
+    }
+
+    #[test]
+    fn title_of_a_trunk_route_has_the_short_form_of_a_commit() {
+        let mut failed = trunk_failed(vec![failed_job(12, "lint", FailureClass::Script)]);
+        failed.event.ci = Some("550e7f68bd952ea24c22991c9c2aa6cc82174e94".to_string());
+
+        let actions = actions(&[failed], &facts());
+
+        let titles: Vec<&str> = actions
+            .iter()
+            .filter_map(|(_, action)| match action {
+                Action::StartRoute(start) => Some(start.title.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles, ["debug main ci 550e7f68"]);
     }
 
     #[test]

@@ -1524,8 +1524,9 @@ design spec that the user approved.
   those of the MR. For `trunk-job` and `debug`, `{url}` is the URL of the CI run and `{branch}` is the
   trunk. `{number}` and `{title}` are empty.
 - W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> ci <id>`, and
-  `debug <branch> ci <id>`. The branch pattern of an open workspace is `branch.format` with `*` for
-  `{ticket-id}`, and `route-<name>-mr-*`, `route-<name>-ci-*`, or `debug-*` for `{slug}`.
+  `debug <branch> ci <id>`. For a commit SHA, `<id>` is its first 8 characters. The branch pattern
+  of an open workspace is `branch.format` with `*` for `{ticket-id}`, and `route-<name>-mr-*`,
+  `route-<name>-ci-*`, or `debug-*` for `{slug}`.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
   list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With a
   missing placeholder id there is no ask (W28.11).
