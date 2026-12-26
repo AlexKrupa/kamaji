@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use super::hub::{RestMr, iid_texts};
 use super::prs::{GqlMrBase, Nodes, Username, mr_base_fields};
 use super::{ForgeError, SummaryArgs, all_ok};
-use crate::glab::{self, Task};
+use crate::glab;
 use crate::interval::is_network_error;
+use crate::parallel::{Task, parallel};
 
 /// With an empty `iids` list, `mergeRequests` gives all MRs, thus `$watch` skips the field.
 /// Complexity score 199 of the limit 250, with `$hub` and 50 iids. GitLab counts each field of
@@ -173,7 +174,7 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
         project_ref: project_ref.to_string(),
         ..Summary::default()
     };
-    for (index, data) in all_ok(glab::parallel(tasks).await)?.into_iter().enumerate() {
+    for (index, data) in all_ok(parallel(tasks).await)?.into_iter().enumerate() {
         let project = data.project.ok_or_else(|| permanent("no project data"))?;
         summary.prs.extend(watched_prs(project.watched, pages[index]));
         if index == 0 {
@@ -196,24 +197,6 @@ pub async fn graphql<T: DeserializeOwned>(repo: &Path, query: &str, variables: &
         .chain(variables.iter().copied())
         .collect();
     response_data(glab::run(repo, &args).await)
-}
-
-pub fn prune_details(dir: &Path, project_ref: &str, keep: &[u64]) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let iid = name.to_str().and_then(|name| {
-            let rest = name.strip_prefix(project_ref)?.strip_prefix('-')?;
-            rest.strip_suffix(".json")?.parse::<u64>().ok()
-        });
-        if let Some(iid) = iid
-            && !keep.contains(&iid)
-        {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
 }
 
 /// On a GraphQL error, `glab` exits 1 with the body on stdout. A new try gives the same error, but

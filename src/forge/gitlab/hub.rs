@@ -12,7 +12,7 @@ use crate::forge::hub::{
     CommentReactions, HubCi, HubComment, HubComments, HubInput, HubPr, HubReaction, Todo, TodoPr, hub_compare,
 };
 use crate::forge::state::{self, HubPrState, HubState};
-use crate::glab::{self, Task};
+use crate::parallel::{Task, parallel};
 use crate::platform::{now_seconds, utc_date, utc_milliseconds, utc_seconds};
 
 /// Complexity score 54 of the limit 250. To measure it again, add `queryComplexity { score limit }`
@@ -202,7 +202,7 @@ async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Ve
         .collect();
     let mut items = Vec::new();
     let mut own = Vec::new();
-    for (index, data) in all_ok(glab::parallel(tasks).await)?.into_iter().enumerate() {
+    for (index, data) in all_ok(parallel(tasks).await)?.into_iter().enumerate() {
         let Some(project) = data.project else {
             continue;
         };
@@ -299,7 +299,7 @@ async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<G
             }) as Task<_>
         })
         .collect();
-    let notes = all_ok(glab::parallel(tasks).await)?
+    let notes = all_ok(parallel(tasks).await)?
         .into_iter()
         .filter_map(|data| data.project)
         .flat_map(|project| project.merge_requests.nodes)
@@ -370,7 +370,7 @@ async fn fetch_note_emoji(
         })
         .collect();
     let mut by_alias = BTreeMap::new();
-    for page in all_ok(glab::parallel(tasks).await)? {
+    for page in all_ok(parallel(tasks).await)? {
         by_alias.extend(page);
     }
     Ok(notes

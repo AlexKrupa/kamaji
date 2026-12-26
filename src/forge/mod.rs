@@ -243,7 +243,26 @@ impl Summary {
     pub fn prune_details(&self, dir: &Path, keep: &[u64]) {
         match self {
             Summary::Empty => {}
-            Summary::Gitlab(summary) => gitlab::summary::prune_details(dir, &summary.project_ref, keep),
+            Summary::Gitlab(summary) => prune_details(dir, &summary.project_ref, keep),
+        }
+    }
+}
+
+/// The files of the project have the names `<prefix>-<PR number>.json`.
+fn prune_details(dir: &Path, prefix: &str, keep: &[u64]) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let number = name.to_str().and_then(|name| {
+            let rest = name.strip_prefix(prefix)?.strip_prefix('-')?;
+            rest.strip_suffix(".json")?.parse::<u64>().ok()
+        });
+        if let Some(number) = number
+            && !keep.contains(&number)
+        {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -394,6 +413,34 @@ impl PrCache {
         let _ = self.notice.set(text);
     }
 
+    /// The PR detail of the file `name`. The detail of an earlier round stays while `is_current`,
+    /// except in a full round. In one round, each PR has one `fetch`.
+    pub async fn detail<T: serde::Serialize + serde::de::DeserializeOwned>(
+        &self,
+        name: &str,
+        is_current: impl FnOnce(&T) -> bool,
+        fetch: impl Future<Output = Result<T, ForgeError>>,
+    ) -> Result<T, ForgeError> {
+        let read = |folder: &Path| -> Option<T> {
+            serde_json::from_str(&std::fs::read_to_string(folder.join(name)).ok()?).ok()
+        };
+        let _fetch = self.lock(name).await;
+        if let Some(detail) = read(&self.dir) {
+            return Ok(detail);
+        }
+        let saved = read(&self.details).filter(|_| !self.full).filter(is_current);
+        let detail = match saved {
+            Some(detail) => detail,
+            None => fetch.await?,
+        };
+        // The files only save calls: a failed write costs a fetch.
+        for folder in [&self.dir, &self.details] {
+            let _ = std::fs::create_dir_all(folder);
+            let _ = crate::persist::write_json(&folder.join(name), &detail);
+        }
+        Ok(detail)
+    }
+
     pub async fn lock(&self, name: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self.locks.lock().expect("the lock map is never poisoned");
@@ -401,6 +448,27 @@ impl PrCache {
         };
         lock.lock_owned().await
     }
+}
+
+/// The repo of a check and the file of its saved state.
+fn check_place(args: &CheckArgs, dirs: &StateDirs) -> Result<(PathBuf, PathBuf), ForgeError> {
+    let current = std::env::current_dir().map_err(|error| ForgeError::Other(error.to_string()))?;
+    let repo = match &args.repo {
+        Some(repo) => current.join(repo),
+        None => current,
+    };
+    if !tokio::task::block_in_place(|| git_ok(&repo, &["rev-parse", "--git-dir"])) {
+        let shown = args.repo.as_ref().unwrap_or(&repo).display();
+        return Err(ForgeError::Other(format!("not a git repo: {shown}")));
+    }
+    let key = match &args.key {
+        Some(key) => key.clone(),
+        None => tokio::task::block_in_place(|| watch_key(&repo, args.role(), args.review_pr()))
+            .map_err(ForgeError::Other)?,
+    };
+    std::fs::create_dir_all(&dirs.forge)
+        .map_err(|error| ForgeError::Other(format!("{}: {error}", dirs.forge.display())))?;
+    Ok((repo, dirs.forge_state(&key)))
 }
 
 fn on_path(program: &str) -> bool {

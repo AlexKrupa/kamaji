@@ -10,6 +10,7 @@ pub mod job;
 mod key;
 mod local;
 mod next_phase;
+mod parallel;
 mod paths;
 mod persist;
 mod platform;

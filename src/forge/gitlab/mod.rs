@@ -16,11 +16,11 @@ use super::event::{Event, FailedJob};
 use super::kind::ForgeKind;
 use super::{
     CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobState, JobStatus, LookupFuture, PrCache, SummaryArgs,
-    SummaryFuture, git_ok, on_path, project_of_url, remote_url, uri_encode,
+    SummaryFuture, check_place, on_path, project_of_url, remote_url, uri_encode,
 };
 use crate::glab;
 use crate::interval::is_network_error;
-use crate::key::watch_key;
+use crate::parallel::{Task, parallel};
 use crate::paths::StateDirs;
 
 #[derive(Clone)]
@@ -160,27 +160,17 @@ async fn preflight(args: CheckArgs, dirs: &StateDirs, cache: Arc<PrCache>) -> Re
     if !on_path("glab") {
         return Err(other("glab is not installed".to_string()));
     }
-    let current = std::env::current_dir().map_err(|error| other(error.to_string()))?;
-    let repo = match &args.repo {
-        Some(repo) => current.join(repo),
-        None => current,
-    };
-    let shown = args.repo.clone().unwrap_or_else(|| repo.clone());
-    if !tokio::task::block_in_place(|| git_ok(&repo, &["rev-parse", "--git-dir"])) {
-        return Err(other(format!("not a git repo: {}", shown.display())));
-    }
-    let key = match &args.key {
-        Some(key) => key.clone(),
-        None => tokio::task::block_in_place(|| watch_key(&repo, args.role(), args.review_pr())).map_err(other)?,
-    };
-    let state = dirs.forge_state(&key);
-    std::fs::create_dir_all(&dirs.forge).map_err(|error| other(format!("{}: {error}", dirs.forge.display())))?;
+    let (repo, state) = check_place(&args, dirs)?;
     authenticate(&repo, &cache).await?;
     if args.reset {
         let _ = std::fs::remove_file(&state);
     }
-    let remote = tokio::task::block_in_place(|| remote_url(&repo))
-        .ok_or_else(|| other(format!("no git remote in {}", shown.display())))?;
+    let remote = tokio::task::block_in_place(|| remote_url(&repo)).ok_or_else(|| {
+        other(format!(
+            "no git remote in {}",
+            args.repo.as_ref().unwrap_or(&repo).display()
+        ))
+    })?;
     let project = project_of_url(&remote);
     let project_ref = uri_encode(&project);
     Ok(CheckContext {
@@ -311,10 +301,10 @@ async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> 
         .iter()
         .map(|(_, path)| {
             let call = ctx.call(&[path]);
-            Box::pin(async move { api_pages::<Job>(call).await }) as glab::Task<_>
+            Box::pin(async move { api_pages::<Job>(call).await }) as Task<_>
         })
         .collect();
-    let jobs: Vec<Vec<Job>> = all_ok(glab::parallel(tasks).await)?;
+    let jobs: Vec<Vec<Job>> = all_ok(parallel(tasks).await)?;
     for ((index, _), mut jobs) in calls.into_iter().zip(jobs) {
         jobs.sort_by(|left, right| (&left.name, left.id).cmp(&(&right.name, right.id)));
         let mut names: Vec<String> = jobs.iter().map(|job| job.name.clone()).collect();

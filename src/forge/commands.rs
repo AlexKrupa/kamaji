@@ -18,6 +18,7 @@ use super::{ForgeError, remote_name, uri_encode};
 use crate::glab;
 use crate::key::digits;
 use crate::local::{FETCH_TIMEOUT, FetchError, fetch, git, list_worktrees};
+use crate::parallel::{Task, parallel};
 
 const NO_PR: i32 = 2;
 const SEVERAL_PRS: i32 = 3;
@@ -292,11 +293,11 @@ async fn failed_logs(repo: &Path, pipeline: &str) -> Result<String, Failure> {
         .iter()
         .map(|job| {
             let (repo, project, id) = (repo.to_path_buf(), project.clone(), job.job.id);
-            Box::pin(async move { save_trace(&repo, &project, id).await }) as glab::Task<Trace>
+            Box::pin(async move { save_trace(&repo, &project, id).await }) as Task<Trace>
         })
         .collect();
     let mut text = serde_json::to_string_pretty(&jobs).expect("the jobs serialize");
-    for (job, trace) in unclear.iter().zip(glab::parallel(traces).await) {
+    for (job, trace) in unclear.iter().zip(parallel(traces).await) {
         text += &format!("\n\n== job {} {} ==\n", job.job.id, job.job.name);
         // A missing trace must not hide the other jobs.
         text += &match trace {

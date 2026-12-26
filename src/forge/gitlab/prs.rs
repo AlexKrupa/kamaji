@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::summary::{PrSummary, Summary};
 use super::{CheckContext, add_jobs, all_ok, api_json, api_pages, ci_status};
 use crate::forge::ForgeError;
 use crate::forge::ci::{CiId, CiStatus};
@@ -11,8 +10,8 @@ use crate::forge::prs::{
     NormCi, NormComment, NormPr, NormReaction, Position, ResolvedThread, Unaddressed, prs_compare,
 };
 use crate::forge::state::{self, MergeStatus, PrStage, PrsState};
-use crate::glab::{self, Task, permission_for};
-use crate::persist;
+use crate::glab::permission_for;
+use crate::parallel::{Task, parallel};
 use crate::platform::now_seconds;
 
 macro_rules! mr_base_fields {
@@ -44,9 +43,9 @@ impl<T> Default for Nodes<T> {
     }
 }
 
-/// Also the format of a PR cache file. With a fine-grained token, GraphQL gives no discussions,
-/// diff refs, or reactions, and no error, thus they come from REST.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// With a fine-grained token, GraphQL gives no discussions, diff refs, or reactions, and no error,
+/// thus they come from REST.
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MrData {
     pub current_user: Username,
@@ -265,49 +264,21 @@ fn mr_data(me: String, base: GqlMrBase, detail: PrDetail) -> MrData {
     }
 }
 
+/// The PR fields come from the summary.
 async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let summary = ctx.summary()?;
-    let name = format!("{}-{iid}.json", ctx.project_ref);
-    let _fetch = ctx.cache.lock(&name).await;
-    let cached = ctx.cache.dir.join(&name);
-    if let Ok(text) = std::fs::read_to_string(&cached) {
-        return serde_json::from_str(&text)
-            .map_err(|error| ForgeError::Other(format!("{}: {error}", cached.display())));
-    }
     let pr = summary
         .prs
         .get(&iid)
         .ok_or_else(|| ForgeError::Permanent(format!("graphql: !{iid} missing")))?;
-    let data = summary_pr(ctx, iid, summary, pr, &name).await?;
-    persist::write_json(&cached, &data).map_err(|error| ForgeError::Other(format!("{}: {error}", cached.display())))?;
-    Ok(data)
-}
-
-/// The PR fields come from the summary, and the PR detail from the detail cache unless the PR
-/// changed or the round is full.
-async fn summary_pr(
-    ctx: &CheckContext,
-    iid: u64,
-    summary: &Summary,
-    pr: &PrSummary,
-    name: &str,
-) -> Result<MrData, ForgeError> {
-    let file = ctx.cache.details.join(name);
-    let saved = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| serde_json::from_str::<PrDetail>(&text).ok())
-        .filter(|detail| detail.updated_at == pr.updated_at && detail.user_notes_count == pr.user_notes_count);
-    let detail = match saved {
-        Some(detail) if !ctx.cache.full => detail,
-        _ => {
-            let rest = rest_detail(ctx, iid, rest_fetch(ctx, iid).await).await?;
-            let detail = rest.into_detail(&pr.base.web_url, pr.updated_at.clone(), pr.user_notes_count);
-            // The cache only saves calls: a failed write costs a REST fetch in the next round.
-            let _ = std::fs::create_dir_all(&ctx.cache.details);
-            let _ = persist::write_json(&file, &detail);
-            detail
-        }
+    let is_current =
+        |detail: &PrDetail| detail.updated_at == pr.updated_at && detail.user_notes_count == pr.user_notes_count;
+    let fetch = async {
+        let rest = rest_detail(ctx, iid, rest_fetch(ctx, iid).await).await?;
+        Ok(rest.into_detail(&pr.base.web_url, pr.updated_at.clone(), pr.user_notes_count))
     };
+    let name = format!("{}-{iid}.json", ctx.project_ref);
+    let detail = ctx.cache.detail(&name, is_current, fetch).await?;
     Ok(mr_data(summary.me.clone(), pr.base.clone(), detail))
 }
 
@@ -357,10 +328,8 @@ async fn rest_detail(ctx: &CheckContext, iid: u64, fetched: RestFetch) -> Result
             Box::pin(api_pages::<GqlEmoji>(call)) as Task<_>
         })
         .collect();
-    let emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>> = comment_ids
-        .into_iter()
-        .zip(all_ok(glab::parallel(calls).await)?)
-        .collect();
+    let emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>> =
+        comment_ids.into_iter().zip(all_ok(parallel(calls).await)?).collect();
     Ok(RestDetail {
         mr,
         discussions,
@@ -685,7 +654,7 @@ pub(super) async fn check_prs(ctx: &CheckContext) -> Result<Vec<Event>, ForgeErr
             Box::pin(async move { fetch_pr(&ctx, number).await }) as Task<_>
         })
         .collect();
-    let data: Vec<MrData> = all_ok(glab::parallel(fetches).await)?;
+    let data: Vec<MrData> = all_ok(parallel(fetches).await)?;
     let me = data
         .first()
         .map(|data| data.current_user.username.clone())
@@ -701,6 +670,7 @@ pub(super) async fn check_prs(ctx: &CheckContext) -> Result<Vec<Event>, ForgeErr
 pub(super) mod tests {
     use super::*;
     use crate::forge::event::EventKind;
+    use crate::forge::gitlab::summary::{PrSummary, Summary};
     use crate::forge::state::WorktreeStatus;
     use crate::forge::{CheckArgs, PrCache};
     use serde_json::{Value, json};
