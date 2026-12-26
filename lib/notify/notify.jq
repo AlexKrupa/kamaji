@@ -14,27 +14,27 @@ def lower: (.[0:1] | ascii_downcase) + .[1:];
 def by($actor; $text): if $actor == "" then $text | capital else "@\($actor) \($text)" end;
 
 def failed_jobs:
-  if (.jobs // []) == [] then "Pipeline failed" else "Pipeline failed: \(.jobs | join(", "))" end;
+  if (.jobs // []) == [] then "CI failed" else "CI failed: \(.jobs | join(", "))" end;
 
 # [long text, short text for a list] of one event.
 def texts:
   (.actor // "") as $a
   | if .kind == "todo" then
       (if .detail == "review_requested" then by($a; "requested your review")
-       elif .detail | IN("mentioned", "directly_addressed") then by($a; "mentioned you")
+       elif .detail == "mentioned" then by($a; "mentioned you")
        elif .detail == "approval_required" then by($a; "requested your approval")
        elif $a == "" then .detail | gsub("_"; " ") | capital
        else "@\($a): \(.detail | gsub("_"; " "))" end) as $t | [$t, $t]
-    elif .kind | IN("note", "comment") then
+    elif .kind == "comment" then
       [by($a; "commented: \"\(.detail)\""), by($a; "commented")]
     elif .kind == "reaction" then by($a; "reacted \(.detail)") | [., .]
-    elif .kind == "trunk-failed" or (.kind == "pipeline" and has("jobs")) then
-      [failed_jobs, "pipeline failed"]
-    elif .kind == "pipeline" then ["Pipeline passed", "pipeline passed"]
+    elif .kind == "trunk-failed" or (.kind == "ci" and has("jobs")) then
+      [failed_jobs, "CI failed"]
+    elif .kind == "ci" then ["CI passed", "CI passed"]
     elif .kind == "approved" then by($a; "approved") | [., .]
     elif .kind == "unapproved" then by($a; "removed the approval") | [., .]
     elif .kind == "conflict" then ["Merge conflict", "merge conflict"]
-    elif .kind == "no-pipeline" then ["Pipeline needed", "pipeline needed"]
+    elif .kind == "no-ci" then ["CI needed", "CI needed"]
     elif .kind == "mergeable" then ["Ready to merge", "ready to merge"]
     elif .kind | IN("merged", "closed") then .kind | [capital, .]
     elif .kind | IN("draft", "ready") then by($a; "marked it as \(.kind)") | [., .]

@@ -376,14 +376,14 @@ fn bot_watch_has_the_bot_role() {
     let review = format!("{}-review-5", w.author_key());
     w.fake(&review, "state", r#"{"version": 6, "present": []}"#);
     assert_eq!(w.client_in(&w.env.repo, &["role", "bot"]).code, 0);
-    w.events(&review, &[ev("pipeline", 5)]);
+    w.events(&review, &[ev("ci", 5)]);
 
     assert_eq!(w.watch(&["--review", "--pr", "5"]).code, 0);
     let role = w.watch_of(&review)["role"].clone();
     let wait = w.wait();
 
     assert_eq!(role, "bot", "{}", w.state()["watches"]);
-    assert_eq!(support::each(&wait.out, "kind"), "pipeline", "{}", wait.out);
+    assert_eq!(support::each(&wait.out, "kind"), "ci", "{}", wait.out);
 }
 
 #[test]

@@ -233,7 +233,7 @@ fn hub_report() -> &'static Checks {
             json!({"kind": "todo", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5"), "actor": "anna",
                 "detail": "review_requested", "branch": "b", "item": "todo:11"}).to_string(),
             json!({"kind": "trunk-failed", "number": null, "title": null, "url": format!("{PL_URL}/88123"), "actor": "",
-                "detail": "pipeline 88123 failed", "branch": "develop", "ci": "88123", "previous": "passed",
+                "detail": "CI 88123 failed", "branch": "develop", "ci": "88123", "previous": "passed",
                 "item": "trunk-failed:develop", "jobs": ["unit-tests"]}).to_string(),
             json!({"kind": "reaction", "number": 5, "title": "Add foo", "url": format!("{PR_URL}/5#note_7"), "actor": "bob",
                 "detail": ":tada: on your comment", "branch": "b"}).to_string(),
@@ -244,7 +244,7 @@ fn hub_report() -> &'static Checks {
 | #   | Section   | PR      | What happened                       | Proposal or result |
 | --- | --------- | ------- | ----------------------------------- | ------------------ |
 | 1   | Needs you | Add foo | @anna requested your review         |                    |
-| 2   | Agent     | develop | Pipeline failed: unit-tests         | Retried, 1 of 2    |
+| 2   | Agent     | develop | CI failed: unit-tests               | Retried, 1 of 2    |
 | 3   | Info      | Add foo | @bob reacted :tada: on your comment |                    |
 
 - Add foo (!5) {PR_URL}/5
@@ -356,17 +356,17 @@ fn work_report() -> &'static Checks {
         let mut c = Checks::default();
         let author = w.author_key();
         let prs = ["--pr", "123", "--pr", "124"];
-        w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1", "thread:d2", "pipeline:123"]}"#);
+        w.fake(&author, "state", r#"{"version": 6, "present": ["thread:d1", "thread:d2", "ci:123"]}"#);
         w.events(&author, &[work_event("comment", 124, "bob", "Is this flow cold?", Some("thread:d2"), None).to_string()]);
         w.watch_wait(&prs);
         w.report(r#"{"cells": {"1": "Yes. Answer: it starts on the first collect."}}"#, &prs);
         let question = "Why not rememberSaveable here?";
-        let mut pipeline = work_event("pipeline", 123, "", "pipeline 7 failed", Some("pipeline:123"), None);
-        pipeline["jobs"] = json!(["ktlint"]);
+        let mut ci = work_event("ci", 123, "", "CI 7 failed", Some("ci:123"), None);
+        ci["jobs"] = json!(["ktlint"]);
         w.events(&author, &[
             work_event("comment", 123, "anna", question, Some("thread:d1"), Some(("NoteEditor.kt", 42))).to_string(),
             work_event("unaddressed", 123, "anna", question, Some("thread:d1"), Some(("NoteEditor.kt", 42))).to_string(),
-            pipeline.to_string(),
+            ci.to_string(),
             work_event("approved", 123, "carol", "approved", None, None).to_string(),
         ]);
         w.watch_wait(&prs);
@@ -380,7 +380,7 @@ Fix crash on rotation (!123) {PR_URL}/123
 | #   | Section   | What happened                                               | Proposal or result                             |
 | --- | --------- | ----------------------------------------------------------- | ---------------------------------------------- |
 | 2   | Needs you | @anna on NoteEditor.kt:42: \"Why not rememberSaveable here?\" | Valid. Fix: replace the SavedStateHandle field |
-| 3   | Agent     | Pipeline failed: ktlint                                     | Formatted and pushed                           |
+| 3   | Agent     | CI failed: ktlint                                           | Formatted and pushed                           |
 | 4   | Info      | @carol approved                                             |                                                |
 
 Fix rotation test (!124) {PR_URL}/124

@@ -166,7 +166,7 @@ async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &st
             None,
             url,
             "",
-            &format!("pipeline {ci} failed"),
+            &format!("CI {ci} failed"),
             branch,
         )
     };

@@ -33,7 +33,7 @@ pub struct Add {
     pub number: Option<u64>,
     pub what: Option<String>,
     pub result: Option<String>,
-    /// The URL of a row with no PR, for example of a pipeline.
+    /// The URL of a row with no PR, for example of a CI run.
     pub url: Option<String>,
 }
 
@@ -344,6 +344,7 @@ pub fn sentence(event: &Event) -> String {
                 }
             }
         },
+        EventKind::Comment if event.is_hub_comment() => by(actor, &format!("commented: \"{detail}\"")),
         EventKind::Comment | EventKind::Unaddressed => match event.path {
             Some(_) => by(actor, &format!("on {}: \"{detail}\"", line_of(event))),
             None => format!("@{actor}: \"{detail}\""),
@@ -352,18 +353,17 @@ pub fn sentence(event: &Event) -> String {
             Some(_) => format!("Your comment on {}: \"{detail}\"", line_of(event)),
             None => format!("Your comment: \"{detail}\""),
         },
-        EventKind::Note => by(actor, &format!("commented: \"{detail}\"")),
         EventKind::Reaction => by(actor, &format!("reacted {detail}")),
         EventKind::Opened => by(actor, "opened a PR"),
         EventKind::TrunkFailed => failed(event),
-        EventKind::Pipeline if event.jobs.is_some() => failed(event),
-        EventKind::Pipeline => "Pipeline passed".to_string(),
+        EventKind::Ci if event.jobs.is_some() => failed(event),
+        EventKind::Ci => "CI passed".to_string(),
         EventKind::Approved => by(actor, "approved"),
         EventKind::Unapproved => by(actor, "removed the approval"),
         EventKind::Assigned => "You are an assignee".to_string(),
         EventKind::Unassigned => "You are not an assignee".to_string(),
         EventKind::Conflict => "Merge conflict".to_string(),
-        EventKind::NoPipeline => "Pipeline needed".to_string(),
+        EventKind::NoCi => "CI needed".to_string(),
         EventKind::Mergeable if detail.is_empty() => "Ready to merge".to_string(),
         EventKind::Mergeable => format!("Ready to merge, {detail}"),
         EventKind::Merged => "Merged".to_string(),
@@ -382,8 +382,8 @@ pub fn sentence(event: &Event) -> String {
 
 fn failed(event: &Event) -> String {
     match event.jobs.as_deref().unwrap_or_default() {
-        [] => "Pipeline failed".to_string(),
-        jobs => format!("Pipeline failed: {}", jobs.join(", ")),
+        [] => "CI failed".to_string(),
+        jobs => format!("CI failed: {}", jobs.join(", ")),
     }
 }
 
@@ -580,6 +580,17 @@ mod tests {
     }
 
     #[test]
+    fn only_the_comment_of_the_hub_check_has_a_verb_in_its_sentence() {
+        let comment = |item: &str| Event {
+            item: Some(item.to_string()),
+            ..Event::new(EventKind::Comment, Some(5), Some("T"), "u", "anna", "Why?", "b")
+        };
+
+        assert_eq!(sentence(&comment("comment:7")), "@anna commented: \"Why?\"");
+        assert_eq!(sentence(&comment("thread:d1")), "@anna: \"Why?\"");
+    }
+
+    #[test]
     fn sentence_of_a_blocked_pull_has_the_reason() {
         let event = Event::new(
             EventKind::PullBlocked,
@@ -627,7 +638,7 @@ mod tests {
                 None,
                 &format!("{PL_URL}/88123"),
                 "",
-                "pipeline 88123 failed",
+                "CI 88123 failed",
                 "develop",
             )
         };
@@ -655,7 +666,7 @@ mod tests {
 | #   | Section   | PR      | What happened                       | Proposal or result |
 | --- | --------- | ------- | ----------------------------------- | ------------------ |
 | 1   | Needs you | Add foo | @anna requested your review         |                    |
-| 2   | Agent     | develop | Pipeline failed: unit-tests         | Retried, 1 of 2    |
+| 2   | Agent     | develop | CI failed: unit-tests               | Retried, 1 of 2    |
 | 3   | Info      | Add foo | @bob reacted :tada: on your comment |                    |
 
 - Add foo (!5) {PR_URL}/5

@@ -291,7 +291,7 @@ fn old_state(w: &Kamaji, format: Option<&str>) {
     std::fs::write(w.kamaji.join("sessions/stopped.json"), session.to_string()).unwrap();
     let other = json!({"version": 5, "harness_pid": std::process::id(), "harness_gone_at": null});
     std::fs::write(w.kamaji.join("sessions/s8.json"), other.to_string()).unwrap();
-    let routed = ev("pipeline", 5).replacen('}', r#","row":1}"#, 1);
+    let routed = ev("ci", 5).replacen('}', r#","row":1}"#, 1);
     std::fs::write(w.kamaji.join("inbox/app.jsonl"), format!("{routed}\n")).unwrap();
 }
 

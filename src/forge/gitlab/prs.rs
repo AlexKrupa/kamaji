@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::summary::{PrSummary, Summary};
 use super::{CheckContext, add_jobs, all_ok, api_json, api_pages, ci_status};
 use crate::forge::ForgeError;
-use crate::forge::ci::CiId;
+use crate::forge::ci::{CiId, CiStatus};
 use crate::forge::event::Event;
 use crate::forge::prs::{
     NormCi, NormComment, NormPr, NormReaction, Position, ResolvedThread, Unaddressed, prs_compare,
@@ -497,12 +497,12 @@ fn missing_pipeline(pr: &GqlMr, detailed_merge_status: &str) -> Option<String> {
             || pipeline.sha.as_ref() == Some(head)
     };
     match pr.base.head_pipeline.as_ref().filter(of_head) {
-        None => Some(format!("no pipeline for {}", head.chars().take(8).collect::<String>())),
+        None => Some(format!("no CI for {}", head.chars().take(8).collect::<String>())),
         Some(pipeline) => {
-            let status = pipeline.status.to_lowercase();
-            let stopped = matches!(status.as_str(), "manual" | "skipped" | "canceled");
+            let status = ci_status(&pipeline.status.to_lowercase());
+            let stopped = matches!(status, CiStatus::Held | CiStatus::Skipped | CiStatus::Canceled);
             (stopped && detailed_merge_status == "ci_must_pass")
-                .then(|| format!("pipeline {} {status}", num(&pipeline.id)))
+                .then(|| format!("CI {} {}", num(&pipeline.id), status.as_str()))
         }
     }
 }
@@ -870,7 +870,7 @@ pub(super) mod tests {
         assert_eq!(
             lines(&events),
             vec![
-                r#"{"kind":"pipeline","number":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 failed","branch":"b","ci":"7","item":"pipeline:5","jobs":[]}"#,
+                r#"{"kind":"ci","number":5,"title":"T","url":"u","actor":"","detail":"CI 7 failed","branch":"b","ci":"7","item":"ci:5","jobs":[]}"#,
                 r#"{"kind":"conflict","number":5,"title":"T","url":"u","actor":"","detail":"merge conflict","branch":"b","item":"conflict:5"}"#,
                 r#"{"kind":"unaddressed","number":5,"title":"T","url":"u#note_1","actor":"anna","detail":"Nit","branch":"b","item":"thread:d1","you_commented":false}"#,
             ]
@@ -1109,10 +1109,7 @@ pub(super) mod tests {
     }
 
     fn no_pipeline_count(events: &[Event]) -> usize {
-        events
-            .iter()
-            .filter(|event| event.kind == EventKind::NoPipeline)
-            .count()
+        events.iter().filter(|event| event.kind == EventKind::NoCi).count()
     }
 
     #[test]
@@ -1128,10 +1125,10 @@ pub(super) mod tests {
         assert_eq!(
             lines(&next_events),
             vec![
-                r#"{"kind":"no-pipeline","number":5,"title":"T","url":"u","actor":"","detail":"no pipeline for h2345678","branch":"b","new_head":"h2345678901","item":"no-pipeline:5"}"#
+                r#"{"kind":"no-ci","number":5,"title":"T","url":"u","actor":"","detail":"no CI for h2345678","branch":"b","new_head":"h2345678901","item":"no-ci:5"}"#
             ]
         );
-        assert!(next.present.contains(&"no-pipeline:5".to_string()));
+        assert!(next.present.contains(&"no-ci:5".to_string()));
         assert!(later_events.is_empty(), "{later_events:?}");
     }
 
@@ -1171,7 +1168,7 @@ pub(super) mod tests {
             let events = compare(&data, Some(&state)).1;
 
             assert_eq!(no_pipeline_count(&events), 0, "{status}: {events:?}");
-            assert!(!state.present.contains(&"no-pipeline:5".to_string()), "{status}");
+            assert!(!state.present.contains(&"no-ci:5".to_string()), "{status}");
         }
     }
 
@@ -1183,7 +1180,7 @@ pub(super) mod tests {
         assert_eq!(
             lines(&needed),
             vec![
-                r#"{"kind":"no-pipeline","number":5,"title":"T","url":"u","actor":"","detail":"pipeline 7 manual","branch":"b","new_head":"h1","item":"no-pipeline:5"}"#
+                r#"{"kind":"no-ci","number":5,"title":"T","url":"u","actor":"","detail":"CI 7 held","branch":"b","new_head":"h1","item":"no-ci:5"}"#
             ]
         );
         assert_eq!(no_pipeline_count(&optional), 0, "{optional:?}");
@@ -1443,7 +1440,7 @@ esac
         let (events, calls) = summary_check("pipeline", summary("t1", 0, failed), false).await;
 
         let kinds: Vec<EventKind> = events.iter().map(|event| event.kind).collect();
-        assert_eq!(kinds, vec![EventKind::Pipeline]);
+        assert_eq!(kinds, vec![EventKind::Ci]);
         assert!(!calls.contains("discussions"), "{calls}");
     }
 

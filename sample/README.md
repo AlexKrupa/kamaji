@@ -49,7 +49,7 @@ Each step is a folder `scenarios/<scenario>/NN-<step>/`:
 
 | Scenario | Steps                                                                                  |
 | -------- | -------------------------------------------------------------------------------------- |
-| `hub`    | `clean`, `hub-pipeline-failed`, `pull-blocked`                                         |
+| `hub`    | `clean`, `hub-ci-failed`, `pull-blocked`                                               |
 | `branch` | `branch-open`, `branch-watching`, `branch-events`, `branch-merged`, `worktree-removed` |
 | `stack`  | `stack-open`, `stack-conflict`, `stack-bottom-merged`, `stack-no-agent`                |
 | `review` | `review-open`, `review-update`                                                         |

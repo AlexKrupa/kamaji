@@ -69,6 +69,8 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md
 
 - A comment, an own comment, a reaction, a resolved thread, or an `unaddressed` thread on a diff
   line also has `path` and `line`.
+- A `ci` event has the CI id in `ci`. The `ci` event of failed CI also has `jobs`, the names of the
+  failed jobs.
 - A `merged` or `closed` event that the user did has `own: true`.
 - The watch gives no events for the other actions of the user, except `own-comment`.
 - Each event has `row`: the id of its row. The report JSON takes it. The user does not see it. A
@@ -87,7 +89,7 @@ Each role gets only the kinds of its list. The lists are in `../src/core/filter.
 | Role     | Event kinds                       | Condition                                                                     |
 | -------- | --------------------------------- | ----------------------------------------------------------------------------- |
 | `mine`   | All PR kinds except `resolved`    | `pushed` only if the local branch of the PR and its reflog have no `new_head` |
-| `theirs` | All PR kinds except `no-pipeline` | `unaddressed` only for the threads with a comment of the user                 |
+| `theirs` | All PR kinds except `no-ci`       | `unaddressed` only for the threads with a comment of the user                 |
 | `bot`    | All PR kinds except `resolved`    | `pushed` as `mine`, `unaddressed` as `theirs`                                 |
 
 The watch wakes you only for the kinds of the event table of the role file, and in the `mine`,
@@ -139,7 +141,7 @@ The sections:
 
 - Needs you shows all pending items, also the items from earlier reports. The watch removes an item
   when GitLab shows that its cause is gone. Examples: the thread is not in `unaddressed`, or a new
-  pipeline passed. An item keeps its id for its life.
+  CI run passed. An item keeps its id for its life.
 - Agent shows the actions that you did for the events of this result.
 - Info shows the other events of this result, also the events that did not wake you.
 

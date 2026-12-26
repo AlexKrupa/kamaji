@@ -7,10 +7,9 @@ use super::ci::{CiStatus, FailureClass};
 pub enum EventKind {
     Todo,
     Opened,
-    Note,
     Reaction,
     TrunkFailed,
-    Pipeline,
+    Ci,
     Comment,
     OwnComment,
     Approved,
@@ -28,7 +27,7 @@ pub enum EventKind {
     Closed,
     Unaddressed,
     Pushed,
-    NoPipeline,
+    NoCi,
     Resolved,
     PullBlocked,
     Notice,
@@ -196,6 +195,11 @@ impl Event {
         }
     }
 
+    /// A comment that the hub check found, not a comment on a PR of a watch.
+    pub fn is_hub_comment(&self) -> bool {
+        self.kind == EventKind::Comment && self.item.as_ref().is_some_and(|item| item.starts_with("comment:"))
+    }
+
     pub fn is_review_request(&self) -> bool {
         self.kind == EventKind::Todo && TodoReason::from(self.detail.as_str()) == TodoReason::ReviewRequested
     }
@@ -237,11 +241,11 @@ mod tests {
             ci: Some("9".to_string()),
             previous: Some(Some(CiStatus::Passed)),
             item: Some("trunk-failed:main".to_string()),
-            ..Event::new(EventKind::TrunkFailed, None, None, "u", "", "pipeline 9 failed", "main")
+            ..Event::new(EventKind::TrunkFailed, None, None, "u", "", "CI 9 failed", "main")
         };
         assert_eq!(
             serde_json::to_string(&event).unwrap(),
-            r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u","actor":"","detail":"pipeline 9 failed","branch":"main","ci":"9","previous":"passed","item":"trunk-failed:main"}"#
+            r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u","actor":"","detail":"CI 9 failed","branch":"main","ci":"9","previous":"passed","item":"trunk-failed:main"}"#
         );
     }
 

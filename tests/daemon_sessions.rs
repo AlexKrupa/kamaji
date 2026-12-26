@@ -107,7 +107,7 @@ fn all_merged() -> &'static Checks {
         let w = Kamaji::new();
         let mut c = Checks::default();
         let author = w.author_key();
-        w.events(&author, &[ev("pipeline", 5)]);
+        w.events(&author, &[ev("ci", 5)]);
         w.watch_wait(&["--pr", "5"]);
         w.events(&author, &[ev("merged", 5)]);
         wait_for(5, || !w.has_watch(&author));

@@ -5,7 +5,7 @@
 //! One check of the forge. It prints one JSON line for each new event: kind, number, title,
 //! url, actor, detail, branch. With no state file, the check only saves the state. A value that the
 //! saved state does not have gives no event at its first check. Exception: for the `mine` role, the
-//! first check of an open PR reports a failed pipeline and a conflict.
+//! first check of an open PR reports failed CI and a conflict.
 //! --reset: delete the state file before the check.
 //! --skip-pr: hub role, a PR with a `theirs` watch.
 //! --item-pr: hub role, a PR with a pending item of the hub. The state saves the end time of a
@@ -21,22 +21,22 @@
 //!   kind            when                                          except
 //!   todo            a new pending to-do item on a PR              on a PR of the user
 //!   opened          a new open PR, of the newest 100              a PR of the user
-//!   note            a new comment on a PR of a different          a comment of the user, a system
+//!   comment         a new comment on a PR of a different          a comment of the user, a system
 //!                   person that the user commented on (14 days)   note
 //!   reaction        a new reaction on a comment of the user       a reaction of the user
 //!   labels          a new --route-label on an open PR (detail:    none
 //!                   +label). The first check saves the labels
-//!   trunk-failed    a new failed trunk pipeline, of the newest    a known pipeline, for example
-//!                   20 finished, also one that finishes after a   during a job retry, and a
-//!                   newer pipeline                                pipeline older than the known ones
+//!   trunk-failed    a new failed CI run of the trunk, of the      a known CI run, for example
+//!                   newest 20 finished, also one that finishes    during a job retry, and a CI
+//!                   after a newer CI run                          run older than the known ones
 //!   notice          a free-text detail from kamaji, not from the  none
 //!                   forge. It has no PR and no item
 //! A PR of --skip-pr gives only the review_requested to-do item, the opened event, and the labels
 //! event. The agent of the `theirs` watch reports the other events.
 //! opened: actor is the PR author. todo and opened: author is the PR author, absent if GitLab does
-//! not give it. trunk-failed: number and title are null, ci is the pipeline id, previous is the
-//! status of the earlier fetched pipeline, else of the saved trunk pipeline, else null, and jobs
-//! are the names of the failed jobs.
+//! not give it. trunk-failed: number and title are null, ci is the CI id, previous is the
+//! status of the earlier fetched CI run, else of the saved CI run of the trunk, else null, and
+//! jobs are the names of the failed jobs.
 //! A review_requested to-do item gives draft, the draft state of the PR. Later, the first check
 //! that sees the PR as not a draft gives a second todo event with waited: true.
 //!
@@ -44,9 +44,9 @@
 //! The `theirs` role (--review and one --pr) watches one PR for its reviewer. The two roles give
 //! the same events. The daemon keeps the events of each role: see `src/core/filter.rs`. Events:
 //!   kind                     when                                       except
-//!   pipeline                 the head pipeline failed or passed. A failed
-//!                            pipeline has jobs: the names of the failed jobs.
-//!                            ci is the pipeline id
+//!   ci                       the CI of the head failed or passed. A failed CI
+//!                            has jobs: the names of the failed jobs. ci is the
+//!                            CI id
 //!   comment                  a new comment                              a comment of the user
 //!   own-comment              a new comment of the user
 //!   reaction                 a new reaction, on the PR or a comment     a reaction of the user
@@ -66,10 +66,10 @@
 //!                            daemon adds local: true if the local branch or its
 //!                            reflog has new_head
 //!   resolved                 a different user resolved a thread that the user started
-//!   no-pipeline              the open PR has no usable pipeline for its head (new_head): no
-//!                            pipeline of the head, or a manual, skipped, or canceled one while
-//!                            the merge status is ci_must_pass. Only if the head is the same as at
-//!                            the last check, and once for each head
+//!   no-ci                    the open PR has no usable CI for its head (new_head): no CI
+//!                            run of the head, or a held, skipped, or canceled one while
+//!                            the merge needs CI. Only if the head is the same as at the last
+//!                            check, and once for each head
 //!   assigned, unassigned     the user joined or left the assignees      the first check of the PR
 //!                                                                       (it only saves them)
 //! Comments, reactions, and threads on a diff line also have path and line. The actor of a change
@@ -82,18 +82,18 @@
 //!   todo:<to-do id>          todo                         the to-do item is pending
 //!   todo:review-<PR number>  todo (review request with    the open PR waits for the review of
 //!                            no to-do item)               the user
-//!   note:<note id>           note                         the PR is open, the note is not
+//!   comment:<comment id>     comment of the hub           the PR is open, the comment is not
 //!                                                         resolved, the user has no reaction on
-//!                                                         it, and the user has no later note on
-//!                                                         the PR (at the last notes fetch)
-//!   trunk-failed:<branch>    trunk-failed                 the newest trunk pipeline failed
+//!                                                         it, and the user has no later comment on
+//!                                                         the PR (at the last comments fetch)
+//!   trunk-failed:<branch>    trunk-failed                 the newest CI run of the trunk failed
 //!   thread:<discussion id>   comment (only if the thread  the open PR has the thread in
 //!                            is unaddressed), unaddressed unaddressed
-//!   pipeline:<number>        failed pipeline              the head pipeline of the open PR failed
+//!   ci:<number>              failed ci                    the CI of the head of the open PR failed
 //!   conflict:<number>        conflict                     the open PR has
 //!                                                         a conflict or needs a rebase
-//!   no-pipeline:<number>     no-pipeline                  the open PR has no usable pipeline for
-//!                                                         its head
+//!   no-ci:<number>           no-ci                        the open PR has no usable CI for its
+//!                                                         head
 //!
 //! A `mine` watch has its own state for each worktree, and a `theirs` watch for each PR.
 //! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a

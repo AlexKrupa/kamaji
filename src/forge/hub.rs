@@ -226,7 +226,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         status.push(WorktreeStatus::Todo);
     }
     if trunk_failed {
-        status.push(WorktreeStatus::PipelineFailed);
+        status.push(WorktreeStatus::CiFailed);
     }
     let ended: BTreeMap<u64, i64> = by
         .iter()
@@ -244,7 +244,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         .filter(|pr| kept(pr))
         .filter_map(|pr| prs.get(&pr.number.to_string()))
     {
-        present.extend(state.open_comments.keys().map(|id| format!("note:{id}")));
+        present.extend(state.open_comments.keys().map(|id| format!("comment:{id}")));
     }
     if trunk_failed {
         present.push(format!("trunk-failed:{}", input.trunk));
@@ -396,7 +396,7 @@ fn hub_events(
                     None,
                     &ci.url,
                     "",
-                    &format!("pipeline {} failed", ci.logs),
+                    &format!("CI {} failed", ci.logs),
                     &input.trunk,
                 )
             });
@@ -408,10 +408,10 @@ fn hub_events(
         };
         for comment in new_comments(fetched, old.prs.get(&pr.number.to_string()), me) {
             events.push(Event {
-                item: Some(format!("note:{}", comment.id)),
+                item: Some(format!("comment:{}", comment.id)),
                 body: Some(comment.body.clone()),
                 ..Event::new(
-                    EventKind::Note,
+                    EventKind::Comment,
                     Some(pr.number),
                     Some(&pr.title),
                     &comment.url,
@@ -798,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn hub_own_reaction_closes_the_open_note() {
+    fn hub_own_reaction_closes_the_open_comment() {
         let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
             "prs": {"9": {"comments": {"302": 302}, "last_own_order": 0,
                           "open_comments": {"301": 301, "302": 302}, "reactions": []}}}))
@@ -819,7 +819,7 @@ mod tests {
         let (state, events) = hub_compare(&input, Some(&old), &[]);
 
         assert!(events.is_empty());
-        assert_eq!(state.present, vec!["note:302"]);
+        assert_eq!(state.present, vec!["comment:302"]);
     }
 
     fn ended_pr(number: u64, state: PrStage, at: Option<i64>) -> HubPr {
@@ -847,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn hub_keeps_the_open_notes_of_a_pr_for_a_day_after_its_merge() {
+    fn hub_keeps_the_open_comments_of_a_pr_for_a_day_after_its_merge() {
         let now = 1_793_000_000;
         let old: HubState = serde_json::from_value(json!({"todos": [], "opened": [],
             "prs": {"9": {"comments": {"301": 301}, "open_comments": {"301": 301}},
@@ -862,7 +862,7 @@ mod tests {
 
         let (state, _) = hub_compare(&input, Some(&old), &[]);
 
-        assert_eq!(state.present, vec!["note:301"]);
+        assert_eq!(state.present, vec!["comment:301"]);
     }
 
     fn labeled_pr(number: u64, labels: &[&str]) -> HubPr {
@@ -1021,7 +1021,7 @@ mod tests {
     const PASSED: Option<Option<CiStatus>> = Some(Some(CiStatus::Passed));
 
     #[test]
-    fn hub_two_failed_trunk_pipelines_in_one_check_give_two_events() {
+    fn hub_two_failed_trunk_ci_in_one_check_give_two_events() {
         let (state, _) = hub_compare(&trunk_input(&[(70, CiStatus::Passed)]), Some(&HubState::default()), &[]);
 
         let input = trunk_input(&[
@@ -1035,14 +1035,14 @@ mod tests {
         assert_eq!(
             trunk_details(&events),
             vec![
-                ("pipeline 71 failed".to_string(), PASSED),
-                ("pipeline 73 failed".to_string(), PASSED),
+                ("CI 71 failed".to_string(), PASSED),
+                ("CI 73 failed".to_string(), PASSED),
             ]
         );
     }
 
     #[test]
-    fn hub_trunk_pipeline_that_finishes_after_a_higher_id_gives_an_event() {
+    fn hub_trunk_ci_that_finishes_after_a_newer_one_gives_an_event() {
         let (state, _) = hub_compare(
             &trunk_input(&[(71, CiStatus::Passed), (69, CiStatus::Passed)]),
             Some(&HubState::default()),
@@ -1052,7 +1052,7 @@ mod tests {
         let input = trunk_input(&[(71, CiStatus::Passed), (70, CiStatus::Failed), (69, CiStatus::Passed)]);
         let (state, events) = hub_compare(&input, Some(&state), &[]);
 
-        assert_eq!(trunk_details(&events), vec![("pipeline 70 failed".to_string(), PASSED)]);
+        assert_eq!(trunk_details(&events), vec![("CI 70 failed".to_string(), PASSED)]);
         assert_eq!(
             state.trunk_ci,
             Some(TrunkCi {
@@ -1073,13 +1073,13 @@ mod tests {
         second.trunk_ci = vec![run(3, CiStatus::Failed, 200), run(9, CiStatus::Passed, 100)];
         let (state, events) = hub_compare(&second, Some(&state), &[]);
 
-        assert_eq!(trunk_details(&events), vec![("pipeline 3 failed".to_string(), PASSED)]);
+        assert_eq!(trunk_details(&events), vec![("CI 3 failed".to_string(), PASSED)]);
         assert_eq!(state.trunk_ci.map(|ci| ci.id), Some(CiId::new(3)));
-        assert_eq!(state.status, vec![WorktreeStatus::PipelineFailed]);
+        assert_eq!(state.status, vec![WorktreeStatus::CiFailed]);
     }
 
     #[test]
-    fn hub_retried_trunk_pipeline_that_fails_again_gives_no_event() {
+    fn hub_retried_trunk_ci_that_fails_again_gives_no_event() {
         let first = trunk_input(&[(72, CiStatus::Failed), (71, CiStatus::Passed)]);
         let (state, _) = hub_compare(&first, Some(&HubState::default()), &[]);
         let (state, _) = hub_compare(&trunk_input(&[(71, CiStatus::Passed)]), Some(&state), &[]);

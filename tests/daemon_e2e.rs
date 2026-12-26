@@ -214,7 +214,7 @@ fn shared_fetch() -> &'static Checks {
     })
 }
 
-fn author_pipeline() -> &'static Checks {
+fn author_ci() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let w = Kamaji::with_gitlab_forge();
@@ -228,8 +228,8 @@ fn author_pipeline() -> &'static Checks {
         });
         let author = author.wait(10).unwrap();
         c.check(
-            "e2e author: real forge gives a pipeline event",
-            "0 pipeline 5 pipeline 50 failed",
+            "e2e author: real forge gives a ci event",
+            "0 ci 5 CI 50 failed",
             format!("{} {}", author.code, fields(&author.out, &["kind", "number", "detail"])),
         );
         c
@@ -267,8 +267,8 @@ fn review_and_bump_on_the_same_pr_one_fetch_in_each_round() {
 }
 
 #[test]
-fn e2e_author_real_forge_gives_a_pipeline_event() {
-    author_pipeline().assert("e2e author: real forge gives a pipeline event");
+fn e2e_author_real_forge_gives_a_ci_event() {
+    author_ci().assert("e2e author: real forge gives a ci event");
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn e2e_worktree_watch_with_the_real_forge_shows_in_follow() {
     gql(&w, 5, |pr| {
         pr["headPipeline"] = json!({"id": "gid://gitlab/Ci::Pipeline/50", "status": "FAILED"})
     });
-    let run = waiter.wait(10).expect("the waiter gets the pipeline event");
+    let run = waiter.wait(10).expect("the waiter gets the ci event");
     end(harness);
     wait_for(10, || worktree_in_sidebar(&w, &wt).contains(r#""stopped""#));
     end(follow);
@@ -305,13 +305,13 @@ fn e2e_worktree_watch_with_the_real_forge_shows_in_follow() {
     assert_eq!(live, r#""ABC-1/foo" null true"#, "{}", w.log());
     assert_eq!(
         (run.code, fields(&run.out, &["kind", "number", "detail"])),
-        (0, "pipeline 5 pipeline 50 failed".to_string()),
+        (0, "ci 5 CI 50 failed".to_string()),
         "{}",
         run.err
     );
     let event = follow_lines(&w)
         .into_iter()
-        .find(|line| line["type"] == "event" && line["event"]["kind"] == "pipeline")
+        .find(|line| line["type"] == "event" && line["event"]["kind"] == "ci")
         .unwrap_or(Value::Null);
     assert_eq!(
         (event["event"]["number"].clone(), event["id"].is_u64()),

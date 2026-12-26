@@ -47,13 +47,13 @@ fn round_of_the_switch_filters_with_the_new_role() {
     let w = Kamaji::new();
     let review = review_watch(&w, Some("bot"));
 
-    w.events(&review, &[ev("assigned", 20), ev("pipeline", 20)]);
+    w.events(&review, &[ev("assigned", 20), ev("ci", 20)]);
     let wait = w.wait();
 
     assert_eq!(
         support::each(&wait.out, "kind"),
         "assigned",
-        "a passed pipeline does not wake `mine`"
+        "passed CI does not wake `mine`"
     );
 }
 

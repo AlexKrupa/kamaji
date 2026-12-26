@@ -7,7 +7,7 @@ use crate::forge::state::WorktreeStatus;
 
 const AUTHOR_KINDS: &[EventKind] = &[
     EventKind::Reaction,
-    EventKind::Pipeline,
+    EventKind::Ci,
     EventKind::Comment,
     EventKind::OwnComment,
     EventKind::Approved,
@@ -25,12 +25,12 @@ const AUTHOR_KINDS: &[EventKind] = &[
     EventKind::Closed,
     EventKind::Unaddressed,
     EventKind::Pushed,
-    EventKind::NoPipeline,
+    EventKind::NoCi,
 ];
 
 const REVIEW_KINDS: &[EventKind] = &[
     EventKind::Reaction,
-    EventKind::Pipeline,
+    EventKind::Ci,
     EventKind::Comment,
     EventKind::OwnComment,
     EventKind::Approved,
@@ -59,7 +59,7 @@ pub const STATUS_ORDER: &[WorktreeStatus] = &[
     WorktreeStatus::UnaddressedToYou,
     WorktreeStatus::ChangesRequested,
     WorktreeStatus::Conflict,
-    WorktreeStatus::PipelineFailed,
+    WorktreeStatus::CiFailed,
     WorktreeStatus::NewCommits,
     WorktreeStatus::Mergeable,
     WorktreeStatus::Draft,
@@ -69,7 +69,7 @@ const AUTHOR_STATUS: &[WorktreeStatus] = &[
     WorktreeStatus::Unaddressed,
     WorktreeStatus::ChangesRequested,
     WorktreeStatus::Conflict,
-    WorktreeStatus::PipelineFailed,
+    WorktreeStatus::CiFailed,
     WorktreeStatus::Mergeable,
     WorktreeStatus::Draft,
 ];
@@ -77,7 +77,7 @@ const AUTHOR_STATUS: &[WorktreeStatus] = &[
 const REVIEW_STATUS: &[WorktreeStatus] = &[WorktreeStatus::UnaddressedToYou, WorktreeStatus::NewCommits];
 
 /// The events with an action in the role file of the watch. The others are Info rows of the view.
-/// The hub router decides for the hub. Only a failed pipeline has jobs.
+/// The hub router decides for the hub. Only failed CI has jobs.
 pub fn wakes(role: Role, event: &Event) -> bool {
     let failed = event.jobs.is_some();
     match event.kind {
@@ -86,7 +86,7 @@ pub fn wakes(role: Role, event: &Event) -> bool {
         EventKind::OwnComment => match role {
             Role::Mine | Role::Theirs | Role::Bot | Role::Hub => true,
         },
-        EventKind::Pipeline => match role {
+        EventKind::Ci => match role {
             Role::Mine => failed,
             Role::Bot | Role::Hub => true,
             Role::Theirs => false,
@@ -95,7 +95,7 @@ pub fn wakes(role: Role, event: &Event) -> bool {
             Role::Mine | Role::Bot | Role::Hub => true,
             Role::Theirs => false,
         },
-        EventKind::NoPipeline => match role {
+        EventKind::NoCi => match role {
             Role::Mine | Role::Bot => true,
             Role::Theirs | Role::Hub => false,
         },
@@ -105,7 +105,6 @@ pub fn wakes(role: Role, event: &Event) -> bool {
         },
         EventKind::Todo
         | EventKind::Opened
-        | EventKind::Note
         | EventKind::Reaction
         | EventKind::TrunkFailed
         | EventKind::Approved
@@ -206,7 +205,7 @@ pub fn status(role: Role, present: &[WorktreeStatus]) -> Vec<WorktreeStatus> {
         .map(|need| match need {
             WorktreeStatus::UnaddressedToYou => WorktreeStatus::Unaddressed,
             WorktreeStatus::Todo
-            | WorktreeStatus::PipelineFailed
+            | WorktreeStatus::CiFailed
             | WorktreeStatus::Conflict
             | WorktreeStatus::Unaddressed
             | WorktreeStatus::ChangesRequested
@@ -344,14 +343,14 @@ mod tests {
             WorktreeStatus::Draft,
             WorktreeStatus::UnaddressedToYou,
             WorktreeStatus::Unaddressed,
-            WorktreeStatus::PipelineFailed,
+            WorktreeStatus::CiFailed,
             WorktreeStatus::NewCommits,
         ];
         assert_eq!(
             status(Role::Mine, &present),
             vec![
                 WorktreeStatus::Unaddressed,
-                WorktreeStatus::PipelineFailed,
+                WorktreeStatus::CiFailed,
                 WorktreeStatus::Draft
             ]
         );
@@ -366,7 +365,7 @@ mod tests {
         let present = [
             WorktreeStatus::Draft,
             WorktreeStatus::Mergeable,
-            WorktreeStatus::PipelineFailed,
+            WorktreeStatus::CiFailed,
             WorktreeStatus::Conflict,
             WorktreeStatus::ChangesRequested,
             WorktreeStatus::Unaddressed,
@@ -377,7 +376,7 @@ mod tests {
                 WorktreeStatus::Unaddressed,
                 WorktreeStatus::ChangesRequested,
                 WorktreeStatus::Conflict,
-                WorktreeStatus::PipelineFailed,
+                WorktreeStatus::CiFailed,
                 WorktreeStatus::Mergeable,
                 WorktreeStatus::Draft
             ]
@@ -392,10 +391,10 @@ mod tests {
         );
     }
 
-    fn pipeline(failed: bool) -> Event {
+    fn ci(failed: bool) -> Event {
         Event {
             jobs: failed.then(|| vec!["build".to_string()]),
-            ..event(EventKind::Pipeline)
+            ..event(EventKind::Ci)
         }
     }
 
@@ -404,7 +403,7 @@ mod tests {
         let present = [
             WorktreeStatus::UnaddressedToYou,
             WorktreeStatus::NewCommits,
-            WorktreeStatus::PipelineFailed,
+            WorktreeStatus::CiFailed,
         ];
 
         assert_eq!(kinds(Role::Bot), kinds(Role::Mine));
@@ -412,43 +411,43 @@ mod tests {
     }
 
     #[test]
-    fn author_wakes_for_a_failed_pipeline_only() {
-        assert!(wakes(Role::Mine, &pipeline(true)));
-        assert!(!wakes(Role::Mine, &pipeline(false)));
+    fn author_wakes_for_failed_ci_only() {
+        assert!(wakes(Role::Mine, &ci(true)));
+        assert!(!wakes(Role::Mine, &ci(false)));
         assert!(wakes(Role::Mine, &event(EventKind::Comment)));
         assert!(!wakes(Role::Mine, &event(EventKind::Approved)));
     }
 
     #[test]
-    fn only_the_author_gets_and_wakes_for_a_missing_pipeline() {
-        let missing = || vec![event(EventKind::NoPipeline)];
+    fn only_the_author_gets_and_wakes_for_missing_ci() {
+        let missing = || vec![event(EventKind::NoCi)];
 
         assert_eq!(filter(Role::Mine, &[], missing()), missing());
         assert!(filter(Role::Theirs, &[], missing()).is_empty());
-        assert!(wakes(Role::Mine, &event(EventKind::NoPipeline)));
-        assert!(wakes(Role::Bot, &event(EventKind::NoPipeline)));
+        assert!(wakes(Role::Mine, &event(EventKind::NoCi)));
+        assert!(wakes(Role::Bot, &event(EventKind::NoCi)));
     }
 
     #[test]
     fn review_does_not_wake_for_an_approval() {
         assert!(!wakes(Role::Theirs, &event(EventKind::Approved)));
         assert!(wakes(Role::Theirs, &event(EventKind::Description)));
-        assert!(!wakes(Role::Theirs, &pipeline(true)));
+        assert!(!wakes(Role::Theirs, &ci(true)));
     }
 
     #[test]
-    fn bot_wakes_like_the_author_and_also_for_a_passed_pipeline() {
+    fn bot_wakes_like_the_author_and_also_for_passed_ci() {
         for kind in [
             EventKind::Conflict,
             EventKind::Merged,
-            EventKind::NoPipeline,
+            EventKind::NoCi,
             EventKind::OwnComment,
         ] {
             assert!(wakes(Role::Bot, &event(kind)));
         }
-        assert!(wakes(Role::Bot, &pipeline(false)));
-        assert!(wakes(Role::Bot, &pipeline(true)));
-        assert!(!wakes(Role::Mine, &pipeline(false)));
+        assert!(wakes(Role::Bot, &ci(false)));
+        assert!(wakes(Role::Bot, &ci(true)));
+        assert!(!wakes(Role::Mine, &ci(false)));
     }
 
     #[test]

@@ -30,7 +30,7 @@ line() {
     type: "event", slug: "app", key: "app-x", role: "mine", first_role: "mine",
     event: {kind: $k, number: 5, title: "Add retry banner to login", url: "u", actor: $a,
       detail: $dt, branch: "ABC-1/retry"},
-    sound: (if $k | IN("comment", "todo", "note") then "request" else "none" end)}
+    sound: (if $k | IN("comment", "todo") then "request" else "none" end)}
     | '"${5:-.}"
 }
 route() { # route <number> <action>
@@ -53,15 +53,15 @@ notify() {
 check "one comment" \
   '{"title":"Add retry banner to login","body":"@bob commented: \"Can we reuse?\"","sound":"request"}' \
   "$(notify "$(line r1 comment bob 'Can we reuse?')")"
-check "three events" '@anna commented, @bob approved, pipeline failed' \
+check "three events" '@anna commented, @bob approved, CI failed' \
   "$(notify "$(line r1 comment anna Nit)" "$(line r1 approved bob approved)" \
-    "$(line r1 pipeline '' 'pipeline 7 failed' '.event.jobs = ["ktlint"]')" | jq -r .body)"
-check "trunk-failed" '["develop","Pipeline failed: unit-tests","request"]' \
-  "$(notify "$(line r1 trunk-failed '' 'pipeline 8 failed' \
+    "$(line r1 ci '' 'CI 7 failed' '.event.jobs = ["ktlint"]')" | jq -r .body)"
+check "trunk-failed" '["develop","CI failed: unit-tests","request"]' \
+  "$(notify "$(line r1 trunk-failed '' 'CI 8 failed' \
     '.event += {number: null, title: null, branch: "develop", jobs: ["unit-tests"]}
      | .sound = "request"')" | jq -c '[.title, .body, .sound]')"
-check "pipeline passed: sound none" '["Pipeline passed","none"]' \
-  "$(notify "$(line r1 pipeline '' 'pipeline 9 passed')" | jq -c '[.body, .sound]')"
+check "CI passed: sound none" '["CI passed","none"]' \
+  "$(notify "$(line r1 ci '' 'CI 9 passed')" | jq -c '[.body, .sound]')"
 check "todo: review request" '@anna requested your review' \
   "$(notify "$(line r1 todo anna review_requested)" | jq -r .body)"
 check "todo: other action" '@anna: build failed' \
@@ -115,12 +115,12 @@ check "sidebar: dead agent uses the worktree state" \
   '{"wR":{"watch_role":"bot","watch_phase":"stopped","watch_status":"","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "bot", "phase": "stopped"}}, "folders": {"wR": "/r/w"},
     "watches": [{"role": "theirs", "repo": "/r/w", "live": false, "forge_status": ["unaddressed"]}]}')"
-order='"status_order": ["todo", "unaddressed", "changes-requested", "conflict", "pipeline-failed",
+order='"status_order": ["todo", "unaddressed", "changes-requested", "conflict", "ci-failed",
   "new-commits", "mergeable", "draft"]'
 check "sidebar: no live agent shows the status of the worktree checks in priority order" \
-  '{"wR":{"watch_role":"mine","watch_phase":"done","watch_status":"unaddressed,pipeline-failed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
+  '{"wR":{"watch_role":"mine","watch_phase":"done","watch_status":"unaddressed,ci-failed","watch_stack":"","watch_conflict":"","watch_kind":""}}' \
   "$(sidebar '{"worktrees": {"/r/w": {"role": "mine", "phase": "done",
-    "status": {"app-1": ["pipeline-failed"], "app-1-review-5": ["unaddressed", "pipeline-failed"]}}}, "folders": {"wR": "/r/w"},
+    "status": {"app-1": ["ci-failed"], "app-1-review-5": ["unaddressed", "ci-failed"]}}}, "folders": {"wR": "/r/w"},
     "watches": [], '"$order"'}')"
 check "sidebar: the status of several live watches is in priority order" \
   'conflict,draft' \
@@ -281,7 +281,7 @@ jq -n --arg repo "$tmp/t" '{version: 6, key: "app-x", slug: "app", repo: $repo, 
 mkdir -p "$kamaji/sessions"
 jq -n --argjson pid $$ '{version: 6, harness_pid: $pid, harness_gone_at: null}' >"$kamaji/sessions/s1.json"
 mkdir -p "$kamaji/forge"
-echo '{"version": 6, "status": ["pipeline-failed", "unaddressed"]}' >"$kamaji/forge/app-x.json"
+echo '{"version": 6, "status": ["ci-failed", "unaddressed"]}' >"$kamaji/forge/app-x.json"
 for _ in $(seq 100); do
   [ "$(client "$tmp/t" debug state | jq -r --arg t "$tmp/t" '.worktrees[$t].works[-1].phase // empty')" = watching ] \
     && break
@@ -289,7 +289,7 @@ for _ in $(seq 100); do
 done
 sweep
 check "live mine watch" \
-  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=watching --token watch_status=unaddressed,pipeline-failed --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
+  'workspace report-metadata wT --source watch --token watch_role=mine --token watch_phase=watching --token watch_status=unaddressed,ci-failed --clear-token watch_stack --clear-token watch_conflict --clear-token watch_kind' \
   "$(metadata)"
 sweep
 check "no change: no herdr call" '' "$(metadata)"

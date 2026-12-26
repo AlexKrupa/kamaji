@@ -2045,13 +2045,13 @@ mod tests {
         let base = Scratch::new("store", "asks");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
-        let start = |pipeline: u64| RouteStart {
+        let start = |ci: u64| RouteStart {
             route: "debug".to_string(),
             number: None,
-            title: format!("debug main pipeline {pipeline}"),
+            title: format!("debug main ci {ci}"),
             pr_title: String::new(),
             branch: "main".to_string(),
-            url: format!("u/-/pipelines/{pipeline}"),
+            url: format!("u/-/pipelines/{ci}"),
         };
         let ask = Ask {
             route: "debug".to_string(),
@@ -2219,7 +2219,7 @@ mod tests {
             next: 10,
             items: vec![
                 item(1, "thread:d1", 9),
-                item(2, "pipeline:13", 13),
+                item(2, "ci:13", 13),
                 Item {
                     owner: Owner::Agent,
                     ..item(3, "agent:3", 9)
@@ -2266,7 +2266,7 @@ mod tests {
 
         let items: Items = store.read_json(&store.dirs.items("app")).unwrap().unwrap();
         let keys: Vec<&str> = items.items.iter().map(|item| item.item.as_str()).collect();
-        assert_eq!(keys, ["pipeline:13", "agent:4"]);
+        assert_eq!(keys, ["ci:13", "agent:4"]);
         let left: Vec<u64> = store.rows("app").iter().map(|row| row.n).collect();
         assert_eq!(left, [2, 8, 9]);
         assert_eq!(store.item_prs("app"), [13, 14]);

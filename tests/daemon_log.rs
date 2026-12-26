@@ -100,7 +100,7 @@ fn log_and_worktrees() -> &'static Checks {
 
         let w = Kamaji::with_real_wait();
         let author = w.author_key();
-        w.events(&author, &[ev("pipeline", 5)]);
+        w.events(&author, &[ev("ci", 5)]);
         w.watch_wait(&["--pr", "5"]);
         w.events(&author, &[ev("merged", 5)]);
         w.watch(&["--pr", "5"]);
@@ -119,7 +119,7 @@ fn log_and_worktrees() -> &'static Checks {
         w.env.git(&w.env.repo, &["switch", "-q", "-c", "c"]);
         w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
         w.env.fake_spice(&w.env.repo, STACK);
-        w.events(&author, &[ev("pipeline", 5)]);
+        w.events(&author, &[ev("ci", 5)]);
         w.watch_wait(&["--pr", "5"]);
         assert!(wait_for(5, || w.worktree_state(&w.env.repo)["stack"] == json!(["b", "c"])));
         w.events(&author, &[ev("merged", 5)]);
@@ -134,7 +134,7 @@ fn log_and_worktrees() -> &'static Checks {
         drop(w);
 
         let w = Kamaji::with_real_wait();
-        w.events(&w.author_key(), &[ev("pipeline", 5)]);
+        w.events(&w.author_key(), &[ev("ci", 5)]);
         w.watch_wait(&["--pr", "5"]);
         w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
         c.check(
@@ -246,7 +246,7 @@ fn log_and_worktrees() -> &'static Checks {
 
         let w = Kamaji::with_real_wait();
         write_work(&w, json!({"role": "mine", "stage": "done"}));
-        w.events(&w.author_key(), &[ev("pipeline", 5)]);
+        w.events(&w.author_key(), &[ev("ci", 5)]);
         w.watch_wait(&["--pr", "5"]);
         let run = role(&w, &w.env.repo, &["theirs"]);
         c.check(
@@ -287,7 +287,7 @@ fn log_and_worktrees() -> &'static Checks {
 
         let w = Kamaji::with_real_wait();
         write_work(&w, json!({"role": "bot"}));
-        w.events(&w.author_key(), &[ev("pipeline", 5)]);
+        w.events(&w.author_key(), &[ev("ci", 5)]);
         w.watch_wait(&["--pr", "5"]);
         c.check(
             "watch keeps an existing role",
@@ -388,10 +388,12 @@ fn follow() -> &'static Checks {
         let first = w.log_last()["id"].as_u64().unwrap();
         let (follower, out) = follow(first, "follow.out");
         wait_for(5, || std::fs::metadata(&out).is_ok_and(|meta| meta.len() > 0));
-        w.events("app", &[ev("note", 6)]);
+        w.events("app", &[ev("comment", 6)]);
         w.watch_wait(&[]);
         wait_for(5, || {
-            std::fs::read_to_string(&out).unwrap_or_default().contains(r#""note""#)
+            std::fs::read_to_string(&out)
+                .unwrap_or_default()
+                .contains(r#""comment""#)
         });
         let lines = event_lines(&out);
         let event = lines
@@ -401,7 +403,7 @@ fn follow() -> &'static Checks {
             .unwrap_or(Value::Null);
         c.check(
             "follow gets the sidebar state, then a new event with a greater id",
-            r#"["sidebar","note",true]"#,
+            r#"["sidebar","comment",true]"#,
             json!([
                 lines.first().map_or(Value::Null, |line| line["type"].clone()),
                 event["event"]["kind"],

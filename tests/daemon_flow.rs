@@ -384,7 +384,7 @@ fn the_process_group_of_the_client_gets_sigterm_the_daemon_stays() {
 }
 
 const PULL_BLOCKED: &str = r#"{"kind":"pull-blocked","number":null,"title":null,"url":"","actor":"","detail":"changes in tracked files","branch":"main","item":"pull:main"}"#;
-const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main"}"#;
+const TRUNK_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"CI 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main"}"#;
 
 fn live_hub(w: &Kamaji) {
     w.events("app", &[ev("todo", 5)]);
@@ -427,17 +427,17 @@ fn mixed_round_gives_the_model_only_its_events() {
         "{}",
         report.out
     );
-    assert!(report.out.contains("Pipeline failed"), "{}", report.out);
+    assert!(report.out.contains("CI failed"), "{}", report.out);
 }
 
 /// A trunk failure with a job that the router does not retry.
-const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["test"],"failed":[{"id":11,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
+const TRUNK_TEST_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"CI 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["test"],"failed":[{"id":11,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
 
 #[test]
 fn trunk_failure_asks_the_hub_with_the_debug_route() {
     let w = Kamaji::new();
     w.env.write_config("[ticket]\nplaceholder = \"ABC-0\"\n");
-    std::fs::write(w.workspaces().join("branches"), "ABC-0/debug-main-pipeline-80\n").unwrap();
+    std::fs::write(w.workspaces().join("branches"), "ABC-0/debug-main-ci-80\n").unwrap();
     live_hub(&w);
     let hub = w.start(w.wait_command());
     wait_for(5, || w.waiting(&w.session_id()));
@@ -449,11 +449,11 @@ fn trunk_failure_asks_the_hub_with_the_debug_route() {
     assert_eq!(event["ask"]["route"], "debug", "{}", run.out);
     assert_eq!(
         event["ask"]["workspaces"],
-        serde_json::json!(["ABC-0/debug-main-pipeline-80"])
+        serde_json::json!(["ABC-0/debug-main-ci-80"])
     );
     assert_eq!(event["ask"].get("error"), None, "{}", run.out);
     let asks = std::fs::read_to_string(w.kamaji.join("asks/app.json")).unwrap_or_default();
-    assert!(asks.contains("debug main pipeline 88"), "{asks}");
+    assert!(asks.contains("debug main ci 88"), "{asks}");
     let calls = std::fs::read_to_string(w.workspaces().join("calls")).unwrap_or_default();
     assert!(!calls.contains("start_new"), "{calls}");
 }
@@ -904,10 +904,10 @@ fn second_label_in_one_round_asks() {
 }
 
 /// A trunk failure with a `detekt` job for the route `lint` and a `test` job for `debug`.
-const TRUNK_LINT_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"pipeline 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["detekt","test"],"failed":[{"id":11,"name":"detekt","failure_class":"script","failure_reason":"script_failure"},{"id":12,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
+const TRUNK_LINT_FAILED: &str = r#"{"kind":"trunk-failed","number":null,"title":null,"url":"u/-/pipelines/88","actor":"","detail":"CI 88 failed","branch":"main","ci":"88","previous":"passed","item":"trunk-failed:main","jobs":["detekt","test"],"failed":[{"id":11,"name":"detekt","failure_class":"script","failure_reason":"script_failure"},{"id":12,"name":"test","failure_class":"script","failure_reason":"script_failure"}]}"#;
 
 #[test]
-fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
+fn trunk_ci_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
     let w = hub_with_config("\n[routes.lint]\nmatch = { trunk-job = \"detekt*\" }\nprompt = \"Fix lint {url}\"\n");
     w.events("app", &[TRUNK_LINT_FAILED.to_string()]);
     let row = asked_row(&w);
@@ -918,13 +918,13 @@ fn trunk_pipeline_with_jobs_of_a_route_and_other_jobs_asks_for_debug_only() {
     let starts = new_starts(&w);
     assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(
-        starts[0].starts_with("start_new debug main pipeline 88 prompt Run `kamaji kind problem` first."),
+        starts[0].starts_with("start_new debug main ci 88 prompt Run `kamaji kind problem` first."),
         "{starts:?}"
     );
 }
 
 #[test]
-fn trunk_pipeline_with_only_jobs_of_a_route_starts_the_route() {
+fn trunk_ci_with_only_jobs_of_a_route_starts_the_route() {
     let w = hub_with_config("\n[routes.lint]\nmatch = { trunk-job = \"detekt*\" }\nprompt = \"Fix lint {url}\"\n");
     let detekt_only = TRUNK_LINT_FAILED.replace(r#","test"]"#, "]").replace(
         r#",{"id":12,"name":"test","failure_class":"script","failure_reason":"script_failure"}"#,
@@ -936,7 +936,7 @@ fn trunk_pipeline_with_only_jobs_of_a_route_starts_the_route() {
     assert!(wait_for(10, || new_starts(&w).len() == 1), "{}", w.log());
     assert_eq!(
         new_starts(&w),
-        ["start_new route lint pipeline 88 prompt Fix lint u/-/pipelines/88"]
+        ["start_new route lint ci 88 prompt Fix lint u/-/pipelines/88"]
     );
 }
 

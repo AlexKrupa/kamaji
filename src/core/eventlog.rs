@@ -174,15 +174,14 @@ pub fn sound(routed: &RowEvent) -> Sound {
     let event = &routed.event;
     match event.kind {
         EventKind::Todo
-        | EventKind::Note
         | EventKind::TrunkFailed
         | EventKind::Comment
         | EventKind::Conflict
-        | EventKind::NoPipeline
+        | EventKind::NoCi
         | EventKind::PullBlocked
         | EventKind::Notice => Sound::Request,
-        EventKind::Pipeline if event.jobs.is_some() => Sound::Request,
-        EventKind::Pipeline
+        EventKind::Ci if event.jobs.is_some() => Sound::Request,
+        EventKind::Ci
         | EventKind::Opened
         | EventKind::Reaction
         | EventKind::OwnComment
@@ -310,9 +309,9 @@ mod tests {
     }
 
     #[test]
-    fn sound_is_request_for_failed_pipeline_with_jobs_only() {
-        assert_eq!(sound(&routed(EventKind::Pipeline, Some(vec![]))), Sound::Request);
-        assert_eq!(sound(&routed(EventKind::Pipeline, None)), Sound::None);
+    fn sound_is_request_for_failed_ci_with_jobs_only() {
+        assert_eq!(sound(&routed(EventKind::Ci, Some(vec![]))), Sound::Request);
+        assert_eq!(sound(&routed(EventKind::Ci, None)), Sound::None);
         assert_eq!(sound(&routed(EventKind::Todo, None)), Sound::Request);
         assert_eq!(sound(&routed(EventKind::Approved, None)), Sound::None);
     }

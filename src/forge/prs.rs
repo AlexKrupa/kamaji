@@ -226,18 +226,12 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
     {
         let finished = |result: &str| Event {
             ci: Some(ci.logs.clone()),
-            ..event(
-                EventKind::Pipeline,
-                pr,
-                "",
-                &format!("pipeline {} {result}", ci.logs),
-                None,
-            )
+            ..event(EventKind::Ci, pr, "", &format!("CI {} {result}", ci.logs), None)
         };
         match ci.status {
             CiStatus::Failed => events.push(Event {
                 jobs: Some(Vec::new()),
-                item: Some(format!("pipeline:{}", pr.number)),
+                item: Some(format!("ci:{}", pr.number)),
                 ..finished("failed")
             }),
             CiStatus::Passed => events.push(finished("passed")),
@@ -341,12 +335,12 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
     if new.no_ci_head != old.no_ci_head
         && let Some(detail) = &pr.missing_ci
     {
-        let missing = event(EventKind::NoPipeline, pr, "", detail, None);
+        let missing = event(EventKind::NoCi, pr, "", detail, None);
         let missing = Event {
             new_head: Some(new.no_ci_head.clone()),
             ..missing
         };
-        events.push(with_item(missing, format!("no-pipeline:{}", pr.number)));
+        events.push(with_item(missing, format!("no-ci:{}", pr.number)));
     }
     for thread in pr.resolved_mine.iter().filter(|thread| thread.by != me) {
         if old.resolved.as_ref().is_some_and(|ids| ids.contains(&thread.id)) {
@@ -369,7 +363,7 @@ fn ci_failed(pr: &PrState) -> bool {
     pr.ci.as_ref().is_some_and(|ci| ci.status == CiStatus::Failed)
 }
 
-/// The state before the first check of a PR: the same as now, except a failed pipeline and a
+/// The state before the first check of a PR: the same as now, except failed CI and a
 /// conflict, so that the first check reports only these two.
 fn before_first_check(new: &PrState) -> PrState {
     PrState {
@@ -379,7 +373,7 @@ fn before_first_check(new: &PrState) -> PrState {
     }
 }
 
-/// `author`: the first check of an open PR reports a failed pipeline and a conflict. The author
+/// `author`: the first check of an open PR reports failed CI and a conflict. The author
 /// can start a watch after the problem began, and no later change would wake the agent.
 /// `time`: the time of the check, as Unix time.
 pub fn prs_compare(
@@ -423,7 +417,7 @@ pub fn prs_compare(
     let mut status = Vec::new();
     for (pr, s) in &open {
         let checks = [
-            (WorktreeStatus::PipelineFailed, ci_failed(s)),
+            (WorktreeStatus::CiFailed, ci_failed(s)),
             (WorktreeStatus::Conflict, conflict(s)),
             (WorktreeStatus::Unaddressed, !pr.unaddressed.is_empty()),
             (
@@ -451,13 +445,13 @@ pub fn prs_compare(
     for (pr, s) in &open {
         present.extend(pr.unaddressed.iter().map(|thread| format!("thread:{}", thread.thread)));
         if ci_failed(s) {
-            present.push(format!("pipeline:{}", pr.number));
+            present.push(format!("ci:{}", pr.number));
         }
         if conflict(s) {
             present.push(format!("conflict:{}", pr.number));
         }
         if pr.missing_ci.is_some() {
-            present.push(format!("no-pipeline:{}", pr.number));
+            present.push(format!("no-ci:{}", pr.number));
         }
     }
     if !events.is_empty() {

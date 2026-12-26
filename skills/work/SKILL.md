@@ -3,7 +3,7 @@ name: work
 description: >-
   When the user runs /work, use this skill. It starts a ticket, or work with no ticket: in a new
   workspace with its own agent, or as a stacked branch in the current worktree. Also opens an
-  existing branch, PR, or PR pipeline in its own workspace. Also starts work in the current
+  existing branch, PR, or CI run in its own workspace. Also starts work in the current
   session, for example outside a git repo. Also splits a different issue off trunk
   into a new workspace with a handoff. Can start several works in parallel.
 argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"

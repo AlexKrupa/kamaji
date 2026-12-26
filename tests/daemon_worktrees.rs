@@ -977,12 +977,12 @@ fn worktree_with_no_agent_keeps_the_status_of_its_check() {
     w.fake(
         &key,
         "state",
-        r#"{"version": 6, "status": ["pipeline-failed"], "present": []}"#,
+        r#"{"version": 6, "status": ["ci-failed"], "present": []}"#,
     );
     let follow = w.follower(&w.env.dir);
     w.client_in(&wt, &["status"]);
 
-    let expected = json!({key.as_str(): ["pipeline-failed"]});
+    let expected = json!({key.as_str(): ["ci-failed"]});
     let found = wait_for(10, || w.worktree_state(&wt)["status"] == expected);
     end(follow);
 

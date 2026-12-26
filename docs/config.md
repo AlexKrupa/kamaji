@@ -21,7 +21,7 @@ skill = "my-review"
 args = "{url}"
 
 [routes.debug]
-prompt = "Find why the trunk pipeline {url} fails. Triage: {note}"
+prompt = "Find why the trunk CI run {url} fails. Triage: {note}"
 
 [routes.flaky]
 skill = "fix-flaky"
@@ -97,7 +97,7 @@ A built-in route with no `skill` and no `prompt` is off.
 | `match`  | none                           | The event of a custom route. Not allowed on a built-in route.                                               |
 
 Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, and `{note}`, the note
-of the answer to an ask. For a trunk job, `{url}` is the pipeline, `{branch}` is the trunk, and
+of the answer to an ask. For a trunk job, `{url}` is the CI run, `{branch}` is the trunk, and
 `{number}` and `{title}` are empty.
 
 ### Match

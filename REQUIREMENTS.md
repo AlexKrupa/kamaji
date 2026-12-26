@@ -192,7 +192,7 @@ design spec that the user approved.
 ## W5 Events
 
 - W5.1 The daemon makes one event set for each PR, with no code path for each skill.
-- W5.2 A PR watch reports pipelines, comments, reactions, approvals, unapprovals, mergeable changes,
+- W5.2 A PR watch reports CI results, comments, reactions, approvals, unapprovals, mergeable changes,
   merges, and closes.
 - W5.3 (spec) Each event is one JSON line with `kind`, `number`, `title`, `url`, `actor`, `detail`,
   and `branch`, and a comment or reaction on a diff line also has `path` and `line`.
@@ -229,24 +229,25 @@ design spec that the user approved.
   not from the user, and these lines alone never wake the agent.
 - W5.20 (spec) Each `unaddressed` event has a flag for a thread with a comment of the user.
 - W5.21 The hub check reports new PRs, to-do items, comments in PRs of other people where the user
-  commented, and failed pipelines of trunk.
-- W5.22 The watch does not report a passed trunk pipeline, also not the first pass after a failure.
+  commented, and failed CI runs of trunk.
+- W5.22 The watch does not report a passed CI run of trunk, also not the first pass after a failure.
 - W5.23 (spec) The `trunk-failed` event has the field `previous` with the status of the previous
-  finished trunk pipeline, or null if there is none.
-- W5.24 (spec) The daemon reports `trunk-failed` one time for each failed trunk pipeline: also for
-  two pipelines that finish between two checks, and for a pipeline that finishes after a pipeline
-  with a higher id. A job retry does not report a failed pipeline again.
-- W5.25 The first check of an open PR of a `mine` watch reports a failed head pipeline and a merge
-  conflict, and it reports no other change. A pipeline that failed before the watch started wakes
+  finished CI run of trunk, or null if there is none. The `ci` and `trunk-failed` events have the CI
+  id in `ci`, for `kamaji ci failed-logs`.
+- W5.24 (spec) The daemon reports `trunk-failed` one time for each failed CI run of trunk: also
+  for two CI runs that finish between two checks, and for a CI run that finishes after a newer CI
+  run. A job retry does not report a failed CI run again.
+- W5.25 The first check of an open PR of a `mine` watch reports failed CI of the head and a
+  merge conflict, and it reports no other change. CI that failed before the watch started wakes
   the agent.
 - W5.26 A stacked PR is not mergeable while the PR below it is open. A PR is stacked when its target
   branch is the source branch of another open PR of the watch. A PR into a release branch stays
   mergeable. The `mergeable` event, the `mergeable` status, and the `ready to merge` PR status
   follow this rule.
-- W5.27 A `no-pipeline` event reports an open PR with no usable pipeline for its head. GitLab shows
+- W5.27 A `no-ci` event reports an open PR with no usable CI for its head. GitLab shows
   no pipeline of the head, or a manual, skipped, or canceled pipeline of the head while the merge
   status is `ci_must_pass`. A merged results or merge train pipeline is a pipeline of the head.
-- W5.28 (spec) A `no-pipeline` event comes only if the head is the same as at the last check, and
+- W5.28 (spec) A `no-ci` event comes only if the head is the same as at the last check, and
   only once for each head. GitLab creates the pipeline of a push after the push.
 - W5.29 A `notice` event has a free-text detail from kamaji, not from the forge. It goes to the hub
   only. It has no item: it is one event, and nothing closes it. The router reports it and sends it
@@ -422,7 +423,7 @@ design spec that the user approved.
 - W8.40 The debug agent runs in a new worktree and herdr workspace, the same as `/work`.
 - W8.41 One debug workspace covers all causes of one trunk failure incident, and a new failure in
   the same incident uses it again.
-- W8.42 (spec) With a debug workspace open, a failure after a failed `previous` pipeline is the same
+- W8.42 (spec) With a debug workspace open, a failure after a failed `previous` CI run is the same
   incident, and after a passed `previous` the hub starts a new debug workspace and marks the old one
   as stale with no close.
 - W8.43 The hub gives its triage findings to the debug agent as the note of its answer.
@@ -446,9 +447,9 @@ design spec that the user approved.
   `Review waits: starts at the next check if the PR is not a draft`.
 - W8.53 (spec) The wait uses the draft state of the to-do response and makes no extra GitLab call.
 - W8.54 (spec) The daemon wakes the agent of a `mine`, `theirs`, or `bot` watch only for the events
-  of its role. `mine`: `comment`, `own-comment`, a failed `pipeline`, `conflict`, `merged`,
-  `pushed`, and `no-pipeline`. `theirs`: `comment`, `own-comment`, `pushed`, `resolved`, and
-  `description`. `bot`: the `mine` set and a passed `pipeline`. `assigned` and `unassigned` wake
+  of its role. `mine`: `comment`, `own-comment`, a failed `ci`, `conflict`, `merged`,
+  `pushed`, and `no-ci`. `theirs`: `comment`, `own-comment`, `pushed`, `resolved`, and
+  `description`. `bot`: the `mine` set and a passed `ci`. `assigned` and `unassigned` wake
   every role except the hub. The hub router decides for the hub.
 - W8.55 (spec) The other events are Info rows of the view, and the agent does not see them. A forge
   round with only such events writes the rows of the key and puts nothing in the inbox. The agent
@@ -461,7 +462,7 @@ design spec that the user approved.
 - W8.59 In manual mode, the daemon starts no review, bump, or debug route agent and retries no job.
 - W8.60 (spec) In manual mode, a review request is a pending row `Review requested`, also for a bump
   PR.
-- W8.61 (spec) In manual mode, a bump PR with no review request and a failed trunk pipeline give no
+- W8.61 (spec) In manual mode, a bump PR with no review request and a failed CI run of trunk give no
   row.
 - W8.62 The mode comes only from the argument of `/hub`. No per-repo setting keeps it.
 - W8.63 (spec) The built-in config defaults of kamaji have no skill names and no prompts: the user
@@ -495,15 +496,15 @@ design spec that the user approved.
   and dismisses items that have no GitLab event.
 - W9.4 An item that the agent added stays pending until the agent dismisses it, also after a reply
   or a reaction of the user. The end of its PR removes it by W12.20.
-- W9.5 A pending item goes away when GitLab shows that its cause is gone, for example after a
-  pipeline passes or a thread is resolved.
+- W9.5 A pending item goes away when GitLab shows that its cause is gone, for example after
+  CI passes or a thread is resolved.
 - W9.6 A comment item stays pending until the user replies after it, the user reacts to the last
   comment, or the thread is resolved.
 - W9.7 A new comment from a different user in the thread opens the item again.
-- W9.8 At each hub check, the daemon reads the reactions of each pending note of other users, with
-  `HubEmoji` GraphQL queries, and removes the item of a note that the user reacted to.
+- W9.8 At each hub check, the daemon reads the reactions of each pending comment of other users, with
+  `HubEmoji` GraphQL queries, and removes the item of a comment that the user reacted to.
 - W9.9 A hub `todo` item stays pending until GitLab marks the to-do done.
-- W9.10 A hub `trunk-failed` item stays pending until a later pipeline of trunk passes.
+- W9.10 A hub `trunk-failed` item stays pending until a later CI run of trunk passes.
 - W9.11 `reaction` and `opened` events never become pending hub items.
 - W9.12 (spec) A review request with no agent start is a pending hub item.
 - W9.13 A skipped fast-forward is one pending item until a fast-forward succeeds.
@@ -521,7 +522,7 @@ design spec that the user approved.
   assessment stays until the item goes away.
 - W9.21 The report, the notification, and the sidebar use the same GitLab state, and they never show
   different states of one item.
-- W9.22 (spec) A `no-pipeline` item stays pending while the open PR has no usable pipeline for its
+- W9.22 (spec) A `no-ci` item stays pending while the open PR has no usable CI for its
   head.
 
 ## W10 State, restart, and log
@@ -683,13 +684,13 @@ design spec that the user approved.
   round.
 - W12.9 (spec) Agent and Info rows show only the events since the last report, and an empty section
   is not shown.
-- W12.10 (spec) The agent can move an event to a different section, for example a failed pipeline
+- W12.10 (spec) The agent can move an event to a different section, for example failed CI
   that it fixed goes to Agent.
 - W12.11 (spec) The first line of a report is the time as `HH:MM`.
 - W12.12 A report shows a PR by its title, and the id shows only next to the link as
   `<PR title> (!<number>) <url>`.
-- W12.13 Watch output never shows a PR id or a pipeline id alone, with no readable name next to it.
-- W12.14 Reports and agent replies show no bare ids, such as pipeline ids, SHAs, pane ids, or space
+- W12.13 Watch output never shows a PR id or a CI id alone, with no readable name next to it.
+- W12.14 Reports and agent replies show no bare ids, such as CI ids, SHAs, pane ids, or space
   numbers, and each id is a URL or a name, for example a commit title with a link.
 - W12.15 Reports show no Nerd Font glyphs.
 - W12.16 Reports show a merged PR but do not suggest to remove the worktree.
@@ -726,15 +727,15 @@ design spec that the user approved.
   with Needs you first, and the artifacts: the links and its files of branch scope. An open branch
   of a stack of 2 or more has a place: its height among the open branches from the trunk to the
   branch, from 1. The two sides of a fork can have the same place, and each tree starts at 1. A
-  stack branch with no PR shows no PR and no pipeline link. An ended branch has no rows, and its PR
+  stack branch with no PR shows no PR and no CI link. An ended branch has no rows, and its PR
   link is its only artifact.
 - W13.5 (spec) The hub view is one work with no ticket and no artifacts. It has one entry for each
-  PR or trunk pipeline. Only a PR of the user has a PR status.
+  PR or CI run of trunk. Only a PR of the user has a PR status.
 - W13.6 (spec) A row has its id, section, kind, text, result, and URL. The kind comes from the
-  event: `comment`, `pipeline`, `review`, `thread`, `commits`, `conflict`, `PR`, `reaction`, `pull`,
+  event: `comment`, `ci`, `review`, `thread`, `commits`, `conflict`, `PR`, `reaction`, `pull`,
   or `status`, and `agent` for a row with no event.
 - W13.7 (spec) The PR status of a PR is `merged` or `closed`. Else it is the draft state,
-  `ready to merge`, the approvers (3 names, then `+N`), a local conflict, and `pipeline running`.
+  `ready to merge`, the approvers (3 names, then `+N`), a local conflict, and `CI running`.
   The local conflict shows on the branch whose conflict test found it (W2.20).
 - W13.8 (spec) At session start, the mod runs `kamaji follow` and keeps the view of the session
   folder: the view with the longest path that contains it, and the hub view at the same path. If the
@@ -772,8 +773,8 @@ design spec that the user approved.
 - W14.3 A notification shows as soon as the events come, with one notification for each PR in each
   forge round.
 - W14.4 The title of a notification is the PR title, never the branch name.
-- W14.5 The title of a notification for a trunk pipeline is the branch name, for example `develop`.
-- W14.6 The body of a notification shows what happened with names, not ids, and a pipeline
+- W14.5 The title of a notification for a CI run of trunk is the branch name, for example `develop`.
+- W14.6 The body of a notification shows what happened with names, not ids, and a CI
   notification shows the failed jobs.
 - W14.7 The sound is `request` for events that need the user and `none` for all other events.
 - W14.8 A stopped watch gets a notification with the PR title or `Hub` as the title and
@@ -794,7 +795,7 @@ design spec that the user approved.
 ## W15 Agent of own work
 
 - W15.1 When the work has an open PR, the agent watches its PRs in the background (W30.2).
-- W15.2 The agent finds the cause of a failed pipeline automatically.
+- W15.2 The agent finds the cause of failed CI automatically.
 - W15.3 The agent fixes and pushes a failure with no question if the cause is clear, the fix is
   obvious, and the fix needs no decision of the user, for example no behavior change and no large
   change.
@@ -804,7 +805,7 @@ design spec that the user approved.
 - W15.6 A failure that needs a decision of the user goes under "Needs you" with the cause and a
   proposed fix.
 - W15.7 `roles.mine.skill` of the config is the name of the skill that tells the agent how to do a
-  fix, a conflict, a restack after a merge, and a missing pipeline. With no value, the agent makes a
+  fix, a conflict, a restack after a merge, and missing CI. With no value, the agent makes a
   normal commit for a fix, pushes the branch, and does not restack.
 - W15.8 The agent pushes fixes with the assumption that a push does not remove approvals.
 - W15.11 With no skill, a conflict and a restack go under "Needs you".
@@ -823,9 +824,9 @@ design spec that the user approved.
 - W15.19 The agent never merges a PR.
 - W15.20 (spec) The agent never resolves a thread, reacts, approves, marks a PR ready, or changes
   the title, description, or labels of a PR.
-- W15.21 Approvals, unapprovals, reactions, mergeable changes, passed pipelines, and merged or
+- W15.21 Approvals, unapprovals, reactions, mergeable changes, passed CI, and merged or
   closed PRs go under "Info", with no other action.
-- W15.22 The agent reports a passed pipeline and an approval to the user and does not drop Info
+- W15.22 The agent reports passed CI and an approval to the user and does not drop Info
   events.
 - W15.23 The mergeable row gives the number of open threads, for example "Ready to merge, 2 open
   threads", and the threads with no answer keep their own "Needs you" rows.
@@ -834,8 +835,8 @@ design spec that the user approved.
   the branch, and it reports under "Needs you" that the local branch is behind or diverged.
 - W15.26 An agent never commits or pushes on its own on the PR of a different person, unless the
   user is an assignee of the PR, and it commits or pushes when the user tells it to.
-- W15.27 After a `no-pipeline` event, the idle agent restacks and pushes, as the skill tells. If the
-  head did not change, or with no skill, it starts a PR pipeline.
+- W15.27 After a `no-ci` event, the idle agent restacks and pushes, as the skill tells. If the
+  head did not change, or with no skill, it starts the CI of the PR.
 
 ## W16 Review agent
 
@@ -854,7 +855,7 @@ design spec that the user approved.
   and all other comments go under "Info".
 - W16.8 For a `theirs` watch, `unaddressed` lists only open threads that the user started or replied
   in and whose last comment is not from the user.
-- W16.9 A failed or passed pipeline, a conflict, an approval, an unapproval, a mergeable change, and
+- W16.9 Failed or passed CI, a conflict, an approval, an unapproval, a mergeable change, and
   a reaction go under "Info", with no retry.
 - W16.10 A `merged` or `closed` event goes under "Info" and ends the `theirs` watch.
 - W16.11 On an author push, the agent reviews only the content change and adds a round to the review
@@ -881,14 +882,14 @@ design spec that the user approved.
 - W17.1 The bot agent always watches the bot PR (W30.2). The role is `bot`.
 - W17.2 On a bot push, if the versions in the diff changed, the `bump` skill checks the new versions
   again, and else the agent writes "Rebased" and waits for CI again.
-- W17.3 On a failed pipeline, the bot agent retries jobs that the bot change did not cause. It
+- W17.3 On failed CI, the bot agent retries jobs that the bot change did not cause. It
   commits and pushes fixes for failures that the change caused only after the user says yes to the
-  push in the conversation. A job retry and the start of a PR pipeline need no confirmation.
+  push in the conversation. A job retry and the start of the CI of a PR need no confirmation.
 - W17.4 If a bot force push deletes the fix commits of the bot agent, the agent lists them under
   "Needs you" and does not push them again.
 - W17.5 (spec) On `conflict`, the bot agent puts the conflict under Needs you and does not rebase.
   The bot rebases its own branch.
-- W17.6 (spec) On `no-pipeline`, the bot agent starts a PR pipeline, like a `mine` agent.
+- W17.6 (spec) On `no-ci`, the bot agent starts the CI of the PR, like a `mine` agent.
 - W17.7 (spec) After a foreign push, the daemon moves the local branch of a `bot` watch like that of
   a `theirs` watch (W16.19).
 
@@ -951,25 +952,25 @@ design spec that the user approved.
 - W19.18 (spec) A space shows the glyph of the first present status value over all PRs of its stack
   and all watches of its worktree, and the agents panel lists all present values.
 - W19.19 (spec) A `mine` worktree has the status values `unaddressed`, `changes-requested`,
-  `conflict`, `pipeline-failed`, `mergeable`, and `draft`, in this order. A person who waits comes
+  `conflict`, `ci-failed`, `mergeable`, and `draft`, in this order. A person who waits comes
   before a machine.
 - W19.20 A `theirs` or `bot` worktree has two status values, in this order: a thread with a comment
   of the user waits for a reply (`unaddressed`), and new commits wait (`new-commits`).
 - W19.21 (spec) `unaddressed` shows while an open thread waits for the user, and the separate value
   `unaddressed-to-you` shows while a thread with a comment of the user waits.
-- W19.22 (spec) `pipeline-failed` shows while the head pipeline failed, and `conflict` while the
+- W19.22 (spec) `ci-failed` shows while the CI of the head failed, and `conflict` while the
   merge status is `conflict` or `need_rebase`.
 - W19.23 A local conflict with trunk shows the same `conflict` glyph as a PR conflict, with low
   priority.
 - W19.24 The conflict glyph shows only for a worktree whose own branches conflict.
 - W19.25 `changes-requested` shows while the GitLab merge status is `requested_changes`.
 - W19.26 `mergeable` comes from the GitLab merge status `mergeable`, not only from approvals and
-  pipeline status.
+  CI status.
 - W19.27 A draft PR shows the `draft` value in the `watching` phase.
 - W19.28 `new-commits` shows for a review while the head changed after the last comment or approval
   of the user.
 - W19.29 The hub status values are `todo` while a review request or mention is pending, and
-  `pipeline-failed` while the newest trunk pipeline failed. The status value `trunk-failed` does not
+  `ci-failed` while the newest CI run of trunk failed. The status value `trunk-failed` does not
   exist.
 - W19.30 After an agent session ends, the sidebar still shows the status of the PRs of its worktree.
 - W19.31 A worktree with a stack of 2 or more own branches shows a `stack` glyph.
@@ -1063,7 +1064,7 @@ design spec that the user approved.
   `probe`, `file` for `spec`, `checklist` for `plan`, `gear` for `implement`, `codescan` for
   `review`, `pencil` for `pr-draft`, `markdown` for `report`, `sync` for `watching`, `stop` for
   `stopped`, and `trash` for `done`.
-- W20.20 The status glyphs are `x_circle` for `pipeline-failed`, `alert` for `conflict`, `comment`
+- W20.20 The status glyphs are `x_circle` for `ci-failed`, `alert` for `conflict`, `comment`
   for `unaddressed`, `circle_slash` for `changes-requested`, `repo_push` for `new-commits`, `rocket`
   for `mergeable`, `git_pull_request_draft` for `draft`, and `bell` for `todo`.
 - W20.21 The `stack` glyph is `oct-stack`.
@@ -1246,7 +1247,7 @@ design spec that the user approved.
   a watch when its worktree is removed.
 - W26.12 (spec) The tests cover the `theirs` role: `pushed` after an amend, `pushed` after a rebase,
   `resolved`, `unaddressed` with the review filter, and the separate key.
-- W26.14 (spec) The tests cover the `previous` field and the pipeline id rule of `trunk-failed`.
+- W26.14 (spec) The tests cover the `previous` field and the time order of `trunk-failed`.
 - W26.15 (spec) The tests cover `wait`: an exit when the harness process ends, no exit when a
   process above the harness process ends, a new connection after a daemon restart, and exit 1 with
   the error text.
@@ -1293,10 +1294,10 @@ design spec that the user approved.
 
 - W27.1 (spec) An artifact is a file of a work in `<folder>/` of the artifact folder (W8.69), with a
   target. Its kind is the name of the phase or of the `[artifacts]` entry with the folder. A link is
-  a URL that kamaji derives: PR, pipeline, and ticket. A client never sends a link, and its scope is
+  a URL that kamaji derives: PR, CI, and ticket. A client never sends a link, and its scope is
   a branch.
-- W27.2 (spec) kamaji adds the PR link, and the pipeline link of an open PR while it runs and after
-  it fails. A passed pipeline has no link.
+- W27.2 (spec) kamaji adds the PR link, and the CI link of an open PR while CI runs and after
+  it fails. Passed CI has no link.
 - W27.3 (spec) The ticket id of a branch name is the first match of `[A-Z][A-Z0-9]+-[0-9]+`. The
   view has the ticket at the highest level that all branches below that level share: the view, the
   work, or the branch. Its text is `[<id>] <title>` with a title, else the bare `<id>`. The title is
@@ -1382,8 +1383,8 @@ design spec that the user approved.
 - W28.5 (spec) The built-in route `debug` has an `ask` and `notify = false`. The user file gives its
   `prompt`, the debug prompt of the hub. The prompt starts with `kamaji kind problem`, and the
   worktree gets the role `mine` from `work-start.sh`. A failed trunk job that is not a runner
-  failure starts this route, with the title `debug <branch> pipeline <id>` and a new branch from
-  `ticket.placeholder`, if no custom route takes the pipeline (W28.15).
+  failure starts this route, with the title `debug <branch> ci <id>` and a new branch from
+  `ticket.placeholder`, if no custom route takes the CI run (W28.15).
 - W28.6 (spec) With `ticket.placeholder` in the config, the route `debug` always asks. The event
   goes to the hub inbox as a `trunk-failed` event with `ask`: `route`, `text`, and `workspaces`, the
   branches of the open `*/debug-*` workspaces. If the list of workspaces failed, `ask` has `error`
@@ -1409,8 +1410,8 @@ design spec that the user approved.
 - W28.13 (spec) A pending ask is in a file of the state folder (`asks/KEY.json`). It survives a
   restart of the daemon. A new hub session gets the ask again with its pending event (W8.5).
 - W28.14 (spec) A custom route has `match` with exactly one kind: `label`, `comment` (a regex that
-  is searched in the full body of a note, where `^` and `$` anchor it, with an optional `author`
-  that is the exact author of the note), `trunk-job` (a glob with `*` only), or a PR match. A PR
+  is searched in the full body of a comment, where `^` and `$` anchor it, with an optional `author`
+  that is the exact author of the comment), `trunk-job` (a glob with `*` only), or a PR match. A PR
   match is `branch`, `author`, or both: globs with `*` only on the source branch and the author of
   the PR, matched at the `opened` event of a PR. With both globs, both must match, and an event with
   no author does not match an `author` glob. A route with a PR match takes the whole PR: the router
@@ -1418,18 +1419,18 @@ design spec that the user approved.
   `match` is not allowed on `review`, `bump`, and `debug`. A custom route name has only `[a-z0-9-]`.
   These are config errors: no `match`, a `match` on a built-in route, a bad name, two kinds,
   `author` with `label` or `trunk-job`, `branch` with `label`, `comment`, or `trunk-job`, and a bad
-  regex (the error names `routes.<name>.match`). `author` with `comment` is the author of the note,
+  regex (the error names `routes.<name>.match`). `author` with `comment` is the author of the comment,
   else it is the PR author.
 - W28.15 (spec) Custom routes match before the built-in actions. With two matching custom routes,
-  the first name in alphabetical order wins. A failed trunk pipeline starts one agent. After the
+  the first name in alphabetical order wins. A failed CI run of trunk starts one agent. After the
   runner retries, it goes to a custom route only if the glob of that route matches each failed job.
   Else it goes to `debug` with all failed jobs.
 - W28.16 (spec) The hub check reads the labels of the newest 100 open MRs, also MRs with a review
   watch. A route label that appears gives a `labels` event (`+<label>`). A label that stays gives
   none. The first check only saves the labels. A label that joins the route labels of the config
   also only saves. A new route starts no agent for the MRs that have its label already.
-- W28.17 (spec) The hub check reads the notes of the MRs that the user commented on in the last 14
-  days. Own notes are no hub events. A comment of another person matches only on those MRs and on
+- W28.17 (spec) The hub check reads the comments of the MRs that the user commented on in the last 14
+  days. Own comments are no hub events. A comment of another person matches only on those MRs and on
   watched MRs. An own comment matches a comment route only on an MR that a session watches. A
   comment route with no `author` matches the comments of each user.
 - W28.18 (spec) Each MR and route pair starts one agent. The pairs are in `routes/KEY.json` of the
@@ -1449,11 +1450,11 @@ design spec that the user approved.
 - W28.21 (spec) In manual mode, a matched route starts no agent and asks no question. The cell of
   the row is `Route <name> matched`.
 - W28.22 (spec) For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are
-  those of the MR. For `trunk-job` and `debug`, `{url}` is the pipeline URL and `{branch}` is the
+  those of the MR. For `trunk-job` and `debug`, `{url}` is the URL of the CI run and `{branch}` is the
   trunk. `{number}` and `{title}` are empty.
-- W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> pipeline <id>`, and
-  `debug <branch> pipeline <id>`. The branch patterns are `*/route-<name>-mr-*`,
-  `*/route-<name>-pipeline-*`, and `*/debug-*`.
+- W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> ci <id>`, and
+  `debug <branch> ci <id>`. The branch patterns are `*/route-<name>-mr-*`,
+  `*/route-<name>-ci-*`, and `*/debug-*`.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
   list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With no
   `ticket.placeholder` there is no ask (W28.11).

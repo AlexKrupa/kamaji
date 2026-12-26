@@ -9,7 +9,7 @@ fix that needs the user's decision waits under Needs you.
 branches of the PRs. Run the command before the first fix, push, or restack of the session.
 
 - It prints a name: use that skill for each fix, conflict, restack after a merge, and missing
-  pipeline. This file tells when to do it and the result. The skill tells the steps, and its steps
+  CI. This file tells when to do it and the result. The skill tells the steps, and its steps
   replace the text for "no skill" below.
 - It prints nothing: there is no skill. Do the text for "no skill".
 
@@ -53,9 +53,9 @@ merged branch.
 
 | `kind`             | Action                  | Report section        |
 | ------------------ | ----------------------- | --------------------- |
-| `pipeline`, failed | See "Pipeline failures" | Agent or Needs you    |
+| `ci`, failed       | See "CI failures"       | Agent or Needs you    |
 | `conflict`         | See "Conflicts"         | Agent or Needs you    |
-| `no-pipeline`      | See "Missing pipelines" | Agent or Needs you    |
+| `no-ci`            | See "Missing CI"        | Agent or Needs you    |
 | `merged`           | See "Merged PRs"        | Info, Agent/Needs you |
 | `comment`          | See "Comments"          | Needs you             |
 | `pushed`           | See "Pushes"            | Needs you             |
@@ -64,7 +64,7 @@ merged branch.
 
 Needs you also shows the failures that wait for the user, and the fixes that wait.
 
-## Pipeline failures
+## CI failures
 
 Get the logs of the failed jobs with the command of the forge file. Find the cause of each.
 
@@ -105,17 +105,16 @@ counts, and so does each branch of a fork. If the session is not idle, put the r
 you as "fix waits, session not idle". Else restack the stack and push it, as the skill tells. With
 no skill, put the restack under Needs you.
 
-## Missing pipelines
+## Missing CI
 
-A `no-pipeline` event is an open PR that GitLab shows with no usable pipeline for its head
-`new_head`. GitLab started no pipeline, or the pipeline of the head stopped (manual, skipped, or
-canceled) and the merge needs a pipeline.
+A `no-ci` event is an open PR with no usable CI for its head `new_head`. The forge started no CI run,
+or the CI run of the head stopped (held, skipped, or canceled) and the merge needs CI.
 
 1. If the session is not idle, put the event under Needs you as "fix waits, session not idle". Stop.
 2. Restack the stack and push it, as the skill tells. With no skill, skip this step.
-3. If `git rev-parse <branch>` still gives `new_head`, there was no push that starts a pipeline. Run
-   the host command "Start a PR pipeline". Else do nothing more: the push started a pipeline, and
-   the watch gives a new `no-pipeline` event if GitLab does not show it.
+3. If `git rev-parse <branch>` still gives `new_head`, there was no push that starts CI. Run the host
+   command "Start the CI of a PR". Else do nothing more: the push started CI, and the watch gives a
+   new `no-ci` event if the forge does not show it.
 
 ## Pushes
 

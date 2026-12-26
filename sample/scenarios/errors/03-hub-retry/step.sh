@@ -9,7 +9,7 @@ retry 602 "$(unit_tests 603 pending unknown)"
 job 603 "$(unit_tests 603 passed unknown)"
 event hub '{"kind": "trunk-failed", "number": null, "title": null,
   "url": "https://gitlab.example.com/sample/repo/-/pipelines/92", "actor": "",
-  "detail": "pipeline 92 failed", "branch": "main", "ci": "92", "previous": "passed",
+  "detail": "CI 92 failed", "branch": "main", "ci": "92", "previous": "passed",
   "item": "trunk-failed:main", "jobs": ["unit-tests"],
   "failed": [{"id": 601, "name": "unit-tests", "failure_class": "runner", "failure_reason": "runner_system_failure"}]}'
 settle

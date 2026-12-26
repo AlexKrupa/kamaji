@@ -50,8 +50,11 @@ GitLab-specific files use GitLab words.
 | ----------------- | -------------------------------------------------------------------------------------------------- |
 | project           | The repo on the forge                                                                              |
 | pull request (PR) | A request to merge a branch. `number` is its number in the project.                                |
-| pipeline, job     | A CI run and one step of it                                                                        |
-| to-do             | A forge notification that asks the user to act, for example a mention or a review request          |
+| CI                | The combined result of all CI of one commit                                                        |
+| CI run            | One run of the CI config: a GitLab pipeline, or a GitHub Actions workflow run                      |
+| job               | One part of a CI run. Also a check of another app.                                                 |
+| held              | CI that waits for a person                                                                         |
+| to-do             | A request of the forge for the user to act: a review request, an assignment, or a mention          |
 | review request    | A to-do that asks the user to review a PR                                                          |
 | bot PR            | A PR from a bot author (`bots.authors`)                                                            |
 | bump PR           | A bot PR that no custom `author` or `branch` route takes. The `bump` route starts an agent for it. |
@@ -61,7 +64,7 @@ GitLab-specific files use GitLab words.
 | Term            | Definition                                                                                                                 |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | target          | One thing that the daemon checks on the forge in each forge round                                                          |
-| project target  | The project as a whole: to-dos, new PRs, trunk pipelines                                                                   |
+| project target  | The project as a whole: to-dos, new PRs, CI runs of the trunk                                                              |
 | worktree target | The PRs of one linked worktree                                                                                             |
 | review target   | One PR that a worktree reviews                                                                                             |
 | own target      | The open PRs of the user with no worktree                                                                                  |
@@ -86,7 +89,7 @@ GitLab-specific files use GitLab words.
 | forge round   | One pass of the daemon over one repo on the forge                                                                                 |
 | check         | One forge call for one target. It gives events.                                                                                   |
 | summary fetch | The one call of a forge round that gets the PR summaries of the repo                                                              |
-| PR summary    | The fields of a PR that the summary fetch gives: pipeline, approvals, merge status, and mergeability checks. Fresh in each round. |
+| PR summary    | The fields of a PR that the summary fetch gives: CI, approvals, merge status, and mergeability checks. Fresh in each round.       |
 | PR detail     | The data of a PR that the summary fetch does not give, for example the description and the discussions                            |
 | detail cache  | The saved PR details. A check reuses them while the PR summary shows no change.                                                   |
 | full round    | A forge round that fetches every PR detail again, not from the detail cache                                                       |
@@ -114,7 +117,7 @@ GitLab-specific files use GitLab words.
 | sidebar         | The herdr sidebar                                                                                                          |
 | band            | The Claude Code strip above the prompt that draws the view                                                                 |
 | artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.         |
-| link            | A URL that kamaji derives for a branch: PR, pipeline, and ticket                                                           |
+| link            | A URL that kamaji derives for a branch: PR, CI, and ticket                                                                 |
 | stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.            |
 | event log       | The file of the events and the router actions (`events.jsonl`)                                                             |
 
@@ -187,5 +190,9 @@ specific code. Elsewhere, use the term.
 | ------------------ | ------ | ---------------------------------------------------------- |
 | merge request (MR) | GitLab | pull request (PR). Only the GitLab code and files keep MR. |
 | `iid`              | GitLab | `number`. Only the GitLab code and files keep `iid`.       |
+| pipeline           | GitLab | CI run. Only the GitLab code and files keep pipeline.      |
+| workflow run       | GitHub | CI run                                                     |
+| check run          | GitHub | job                                                        |
+| re-run             | GitHub | retry                                                      |
 | session            | Rex    | workspace                                                  |
 | block              | Rex    | pane                                                       |

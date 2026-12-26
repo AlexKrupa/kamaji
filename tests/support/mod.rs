@@ -26,7 +26,7 @@ args = "{url}"
 [routes.debug]
 prompt = """Run `kamaji kind problem` first.
 
-Find why the trunk pipeline {url} fails, and fix it.
+Find why the trunk CI run {url} fails, and fix it.
 
 Findings of a first triage:
 {note}"""

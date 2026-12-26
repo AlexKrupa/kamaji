@@ -2,7 +2,7 @@
 
 The role file of `hub`: the hub role for the project of the repo. The watch finds to-do items, new
 PRs of other people, comments on PRs of other people, reactions on your comments in these PRs, and
-failed pipelines of the trunk. The hub has its own report. Thus the "PR events" part of `common.md`
+failed CI runs of the trunk. The hub has its own report. Thus the "PR events" part of `common.md`
 does not apply.
 
 ## Start
@@ -17,15 +17,15 @@ that PR, the watch gives only the review request, the `opened` event, and the `l
 agent reports the other events.
 
 The watch gives only the events that need the agent. The daemon handles the other events, and the
-watch view shows them: `pull-blocked`, `notice`, `note`, `reaction`, and the items of own worktrees.
+watch view shows them: `pull-blocked`, `notice`, `comment`, `reaction`, and the items of own worktrees.
 The next report also has their rows.
 
-A `trunk-failed` event is a failed pipeline of the trunk. Its `number` and `title` are null. Its
-`previous` is the status of the earlier trunk pipeline. All other events are PR events. The `actor`
+A `trunk-failed` event is a failed CI run of the trunk. Its `number` and `title` are null. Its
+`previous` is the status of the earlier CI run of the trunk. All other events are PR events. The `actor`
 of an `opened` event is the PR author.
 
 Each event has `row`: the id of its row. The user does not see it. An event that waits for the user
-is a pending item, for example a to-do item or a failed pipeline. The watch keeps the pending items
+is a pending item, for example a to-do item or a failed CI run. The watch keeps the pending items
 and removes them when GitLab shows that their cause is gone.
 
 For each result with exit `0`, do these steps:
@@ -118,20 +118,20 @@ In manual mode, the daemon starts no agent and retries no job.
 
 ## Auto-debug
 
-The daemon retries each failed job of a trunk pipeline with a runner failure, 2 times at most, and
+The daemon retries each failed job of a trunk CI run with a runner failure, 2 times at most, and
 the view shows the results. The `failure_class` of such a job is `runner`. A `trunk-failed` event
 has only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a new
 `trunk-failed` event with only that job. With a placeholder id in the config (`ticket.placeholder`),
 the event has `ask`. The daemon starts the debug agent in its own herdr workspace when you answer
 with `kamaji route`. With no placeholder id, the daemon gives the row the cell
 `No placeholder id in the kamaji config, no debug agent`, and the watch gives no event. Do these
-steps for each `trunk-failed` event. The pipeline id is `ci`. The row is the row
+steps for each `trunk-failed` event. The CI id is `ci`. The row is the row
 of the event. Do not put it in `agent` before the answer, because the answer needs the pending item
 of the row. Each result below is its cell, or an `agent` row with `number` null if it comes after
 the report.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
-open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-pipeline-*`, or `*/debug-*`
+open workspaces of the route: `*/route-<name>-mr-*` and `*/route-<name>-ci-*`, or `*/debug-*`
 for `debug`). If the branch list failed, it has `error` in its place. Then treat the incident as
 new.
 
@@ -140,7 +140,7 @@ new.
    the event.
 
    ```text
-   Run `<logs command> <pipeline id>` in <main worktree>. Look only at the jobs <jobs>.
+   Run `<logs command> <CI id>` in <main worktree>. Look only at the jobs <jobs>.
    Return one line for each job, with a tab between the fields:
    <job id>  <name>  <error lines>  <suspect cause>
    Join the error lines (3 at most) with " | ". Read only: retry no job and change no file.
@@ -151,7 +151,7 @@ new.
 2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
    the open debug workspaces (`*/debug-*`).
    - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
-   - A debug workspace is open, and its branch ends with `-pipeline-<pipeline id>`, or `previous` of
+   - A debug workspace is open, and its branch ends with `-ci-<CI id>`, or `previous` of
      the event is not `passed`: this is the same incident. Answer with `--action skip`. The result
      is `A debug agent has this incident`. The user tells that agent about the new jobs.
    - A debug workspace is open, and `previous` is `passed`: this is a new incident. Answer with

@@ -197,10 +197,10 @@ fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String
     // With no placeholder id, no answer can start the agent.
     config.ticket.placeholder.as_ref()?;
     let text = config.routes.get(&start.route)?.ask.clone()?;
-    // `-mr-` and `-pipeline-` keep a route `a` from matching the workspaces of a route `a-b`.
+    // `-mr-` and `-ci-` keep a route `a` from matching the workspaces of a route `a-b`.
     let patterns = match start.route.as_str() {
         "debug" => vec!["*/debug-*".to_string()],
-        name => vec![format!("*/route-{name}-mr-*"), format!("*/route-{name}-pipeline-*")],
+        name => vec![format!("*/route-{name}-mr-*"), format!("*/route-{name}-ci-*")],
     };
     let (workspaces, error): (Vec<String>, _) = match open {
         Ok(branches) => (
@@ -777,11 +777,11 @@ mod tests {
     }
 
     fn debug_start(row: u64) -> Decision {
-        start_route_at(row, trunk_start("debug", "debug main pipeline 7"))
+        start_route_at(row, trunk_start("debug", "debug main ci 7"))
     }
 
     fn lint_start(row: u64) -> Decision {
-        start_route_at(row, trunk_start("lint", "route lint pipeline 7"))
+        start_route_at(row, trunk_start("lint", "route lint ci 7"))
     }
 
     fn route_setup(name: &str, start: &str, ask: Option<&str>) -> Setup {
@@ -826,11 +826,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn debug_route_always_asks() {
         let setup = route_setup("debug-asks", "ok", None);
-        std::fs::write(
-            setup.base.join("fake/branches"),
-            "ABC-0/debug-main-pipeline-5\nABC-1/foo\n",
-        )
-        .unwrap();
+        std::fs::write(setup.base.join("fake/branches"), "ABC-0/debug-main-ci-5\nABC-1/foo\n").unwrap();
 
         let (routing, lines) = execute(vec![debug_start(3)], &[], &setup.context()).await;
 
@@ -840,7 +836,7 @@ mod tests {
             Ask {
                 route: "debug".to_string(),
                 text: setup.config.routes.get("debug").unwrap().ask.clone().unwrap(),
-                workspaces: vec!["ABC-0/debug-main-pipeline-5".to_string()],
+                workspaces: vec!["ABC-0/debug-main-ci-5".to_string()],
                 error: None,
                 failed: None,
             }
@@ -858,7 +854,7 @@ mod tests {
 
         assert_eq!(
             setup.starts(),
-            ["start_new route lint pipeline 7 prompt Fix https://g/-/pipelines/7 on main."]
+            ["start_new route lint ci 7 prompt Fix https://g/-/pipelines/7 on main."]
         );
         assert_eq!(routing.input.cells["3"], "Route lint: agent started");
         assert_eq!(routing.handled, [3]);
@@ -871,7 +867,7 @@ mod tests {
         let setup = route_setup("ask-no-workspace", "ok", Some("Same test?"));
         std::fs::write(
             setup.base.join("fake/branches"),
-            "ABC-0/route-other-mr-5\nABC-0/debug-main-pipeline-5\n",
+            "ABC-0/route-other-mr-5\nABC-0/debug-main-ci-5\n",
         )
         .unwrap();
 
@@ -911,7 +907,7 @@ mod tests {
 
         assert_eq!(setup.starts().len(), 1);
         assert_eq!(routing.handled, [3]);
-        assert_eq!(routing.asks[&4].workspaces, ["ABC-0/route-lint-pipeline-7"]);
+        assert_eq!(routing.asks[&4].workspaces, ["ABC-0/route-lint-ci-7"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -944,7 +940,7 @@ mod tests {
             start_failed(&lines),
             [
                 json!({"type": "start-failed", "slug": "app", "key": "app", "number": null, "action": "lint",
-                "title": "route lint pipeline 7", "error": "An agent works on the branch"})
+                "title": "route lint ci 7", "error": "An agent works on the branch"})
             ]
         );
     }
@@ -954,7 +950,7 @@ mod tests {
         let setup = route_setup("route-note", "ok", Some("Same test?"));
 
         let context = setup.context();
-        let start = trunk_start("lint", "route lint pipeline 7");
+        let start = trunk_start("lint", "route lint ci 7");
 
         let cell = new_start(context.config, &start, " Flaky DB.", false)
             .and_then(|launch| run_start(context.workspaces, context.repo, &start.route, launch).map_err(error_cell))
@@ -963,7 +959,7 @@ mod tests {
         assert_eq!(cell.as_deref(), Ok("Route lint: agent started"));
         assert_eq!(
             setup.starts(),
-            ["start_new route lint pipeline 7 prompt Fix https://g/-/pipelines/7 on main. Flaky DB."]
+            ["start_new route lint ci 7 prompt Fix https://g/-/pipelines/7 on main. Flaky DB."]
         );
     }
 

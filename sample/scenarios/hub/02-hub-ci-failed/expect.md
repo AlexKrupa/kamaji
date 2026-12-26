@@ -1,0 +1,3 @@
+- Sidebar: the `repo` workspace shows the status `ci-failed`.
+- Notification: "CI failed: unit-tests" for `main`.
+- `kamaji debug state` in the repo: one open hub item `trunk-failed:main`.

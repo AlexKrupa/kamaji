@@ -50,7 +50,7 @@ function stack(): View {
             ],
             artifacts: [
               { kind: 'PR', target: PR },
-              { kind: 'pipeline', target: 'https://g/a/b/-/pipelines/7' },
+              { kind: 'ci', target: 'https://g/a/b/-/pipelines/7' },
             ],
           },
           {
@@ -239,7 +239,7 @@ test('aligns_kinds_with_a_gap_of_3', async ($, on) => {
   const label = (await texts(ui)).find(text => text.startsWith('↗ PR'))
 
   // The border and the padding take the first 2 columns, the arrow and its space the next 2.
-  expect(label).toBe('↗ ' + 'PR'.padEnd(8 + 3))
+  expect(label).toBe('↗ ' + 'PR'.padEnd('comment'.length + 3))
   await ui.unmount()
 })
 

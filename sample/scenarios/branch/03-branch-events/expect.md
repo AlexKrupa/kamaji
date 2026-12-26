@@ -1,3 +1,3 @@
-- Sidebar: the `feature` workspace shows the status `pipeline-failed,unaddressed`.
-- Notification: "@anna commented" and "pipeline failed" for PR 5.
+- Sidebar: the `feature` workspace shows the status `ci-failed,unaddressed`.
+- Notification: "@anna commented" and "CI failed" for PR 5.
 - Agent pane: the two event lines as JSON. Then the loop runs `kamaji wait` again.

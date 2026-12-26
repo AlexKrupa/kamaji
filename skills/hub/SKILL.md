@@ -2,7 +2,7 @@
 name: hub
 description: >-
   Use when the user runs /hub in a repo's main worktree to manage the worktree agents of that repo,
-  watch its GitLab review requests, mentions, dependency bump PRs, and trunk pipelines, start review
+  watch its GitLab review requests, mentions, dependency bump PRs, and trunk CI runs, start review
   agents, bump agents, and debug agents, or asks the hub for the status of its agents. In manual
   mode, the hub shows the rows and notifications but starts no agent.
 argument-hint: "[auto (default) | manual]"
@@ -72,7 +72,7 @@ Give the status when `/hub` starts, and each time the user asks for it.
 
 ## Watch
 
-The hub watch finds new PRs, review requests, comments, and failed trunk pipelines, and starts the
+The hub watch finds new PRs, review requests, comments, and failed trunk CI runs, and starts the
 review, bump, and debug agents. The watch gives only the events that need the agent. The view of the
 watch shows the others. Its first result has a `watch-started` line. Then read
 `<kamaji>/references/common.md` and follow it, with the role file `hub.md`.

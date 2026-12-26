@@ -111,7 +111,7 @@ pub fn is_pull_item(key: &str) -> bool {
 }
 
 fn is_hub_item(key: &str) -> bool {
-    ["todo:", "note:", "trunk-failed:"]
+    ["todo:", "comment:", "trunk-failed:"]
         .iter()
         .any(|prefix| key.starts_with(prefix))
 }
@@ -196,7 +196,7 @@ mod tests {
         assign_rows(
             &mut items,
             vec![
-                event(EventKind::Comment, Some("comment:1")),
+                event(EventKind::Comment, Some("thread:1")),
                 event(EventKind::Todo, Some("todo:1")),
             ],
             100,
@@ -205,7 +205,7 @@ mod tests {
         prune_items(&mut items, &[], None, Role::Hub);
 
         let keys: Vec<&str> = items.items.iter().map(|item| item.item.as_str()).collect();
-        assert_eq!(keys, ["comment:1"]);
+        assert_eq!(keys, ["thread:1"]);
     }
 
     #[test]
@@ -225,23 +225,23 @@ mod tests {
         let mut items = Items::default();
         let other_pr = Event {
             number: Some(6),
-            ..event(EventKind::Comment, Some("comment:3"))
+            ..event(EventKind::Comment, Some("thread:3"))
         };
         assign_rows(
             &mut items,
             vec![
-                event(EventKind::Comment, Some("comment:1")),
-                event(EventKind::Comment, Some("comment:2")),
+                event(EventKind::Comment, Some("thread:1")),
+                event(EventKind::Comment, Some("thread:2")),
                 event(EventKind::Todo, Some("todo:1")),
                 other_pr,
             ],
             100,
         );
 
-        prune_moved(&mut items, &[5], &["comment:2".to_string()]);
+        prune_moved(&mut items, &[5], &["thread:2".to_string()]);
 
         let keys: Vec<&str> = items.items.iter().map(|item| item.item.as_str()).collect();
-        assert_eq!(keys, ["comment:2", "todo:1", "comment:3"]);
+        assert_eq!(keys, ["thread:2", "todo:1", "thread:3"]);
     }
 
     #[test]
@@ -330,12 +330,12 @@ mod tests {
             items: vec![
                 item(1, "agent:1", Owner::Agent),
                 item(2, "todo:11", Owner::Daemon),
-                item(3, "note:12", Owner::Daemon),
+                item(3, "comment:12", Owner::Daemon),
                 item(4, "thread:d1", Owner::Daemon),
             ],
         };
         let hub = vec!["todo:11".to_string()];
-        prune_items(&mut items, &["note:12".to_string()], Some(&hub), Role::Theirs);
+        prune_items(&mut items, &["comment:12".to_string()], Some(&hub), Role::Theirs);
         let left: Vec<u64> = items.items.iter().map(|item| item.n).collect();
         assert_eq!(left, vec![1, 2]);
 
@@ -372,7 +372,7 @@ mod tests {
             next: 6,
             items: vec![
                 item(1, "thread:d1", Owner::Daemon, 9),
-                item(2, "pipeline:10", Owner::Daemon, 10),
+                item(2, "ci:10", Owner::Daemon, 10),
                 item(3, "agent:3", Owner::Agent, 9),
                 item(4, "conflict:11", Owner::Daemon, 11),
                 item(5, "pull:b", Owner::Daemon, 9),

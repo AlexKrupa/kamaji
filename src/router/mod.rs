@@ -49,7 +49,7 @@ pub struct RouteStart {
     pub number: Option<u64>,
     /// The title of the workspace. It also gives the name of a new branch.
     pub title: String,
-    /// The value of `{title}`: empty for a pipeline.
+    /// The value of `{title}`: empty for a CI run.
     pub pr_title: String,
     pub branch: String,
     pub url: String,
@@ -401,10 +401,10 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
         (EventKind::Opened, HubMode::Manual) => Action::Dismiss,
         (EventKind::PullBlocked, HubMode::Auto | HubMode::Manual) => pull_blocked_action(),
         (EventKind::Notice, HubMode::Auto | HubMode::Manual) => notice_action(),
-        (EventKind::Note, HubMode::Auto | HubMode::Manual) => note_action(),
+        (EventKind::Comment, HubMode::Auto | HubMode::Manual) if routed.event.is_hub_comment() => comment_action(),
         (EventKind::Reaction, HubMode::Auto | HubMode::Manual) => reaction_action(),
         (
-            EventKind::Pipeline
+            EventKind::Ci
             | EventKind::Comment
             | EventKind::OwnComment
             | EventKind::Approved
@@ -422,7 +422,7 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
             | EventKind::Closed
             | EventKind::Unaddressed
             | EventKind::Pushed
-            | EventKind::NoPipeline
+            | EventKind::NoCi
             | EventKind::Resolved,
             HubMode::Auto | HubMode::Manual,
         ) => worktree_item_action(facts),
@@ -508,10 +508,10 @@ fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     })
 }
 
-/// The custom route of a pipeline: the route of each failed job that the runner retry does not
-/// take. Jobs of two routes, or a job of no route, can have one cause, so the pipeline goes to
+/// The custom route of a CI run: the route of each failed job that the runner retry does not
+/// take. Jobs of two routes, or a job of no route, can have one cause, so the CI run goes to
 /// `debug` and its triage.
-fn pipeline_route<'a>(failed: &[FailedJob], routes: &'a Routes) -> Option<&'a str> {
+fn ci_route<'a>(failed: &[FailedJob], routes: &'a Routes) -> Option<&'a str> {
     let mut job_routes = failed
         .iter()
         .filter(|job| !is_runner_failure(job))
@@ -536,9 +536,9 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
         .collect();
     let has_jobs = failed.iter().any(|job| !is_runner_failure(job));
     if has_jobs || actions.is_empty() {
-        let (route, title) = match pipeline_route(failed, routes) {
-            Some(route) => (route, format!("route {route} pipeline {ci}")),
-            None if routes.is_on("debug") => ("debug", format!("debug {} pipeline {ci}", event.branch)),
+        let (route, title) = match ci_route(failed, routes) {
+            Some(route) => (route, format!("route {route} ci {ci}")),
+            None if routes.is_on("debug") => ("debug", format!("debug {} ci {ci}", event.branch)),
             None => {
                 if actions.is_empty() {
                     actions.push(Action::ReportOnly { cell: None });
@@ -560,7 +560,7 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
 
 fn manual_trunk_failed_action(event: &Event, routes: &Routes) -> Action {
     let failed = event.failed.as_deref().unwrap_or_default();
-    match pipeline_route(failed, routes) {
+    match ci_route(failed, routes) {
         Some(route) => matched_cell(route),
         None => Action::Dismiss,
     }
@@ -574,7 +574,7 @@ fn notice_action() -> Action {
     Action::ReportOnly { cell: None }
 }
 
-fn note_action() -> Action {
+fn comment_action() -> Action {
     Action::ReportOnly { cell: None }
 }
 
@@ -1042,7 +1042,7 @@ mod tests {
                     None,
                     "https://g/-/pipelines/7",
                     "",
-                    "pipeline 7 failed",
+                    "CI 7 failed",
                     "main",
                 )
             },
@@ -1114,7 +1114,7 @@ mod tests {
         let debug = Action::StartRoute(RouteStart {
             route: "debug".to_string(),
             number: None,
-            title: "debug main pipeline 7".to_string(),
+            title: "debug main ci 7".to_string(),
             pr_title: String::new(),
             branch: "main".to_string(),
             url: "https://g/-/pipelines/7".to_string(),
@@ -1159,14 +1159,33 @@ mod tests {
     }
 
     #[test]
-    fn note_and_reaction_are_report_only() {
+    fn comment_of_the_hub_and_reaction_are_report_only() {
         assert_eq!(
-            action_of(routed(EventKind::Note, 1)),
+            action_of(comment_event(EventKind::Comment, "Why?", "anna", 1)),
             [Action::ReportOnly { cell: None }]
         );
         assert_eq!(
             action_of(routed(EventKind::Reaction, 1)),
             [Action::ReportOnly { cell: None }]
+        );
+    }
+
+    #[test]
+    fn comment_of_a_worktree_item_is_report_only_and_other_pr_comments_ask_the_agent() {
+        let comment = || {
+            let mut routed = comment_event(EventKind::Comment, "Why?", "anna", 1);
+            routed.event.item = Some("thread:d1".to_string());
+            routed
+        };
+        let of_worktree = Facts {
+            worktree: true,
+            ..facts()
+        };
+
+        assert_eq!(action_of(comment()), [Action::AskAgent]);
+        assert_eq!(
+            actions(&[comment()], &of_worktree),
+            [(1, Action::ReportOnly { cell: None })]
         );
     }
 
@@ -1341,6 +1360,7 @@ mod tests {
         RowEvent {
             event: Event {
                 body: Some(body.to_string()),
+                item: Some(format!("comment:{row}")),
                 ..Event::new(
                     kind,
                     Some(12),
@@ -1402,8 +1422,8 @@ mod tests {
     fn second_match_of_a_pair_in_one_round_starts_nothing() {
         let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "alexkrupa"))]);
         let events = [
-            comment_event(EventKind::Note, "/agent fix-lint", "alexkrupa", 1),
-            comment_event(EventKind::Note, "/agent fix-lint again", "alexkrupa", 2),
+            comment_event(EventKind::Comment, "/agent fix-lint", "alexkrupa", 1),
+            comment_event(EventKind::Comment, "/agent fix-lint again", "alexkrupa", 2),
         ];
 
         assert_eq!(
@@ -1419,7 +1439,7 @@ mod tests {
     fn comment_route_matches_the_body_and_author() {
         let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "alexkrupa"))]);
         let events = [comment_event(
-            EventKind::Note,
+            EventKind::Comment,
             "/agent fix-lint\n\nThe detekt job fails.",
             "alexkrupa",
             1,
@@ -1434,7 +1454,7 @@ mod tests {
     #[test]
     fn comment_route_with_another_author_starts_nothing() {
         let facts = with_routes(vec![("lint", comment_match("^/agent fix-lint", "alexkrupa"))]);
-        let events = [comment_event(EventKind::Note, "/agent fix-lint", "anna", 1)];
+        let events = [comment_event(EventKind::Comment, "/agent fix-lint", "anna", 1)];
 
         assert_eq!(actions(&events, &facts), [(1, Action::ReportOnly { cell: None })]);
     }
@@ -1492,7 +1512,7 @@ mod tests {
     }
 
     #[test]
-    fn trunk_job_route_takes_a_pipeline_with_only_its_jobs() {
+    fn trunk_job_route_takes_a_ci_run_with_only_its_jobs() {
         let runner = failed_job(11, "test", FailureClass::Runner);
         let events = [trunk_failed(vec![
             runner.clone(),
@@ -1502,19 +1522,19 @@ mod tests {
 
         assert_eq!(
             actions(&events, &lint_jobs()),
-            [(3, retry(runner)), (3, trunk_start("lint", "route lint pipeline 7"))]
+            [(3, retry(runner)), (3, trunk_start("lint", "route lint ci 7"))]
         );
     }
 
     #[test]
-    fn pipeline_with_jobs_of_a_route_and_other_jobs_goes_to_debug() {
+    fn ci_run_with_jobs_of_a_route_and_other_jobs_goes_to_debug() {
         let detekt = failed_job(12, "detekt", FailureClass::Script);
         let test = failed_job(13, "test", FailureClass::Script);
         let events = [trunk_failed(vec![detekt.clone(), test.clone()])];
 
         let actions = actions(&events, &lint_jobs());
 
-        assert_eq!(actions, [(3, trunk_start("debug", "debug main pipeline 7"))]);
+        assert_eq!(actions, [(3, trunk_start("debug", "debug main ci 7"))]);
         let mut agent = events.to_vec();
         narrow(&mut agent, &[]);
         assert_eq!(agent[0].event.failed, Some(vec![detekt, test]));

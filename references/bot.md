@@ -16,16 +16,16 @@ Handle a `pushed` event first. Then the other events read the new code.
 | `kind`             | Action                                      | Report section     |
 | ------------------ | ------------------------------------------- | ------------------ |
 | `pushed`           | See "Pushes"                                | Agent or Needs you |
-| `pipeline`, failed | See "Pipeline failures"                     | Agent or Needs you |
-| `pipeline`, passed | Update the verdict                          | Info               |
+| `ci`, failed       | See "CI failures"                           | Agent or Needs you |
+| `ci`, passed       | Update the verdict                          | Info               |
 | `comment`          | See "Comments"                              | Needs you          |
 | `conflict`         | Do not rebase: the bot rebases its branch   | Needs you          |
-| `no-pipeline`      | Run the host command "Start a PR pipeline"  | Agent              |
+| `no-ci`            | Run the host command "Start the CI of a PR" | Agent              |
 | `merged`           | As `common.md` tells                        | Info               |
 | `assigned`         | Push the held fix commits, then `author.md` | Agent or Needs you |
 | `unassigned`       | No action: the role stays `bot`             | Info               |
 
-Do not wait for CI during the watch. The next `pipeline` event gives the result.
+Do not wait for CI during the watch. The next `ci` event gives the result.
 
 If the verdict changes, put the new verdict under Info. If it is `needs you`, put it under Needs
 you.
@@ -42,9 +42,9 @@ If `new_head` is a commit that you pushed, do nothing more.
    behind the PR, working tree not clean" under Needs you.
 4. Check the PR again, as the session's skill tells for a bot push.
 
-## Pipeline failures
+## CI failures
 
-Repeat the test and fix steps of the session's skill for the new pipeline, with no push. The section
+Repeat the test and fix steps of the session's skill for the new CI run, with no push. The section
 "Push" tells when to push:
 
 - A job failed for a cause that the PR did not make: retry it once with the command "Retry a job" of
@@ -54,7 +54,7 @@ Repeat the test and fix steps of the session's skill for the new pipeline, with 
 ## Push
 
 Push only after the user says yes in the conversation. Else put the local fix commits under Needs
-you, with their subjects. A job retry and the start of a PR pipeline need no yes.
+you, with their subjects. A job retry and the start of the CI of a PR need no yes.
 
 On `assigned`, push the held fix commits with no yes: the user is now an assignee.
 

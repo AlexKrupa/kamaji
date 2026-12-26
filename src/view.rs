@@ -424,7 +424,7 @@ fn empty_work(id: u64, phase: Option<String>) -> ViewWork {
     }
 }
 
-/// One branch for each PR and for each trunk pipeline, in the order of their first row.
+/// One branch for each PR and for each CI run of the trunk, in the order of their first row.
 /// Only a PR of the user has a status.
 pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View {
     let mut branches: Vec<Branch> = Vec::new();
@@ -444,7 +444,7 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
                     .and_then(|pr| pr.url.clone())
                     .or_else(|| row.number.and(row.url.as_deref().map(without_anchor)));
                 let artifacts = match (&trunk, row.number) {
-                    (Some(_), _) => row.url.iter().map(|url| artifact("pipeline", url)).collect(),
+                    (Some(_), _) => row.url.iter().map(|url| artifact("ci", url)).collect(),
                     (None, Some(_)) => pr_url.iter().map(|url| artifact("PR", url)).collect(),
                     (None, None) => Vec::new(),
                 };
@@ -489,7 +489,7 @@ pub fn compose_hub(key: &str, path: &Path, rows: &[Row], own: &PrsState) -> View
     }
 }
 
-/// The title of the hub entry of the rows with no PR and no trunk pipeline.
+/// The title of the hub entry of the rows with no PR and no CI run of the trunk.
 const OTHER: &str = "Other";
 
 /// A merged or closed PR has only its state.
@@ -513,7 +513,7 @@ fn pr_status_parts(pr: &PrState, local_conflict: bool) -> Vec<String> {
         (pr.merge_status == Some(MergeStatus::Mergeable)).then(|| "ready to merge".to_string()),
         approvals,
         local_conflict.then(|| "local conflict".to_string()),
-        running.then(|| "pipeline running".to_string()),
+        running.then(|| "CI running".to_string()),
     ]
     .into_iter()
     .flatten()
@@ -582,7 +582,7 @@ fn pr_artifacts(pr: &PrState) -> Vec<Artifact> {
         .as_deref()
         .filter(|_| ended_state(pr).is_none())
         .filter(|_| pr.ci.as_ref().is_some_and(|ci| ci.status != CiStatus::Passed))
-        .map(|url| artifact("pipeline", url));
+        .map(|url| artifact("ci", url));
     [Some(artifact("PR", &url)), ci].into_iter().flatten().collect()
 }
 
@@ -608,8 +608,8 @@ fn view_row(row: &Row) -> ViewRow {
 
 fn row_kind(kind: EventKind) -> &'static str {
     match kind {
-        EventKind::Comment | EventKind::OwnComment | EventKind::Note | EventKind::Unaddressed => "comment",
-        EventKind::Pipeline | EventKind::TrunkFailed | EventKind::NoPipeline => "pipeline",
+        EventKind::Comment | EventKind::OwnComment | EventKind::Unaddressed => "comment",
+        EventKind::Ci | EventKind::TrunkFailed | EventKind::NoCi => "ci",
         EventKind::Approved | EventKind::Unapproved | EventKind::Todo => "review",
         EventKind::Resolved => "thread",
         EventKind::Pushed => "commits",
@@ -825,10 +825,7 @@ mod tests {
         assert_eq!(positions, [Some(1), Some(2)]);
         assert_eq!(
             work.branches[0].artifacts,
-            [
-                artifact("PR", PR_URL),
-                artifact("pipeline", "https://g/a/b/-/pipelines/7")
-            ]
+            [artifact("PR", PR_URL), artifact("ci", "https://g/a/b/-/pipelines/7")]
         );
         assert_eq!(work.branches[1].ticket, None);
     }
@@ -1250,13 +1247,13 @@ mod tests {
     }
 
     #[test]
-    fn passed_pipeline_is_hidden() {
+    fn passed_ci_is_hidden() {
         let worktree = worktree(&["a/x"], &[("a/x", 410)]);
         let passed = plain(&worktree, &forge(410, open_pr(Some((7, CiStatus::Passed)))), &[]);
         let failed = plain(&worktree, &forge(410, open_pr(Some((7, CiStatus::Failed)))), &[]);
 
         assert_eq!(kinds(&branches(&passed)[0].artifacts), ["PR"]);
-        assert_eq!(kinds(&branches(&failed)[0].artifacts), ["PR", "pipeline"]);
+        assert_eq!(kinds(&branches(&failed)[0].artifacts), ["PR", "ci"]);
     }
 
     #[test]
@@ -1267,12 +1264,7 @@ mod tests {
             ..row(3, RowSection::Agent, Some(411), None)
         };
         let rows = [
-            row(
-                1,
-                RowSection::Info,
-                Some(410),
-                Some(event(EventKind::Pipeline, Some(410))),
-            ),
+            row(1, RowSection::Info, Some(410), Some(event(EventKind::Ci, Some(410)))),
             row(
                 2,
                 RowSection::NeedsYou,
@@ -1292,7 +1284,7 @@ mod tests {
             .collect();
         assert_eq!(
             first,
-            [(2, RowSection::NeedsYou, "comment"), (1, RowSection::Info, "pipeline")]
+            [(2, RowSection::NeedsYou, "comment"), (1, RowSection::Info, "ci")]
         );
         assert_eq!(all[0].rows[0].what, "@bob: \"fix it\"");
         let second = &all[1].rows[0];
@@ -1349,7 +1341,7 @@ mod tests {
                 "ready to merge",
                 "approved by a, b, c +1",
                 "local conflict",
-                "pipeline running"
+                "CI running"
             ]
         );
         assert_eq!(pr_status_parts(&merged, true), ["merged"]);
@@ -1393,6 +1385,6 @@ mod tests {
         let numbers: Vec<Option<u64>> = all.iter().map(|branch| branch.number).collect();
         assert_eq!(numbers, [Some(12), Some(14), None]);
         assert_eq!(all[2].title, "main");
-        assert_eq!(all[2].artifacts, [artifact("pipeline", "https://g/a/b/-/pipelines/9")]);
+        assert_eq!(all[2].artifacts, [artifact("ci", "https://g/a/b/-/pipelines/9")]);
     }
 }

@@ -25,7 +25,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | URL of a commit                       | `kamaji pr show <url> \| jq -r '(.web_url \| sub("/-/merge_requests/.*"; "")) + "/-/commit/<sha>"'` |
 | Logs of the failed jobs of a CI run   | `kamaji ci failed-logs <pipeline id>`                                                               |
 | Retry a job                           | `glab ci retry <job id>`                                                                            |
-| Start a PR pipeline                   | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                          |
+| Start the CI of a PR                  | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                          |
 | Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                         |
 
 - `<id>` is the session ID. The harness file tells how to get it.

@@ -42,7 +42,7 @@ fn opened(env: &TestEnv, prs: &[Value]) {
 
 fn plain(_: &mut Value) {}
 
-fn pipeline(id: u64, status: &str) -> impl FnOnce(&mut Value) {
+fn head_pipeline(id: u64, status: &str) -> impl FnOnce(&mut Value) {
     move |pr| pr["headPipeline"] = json!({"id": format!("gid://gitlab/Ci::Pipeline/{id}"), "status": status})
 }
 
@@ -286,7 +286,7 @@ fn hub_notes() -> &'static Checks {
             json!({"id": 101, "system": false, "body": "Please\nrename this", "author": {"username": "anna"}}),
             json!({"id": 100, "system": false, "body": "old", "author": {"username": "bob"}})])]);
         c.check("new note from a different user",
-            u(r#"{"kind":"note","number":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"note:101","body":"Please\nrename this"}"#),
+            u(r#"{"kind":"comment","number":9,"title":"Fix bar","url":"$url/9#note_101","actor":"anna","detail":"Please rename this","branch":"ABC-2/bar","item":"comment:101","body":"Please\nrename this"}"#),
             env.run(&[]).out);
 
         hub_mrs(&env, &[merged("t3", 4)], &[]);
@@ -384,7 +384,7 @@ fn hub_reactions() -> &'static Checks {
     })
 }
 
-fn trunk_pipeline() -> &'static Checks {
+fn trunk_ci() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let env = TestEnv::new();
@@ -394,22 +394,22 @@ fn trunk_pipeline() -> &'static Checks {
         env.fixture("pipelines", &failed_pipeline(70, "failed"));
         env.clear_calls();
         let out = env.run(&[]).out;
-        c.check("trunk pipeline: ref and scope", "api projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20",
+        c.check("trunk CI: ref and scope", "api projects/7/pipelines?ref=dev%2Fx&scope=finished&per_page=20",
             env.calls_with("api projects/7/pipelines"));
-        c.check("state with no trunk pipeline: no events", "", out);
+        c.check("state with no trunk CI: no events", "", out);
         env.fixture("pipelines", &failed_pipeline(71, "failed"));
-        c.check("trunk pipeline failed",
-            u(r#"{"kind":"trunk-failed","number":null,"title":null,"url":"$pipelines/71","actor":"","detail":"pipeline 71 failed","branch":"dev/x","ci":"71","previous":"failed","item":"trunk-failed:dev/x","jobs":[],"failed":[]}"#),
+        c.check("trunk CI failed",
+            u(r#"{"kind":"trunk-failed","number":null,"title":null,"url":"$pipelines/71","actor":"","detail":"CI 71 failed","branch":"dev/x","ci":"71","previous":"failed","item":"trunk-failed:dev/x","jobs":[],"failed":[]}"#),
             env.run(&[]).out);
-        c.check("same trunk pipeline: no events", "", env.run(&[]).out);
+        c.check("same trunk CI: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(72, "success"));
-        c.check("trunk pipeline passed: no events", "", env.run(&[]).out);
+        c.check("trunk CI passed: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(69, "failed"));
-        c.check("older pipeline during a retry: no events", "", env.run(&[]).out);
-        c.check("older pipeline during a retry: state keeps 72", r#"{"id":"72","status":"passed","time_ms":72000}"#,
+        c.check("older CI during a retry: no events", "", env.run(&[]).out);
+        c.check("older CI during a retry: state keeps 72", r#"{"id":"72","status":"passed","time_ms":72000}"#,
             field(&state, "trunk_ci"));
         env.fixture("pipelines", &failed_pipeline(72, "failed"));
-        c.check("retried pipeline failed again: no events", "", env.run(&[]).out);
+        c.check("retried CI failed again: no events", "", env.run(&[]).out);
         env.fixture("pipelines", &failed_pipeline(73, "failed"));
         c.check("failure after a failure: previous failed", "failed", each(&env.run(&[]).out, "previous"));
         env.fixture("pipelines", &failed_pipeline(74, "success"));
@@ -417,7 +417,7 @@ fn trunk_pipeline() -> &'static Checks {
         env.fixture("pipelines", &failed_pipeline(75, "failed"));
         c.check("failure after a pass: previous passed", "passed", each(&env.run(&[]).out, "previous"));
         env.write_forge_state("app", r#"{"version": 6, "todos": [], "prs": {}, "trunk_ci": null, "trunk_seen": {}}"#);
-        c.check("saved null pipeline: event with previous null", "null", each(&env.run(&[]).out, "previous"));
+        c.check("saved null CI: event with previous null", "null", each(&env.run(&[]).out, "previous"));
         env.fixture("pipelines", &failed_pipeline(88123, "failed"));
         env.fixture("jobs_88123", r#"[{"id": 501, "name": "unit-tests", "failure_reason": "script_failure"}]"#);
         let out = env.run(&[]).out;
@@ -521,41 +521,37 @@ fn author_basics() -> &'static Checks {
         );
         env.remove_env("KAMAJI_PR_CACHE");
 
-        gql(&env, 5, pipeline(50, "FAILED"));
+        gql(&env, 5, head_pipeline(50, "FAILED"));
         c.check(
-            "author: pipeline failed",
-            Line::sev("pipeline", 5, "", "pipeline 50 failed")
+            "author: CI failed",
+            Line::sev("ci", 5, "", "CI 50 failed")
                 .add("ci", json!("50"))
-                .item("pipeline:5")
+                .item("ci:5")
                 .add("jobs", json!([]))
                 .add("failed", json!([])),
             env.run(&["--pr", "5"]).out,
         );
-        c.check("author: same pipeline: no events", "", env.run(&["--pr", "5"]).out);
-        gql(&env, 5, pipeline(51, "RUNNING"));
-        c.check("author: running pipeline: no events", "", env.run(&["--pr", "5"]).out);
-        gql(&env, 5, pipeline(51, "SUCCESS"));
+        c.check("author: same CI: no events", "", env.run(&["--pr", "5"]).out);
+        gql(&env, 5, head_pipeline(51, "RUNNING"));
+        c.check("author: running CI: no events", "", env.run(&["--pr", "5"]).out);
+        gql(&env, 5, head_pipeline(51, "SUCCESS"));
         c.check(
-            "author: pipeline passed, number with !",
-            Line::sev("pipeline", 5, "", "pipeline 51 passed").add("ci", json!("51")),
+            "author: CI passed, number with !",
+            Line::sev("ci", 5, "", "CI 51 passed").add("ci", json!("51")),
             env.run(&["--pr", "!5"]).out,
         );
-        gql(&env, 5, pipeline(4567, "FAILED"));
+        gql(&env, 5, head_pipeline(4567, "FAILED"));
         env.fixture(
             "jobs_4567",
             r#"[{"id": 3, "name": "unit-tests"}, {"id": 1, "name": "ktlint"}, {"id": 2, "name": "ktlint"}]"#,
         );
         c.check(
-            "pipeline failed: jobs",
+            "CI failed: jobs",
             r#"["ktlint","unit-tests"]"#,
             each(&env.run(&["--pr", "5"]).out, "jobs"),
         );
-        gql(&env, 5, pipeline(4568, "SUCCESS"));
-        c.check(
-            "pipeline passed: no jobs",
-            "null",
-            each(&env.run(&["--pr", "5"]).out, "jobs"),
-        );
+        gql(&env, 5, head_pipeline(4568, "SUCCESS"));
+        c.check("CI passed: no jobs", "null", each(&env.run(&["--pr", "5"]).out, "jobs"));
 
         gql(&env, 5, |pr| pr["approvedBy"]["nodes"] = json!([{"username": "anna"}]));
         c.check(
@@ -1134,11 +1130,11 @@ fn status() -> &'static Checks {
     CHECKS.get_or_init(|| {
         let mut c = Checks::default();
         c.check(
-            "author status: failed pipeline and an open thread",
-            r#"["pipeline-failed","unaddressed"]"#,
+            "author status: failed CI and an open thread",
+            r#"["ci-failed","unaddressed"]"#,
             author_status(
                 |env| {
-                    gql(env, 5, pipeline(60, "FAILED"));
+                    gql(env, 5, head_pipeline(60, "FAILED"));
                     discussions(env, 5, &[thread("", vec![note(150, "anna", "Nit", None)])]);
                 },
                 &["5"],
@@ -1175,10 +1171,10 @@ fn status() -> &'static Checks {
         );
         c.check(
             "author status: worst over two PRs",
-            r#"["pipeline-failed","draft"]"#,
+            r#"["ci-failed","draft"]"#,
             author_status(
                 |env| {
-                    gql(env, 5, pipeline(61, "FAILED"));
+                    gql(env, 5, head_pipeline(61, "FAILED"));
                     gql(env, 6, |pr| pr["draft"] = json!(true));
                 },
                 &["5", "6"],
@@ -1233,8 +1229,8 @@ fn status() -> &'static Checks {
         env.fixture("pipelines", &failed_pipeline(80, "failed"));
         env.run(&[]);
         c.check(
-            "hub status: pending to-do and failed trunk pipeline",
-            r#"["todo","pipeline-failed"]"#,
+            "hub status: pending to-do and failed trunk CI",
+            r#"["todo","ci-failed"]"#,
             field(&env.forge_state("app"), "status"),
         );
 
@@ -1286,8 +1282,8 @@ fn present() -> &'static Checks {
             "t2",
             json!([hub_note(501, "anna", false), hub_note(500, "anna", false)]),
         );
-        c.check("note: item key", "note:501", each(&out, "item"));
-        c.check("note: present", r#"["note:501"]"#, field(&state, "present"));
+        c.check("hub comment: item key", "comment:501", each(&out, "item"));
+        c.check("hub comment: present", r#"["comment:501"]"#, field(&state, "present"));
         notes(
             "t3",
             json!([
@@ -1349,13 +1345,9 @@ fn present() -> &'static Checks {
 
         let env = TestEnv::new();
         let sstate = env.forge_state(&author_key(&env));
-        gql(&env, 5, pipeline(62, "FAILED"));
+        gql(&env, 5, head_pipeline(62, "FAILED"));
         env.run(&["--pr", "5"]);
-        c.check(
-            "pipeline failed: present",
-            r#"["pipeline:5"]"#,
-            field(&sstate, "present"),
-        );
+        c.check("CI failed: present", r#"["ci:5"]"#, field(&sstate, "present"));
         gql(&env, 5, |pr| {
             pr["conflicts"] = json!(true);
             pr["detailedMergeStatus"] = json!("CONFLICT");
@@ -1544,68 +1536,68 @@ fn hub_same_reaction_no_events() {
 }
 
 #[test]
-fn trunk_pipeline_ref_and_scope() {
-    trunk_pipeline().assert("trunk pipeline: ref and scope");
+fn trunk_ci_ref_and_scope() {
+    trunk_ci().assert("trunk CI: ref and scope");
 }
 
 #[test]
-fn state_with_no_trunk_pipeline_no_events() {
-    trunk_pipeline().assert("state with no trunk pipeline: no events");
+fn state_with_no_trunk_ci_no_events() {
+    trunk_ci().assert("state with no trunk CI: no events");
 }
 
 #[test]
-fn trunk_pipeline_failed() {
-    trunk_pipeline().assert("trunk pipeline failed");
+fn trunk_ci_failed() {
+    trunk_ci().assert("trunk CI failed");
 }
 
 #[test]
-fn same_trunk_pipeline_no_events() {
-    trunk_pipeline().assert("same trunk pipeline: no events");
+fn same_trunk_ci_no_events() {
+    trunk_ci().assert("same trunk CI: no events");
 }
 
 #[test]
-fn trunk_pipeline_passed_no_events() {
-    trunk_pipeline().assert("trunk pipeline passed: no events");
+fn trunk_ci_passed_no_events() {
+    trunk_ci().assert("trunk CI passed: no events");
 }
 
 #[test]
-fn older_pipeline_during_a_retry_no_events() {
-    trunk_pipeline().assert("older pipeline during a retry: no events");
+fn older_ci_during_a_retry_no_events() {
+    trunk_ci().assert("older CI during a retry: no events");
 }
 
 #[test]
-fn older_pipeline_during_a_retry_state_keeps_72() {
-    trunk_pipeline().assert("older pipeline during a retry: state keeps 72");
+fn older_ci_during_a_retry_state_keeps_72() {
+    trunk_ci().assert("older CI during a retry: state keeps 72");
 }
 
 #[test]
-fn retried_pipeline_failed_again_no_events() {
-    trunk_pipeline().assert("retried pipeline failed again: no events");
+fn retried_ci_failed_again_no_events() {
+    trunk_ci().assert("retried CI failed again: no events");
 }
 
 #[test]
 fn failure_after_a_failure_previous_failed() {
-    trunk_pipeline().assert("failure after a failure: previous failed");
+    trunk_ci().assert("failure after a failure: previous failed");
 }
 
 #[test]
 fn failure_after_a_pass_previous_passed() {
-    trunk_pipeline().assert("failure after a pass: previous passed");
+    trunk_ci().assert("failure after a pass: previous passed");
 }
 
 #[test]
-fn saved_null_pipeline_event_with_previous_null() {
-    trunk_pipeline().assert("saved null pipeline: event with previous null");
+fn saved_null_ci_event_with_previous_null() {
+    trunk_ci().assert("saved null CI: event with previous null");
 }
 
 #[test]
 fn trunk_failed_jobs() {
-    trunk_pipeline().assert("trunk-failed: jobs");
+    trunk_ci().assert("trunk-failed: jobs");
 }
 
 #[test]
 fn trunk_failed_has_the_failed_jobs_with_id_and_reason() {
-    trunk_pipeline().assert("trunk-failed: failed jobs with id, class, and reason");
+    trunk_ci().assert("trunk-failed: failed jobs with id, class, and reason");
 }
 
 #[test]
@@ -1669,33 +1661,33 @@ fn pr_cache_the_pr_of_a_different_project_is_not_read() {
 }
 
 #[test]
-fn author_pipeline_failed() {
-    author_basics().assert("author: pipeline failed");
+fn author_ci_failed() {
+    author_basics().assert("author: CI failed");
 }
 
 #[test]
-fn author_same_pipeline_no_events() {
-    author_basics().assert("author: same pipeline: no events");
+fn author_same_ci_no_events() {
+    author_basics().assert("author: same CI: no events");
 }
 
 #[test]
-fn author_running_pipeline_no_events() {
-    author_basics().assert("author: running pipeline: no events");
+fn author_running_ci_no_events() {
+    author_basics().assert("author: running CI: no events");
 }
 
 #[test]
-fn author_pipeline_passed_number_with() {
-    author_basics().assert("author: pipeline passed, number with !");
+fn author_ci_passed_number_with() {
+    author_basics().assert("author: CI passed, number with !");
 }
 
 #[test]
-fn pipeline_failed_jobs() {
-    author_basics().assert("pipeline failed: jobs");
+fn ci_failed_jobs() {
+    author_basics().assert("CI failed: jobs");
 }
 
 #[test]
-fn pipeline_passed_no_jobs() {
-    author_basics().assert("pipeline passed: no jobs");
+fn ci_passed_no_jobs() {
+    author_basics().assert("CI passed: no jobs");
 }
 
 #[test]
@@ -1954,8 +1946,8 @@ fn review_unaddressed_has_you_commented_for_threads_with_a_note_from_the_user() 
 }
 
 #[test]
-fn author_status_failed_pipeline_and_an_open_thread() {
-    status().assert("author status: failed pipeline and an open thread");
+fn author_status_failed_ci_and_an_open_thread() {
+    status().assert("author status: failed CI and an open thread");
 }
 
 #[test]
@@ -1999,8 +1991,8 @@ fn review_status_an_approval_of_the_user_after_the_push_clears_new_commits() {
 }
 
 #[test]
-fn hub_status_pending_to_do_and_failed_trunk_pipeline() {
-    status().assert("hub status: pending to-do and failed trunk pipeline");
+fn hub_status_pending_to_do_and_failed_trunk_ci() {
+    status().assert("hub status: pending to-do and failed trunk CI");
 }
 
 #[test]
@@ -2024,13 +2016,13 @@ fn todo_done_not_present() {
 }
 
 #[test]
-fn note_item_key() {
-    present().assert("note: item key");
+fn hub_comment_item_key() {
+    present().assert("hub comment: item key");
 }
 
 #[test]
-fn note_present() {
-    present().assert("note: present");
+fn hub_comment_present() {
+    present().assert("hub comment: present");
 }
 
 #[test]
@@ -2074,8 +2066,8 @@ fn answered_thread_not_present() {
 }
 
 #[test]
-fn pipeline_failed_present() {
-    present().assert("pipeline failed: present");
+fn ci_failed_present() {
+    present().assert("CI failed: present");
 }
 
 #[test]
@@ -2151,8 +2143,8 @@ fn forge_debug_run_does_not_change_the_state() {
         r#"{"version": 6, "prs": {"5": {"state": "opened", "text_changed_at": 0, "ci": {"id": "50", "status": "passed"}}}}"#,
     );
     let saved = std::fs::read(env.forge_state(&key)).unwrap();
-    gql(&env, 5, pipeline(51, "SUCCESS"));
-    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed")
+    gql(&env, 5, head_pipeline(51, "SUCCESS"));
+    let event = Line::sev("ci", 5, "", "CI 51 passed")
         .add("ci", json!("51"))
         .to_string();
 
@@ -2171,12 +2163,12 @@ fn pr_check_reads_the_summary() {
         &author_key(&env),
         r#"{"version": 6, "prs": {"5": {"state": "opened", "text_changed_at": 0, "ci": {"id": "50", "status": "passed"}}}}"#,
     );
-    gql(&env, 5, pipeline(51, "SUCCESS"));
+    gql(&env, 5, head_pipeline(51, "SUCCESS"));
     env.clear_calls();
 
     let run = env.run(&["--pr", "5"]);
 
-    let event = Line::sev("pipeline", 5, "", "pipeline 51 passed")
+    let event = Line::sev("ci", 5, "", "CI 51 passed")
         .add("ci", json!("51"))
         .to_string();
     assert_eq!((run.code, run.out.as_str()), (0, event.as_str()), "{}", run.err);
@@ -2323,7 +2315,7 @@ fn state_with_no_counts_fetches_the_notes_once() {
     env.clear_calls();
     let second = env.run(&[]);
 
-    assert_eq!(each(&first.out, "item"), "note:301");
+    assert_eq!(each(&first.out, "item"), "comment:301");
     assert_eq!(calls, 1);
     assert_eq!(second.out, "");
     assert_eq!(notes_calls(&env, 9), 0);
@@ -2347,7 +2339,7 @@ fn hub_notes_come_from_graphql() {
     let run = env.run(&[]);
 
     assert_eq!(run.code, 0, "{}", run.err);
-    assert_eq!(each(&run.out, "item"), "note:301");
+    assert_eq!(each(&run.out, "item"), "comment:301");
     assert_eq!(notes_calls(&env, 9), 1);
     assert_eq!(env.calls_with("api projects/7/merge_requests/9/notes?"), "");
 }

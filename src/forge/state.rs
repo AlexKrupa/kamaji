@@ -12,7 +12,7 @@ use crate::persist::{self, Load};
 #[serde(rename_all = "kebab-case")]
 pub enum WorktreeStatus {
     Todo,
-    PipelineFailed,
+    CiFailed,
     Conflict,
     Unaddressed,
     UnaddressedToYou,
@@ -193,7 +193,7 @@ pub struct PrState {
     /// The time of the first check, or of the last check with a new title or description, as Unix
     /// time.
     pub text_changed_at: i64,
-    /// The head of the last `no-pipeline` event.
+    /// The head of the last `no-ci` event.
     #[serde(default)]
     pub no_ci_head: Option<String>,
 }
@@ -222,7 +222,7 @@ mod tests {
     fn worktree_status_values_serialize_in_kebab_case() {
         let values = [
             (WorktreeStatus::Todo, "todo"),
-            (WorktreeStatus::PipelineFailed, "pipeline-failed"),
+            (WorktreeStatus::CiFailed, "ci-failed"),
             (WorktreeStatus::Conflict, "conflict"),
             (WorktreeStatus::Unaddressed, "unaddressed"),
             (WorktreeStatus::UnaddressedToYou, "unaddressed-to-you"),

@@ -1,7 +1,7 @@
 # kamaji
 
 kamaji is a macOS daemon that watches your git repos and their pull requests, and wakes your agent
-sessions when something happens: a comment, a failed pipeline, an approval, a conflict.
+sessions when something happens: a comment, failed CI, an approval, a conflict.
 In a hub session, it also starts agents, for example for a review request or a failed trunk job.
 
 ```mermaid
@@ -36,7 +36,7 @@ restarts with the new program.
 
 | Type        | Tool                                              | Use                                                  |
 | ----------- | ------------------------------------------------- | ---------------------------------------------------- |
-| Forge       | GitLab                                            | PRs and pipelines, through `glab`                    |
+| Forge       | GitLab                                            | PRs and CI, through `glab`                           |
 | Forge       | GitHub                                            | Planned                                              |
 | Harness     | [Claude Code](integrations/claude-code/README.md) | Wakes sessions, and shows the watch above the prompt |
 | Multiplexer | [herdr](integrations/herdr/README.md)             | Workspaces of agents, notifications, sidebar         |
@@ -57,7 +57,7 @@ skill = "my-bump"
 args = "{url}"
 
 [routes.debug]            # A trunk job fails
-prompt = "Find why the pipeline {url} fails. Triage: {note}"
+prompt = "Find why the CI run {url} fails. Triage: {note}"
 
 [ticket]
 placeholder = "ABC-0"     # The ticket id of work with no ticket. The debug agent needs it.
