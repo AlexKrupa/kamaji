@@ -501,14 +501,20 @@ fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     })
 }
 
-/// The custom route of a CI run: the route of each failed job that the runner retry does not
-/// take. Jobs of two routes, or a job of no route, can have one cause, so the CI run goes to
-/// `debug` and its triage.
-fn ci_route<'a>(failed: &[FailedJob], routes: &'a Routes) -> Option<&'a str> {
-    let mut job_routes = failed
-        .iter()
-        .filter(|job| !is_runner_failure(job))
-        .map(|job| job_route(&job.name, routes));
+/// The names of the failed jobs that the runner retry does not take. A failure with no job, for
+/// example of a check of another app, is only in `jobs`.
+fn other_failures(event: &Event) -> Vec<&str> {
+    let failed = event.failed.as_deref().unwrap_or_default();
+    let with_no_job = event.jobs.iter().flatten().map(String::as_str);
+    let with_no_job = with_no_job.filter(|name| failed.iter().all(|job| job.name != *name));
+    let jobs = failed.iter().filter(|job| !is_runner_failure(job));
+    jobs.map(|job| job.name.as_str()).chain(with_no_job).collect()
+}
+
+/// The custom route of a CI run: the route of each of its `failures`. Jobs of two routes, or a job of
+/// no route, can have one cause, so the CI run goes to `debug` and its triage.
+fn ci_route<'a>(failures: &[&str], routes: &'a Routes) -> Option<&'a str> {
+    let mut job_routes = failures.iter().map(|name| job_route(name, routes));
     let first = job_routes.next()??;
     job_routes.all(|route| route == Some(first)).then_some(first)
 }
@@ -535,9 +541,9 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
             url: event.url.clone(),
         })
         .collect();
-    let has_jobs = failed.iter().any(|job| !is_runner_failure(job));
-    if has_jobs || actions.is_empty() {
-        let (route, title) = match ci_route(failed, routes) {
+    let failures = other_failures(event);
+    if !failures.is_empty() || actions.is_empty() {
+        let (route, title) = match ci_route(&failures, routes) {
             Some(route) => (route, format!("route {route} ci {}", short_ci(ci))),
             None if routes.is_on("debug") => ("debug", format!("debug {} ci {}", event.branch, short_ci(ci))),
             None => {
@@ -560,8 +566,7 @@ fn trunk_failed_actions(event: &Event, routes: &Routes) -> Vec<Action> {
 }
 
 fn manual_trunk_failed_action(event: &Event, routes: &Routes) -> Action {
-    let failed = event.failed.as_deref().unwrap_or_default();
-    match ci_route(failed, routes) {
+    match ci_route(&other_failures(event), routes) {
         Some(route) => matched_cell(route),
         None => Action::Dismiss,
     }
@@ -597,11 +602,11 @@ pub fn narrow(events: &mut [RowEvent], handled: &[u64]) {
     let to_agent =
         |routed: &&mut RowEvent| routed.event.kind == EventKind::TrunkFailed && !handled.contains(&routed.row);
     for routed in events.iter_mut().filter(to_agent) {
+        let names: Vec<String> = other_failures(&routed.event).into_iter().map(str::to_string).collect();
         let Some(failed) = routed.event.failed.as_mut() else {
             continue;
         };
         failed.retain(|job| !is_runner_failure(job));
-        let names: Vec<String> = failed.iter().map(|job| job.name.clone()).collect();
         if let Some(jobs) = routed.event.jobs.as_mut() {
             jobs.retain(|name| names.contains(name));
         }
@@ -1128,6 +1133,31 @@ mod tests {
         narrow(&mut agent, &[]);
         assert_eq!(agent[0].event.jobs, Some(vec!["lint".to_string()]));
         assert_eq!(agent[0].event.failed, Some(vec![lint]));
+    }
+
+    /// For example a check of another app, or a workflow file with an error.
+    #[test]
+    fn trunk_failure_with_no_job_starts_the_debug_route_and_keeps_its_name() {
+        let build = failed_job(11, "build", FailureClass::Runner);
+        let mut mixed = trunk_failed(vec![build.clone()]);
+        mixed.event.jobs = Some(vec!["build".to_string(), "codecov".to_string()]);
+        let mut only = trunk_failed(Vec::new());
+        only.event.jobs = Some(vec!["codecov".to_string()]);
+
+        for (event, retries) in [(mixed, vec![(3, retry(build))]), (only, Vec::new())] {
+            let mut actions = actions(std::slice::from_ref(&event), &facts());
+            let start = actions.pop();
+            let mut agent = [event];
+            narrow(&mut agent, &[]);
+
+            assert!(
+                matches!(&start, Some((3, Action::StartRoute(start))) if start.route == "debug"),
+                "{start:?}"
+            );
+            assert_eq!(actions, retries);
+            assert_eq!(agent[0].event.jobs, Some(vec!["codecov".to_string()]));
+            assert_eq!(agent[0].event.failed, Some(Vec::new()));
+        }
     }
 
     #[test]
