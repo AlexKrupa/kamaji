@@ -13,7 +13,7 @@ path. The [sample](../sample/README.md) tries a change with no effect on your re
 
 | Command                                       | Runs                                          |
 | --------------------------------------------- | --------------------------------------------- |
-| `make check`                                  | Format, clippy, and all Rust tests            |
+| `make check`                                  | Format, clippy, and all tests                 |
 | `./test.sh <filter>`                          | The Rust tests with a matching name           |
 | `bash <script>.test.sh`                       | The test of one shell script                  |
 | `cd integrations/herdr && bash tests/test.sh` | The tests of the herdr plugin                 |

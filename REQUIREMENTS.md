@@ -1372,6 +1372,8 @@ design spec that the user approved.
   the code, the integrations, or the defaults use the name of a workflow phase, a kind, or a skill
   of the setup outside tests. For a skill, it also reads the role files and the skills of the
   folder.
+- W26.32 `make check` runs the format check, clippy, and all tests: the Rust tests, the shell tests,
+  and the band tests. With no `claude` program, it fails.
 
 ## W27 Artifacts
 
