@@ -2,9 +2,9 @@
 name: hub
 description: >-
   Use when the user runs /hub in a repo's main worktree to manage the worktree agents of that repo,
-  watch its GitLab review requests, mentions, dependency bump PRs, and trunk CI runs, start review
-  agents, bump agents, and debug agents, or asks the hub for the status of its agents. In manual
-  mode, the hub shows the rows and notifications but starts no agent.
+  watch its GitLab or GitHub review requests, mentions, dependency bump PRs, and trunk CI runs,
+  start review agents, bump agents, and debug agents, or asks the hub for the status of its agents.
+  In manual mode, the hub shows the rows and notifications but starts no agent.
 argument-hint: "[auto (default) | manual]"
 disable-model-invocation: true
 allowed-tools:
@@ -17,7 +17,7 @@ allowed-tools:
 # hub
 
 This session is the repo's hub: it manages the agents in the repo's workspaces. It tells the user
-about GitLab events for other people's PRs and the trunk. The `mine` watch of each own worktree
+about forge events for other people's PRs and the trunk. The `mine` watch of each own worktree
 reports the user's own PRs. The hub reports the pending items of own worktrees with no agent. The
 session runs in the main worktree, which stays on the trunk. The daemon `kamaji` keeps the main
 worktree on the newest commit of the trunk. If it cannot fast-forward it, the watch gives a

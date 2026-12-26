@@ -1586,10 +1586,8 @@ design spec that the user approved.
   also with no `--skill`, the first prompt has a line that tells the agent to read
   `references/workflow.md`, run `classify`, and record the kind. With no kind in the config, it has
   no such line. The prompt has no line about the watch: the daemon starts it (W30.2).
-- W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from the author of the open
-  PR of the branch. The glab user gives `mine`. An author that matches a line of
-  `kamaji config get bots.authors` gives `bot`. Another author gives `theirs`. The matches ignore
-  case. No PR or a glab error gives `mine`. The client has no forge data and does not decide this.
+- W29.10 (spec) With no `--role`, `work-start.sh --branch` gets the role from
+  `kamaji pr role <branch>` (W11.33). No PR or an error gives `mine`. The script calls no forge CLI.
 - W29.11 (spec) `kamaji config get bots.authors` prints one author substring on each line. An empty
   list prints nothing.
 

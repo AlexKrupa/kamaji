@@ -105,12 +105,15 @@ session. Several works cannot run here: ask the user which one to start.
 
 1. Existing branch. In split mode, skip this step: a URL or a branch name in the message is task
    text for the new work. Else, find the branch in the message:
-   - A GitLab PR URL or a PR reference `!<number>`: run `kamaji pr show <URL or number>`. The branch
-     is `source_branch` in the JSON, and the PR title is `title`. If the command fails, report its
-     stderr and stop.
-   - A GitLab pipeline or job URL: run the same command. If it prints JSON, use it as for a PR. If
-     it exits with `2` and `no open MR for branch '<ref>'`, the pipeline has no PR, and the branch
-     is `<ref>`. On another failure, report its stderr and stop.
+   - A PR URL or a PR reference, `!<number>` on GitLab or `#<number>` on GitHub: run
+     `kamaji pr show '<URL or number>'`. The branch is `source_branch` in the JSON, and the PR title
+     is `title`. If the command fails, report its stderr and stop. On GitHub, `#<number>` can also be
+     an issue. If the message calls it an issue, or the command prints `not found, or no access` for
+     it, it is task text.
+   - The URL of a CI run or a job, `/-/pipelines/<id>` or `/-/jobs/<id>` on GitLab and
+     `/actions/runs/<id>` on GitHub: run the same command. If it prints JSON, use it as for a PR. If
+     it exits with `2` and `no open MR for branch '<ref>'` (`PR` on GitHub), the run has no PR, and
+     the branch is `<ref>`. On another failure, report its stderr and stop.
    - A branch name, for example `feature/foo`: the branch exists if
      `git show-ref --verify refs/heads/<name>` or `git ls-remote --exit-code --heads origin <name>`
      finds it.
@@ -191,8 +194,8 @@ session. Several works cannot run here: ask the user which one to start.
      the agent after the clear.
    - Handoff: always write a summary of this session for the new agent. When the multiplexer gives
      the session ID, the script adds it. Rex gives none, and the handoff has the summary only. If
-     the PR URL of the current branch is in this session, add `--pr <URL>`. Else the script finds it
-     with `glab`. The summary tells:
+     the PR URL of the current branch is in this session, add `--pr <URL>`. Else the script finds
+     it. The summary tells:
      - the status of the current branch: done, pushed, or with pending items
      - decisions, with their reasons
      - facts that this session found and the next work needs

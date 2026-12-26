@@ -46,18 +46,17 @@
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
 # stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
 # with no local changes. The local commits go. With no --reset-local, a local NAME that diverged
-# from origin moves to the origin tip only if it is the head of a merged MR of NAME and its
-# worktree has no local changes: a bot can reuse the branch name of a merged MR.
+# from origin moves to the origin tip only if it is the head of a merged PR of NAME and its
+# worktree has no local changes: a bot can reuse the branch name of a merged PR.
 # In each mode, `kamaji work` starts a new work in the worktree of the branch, before `kamaji role`.
 # It gets the ticket id with `--ticket`, except the placeholder ID. --ticket-title TITLE gives it
 # the title of the ticket, with `--title`.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `kamaji role`. With no
-# --role, existing mode gets the role from the author of the open PR of the branch. The glab user
-# gives mine. An author that contains a line of `kamaji config get bots.authors` gives bot. Another
-# author gives theirs. No PR or an error of the lookup gives mine. Other modes default to mine. For
-# mine and bot, the first prompt gets a line after its first text: read references/workflow.md and
-# classify the work before the entry phase. Theirs work has no kind. If `kamaji config get kinds`
-# prints nothing, there is no such line.
+# --role, existing mode gets the role from `kamaji pr role`, which reads the author of the open PR of
+# the branch. No PR or an error of the lookup gives mine. Other modes default to mine. For mine and
+# bot, the first prompt gets a line after its first text: read references/workflow.md and classify
+# the work before the entry phase. Theirs work has no kind. If `kamaji config get kinds` prints
+# nothing, there is no such line.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
@@ -118,18 +117,6 @@ add_role_lines() {
   if [[ $role != theirs && -n $kinds ]]; then
     prompt+=$'\n'"Before the entry phase, read \`$kamaji_root/references/workflow.md\` and run \`classify\`, then record the kind with \`kamaji kind <kind>\`."
   fi
-}
-
-pr_role() {
-  local author me bot
-  author=$("$watch_client" pr show "$branch" 2>/dev/null | jq -r '.author // empty') || author=""
-  if [[ -z $author ]]; then echo mine; return; fi
-  me=$(glab api user 2>/dev/null | jq -r '.username // empty') || me=""
-  if [[ -z $me || ${author,,} == "${me,,}" ]]; then echo mine; return; fi
-  while IFS= read -r bot; do
-    if [[ -n $bot && ${author,,} == *"${bot,,}"* ]]; then echo bot; return; fi
-  done < <("$watch_client" config get bots.authors 2>/dev/null)
-  echo theirs
 }
 
 if [[ ${1:-} == mode && $# -eq 1 ]]; then mode_of; exit 0; fi
@@ -363,16 +350,14 @@ reset_branch() {
   fi
 }
 
-# True if the local branch is the head of a merged MR of the branch, with no local changes in its
-# worktree. The forge keeps the MR head. Thus a reset loses no commit.
+# True if the local branch is the head of a merged PR of the branch, with no local changes in its
+# worktree. The forge keeps the PR head. Thus a reset loses no commit.
 merged_head() {
   local checkout tip
   checkout=$(worktree_of "$branch")
   [[ -z $checkout || -z $(git -C "$checkout" status --porcelain) ]] || return 1
   tip=$(git -C "$main" rev-parse "refs/heads/$branch")
-  (cd "$main" && glab api "projects/:id/repository/commits/$tip/merge_requests" 2>/dev/null) \
-    | jq -e --arg tip "$tip" --arg branch "$branch" \
-      'any(.[]; .state == "merged" and .source_branch == $branch and .sha == $tip)' >/dev/null
+  (cd "$main" && "$watch_client" pr merged "$branch" "$tip" >/dev/null 2>&1)
 }
 
 if [[ -n $existing ]]; then
@@ -404,7 +389,7 @@ if [[ -n $existing ]]; then
     echo "work-start: $branch is open in workspace $workspace already" >&2
     exit 5
   fi
-  role=${role:-$(pr_role)}
+  role=${role:-$("$watch_client" pr role "$branch" 2>/dev/null || echo mine)}
   add_role_lines
   register_work "$worktree"
   mode=existing base=""

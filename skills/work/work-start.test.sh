@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks work-start.sh with real git repos, the real shared bin/ scripts, and fake herdr, glab,
+# Checks work-start.sh with real git repos, the real shared bin/ scripts, and fake herdr,
 # git-spice, and kamaji.
 set -u
 
@@ -75,19 +75,8 @@ case "$1 $2" in
   "log short") printf '%s\n' "${MOCK_SPICE_LOG:-}" ;;
 esac
 EOF
-# Fake glab, for the user and the MRs of a commit.
-# MOCK_GLAB_COMMIT_MRS is the MR list of each commit (default: none).
-cat >"$tmp/bin/glab" <<'EOF'
-#!/bin/sh
-printf 'glab %s\n' "$*" >>"$MOCK_LOG"
-case "$1 $2" in
-  "api projects/:id/repository/commits/"*/merge_requests) echo "${MOCK_GLAB_COMMIT_MRS:-[]}"; exit 0 ;;
-esac
-if [ "$1 $2" = "api user" ] && [ -n "${MOCK_GLAB_USER:-}" ]; then
-  echo "{\"username\":\"$MOCK_GLAB_USER\"}"; exit 0
-fi
-echo "unexpected glab call: $*" >&2; exit 2
-EOF
+# The script calls no forge CLI: `kamaji` does.
+printf '#!/bin/sh\necho "glab $*" >>"$MOCK_LOG"\nexit 2\n' >"$tmp/bin/glab"
 # Fake mediated start command of the fake integration in a nono sandbox: logs each call.
 cat >"$tmp/bin/start-fake" <<'EOF'
 #!/bin/sh
@@ -95,16 +84,18 @@ printf 'start-fake'  >>"$MOCK_LOG"
 printf ' [%s]' "$@" >>"$MOCK_LOG"
 echo >>"$MOCK_LOG"
 EOF
-# Fake kamaji: the real program runs `pr fetch` and `branch-name`, which need no daemon.
-# `submit-after-turn` writes its arguments and stdin to $MOCK_SUBMIT. MOCK_SUBMIT_FAIL is its error.
-# MOCK_KINDS is the output of `config get kinds` (default: one kind), and MOCK_CONFIG_FAIL is its
-# error. MOCK_PR is the output of `pr show` (default: no open PR). MOCK_TICKET is the ticket of the
-# old work: `ticket` prints it only before `work`.
+# Fake kamaji: the real program runs `pr fetch` and `branch-name`, which need no daemon, and with
+# MOCK_REAL_PR each `pr` command. `submit-after-turn` writes its arguments and stdin to $MOCK_SUBMIT.
+# MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of `config get kinds` (default: one kind),
+# and MOCK_CONFIG_FAIL is its error. MOCK_PR is the output of `pr show` (default: no open PR),
+# MOCK_ROLE of `pr role`, and MOCK_MERGED is the head of a merged PR for `pr merged`. MOCK_TICKET is
+# the ticket of the old work: `ticket` prints it only before `work`.
 REAL_KAMAJI=${KAMAJI:-$HOME/.local/bin/kamaji}
 export REAL_KAMAJI
 cat >"$tmp/bin/kamaji" <<'EOF'
 #!/bin/sh
 [ "$1 $2" != "pr fetch" ] || exec "$REAL_KAMAJI" "$@"
+[ "$1 ${MOCK_REAL_PR:-}" != "pr yes" ] || exec "$REAL_KAMAJI" "$@"
 if [ "$1" = branch-name ]; then
   if [ -n "${MOCK_CONFIG_FAIL:-}" ]; then echo "kamaji: $MOCK_CONFIG_FAIL" >&2; exit 1; fi
   exec "$REAL_KAMAJI" "$@"
@@ -123,6 +114,16 @@ fi
 if [ "$*" = ticket ]; then
   grep -q '^kamaji work' "$MOCK_LOG" || printf '%s\n' "${MOCK_TICKET:-}"; exit 0
 fi
+if [ "$1 $2" = "pr role" ]; then
+  printf 'pr role %s\n' "$3" >>"$MOCK_LOG"
+  [ -n "${MOCK_ROLE:-}" ] || exit 2
+  echo "$MOCK_ROLE"; exit 0
+fi
+if [ "$1 $2" = "pr merged" ]; then
+  printf 'pr merged %s %s\n' "$3" "$4" >>"$MOCK_LOG"
+  [ "${MOCK_MERGED:-}" = "$4" ] || exit 2
+  echo 4; exit 0
+fi
 if [ "$*" = "artifact --folders" ]; then printf 'specs\nplans\nreviews\n'; exit 0; fi
 if [ "$*" = artifacts-root ]; then echo "$HOME/.ai/work"; exit 0; fi
 if [ "$*" = "config get kinds" ]; then
@@ -130,7 +131,6 @@ if [ "$*" = "config get kinds" ]; then
   printf '%s' "${MOCK_KINDS-fix design build}"; exit 0
 fi
 printf 'kamaji %s\n' "$*" >>"$MOCK_LOG"
-if [ "$*" = "config get bots.authors" ]; then printf 'renovate\ndependabot\n'; exit 0; fi
 pwd -P >"$MOCK_LOG.folder"
 EOF
 chmod +x "$tmp/bin/herdr" "$tmp/bin/git-spice" "$tmp/bin/glab" \
@@ -779,8 +779,8 @@ ABC-5/review-me and origin/ABC-5/review-me diverged, reconcile them and re-run" 
 check "existing diverged: branch not moved" "$before" "$(git -C "$work" rev-parse ABC-5/review-me)"
 check "existing diverged: no herdr call" "" "$(side_calls | grep '^herdr')"
 
-# A bot reuses the branch name of a merged MR: the local branch is the head of that MR, and origin
-# has a new branch from trunk. Sets $old_head and $merged, the MR list of the old head.
+# A bot reuses the branch name of a merged PR: the local branch is the head of that PR, and origin
+# has a new branch from trunk. Sets $old_head.
 reused_branch() {
   fresh_repo
   push_branch renovate/foo
@@ -790,20 +790,19 @@ reused_branch() {
   git -C "$d/other" switch -q -C renovate/foo main
   git -C "$d/other" commit -q --allow-empty -m 'new bump'
   git -C "$d/other" push -q --force-with-lease origin renovate/foo
-  merged=$(printf '[{"iid":4,"state":"merged","source_branch":"renovate/foo","sha":"%s"}]' "$old_head")
 }
 
 reused_branch
-MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+MOCK_MERGED=$old_head run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing merged head: exit 0" 0 "$code"
 check "existing merged head: local branch at the remote tip" \
   "$(remote_tip renovate/foo)" "$(git -C "$work" rev-parse renovate/foo)"
-check "existing merged head: one glab call for the MRs of the local tip" \
-  "glab api projects/:id/repository/commits/$old_head/merge_requests" "$(grep '^glab' "$MOCK_LOG")"
+check "existing merged head: one lookup with the local tip" \
+  "pr merged renovate/foo $old_head" "$(grep '^pr merged' "$MOCK_LOG")"
 
 reused_branch
 git -C "$work" worktree add -q "$d/old" renovate/foo
-MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+MOCK_MERGED=$old_head run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing merged head in a clean worktree: exit 0" 0 "$code"
 check "existing merged head in a clean worktree: worktree at the remote tip" \
   "$(remote_tip renovate/foo)" "$(git -C "$d/old" rev-parse HEAD)"
@@ -811,7 +810,7 @@ check "existing merged head in a clean worktree: worktree at the remote tip" \
 reused_branch
 git -C "$work" worktree add -q "$d/old" renovate/foo
 touch "$d/old/draft.txt"
-MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+MOCK_MERGED=$old_head run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing merged head with local changes: exit 1" 1 "$code"
 check "existing merged head with local changes: the diverged error" "work-start: cannot update \
 renovate/foo: kamaji: local renovate/foo and origin/renovate/foo diverged, reconcile them \
@@ -824,7 +823,7 @@ git -C "$work" switch -q renovate/foo
 git -C "$work" commit -q --allow-empty -m local
 git -C "$work" switch -q main
 before=$(git -C "$work" rev-parse renovate/foo)
-MOCK_GLAB_COMMIT_MRS=$merged run p 'Bump foo' --branch renovate/foo --no-track --role bot
+MOCK_MERGED=$old_head run p 'Bump foo' --branch renovate/foo --no-track --role bot
 check "existing diverged local commit: exit 1" 1 "$code"
 check "existing diverged local commit: the diverged error" "work-start: cannot update \
 renovate/foo: kamaji: local renovate/foo and origin/renovate/foo diverged, reconcile them \
@@ -1070,7 +1069,7 @@ run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill rev
 check "role theirs: exit 0" 0 "$code"
 check "role theirs: sets the role, no kind" $'kamaji work\nkamaji role theirs' \
   "$(grep '^kamaji' "$MOCK_LOG")"
-check "role theirs: no PR lookup" "" "$(grep '^glab' "$MOCK_LOG")"
+check "role theirs: no PR lookup" "" "$(grep '^pr role' "$MOCK_LOG")"
 check "role theirs: the prompt has no classify line and no watch line" \
   'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
@@ -1088,21 +1087,18 @@ check "role bot, stdin: exit 0" 0 "$code"
 check "role bot, stdin: the prompt has the classify line, no watch line" \
   $'/bump https://g/mr/5\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 
-pr_of() { printf '{"number":5,"author":"%s"}' "$1"; }
 fresh_repo
 push_branch ABC-5/own
-MOCK_PR=$(pr_of tester) MOCK_GLAB_USER=Tester run 'task' 'Own' --branch ABC-5/own --no-track
+MOCK_ROLE=mine run 'task' 'Own' --branch ABC-5/own --no-track
 check "PR of the user: exit 0" 0 "$code"
-check "PR of the user: sets the role mine, case-insensitive" "kamaji work
-kamaji role mine" \
+check "PR of the user: sets the role mine" $'kamaji work\nkamaji role mine' \
   "$(grep '^kamaji' "$MOCK_LOG")"
-check "PR of the user: looks up the PR of the branch" \
-  "pr show ABC-5/own" "$(grep '^pr show' "$MOCK_LOG")"
+check "PR of the user: looks up the role of the branch" \
+  "pr role ABC-5/own" "$(grep '^pr role' "$MOCK_LOG")"
 check "PR of the user: the classify line, no watch line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/bump
-MOCK_PR=$(pr_of Renovate-Bot) MOCK_GLAB_USER=tester run 'task' 'Bump' --branch ABC-5/bump \
-  --no-track
+MOCK_ROLE=bot run 'task' 'Bump' --branch ABC-5/bump --no-track
 check "PR of a bot: exit 0" 0 "$code"
 check "PR of a bot: sets the role bot, no kind" "kamaji role bot" \
   "$(grep '^kamaji [rk]' "$MOCK_LOG")"
@@ -1110,22 +1106,64 @@ check "PR of a bot: the prompt has the classify line, no watch line" \
   $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo
 push_branch ABC-5/review
-MOCK_PR=$(pr_of anna) MOCK_GLAB_USER=tester run '' 'Review' --branch ABC-5/review \
-  --no-track --skill review-pr https://g/mr/5
+MOCK_ROLE=theirs run '' 'Review' --branch ABC-5/review --no-track --skill review-pr https://g/mr/5
 check "PR of another person: exit 0" 0 "$code"
 check "PR of another person: sets the role theirs, no kind" \
   'kamaji role theirs' "$(grep '^kamaji [rk]' "$MOCK_LOG")"
 check "PR of another person: the prompt has no watch line" \
   'SKILL <review-pr> <https://g/mr/5>' "$(cat "$MOCK_PROMPT")"
 fresh_repo
-push_branch ABC-5/no-user
-MOCK_PR=$(pr_of anna) run 'task' 'No user' --branch ABC-5/no-user --no-track
-check "PR with no glab user: sets the role mine" "kamaji work
-kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
-fresh_repo
 push_branch ABC-5/no-pr
-MOCK_GLAB_USER=tester run 'task' 'No PR' --branch ABC-5/no-pr --no-track
-check "no PR: no user lookup" "" "$(grep '^glab api' "$MOCK_LOG")"
+run 'task' 'No PR' --branch ABC-5/no-pr --no-track
+check "no PR or a failed lookup: sets the role mine" $'kamaji work\nkamaji role mine' \
+  "$(grep '^kamaji' "$MOCK_LOG")"
+
+# A GitHub repo with the real `kamaji pr` and a fake gh. A fake ssh of git serves github.com:me/app.git
+# from the local remote.
+cat >"$tmp/bin/git-ssh" <<'EOF'
+#!/bin/sh
+for command; do :; done
+cd "$MOCK_REMOTES" && eval "$command"
+EOF
+chmod +x "$tmp/bin/git-ssh"
+cp "$here/../../tests/support/fake-gh" "$tmp/bin/gh"
+chmod +x "$tmp/bin/gh"
+# github_repo: makes the current repo a GitHub repo. gh_answer <name> <JSON>: an answer of the fake gh.
+github_repo() {
+  export MOCK_REMOTES="$d/remotes" MOCK_DIR="$d/mock"
+  mkdir -p "$MOCK_REMOTES/me" "$MOCK_DIR/gh"
+  ln -s "$d/remote.git" "$MOCK_REMOTES/me/app.git"
+  git -C "$work" remote set-url origin git@github.com:me/app.git
+  git -C "$work" config core.sshCommand "$tmp/bin/git-ssh"
+  git -C "$work" config ssh.variant simple
+  gh_answer repos_me_app '{"owner":{"login":"me"}}'
+}
+gh_answer() { printf '%s' "$2" >"$MOCK_DIR/gh/$1.json"; }
+
+fresh_repo
+push_branch ABC-5/review
+github_repo
+gh_answer pulls_state_open_head_me_3AABC_5_2Freview_per_page_100 \
+  '[{"number":5,"title":"Review","html_url":"https://github.com/me/app/pull/5"}]'
+gh_answer pulls_5 '{"number":5,"title":"Review","state":"open","merged":false,
+  "html_url":"https://github.com/me/app/pull/5","user":{"login":"anna"},"body":null,
+  "head":{"ref":"ABC-5/review","sha":"1"},"base":{"ref":"main"},"labels":[],"assignees":[]}'
+gh_answer user '{"login":"tester"}'
+MOCK_REAL_PR=yes run 'task' 'Review' --branch ABC-5/review --no-track
+check "GitHub PR of another person: exit 0" 0 "$code"
+check "GitHub PR of another person: sets the role theirs" \
+  'kamaji role theirs' "$(grep '^kamaji [rk]' "$MOCK_LOG")"
+check "GitHub PR of another person: no glab call" "" "$(grep '^glab' "$MOCK_LOG")"
+
+reused_branch
+github_repo
+gh_answer pulls_state_closed_head_me_3Arenovate_2Ffoo_sort_updated_direction_desc_per_page_100 \
+  '[{"number":4,"merged_at":"2026-12-25T22:49:50Z","head":{"ref":"renovate/foo","sha":"'"$old_head"'"}}]'
+MOCK_REAL_PR=yes run p 'Bump foo' --branch renovate/foo --no-track --role bot
+check "GitHub merged head: exit 0" 0 "$code"
+check "GitHub merged head: local branch at the remote tip" \
+  "$(remote_tip renovate/foo)" "$(git -C "$work" rev-parse renovate/foo)"
+check "GitHub merged head: no glab call" "" "$(grep '^glab' "$MOCK_LOG")"
 
 # `kamaji work` gets the ticket id and its title in each mode.
 fresh_repo
@@ -1143,7 +1181,7 @@ check "split with a ticket title: kamaji work has the id and the title" \
   "kamaji work --ticket ABC-9 --title Other part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 push_branch ABC-5/titled
-MOCK_GLAB_USER=tester run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'
+run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'
 check "existing with a ticket title: kamaji work has the id and the title" \
   "kamaji work --ticket ABC-5 --title Titled" "$(grep '^kamaji work' "$MOCK_LOG")"
 
