@@ -19,6 +19,36 @@ fn raw_request(w: &Kamaji, request: &Value) -> Value {
 }
 
 #[test]
+fn a_client_that_closes_during_the_send_leaves_the_events_for_the_next_wait() {
+    let w = Kamaji::with_real_wait();
+    // The delivery is larger than the socket buffer: the send blocks until the client closes.
+    let large = "x".repeat(1_000_000);
+    let events = [
+        ev("todo", 5).replace(r#""detail":"d""#, &format!(r#""detail":"{large}""#)),
+        ev("todo", 6),
+    ];
+    w.events("app", &events);
+    assert_eq!(w.watch(&[]).code, 0);
+    assert!(wait_for(10, || !w.inbox_of("app").is_empty()), "{}", w.log());
+
+    let request = json!({"type": "wait", "session": w.session_id(), "harness_pid": w.session_pid()});
+    let mut stream = std::os::unix::net::UnixStream::connect(w.kamaji.join("daemon.sock")).unwrap();
+    stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+    let taken = wait_for(10, || w.inbox_of("app").is_empty());
+    drop(stream);
+    let run = w.wait();
+
+    assert!(taken, "the daemon did not start the send");
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(
+        norow(&run.out) == events.join("\n"),
+        "{} bytes, {} lines",
+        run.out.len(),
+        run.out.lines().count()
+    );
+}
+
+#[test]
 fn watch_exits_0_at_once_and_writes_the_watch_with_the_session() {
     let w = Kamaji::with_real_wait();
     let started = Instant::now();
