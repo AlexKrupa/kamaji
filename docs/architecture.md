@@ -37,8 +37,9 @@ and no multiplexer.
   PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
   live agent, because a fetch can ask to unlock the SSH key. For a repo with no supported forge, the
   round does only the git part. At a rate limit of GitHub, the next round waits for its reset.
-- Realtime socket, only for GitLab: an event of a watched PR only starts a forge round. The rounds
-  are the one source of events.
+- Realtime events: an event of a watched PR only starts a forge round. The rounds are the one source
+  of events. GitLab has one socket for each host. GitHub has one `gh event listen` process for each
+  PR, at most 10, and the PRs with a live agent come first.
 
 A check gives events. The filter keeps those of the role. The router then selects an action for each
 event of the hub: start an agent, retry a job, ask, or show a row. The rest goes to the inbox of the

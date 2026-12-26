@@ -325,6 +325,14 @@ impl Gh {
     }
 }
 
+/// A token of the session of the daemon start would replace the account of `gh`. With the other two,
+/// `gh` prints hints for an agent.
+pub fn remove_session_variables(command: &mut Command) {
+    for name in ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDECODE", "AI_AGENT"] {
+        command.env_remove(name);
+    }
+}
+
 async fn run(args: &[&str], input: &str) -> std::io::Result<std::process::Output> {
     let mut command = Command::new("gh");
     command
@@ -335,11 +343,7 @@ async fn run(args: &[&str], input: &str) -> std::io::Result<std::process::Output
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // A token of the session of the daemon start would replace the account of `gh`. With the other
-    // two, `gh` prints hints for an agent.
-    for name in ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDECODE", "AI_AGENT"] {
-        command.env_remove(name);
-    }
+    remove_session_variables(&mut command);
     let mut child = command.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         // `gh` can end before it reads the input: its output has the error.

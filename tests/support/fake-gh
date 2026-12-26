@@ -7,16 +7,42 @@
 # - `reply_<name>`: the full output of a call, for example with an error status. With `_<count>` at
 #   its end, only for the calls with this variable.
 # - `<Name>.json`: the full answer of another query.
+# - `remaining`: the points that are left in the hour.
 # It writes the variables of the last hub query to `Hub.variables`.
+#
+# `gh event listen --follow`. With no folder `streams/`, GitHub refuses each stream. The files in it:
+# - `starts`: the fake writes a line `<PR number> <PID>` for each start.
+# - `<PR number>.events`: the fake prints the lines and removes the file.
+# - `<PR number>.end`: the fake prints the text as an error, removes the file, and ends.
+# - `refusal`: the fake prints the text as an error and ends.
 data="$MOCK_DIR/gh"
 reply() {
-  printf 'HTTP/2.0 %s\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4000\r\n' "$1"
+  printf 'HTTP/2.0 %s\r\nX-Ratelimit-Limit: 5000\r\n' "$1"
+  printf 'X-Ratelimit-Remaining: %s\r\n' "$(cat "$data/remaining" 2>/dev/null || echo 4000)"
   printf 'X-Ratelimit-Reset: 4102444800\r\n\r\n'
 }
-[ "$1 $2 $3 $4" = "api --hostname github.com --include" ] || { echo "unexpected gh call: $*" >&2; exit 2; }
 for name in GH_TOKEN GITHUB_TOKEN CLAUDECODE AI_AGENT; do
   printenv "$name" >/dev/null && { echo "unexpected variable: $name" >&2; exit 2; }
 done
+if [ "$1 $2 $3 $4" = "event listen --follow --resource" ]; then
+  perl -e 'syswrite STDOUT, "@ARGV\n"' -- gh "$@" >>"$MOCK_LOG"
+  streams="$data/streams"
+  number=${5##*/}
+  if [ ! -d "$streams" ]; then
+    echo "event subscriptions are in preview and not enabled for this account: HTTP 403: Forbidden" >&2
+    exit 1
+  fi
+  perl -e 'syswrite STDOUT, "@ARGV\n"' -- "$number" $$ >>"$streams/starts"
+  [ -f "$streams/refusal" ] && { cat "$streams/refusal" >&2; exit 1; }
+  echo "Listening for events." >&2
+  echo "Changes made before this point are not reported; read the current state now." >&2
+  while :; do
+    [ -f "$streams/$number.events" ] && { cat "$streams/$number.events"; rm "$streams/$number.events"; }
+    [ -f "$streams/$number.end" ] && { cat "$streams/$number.end" >&2; rm "$streams/$number.end"; exit 1; }
+    sleep 0.1
+  done
+fi
+[ "$1 $2 $3 $4" = "api --hostname github.com --include" ] || { echo "unexpected gh call: $*" >&2; exit 2; }
 shift 6
 path=$1
 input=$(cat)

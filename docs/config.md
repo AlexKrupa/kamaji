@@ -237,5 +237,9 @@ come only with the forge rounds.
 The CLI is `gh` 2.97 or newer, with a login for `github.com`. Use the login of `gh auth login`: its
 default scopes are enough. kamaji does not use `GH_TOKEN` or `GITHUB_TOKEN`.
 
+The realtime events need `gh` 2.105 or newer and a GitHub account that has event subscriptions.
+Without them, kamaji still works, but events come only with the forge rounds. The log then has a line
+with `streams refused`. After an update of `gh`, restart the daemon.
+
 A fine-grained token cannot read the checks of a private repo, so a watch of such a repo fails with
 it.

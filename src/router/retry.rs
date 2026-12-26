@@ -235,7 +235,8 @@ mod tests {
                     &dirs,
                 ),
                 Box::new(FakeWorkspaces { dir: fake }),
-                crate::cable::Cables::new(dirs).0,
+                crate::cable::Cables::new(dirs.clone()).0,
+                crate::stream::Streams::new(dirs).0,
             );
             daemon.retry_interval = Duration::ZERO;
             daemon.retry_timeout = timeout;

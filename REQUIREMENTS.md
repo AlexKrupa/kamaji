@@ -117,10 +117,11 @@ design spec that the user approved.
   starts 120 s after the last forge round. A poke also sets the interval back to 120 s, and a poke
   during a forge round starts one more forge round after it. Each forge round checks all
   targets of the repo.
-- W3.11 The daemon calls a forge only through child processes of its CLI: `glab api` for GitLab and
-  `gh api` for GitHub. It uses the login of the CLI, and the tests can use a fake CLI.
+- W3.11 The daemon calls a forge only through child processes of its CLI: `glab api` for GitLab, and
+  `gh api` and `gh event listen` for GitHub. It uses the login of the CLI, and the tests can use a
+  fake CLI.
 - W3.12 (spec) At most 8 calls of each CLI run at the same time for the daemon, and a cancelled call does
-  not continue to run.
+  not continue to run. The streams of W31.8 do not count.
 - W3.13 The GitLab access works with a fine-grained token that has Read permission for User, Todo,
   Event, Project, Merge Request, Work Item, Pipeline, and Label, with no `read_api`.
 - W3.14 The error text of a 401 or 403 error on PR notes contains the Work Item permission.
@@ -1639,7 +1640,9 @@ design spec that the user approved.
   worktree, with the author key or a review key. With `--review --pr <number>`, it ends only the
   watch of that review key.
 
-## W31 Realtime GitLab socket
+## W31 Realtime events
+
+GitLab:
 
 - W31.1 (spec) An event of a watched MR on the GitLab Action Cable socket starts a forge round of
   its repo within seconds. The forge round stays the only source of events.
@@ -1657,3 +1660,23 @@ design spec that the user approved.
   until the next connection.
 - W31.7 (spec) A failure of the socket never stops the forge rounds. The socket keeps the intervals,
   except that each forge round of W31.1 and W31.4 resets the backoff, as each poke does.
+
+GitHub:
+
+- W31.8 (spec) An event of a watched open PR starts a forge round of its repo within seconds. Each
+  PR has its own stream, a `gh event listen --follow` process. The forge round stays the only source
+  of events, and there is no config key for the streams.
+- W31.9 (spec) At most 10 streams run in the daemon. The PRs with a live agent come first. The other
+  PRs get only the forge rounds.
+- W31.10 (spec) Each time a stream listens again, its repo gets a forge round, because GitHub sends
+  no events of the time with no stream. The events of a repo within 2 s give one forge round.
+- W31.11 (spec) If GitHub refuses a stream with a 403, no new stream starts until the next daemon
+  start, and the log gets one line. A `gh` with no `gh event listen` and an event type that GitHub
+  does not know have the same effect. A 403 of the rate limit does not count.
+- W31.12 (spec) A process that ends starts again with the waits of W31.5: 1 s later, doubled after
+  each end of a stream that listened less than 60 s, up to 5 minutes. After an HTTP 401, it waits
+  5 minutes.
+- W31.13 (spec) No stream process stays after a stop, a restart, or a crash of the daemon. The end of
+  a PR ends its process.
+- W31.14 (spec) A failure of the streams never stops the forge rounds. While the rate limit of W3.28
+  makes the interval longer, an event starts no forge round.

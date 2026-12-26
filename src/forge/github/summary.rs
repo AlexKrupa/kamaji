@@ -164,6 +164,12 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// The numbers and URLs of the open PRs of the targets.
+    pub(crate) fn open_prs(&self) -> impl Iterator<Item = (u64, &str)> {
+        let open = self.prs.iter().filter(|(_, pr)| pr.base.state == "OPEN");
+        open.map(|(number, pr)| (*number, pr.base.url.as_str()))
+    }
+
     /// `prs` and the PRs whose detail the hub check reads.
     pub(crate) fn with_hub_prs(&self, prs: &[u64]) -> Vec<u64> {
         let of_hub = self.hub.iter().flat_map(HubSummary::with_detail);

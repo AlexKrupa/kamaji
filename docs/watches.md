@@ -60,8 +60,8 @@ sequenceDiagram
   its open points go to the hub.
 - After `/clear`, the new session takes the watches of the old one.
 
-A repo with a live agent gets a forge round every 2 minutes. On GitLab, it also gets one within
-seconds after an event on the realtime socket. With no live agent, the pause is 15 minutes.
+A repo with a live agent gets a forge round every 2 minutes. It also gets one within seconds after a
+realtime event of a watched PR. With no live agent, the pause is 15 minutes.
 `--max-interval <minutes>` of `kamaji watch` lets the pause of a quiet repo grow.
 
 ## GitHub
@@ -71,8 +71,10 @@ The events are the same as on GitLab, with these differences:
 - All CI of a commit has one result: the newest run of each workflow and event, the checks of other
   apps, and the commit statuses. A manual or scheduled run does not count for the commit. An allowed
   failure does not count.
-- With a live agent, an event comes at most 2 minutes late, or later with a longer `--max-interval`.
-  A reaction can come about 10 minutes late.
+- Realtime events are for comments, reviews, pushes, merge conflicts, the end of CI, and the end of a
+  PR. They are for at most 10 PRs, first those with a live agent.
+- With a live agent, each other event comes at most 2 minutes late, or later with a longer
+  `--max-interval`. A reaction can come about 10 minutes late.
 - Only a thread on the diff can be unaddressed. A comment on the PR and a review text cannot.
 - A blocked merge has no reason, except for a review that requests changes.
 - No call starts the CI of a PR. A PR with missing CI waits under Needs you.

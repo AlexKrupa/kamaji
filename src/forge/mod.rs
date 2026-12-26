@@ -409,6 +409,11 @@ impl Forges {
         }
     }
 
+    /// All GitHub repos use the points of one account.
+    pub fn github_throttle(&self) -> Throttle {
+        self.github.throttle()
+    }
+
     /// Also for a repo whose forge has no CLI on PATH.
     pub fn kind(&self, repo: &Path) -> Result<ForgeKind, NoForge> {
         #[cfg(feature = "test-support")]

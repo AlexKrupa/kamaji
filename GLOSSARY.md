@@ -95,6 +95,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | interval      | The pause between two forge rounds of a repo. It grows after quiet rounds.                                                        |
 | quiet round   | A forge round with no event, no move of trunk, and no failed check                                                                |
 | poke          | A request that starts a forge round now                                                                                           |
+| stream        | A `gh event listen` process that pokes a repo after an event of one PR. Only for GitHub.                                          |
 | managed repo  | A repo that the daemon checks                                                                                                     |
 
 ## Events and display

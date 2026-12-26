@@ -45,6 +45,7 @@ use crate::report::ReportInput;
 use crate::router::execute::{ExecuteContext, error_cell, event_routes, execute, new_start, run_start, stale_agents};
 use crate::router::retry::Retry;
 use crate::router::{self, Action, Facts, RouteStart, Routing};
+use crate::stream::{Streams, WatchedPr};
 use crate::submit::{self, Submit, SubmitTimes};
 use crate::view::View;
 use crate::workspaces::{Workspaces, workspaces_of};
@@ -97,6 +98,7 @@ pub struct Daemon {
     /// The last views and the start of their build, for all `follow` clients.
     views: Mutex<Option<(Instant, Views)>>,
     cables: Cables,
+    streams: Streams,
 }
 
 #[derive(Default)]
@@ -230,8 +232,15 @@ impl Memory {
 }
 
 impl Daemon {
-    /// The caller gives the pokes of `cables` to `forward_pokes`.
-    pub fn new(store: Store, forges: Forges, workspaces: Box<dyn Workspaces>, cables: Cables) -> Daemon {
+    /// The caller gives the pokes of `cables` to `forward_pokes`, and those of `streams` to
+    /// `forward_stream_pokes`.
+    pub fn new(
+        store: Store,
+        forges: Forges,
+        workspaces: Box<dyn Workspaces>,
+        cables: Cables,
+        streams: Streams,
+    ) -> Daemon {
         Daemon {
             dirs: store.dirs.clone(),
             memory: Mutex::new(Memory::new(store)),
@@ -257,6 +266,7 @@ impl Daemon {
             retry_timeout: Duration::from_secs(3600),
             views: Mutex::new(None),
             cables,
+            streams,
         }
     }
 
@@ -1348,9 +1358,9 @@ impl Daemon {
         let _ = std::fs::create_dir_all(&round);
         let cache = Arc::new(self.round_cache(repo, slug, work.as_ref(), round.clone()).await);
         let mut checks = tokio::task::JoinSet::new();
-        let mut target_count = 0;
+        let mut target_prs = Vec::new();
         if let Some(RoundWork { forge, targets, skip }) = work {
-            target_count = targets.len();
+            target_prs.extend(targets.iter().map(|target| (target.key.clone(), target.prs.clone())));
             for target in targets {
                 let (daemon, forge, skip, cache) = (self.clone(), forge.clone(), skip.clone(), cache.clone());
                 checks.spawn(async move { daemon.check(forge, target, skip, cache).await });
@@ -1378,26 +1388,51 @@ impl Daemon {
             Err(_) => 0,
         };
         memory.last_round.insert(slug.to_string(), now_seconds());
-        self.log(slug, "", &format!("round done: {target_count} target(s)"));
+        self.log(slug, "", &format!("round done: {} target(s)", target_prs.len()));
+        target_prs.retain(|(key, _)| memory.store.live_agent(key));
         drop(memory);
-        self.follow_cable(repo, slug, &cache).await;
+        let agent_prs = target_prs.into_iter().flat_map(|(_, prs)| prs).collect();
+        self.follow_prs(repo, slug, &cache, &agent_prs).await;
         end
     }
 }
 
 impl Daemon {
-    /// A failed summary keeps the subscriptions of the last round.
-    async fn follow_cable(&self, repo: &Path, slug: &str, cache: &PrCache) {
-        let (Ok(summary), Some(host)) = (cache.summary(), remote_host(repo)) else {
+    /// The realtime events of the PRs of the round. A failed summary keeps those of the last round.
+    /// `agent_prs` are the PRs with a live agent.
+    async fn follow_prs(&self, repo: &Path, slug: &str, cache: &PrCache, agent_prs: &HashSet<u64>) {
+        let Ok(summary) = cache.summary() else {
             return;
         };
-        self.cables.update(repo, &host, slug, summary).await;
+        let streamed = match summary {
+            Summary::Github(summary) => summary
+                .open_prs()
+                .map(|(number, url)| WatchedPr {
+                    url: url.to_string(),
+                    has_agent: agent_prs.contains(&number),
+                })
+                .collect(),
+            Summary::Gitlab(_) | Summary::Empty => Vec::new(),
+        };
+        self.streams.update(slug, streamed);
+        if let Some(host) = remote_host(repo) {
+            self.cables.update(repo, &host, slug, summary).await;
+        }
     }
 }
 
 async fn forward_pokes(daemon: Arc<Daemon>, mut slugs: tokio::sync::mpsc::UnboundedReceiver<String>) {
     while let Some(slug) = slugs.recv().await {
         daemon.lock().await.poke(&slug, &slug);
+    }
+}
+
+/// When the rate limit slows the rounds, an event waits for the next round of the interval.
+async fn forward_stream_pokes(daemon: Arc<Daemon>, mut slugs: tokio::sync::mpsc::UnboundedReceiver<String>) {
+    while let Some(slug) = slugs.recv().await {
+        if daemon.forges.github_throttle() == Throttle::None {
+            daemon.lock().await.poke(&slug, &slug);
+        }
     }
 }
 
@@ -1515,6 +1550,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
         }
     }
     daemon.cables.remove(&slug);
+    daemon.streams.remove(&slug);
     let mut memory = daemon.lock().await;
     memory.last_round.remove(&slug);
     memory.next_round.remove(&slug);
@@ -1622,8 +1658,11 @@ pub async fn main() -> i32 {
     let _ = std::fs::write(dirs.pid(), format!("{pid}\n"));
     store.log("", "", &format!("daemon start {pid}"));
     let (cables, pokes) = Cables::new(dirs.clone());
-    let daemon = Arc::new(Daemon::new(store, Forges::new(&dirs), workspaces_of(), cables));
+    let (streams, stream_pokes) = Streams::new(dirs.clone());
+    let forges = Forges::new(&dirs);
+    let daemon = Arc::new(Daemon::new(store, forges, workspaces_of(), cables, streams));
     tokio::spawn(forward_pokes(daemon.clone(), pokes));
+    tokio::spawn(forward_stream_pokes(daemon.clone(), stream_pokes));
     let submits = daemon.lock().await.store.submits();
     for (id, submit) in submits {
         daemon.start_submit(id, submit);
@@ -1634,6 +1673,7 @@ pub async fn main() -> i32 {
     tokio::spawn(crate::server::serve(daemon.clone(), listener));
     let end = run(&daemon).await;
     daemon.begin_stop();
+    daemon.streams.stop().await;
     let tasks: Vec<JoinHandle<()>> = daemon
         .lock()
         .await
@@ -1788,11 +1828,13 @@ mod tests {
         };
         let workspaces = crate::workspaces::FakeWorkspaces { dir: fake };
         let (cables, _) = Cables::new(dirs.clone());
+        let (streams, _) = Streams::new(dirs.clone());
         let daemon = Arc::new(Daemon::new(
             Store::new(dirs.clone()),
             Forges::with_fake(forge, &dirs),
             Box::new(workspaces),
             cables,
+            streams,
         ));
         let wake = Arc::new(Notify::new());
         let task = ManagedTask {
