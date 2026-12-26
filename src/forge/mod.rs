@@ -73,7 +73,7 @@
 //!   assigned, unassigned     the user joined or left the assignees      the first check of the PR
 //!                                                                       (it only saves them)
 //! Comments, reactions, and threads on a diff line also have path and line. The actor of a change
-//! is the author of the newest system note of that change, or empty.
+//! is the person of its newest system note (GitLab) or timeline event (GitHub), or empty.
 //!
 //! Pending items. An event that opens an item for the user has the item key in `item`. The
 //! `present` list of the state file has the item keys whose cause GitLab still shows. The daemon
@@ -96,8 +96,9 @@
 //!                                                         head
 //!
 //! A `mine` watch has its own state for each worktree, and a `theirs` watch for each PR.
-//! Exit codes: 0 check done, 1 error, 4 network error, 5 permanent error (HTTP 401 or 403, a
-//! GraphQL error, an unknown PR, unreadable comments, no glab authentication).
+//! Exit codes: 0 check done, 1 error, 4 network error or rate limit, 5 permanent error (no login, no
+//! access, an unknown PR, no supported forge, no `gh`; GitLab: also a GraphQL error and unreadable
+//! comments).
 
 pub mod ci;
 pub mod commands;
@@ -290,6 +291,17 @@ pub type LookupFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Option<
 
 pub type SummaryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Summary, ForgeError>> + Send + 'a>>;
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Retry {
+    Started(JobStatus),
+    /// The forge refuses a retry until the CI run of the job ends.
+    Busy,
+}
+
+pub type RetryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Retry, ForgeError>> + Send + 'a>>;
+
+pub type EndedFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<bool, ForgeError>> + Send + 'a>>;
+
 pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus, ForgeError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -341,7 +353,12 @@ pub trait Forge: Send + Sync {
 
     fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_>;
 
-    fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
+    fn retry_job(&self, repo: PathBuf, job_id: u64) -> RetryFuture<'_>;
+
+    /// The CI run of the job ended, so `retry_job` can start it. Only for a forge that gives `Busy`.
+    fn run_ended(&self, _repo: PathBuf, _job_id: u64) -> EndedFuture<'_> {
+        Box::pin(async { Ok(true) })
+    }
 
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
 

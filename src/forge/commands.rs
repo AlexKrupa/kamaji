@@ -1,24 +1,19 @@
-//! The GitLab commands of the agents: `pr show`, `pr fetch`, and `ci failed-logs`. They only
-//! read GitLab and need no daemon.
-//! Exit codes: 0 ok, 1 other error, 2 no open PR, 3 more than one open PR, 4 no glab or no
-//! permission, 5 network error.
+//! The commands of the agents: `pr show`, `pr fetch`, and `ci failed-logs`. They only read the forge
+//! and need no daemon.
+//! Exit codes: 0 ok, 1 other error, 2 no open PR, 3 more than one open PR, 4 no forge CLI or no
+//! permission, 5 network error or rate limit.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 
 use super::failure::{Failure, NETWORK, finish};
-use super::gitlab::lookup::{OpenPr, open_prs};
-use super::gitlab::{Call, api_json, api_pages, args, ci_status, failed_jobs_path, need_glab, project_ref_of};
-use super::{ForgeError, remote_name, uri_encode};
-use crate::glab;
+use super::kind::{ForgeKind, kind_of_repo, kind_of_url};
+use super::{NoForge, github, gitlab, remote_name};
 use crate::key::digits;
 use crate::local::{FETCH_TIMEOUT, FetchError, fetch, git, list_worktrees};
-use crate::parallel::{Task, parallel};
 
 const NO_PR: i32 = 2;
 const SEVERAL_PRS: i32 = 3;
@@ -37,146 +32,83 @@ pub async fn pr(args: Vec<String>) -> i32 {
 pub async fn ci(args: Vec<String>) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     finish(match args[..] {
-        ["failed-logs", id] if digits(id) => failed_logs(Path::new("."), id).await,
+        ["failed-logs", id] if digits(id) || is_commit(id) => failed_logs(Path::new("."), id).await,
         _ => Err(Failure::other("usage: kamaji ci failed-logs <id>")),
     })
 }
 
-fn call(repo: &Path, path: &str) -> Call {
-    Call {
-        dir: repo.to_path_buf(),
-        args: args(&[path]),
+pub(super) fn is_commit(id: &str) -> bool {
+    id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn no_forge(reason: String) -> Failure {
+    Failure::other(NoForge::Unsupported(reason).to_string())
+}
+
+async fn show(repo: &Path, target: &str) -> Result<String, Failure> {
+    // A URL can be of another project, and of another forge.
+    let kind = match target.starts_with("http://") || target.starts_with("https://") {
+        true => kind_of_url(target),
+        false => kind_of_repo(repo),
+    };
+    let pr = match kind.map_err(no_forge)? {
+        ForgeKind::Gitlab => gitlab::commands::show(repo, target).await?,
+        ForgeKind::Github => github::commands::show(repo, target).await?,
+    };
+    Ok(serde_json::to_string_pretty(&pr).expect("a PR serializes"))
+}
+
+/// The failed jobs as JSON, then the parts of the log of each job whose failure reason does not
+/// show the cause.
+async fn failed_logs(repo: &Path, id: &str) -> Result<String, Failure> {
+    match kind_of_repo(repo).map_err(no_forge)? {
+        ForgeKind::Gitlab if is_commit(id) => Err(Failure::other(format!("not a pipeline id: {id}"))),
+        ForgeKind::Gitlab => gitlab::commands::failed_logs(repo, id).await,
+        ForgeKind::Github => github::commands::failed_logs(repo, id).await,
     }
-}
-
-#[derive(Deserialize)]
-struct User {
-    username: String,
-}
-
-#[derive(Deserialize)]
-struct HeadPipeline {
-    status: String,
-}
-
-#[derive(Deserialize)]
-struct Mr {
-    iid: u64,
-    title: String,
-    source_branch: String,
-    target_branch: String,
-    web_url: String,
-    state: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    labels: Vec<String>,
-    author: Option<User>,
-    #[serde(default)]
-    assignees: Vec<User>,
-    head_pipeline: Option<HeadPipeline>,
-    description: Option<String>,
 }
 
 #[derive(Serialize)]
-struct ShownPr {
-    number: u64,
-    title: String,
-    project_path: String,
-    source_branch: String,
-    target_branch: String,
-    web_url: String,
-    state: String,
-    draft: bool,
-    labels: Vec<String>,
-    author: Option<String>,
-    assignees: Vec<String>,
-    ci_status: String,
-    description: String,
+pub(super) struct ShownPr {
+    pub number: u64,
+    pub title: String,
+    pub project_path: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub web_url: String,
+    /// `opened`, `merged`, or `closed`.
+    pub state: String,
+    pub draft: bool,
+    pub labels: Vec<String>,
+    pub author: Option<String>,
+    pub assignees: Vec<String>,
+    /// A `CiStatus`, or `none`.
+    pub ci_status: String,
+    pub description: String,
 }
 
-impl From<Mr> for ShownPr {
-    fn from(mr: Mr) -> ShownPr {
-        let link = LINK.captures(&mr.web_url);
-        ShownPr {
-            number: mr.iid,
-            title: mr.title,
-            project_path: link.map(|link| link[1].to_string()).unwrap_or_default(),
-            source_branch: mr.source_branch,
-            target_branch: mr.target_branch,
-            web_url: mr.web_url,
-            state: mr.state,
-            draft: mr.draft,
-            labels: mr.labels,
-            author: mr.author.map(|user| user.username),
-            assignees: mr.assignees.into_iter().map(|user| user.username).collect(),
-            ci_status: mr
-                .head_pipeline
-                .map_or("none", |head| ci_status(&head.status).as_str())
-                .to_string(),
-            description: mr.description.unwrap_or_default(),
-        }
-    }
+pub(super) struct BranchPr {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
 }
 
-static LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("^https?://[^/]+/(.+)/-/(merge_requests|pipelines|jobs)/([0-9]+)").expect("a valid regex")
-});
-
-/// A PR pipeline runs on a ref of the PR, not on its branch.
-static PR_REF: LazyLock<Regex> = LazyLock::new(|| Regex::new("^refs/merge-requests/([0-9]+)/").expect("a valid regex"));
-
-async fn show(repo: &Path, target: &str) -> Result<String, Failure> {
-    need_glab()?;
-    let (project, iid) = if let Some(link) = LINK.captures(target) {
-        let project = uri_encode(&link[1]);
-        let iid = match &link[2] {
-            "merge_requests" => link[3].to_string(),
-            kind => iid_of_run(repo, &project, kind, &link[3]).await?,
-        };
-        (project, iid)
-    } else if target.starts_with("http://") || target.starts_with("https://") {
-        return Err(Failure::other(format!(
-            "could not parse the MR, pipeline, or job URL: {target}"
-        )));
-    } else {
-        let project = project_ref_of(repo)?;
-        let number = target.strip_prefix('!').unwrap_or(target);
-        let iid = match digits(number) {
-            true => number.to_string(),
-            false => iid_of_branch(repo, &project, target).await?,
-        };
-        (project, iid)
+/// The number of the only open PR of `branch`.
+pub(super) fn only_pr(kind: ForgeKind, branch: &str, open: &[BranchPr]) -> Result<u64, Failure> {
+    let noun = match kind {
+        ForgeKind::Gitlab => "MR",
+        ForgeKind::Github => "PR",
     };
-    let mr: Mr = api_json(call(repo, &format!("projects/{project}/merge_requests/{iid}"))).await?;
-    Ok(serde_json::to_string_pretty(&ShownPr::from(mr)).expect("a PR serializes"))
-}
-
-/// `kind` is `pipelines` or `jobs`.
-async fn iid_of_run(repo: &Path, project: &str, kind: &str, id: &str) -> Result<String, Failure> {
-    #[derive(Deserialize)]
-    struct Run {
-        #[serde(rename = "ref")]
-        reference: String,
-    }
-    let run: Run = api_json(call(repo, &format!("projects/{project}/{kind}/{id}"))).await?;
-    match PR_REF.captures(&run.reference) {
-        Some(reference) => Ok(reference[1].to_string()),
-        None => iid_of_branch(repo, project, &run.reference).await,
-    }
-}
-
-async fn iid_of_branch(repo: &Path, project: &str, branch: &str) -> Result<String, Failure> {
-    let open: Vec<OpenPr> = open_prs(repo, project, branch).await?;
-    match &open[..] {
-        [] => Err(Failure::new(NO_PR, format!("no open MR for branch '{branch}'"))),
-        [pr] => Ok(pr.iid.to_string()),
+    match open {
+        [] => Err(Failure::new(NO_PR, format!("no open {noun} for branch '{branch}'"))),
+        [pr] => Ok(pr.number),
         prs => {
+            let prefix = kind.pr_prefix();
             let lines: String = prs
                 .iter()
-                .map(|pr| format!("\n  !{}: {} ({})", pr.iid, pr.title, pr.web_url))
+                .map(|pr| format!("\n  {prefix}{}: {} ({})", pr.number, pr.title, pr.url))
                 .collect();
-            let text = format!("more than one open MR for branch '{branch}':{lines}");
+            let text = format!("more than one open {noun} for branch '{branch}':{lines}");
             Err(Failure::new(SEVERAL_PRS, text))
         }
     }
@@ -233,130 +165,48 @@ fn checkout_of(repo: &Path, branch: &str) -> Result<Option<PathBuf>, Failure> {
     Ok(checkout.map(|worktree| worktree.path))
 }
 
-#[derive(Serialize, Deserialize)]
-struct Job {
-    id: u64,
-    name: String,
-    stage: Option<String>,
-    failure_reason: Option<String>,
-    allow_failure: Option<bool>,
-    web_url: Option<String>,
-    started_at: Option<String>,
-    finished_at: Option<String>,
-    duration: Option<f64>,
-}
-
-#[derive(Serialize)]
-struct FailedJob {
-    #[serde(flatten)]
-    job: Job,
-    verdict: &'static str,
-    action: &'static str,
-}
-
-impl From<Job> for FailedJob {
-    fn from(mut job: Job) -> FailedJob {
-        let (verdict, action) = verdict_of(job.failure_reason.as_deref());
-        job.duration.get_or_insert_default();
-        FailedJob { job, verdict, action }
-    }
-}
-
-impl FailedJob {
-    fn needs_trace(&self) -> bool {
-        matches!(self.verdict, "needs-analysis" | "unknown")
-    }
-}
-
-/// The verdict and the action.
-fn verdict_of(failure_reason: Option<&str>) -> (&'static str, &'static str) {
-    match failure_reason.unwrap_or_default() {
-        "script_failure" => ("needs-analysis", "analyze"),
-        "stuck_or_timeout_failure" => ("infra-stall", "retry"),
-        "runner_system_failure" | "scheduler_failure" | "archived_failure" => ("infra", "retry"),
-        "job_execution_timeout" => ("hit-timeout", "retry-or-raise-limit"),
-        "api_failure" => ("api-hiccup", "retry"),
-        "missing_dependency_failure" => ("upstream-failed", "fix-upstream"),
-        _ => ("unknown", "analyze"),
-    }
-}
-
-/// The failed jobs as JSON, then the parts of the trace of each job whose failure reason does not
-/// show the cause.
-async fn failed_logs(repo: &Path, pipeline: &str) -> Result<String, Failure> {
-    need_glab()?;
-    let project = project_ref_of(repo)?;
-    let jobs = failed_jobs(repo, &project, pipeline).await?;
-    let jobs: Vec<FailedJob> = jobs.into_iter().map(FailedJob::from).collect();
-    let unclear: Vec<&FailedJob> = jobs.iter().filter(|job| job.needs_trace()).collect();
-    let traces = unclear
-        .iter()
-        .map(|job| {
-            let (repo, project, id) = (repo.to_path_buf(), project.clone(), job.job.id);
-            Box::pin(async move { save_trace(&repo, &project, id).await }) as Task<Trace>
-        })
-        .collect();
-    let mut text = serde_json::to_string_pretty(&jobs).expect("the jobs serialize");
-    for (job, trace) in unclear.iter().zip(parallel(traces).await) {
-        text += &format!("\n\n== job {} {} ==\n", job.job.id, job.job.name);
-        // A missing trace must not hide the other jobs.
-        text += &match trace {
-            Ok((path, trace)) => format!("== trace: {} ==\n\n{}", path.display(), signals(&trace)),
-            Err(message) => format!("(no trace: {message})"),
-        };
-    }
-    Ok(text)
-}
-
-/// Network errors of GitLab are often short.
-async fn failed_jobs(repo: &Path, project: &str, pipeline: &str) -> Result<Vec<Job>, ForgeError> {
-    let path = failed_jobs_path(project, pipeline);
-    for _ in 0..2 {
-        match api_pages(call(repo, &path)).await {
-            Err(ForgeError::Network(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
-            result => return result,
-        }
-    }
-    api_pages(call(repo, &path)).await
-}
-
-/// The file and the text of a trace, or the error text.
-type Trace = Result<(PathBuf, String), String>;
-
-/// Saves the trace to a file, so that an agent can read more than the signals.
-async fn save_trace(repo: &Path, project: &str, job: u64) -> Trace {
-    let output = glab::api(repo, &args(&[&format!("projects/{project}/jobs/{job}/trace")]))
-        .await
-        .map_err(|error| error.to_string())?;
-    let trace = String::from_utf8_lossy(&output).trim_end_matches('\n').to_string();
-    if trace.is_empty() {
-        return Err("it is empty".to_string());
-    }
-    let is_error = serde_json::from_str::<Value>(&trace).is_ok_and(|json| json.get("message").is_some());
-    if is_error || (trace.len() == 3 && digits(&trace)) {
-        return Err(trace);
-    }
-    let path = std::env::temp_dir().join(format!("gl-trace-{job}.log"));
-    std::fs::write(&path, &trace).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok((path, trace))
-}
-
 static HOT_LINE: LazyLock<Regex> = LazyLock::new(|| {
     let words = "error|fail(ed|ure)?|exception|fatal|panic|traceback|killed|exited with code [^0]";
-    Regex::new(&format!(r"(?i)(^|\s)({words})")).expect("a valid regex")
+    Regex::new(&format!(r"(?i)(^|\s|##\[)({words})")).expect("a valid regex")
 });
-
-/// GitLab writes `$ ` before each command, often after a terminal color code.
-static STEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\x1b\[[0-9;]*[A-Za-z])*\s*\$ ").expect("a valid regex"));
 
 static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("a valid regex"));
 
 const TAIL_LINES: usize = 200;
 const HOT_LINES: usize = 60;
 
+/// The file and the text of a log, or the error text.
+pub(super) type SavedLog = Result<(PathBuf, String), String>;
+
+/// Saves the log to a file, so that an agent can read more than the signals.
+pub(super) fn save_log(name: &str, log: String) -> SavedLog {
+    if log.is_empty() {
+        return Err("it is empty".to_string());
+    }
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, &log).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok((path, log))
+}
+
+/// How a forge marks the start of a command in a log.
+pub(super) struct CommandMark {
+    pub pattern: &'static LazyLock<Regex>,
+    pub shown: &'static str,
+}
+
+/// The part of a log with the title `title`. `noun` is the word of the forge for a log. A missing log
+/// must not hide the others.
+pub(super) fn shown_log(title: &str, noun: &str, saved: SavedLog, mark: &CommandMark) -> String {
+    let text = match saved {
+        Ok((path, log)) => format!("== {noun}: {} ==\n\n{}", path.display(), signals(&log, mark)),
+        Err(message) => format!("(no {noun}: {message})"),
+    };
+    format!("\n\n== {title} ==\n{text}")
+}
+
 /// The line numbers are for a look at the saved file.
-fn signals(trace: &str) -> String {
-    let lines: Vec<&str> = trace.split('\n').collect();
+fn signals(log: &str, mark: &CommandMark) -> String {
+    let lines: Vec<&str> = log.split('\n').collect();
     let matches = |pattern: &Regex| -> Vec<String> {
         let numbered = lines.iter().enumerate();
         numbered
@@ -369,15 +219,16 @@ fn signals(trace: &str) -> String {
         false => lines.join("\n"),
     };
     let hot = matches(&HOT_LINE);
-    let steps: Vec<String> = matches(&STEP)
+    let steps: Vec<String> = matches(mark.pattern)
         .iter()
         .map(|line| COLOR.replace_all(line, "").into_owned())
         .collect();
     format!(
         "== tail (last {TAIL_LINES}) ==\n{}\n\n== hot lines (line:match, last {HOT_LINES}) ==\n{}\n\n\
-         == step boundaries ($ cmd) ==\n{}",
+         == step boundaries ({}) ==\n{}",
         lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
         section(&hot[hot.len().saturating_sub(HOT_LINES)..]),
+        mark.shown,
         section(&steps),
     )
 }

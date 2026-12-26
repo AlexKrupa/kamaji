@@ -204,8 +204,8 @@ impl JobFailure {
         }
     }
 
-    /// The job did not end because of a person or a newer run.
-    fn is_failure(&self) -> bool {
+    /// False also for an unknown reason.
+    pub fn is_failure(&self) -> bool {
         match self.class {
             FailureClass::Runner | FailureClass::Timeout | FailureClass::Script => true,
             FailureClass::Canceled | FailureClass::Unknown => false,

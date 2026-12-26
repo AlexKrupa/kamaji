@@ -246,9 +246,20 @@ impl Gh {
         result
     }
 
+    /// `gh` prints no log with escape sequences without the flag, and an old `gh` does not know it.
+    pub async fn get_log(&self, path: &str) -> Result<Vec<u8>, ApiError> {
+        let args = [path, "--allow-escape-sequences"];
+        Ok(self.call(Resource::Rest, path, &args, "").await?.body)
+    }
+
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
         let body = self.call(Resource::Rest, path, &[path], "").await?.body;
         serde_json::from_slice(&body).map_err(|error| ApiError::Other(format!("{path}: unexpected JSON: {error}")))
+    }
+
+    pub async fn post(&self, path: &str) -> Result<(), ApiError> {
+        let args = [path, "--method", "POST"];
+        self.call(Resource::Rest, path, &args, "").await.map(|_| ())
     }
 
     /// Of the GraphQL points, which the forge rounds use.

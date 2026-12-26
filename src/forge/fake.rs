@@ -30,8 +30,8 @@ use std::sync::Arc;
 use super::event::Event;
 use super::kind::ForgeKind;
 use super::{
-    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, Summary, SummaryArgs,
-    SummaryFuture,
+    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, Retry, RetryFuture,
+    Summary, SummaryArgs, SummaryFuture,
 };
 use crate::key::watch_key;
 
@@ -180,10 +180,10 @@ impl Forge for FakeForge {
         })
     }
 
-    fn retry_job(&self, _repo: PathBuf, job_id: u64) -> JobFuture<'_> {
+    fn retry_job(&self, _repo: PathBuf, job_id: u64) -> RetryFuture<'_> {
         Box::pin(async move {
             self.log(&format!("retry {job_id}"));
-            self.job_of(&format!("retry-{job_id}.json"))
+            self.job_of(&format!("retry-{job_id}.json")).map(Retry::Started)
         })
     }
 

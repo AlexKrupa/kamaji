@@ -1,12 +1,12 @@
 //! `kamaji job retry`, which needs no daemon, and the wait for a retried job.
 //! Exit codes: 0 the new job finished with any status, 1 other error, 4 no forge CLI or no
-//! permission, 5 network error of the retry call, 6 timeout.
+//! permission, 5 network error or rate limit of the retry call, 6 timeout.
 
 use std::path::Path;
 use std::time::Duration;
 
 use crate::forge::failure::{Failure, NO_ACCESS, finish};
-use crate::forge::{Forge, ForgeError, Forges, JobState, JobStatus, NoForge, remote_host};
+use crate::forge::{Forge, ForgeError, Forges, JobState, JobStatus, NoForge, Retry, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::digits;
 use crate::paths::StateDirs;
@@ -55,7 +55,7 @@ fn retry_args(args: &[String]) -> Option<(u64, Wait)> {
     Some((job_id?, times))
 }
 
-async fn retry(job_id: u64, times: Wait) -> Result<String, Failure> {
+async fn retry(job_id: u64, mut times: Wait) -> Result<String, Failure> {
     let repo = std::env::current_dir().map_err(|error| Failure::other(format!("the current folder: {error}")))?;
     let forge = Forges::new(&StateDirs::from_env())
         .of(&repo)
@@ -65,13 +65,18 @@ async fn retry(job_id: u64, times: Wait) -> Result<String, Failure> {
             }
             NoForge::NoCli(_) => Failure::new(NO_ACCESS, error.to_string()),
         })?;
-    let new = forge
-        .retry_job(repo.clone(), job_id)
-        .await
-        .map_err(|error| failure(&format!("retry of job {job_id}"), error))?;
     let timeout_seconds = times.timeout.as_secs();
     let context = CommandWait {
         host: remote_host(&repo),
+    };
+    let new = match start(&*forge, &repo, job_id, &mut times, &context).await {
+        PollEnd::Done(new) => new,
+        PollEnd::Timeout => {
+            let text = format!("the CI run of job {job_id} did not end in {timeout_seconds} seconds");
+            return Err(Failure::new(TIMEOUT, text));
+        }
+        PollEnd::Failed(error) => return Err(failure(&format!("retry of job {job_id}"), error)),
+        PollEnd::Stopped => unreachable!("the command never stops the wait"),
     };
     match wait(&*forge, &repo, &new, times, &context).await {
         WaitEnd::Finished(job) => {
@@ -142,8 +147,15 @@ pub(crate) trait WaitContext {
 
 pub(crate) struct Wait {
     pub interval: Duration,
-    /// Sleep time and network outages do not count.
+    /// The time that is left. Sleep time and network outages do not count.
     pub timeout: Duration,
+}
+
+pub(crate) enum PollEnd<T> {
+    Done(T),
+    Timeout,
+    Failed(ForgeError),
+    Stopped,
 }
 
 #[derive(Debug, PartialEq)]
@@ -155,63 +167,113 @@ pub(crate) enum WaitEnd {
     Stopped,
 }
 
+impl Wait {
+    /// Makes the `call` after each interval, until `pick` gives a value of its answer.
+    async fn poll<A, T, F: Future<Output = Result<A, ForgeError>>>(
+        &mut self,
+        context: &impl WaitContext,
+        call: impl Fn() -> F,
+        mut pick: impl FnMut(A) -> Option<T>,
+    ) -> PollEnd<T> {
+        loop {
+            let end = elapse(
+                self.interval,
+                INTERVAL_STEP,
+                || context.now(),
+                |step| async move {
+                    let awake = context.sleep(step).await;
+                    (context.stopping(), awake)
+                },
+            )
+            .await;
+            if context.stopping() {
+                return PollEnd::Stopped;
+            }
+            let mut counted = self.interval;
+            if end == IntervalEnd::Asleep {
+                if !context.wait_network().await {
+                    return PollEnd::Stopped;
+                }
+                counted = Duration::ZERO;
+            }
+            let polled = loop {
+                match call().await {
+                    // The text of an outage error can be unknown to the forge code.
+                    Err(ForgeError::Network(_) | ForgeError::Other(_)) if !context.online().await => {
+                        if !context.wait_network().await {
+                            return PollEnd::Stopped;
+                        }
+                        counted = Duration::ZERO;
+                    }
+                    polled => break polled,
+                }
+            };
+            match polled {
+                Ok(answer) => {
+                    if let Some(value) = pick(answer) {
+                        return PollEnd::Done(value);
+                    }
+                }
+                // The network is up, as for HTTP 502.
+                Err(ForgeError::Network(_) | ForgeError::RateLimited { .. }) => {}
+                Err(error @ (ForgeError::Permanent(_) | ForgeError::Other(_))) => return PollEnd::Failed(error),
+            }
+            self.timeout = self.timeout.saturating_sub(counted);
+            if self.timeout.is_zero() {
+                return PollEnd::Timeout;
+            }
+        }
+    }
+}
+
+/// Starts the job again, after the end of its CI run if the forge needs that. The wait for the new
+/// job has the time that is left.
+pub(crate) async fn start(
+    forge: &dyn Forge,
+    repo: &Path,
+    job_id: u64,
+    times: &mut Wait,
+    context: &impl WaitContext,
+) -> PollEnd<JobStatus> {
+    loop {
+        // After an error, the forge can have started the job: a second call would start it again.
+        match forge.retry_job(repo.to_path_buf(), job_id).await {
+            Ok(Retry::Started(new)) => return PollEnd::Done(new),
+            Ok(Retry::Busy) => {}
+            Err(error) => return PollEnd::Failed(error),
+        }
+        let ended = || forge.run_ended(repo.to_path_buf(), job_id);
+        match times.poll(context, ended, |ended| ended.then_some(())).await {
+            PollEnd::Done(()) => {}
+            PollEnd::Timeout => return PollEnd::Timeout,
+            PollEnd::Failed(error) => return PollEnd::Failed(error),
+            PollEnd::Stopped => return PollEnd::Stopped,
+        }
+    }
+}
+
 pub(crate) async fn wait(
     forge: &dyn Forge,
     repo: &Path,
     job: &JobStatus,
-    times: Wait,
+    mut times: Wait,
     context: &impl WaitContext,
 ) -> WaitEnd {
     let mut last = job.status;
-    let mut waited = Duration::ZERO;
-    loop {
-        let end = elapse(
-            times.interval,
-            INTERVAL_STEP,
-            || context.now(),
-            |step| async move {
-                let awake = context.sleep(step).await;
-                (context.stopping(), awake)
-            },
-        )
-        .await;
-        if context.stopping() {
-            return WaitEnd::Stopped;
+    let ended = |job: JobStatus| match job.status {
+        JobState::Passed | JobState::Failed | JobState::Canceled | JobState::Skipped => Some(job),
+        JobState::Pending | JobState::Running => {
+            last = job.status;
+            None
         }
-        let mut counted = times.interval;
-        if end == IntervalEnd::Asleep {
-            if !context.wait_network().await {
-                return WaitEnd::Stopped;
-            }
-            counted = Duration::ZERO;
-        }
-        let polled = loop {
-            match forge.job(repo.to_path_buf(), job.id).await {
-                // The text of an outage error can be unknown to the forge code.
-                Err(ForgeError::Network(_) | ForgeError::Other(_)) if !context.online().await => {
-                    if !context.wait_network().await {
-                        return WaitEnd::Stopped;
-                    }
-                    counted = Duration::ZERO;
-                }
-                polled => break polled,
-            }
-        };
-        match polled {
-            Ok(status) => match status.status {
-                JobState::Passed | JobState::Failed | JobState::Canceled | JobState::Skipped => {
-                    return WaitEnd::Finished(status);
-                }
-                JobState::Pending | JobState::Running => last = status.status,
-            },
-            // The network is up, as for HTTP 502.
-            Err(ForgeError::Network(_) | ForgeError::RateLimited { .. }) => {}
-            Err(error @ (ForgeError::Permanent(_) | ForgeError::Other(_))) => return WaitEnd::Failed(error),
-        }
-        waited += counted;
-        if waited >= times.timeout {
-            return WaitEnd::Timeout(last);
-        }
+    };
+    let status = || forge.job(repo.to_path_buf(), job.id);
+    let end = times.poll(context, status, ended).await;
+    match end {
+        PollEnd::Done(job) => WaitEnd::Finished(job),
+        PollEnd::Timeout => WaitEnd::Timeout(last),
+        PollEnd::Failed(error) => WaitEnd::Failed(error),
+        PollEnd::Stopped => WaitEnd::Stopped,
     }
 }
 

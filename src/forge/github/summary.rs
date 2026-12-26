@@ -314,6 +314,12 @@ async fn fetch_other_pages(gh: &Gh, project: &Project, commit: &mut Commit) -> R
     Ok(())
 }
 
+pub(super) async fn fetch_commit(gh: &Gh, project: &Project, oid: &str) -> Result<Commit, ForgeError> {
+    let mut commit = commit_page(gh, project, oid, [&None, &None]).await?;
+    fetch_other_pages(gh, project, &mut commit).await?;
+    Ok(commit)
+}
+
 /// `jobs` are node ids of check runs.
 pub(super) async fn fetch_failures(gh: &Gh, jobs: &[String]) -> Result<Failures, ForgeError> {
     #[derive(Deserialize)]

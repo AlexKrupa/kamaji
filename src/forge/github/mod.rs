@@ -1,6 +1,8 @@
 //! The forge of GitHub repos: its answers and the map to the neutral types.
 
 mod ci;
+pub(super) mod commands;
+mod jobs;
 mod prs;
 mod summary;
 
@@ -14,8 +16,8 @@ pub use self::summary::Summary;
 use super::event::Event;
 use super::kind::{ForgeKind, project_of_repo};
 use super::{
-    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, LookupFuture, PrCache, SummaryArgs, SummaryFuture,
-    check_place, uri_encode,
+    CheckArgs, CheckFuture, EndedFuture, Forge, ForgeError, JobFuture, LookupFuture, PrCache, RetryFuture, SummaryArgs,
+    SummaryFuture, check_place, uri_encode,
 };
 use crate::core::role::Role;
 use crate::gh::{ApiError, Gh, Throttle};
@@ -163,6 +165,8 @@ impl Github {
 #[derive(Deserialize)]
 struct OpenPr {
     number: u64,
+    title: String,
+    html_url: String,
 }
 
 /// The PRs of a fork can have the same branch name, so the call has the owner of the branch.
@@ -195,12 +199,16 @@ impl Forge for Github {
         Box::pin(async move { lookup_pr(&self.gh, &repo, &branch).await })
     }
 
-    fn retry_job(&self, _repo: PathBuf, _job_id: u64) -> JobFuture<'_> {
-        Box::pin(async { Err(ForgeError::Other("no retry for GitHub".to_string())) })
+    fn retry_job(&self, repo: PathBuf, job_id: u64) -> RetryFuture<'_> {
+        Box::pin(async move { jobs::retry(&self.gh, &Project::of_repo(&repo)?, job_id).await })
     }
 
-    fn job(&self, _repo: PathBuf, _job_id: u64) -> JobFuture<'_> {
-        Box::pin(async { Err(ForgeError::Other("no job status for GitHub".to_string())) })
+    fn run_ended(&self, repo: PathBuf, job_id: u64) -> EndedFuture<'_> {
+        Box::pin(async move { jobs::run_ended(&self.gh, &Project::of_repo(&repo)?, job_id).await })
+    }
+
+    fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
+        Box::pin(async move { jobs::job_status(&self.gh, &Project::of_repo(&repo)?, job_id).await })
     }
 
     fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {

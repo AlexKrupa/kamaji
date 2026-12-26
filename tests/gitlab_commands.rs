@@ -3,11 +3,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use support::{PIPELINES, Run, TestEnv, URL, executable};
-
-fn kamaji(env: &TestEnv, args: &[&str]) -> Run {
-    Run::of(env.command().env("TMPDIR", &env.dir).args(args).output().unwrap())
-}
+use support::{PIPELINES, Run, TestEnv, URL, executable, kamaji};
 
 const JOBS: &str = "https://gitlab.example.com/group/sub/app/-/jobs";
 
@@ -80,11 +76,12 @@ fn pr_show_takes_a_number_and_a_branch() {
 
     let number = kamaji(&env, &["pr", "show", "5"]);
     let reference = kamaji(&env, &["pr", "show", "!5"]);
+    let hash = kamaji(&env, &["pr", "show", "#5"]);
     let branch = kamaji(&env, &["pr", "show", "ABC-1/foo"]);
 
     assert_eq!(
-        (number_of(&number), number_of(&reference), number_of(&branch)),
-        (5.into(), 5.into(), 5.into())
+        [&number, &reference, &hash, &branch].map(number_of),
+        [5, 5, 5, 5].map(Value::from)
     );
     assert!(
         env.calls().contains("source_branch=ABC-1%2Ffoo&state=opened"),

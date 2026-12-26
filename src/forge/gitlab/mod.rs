@@ -1,5 +1,6 @@
 //! The forge of GitLab repos: its answers, its caches, and the map to the neutral types.
 
+pub(super) mod commands;
 pub mod hub;
 pub mod lookup;
 pub mod prs;
@@ -15,8 +16,8 @@ use super::ci::{CiStatus, FailureClass};
 use super::event::{Event, FailedJob};
 use super::kind::ForgeKind;
 use super::{
-    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobState, JobStatus, LookupFuture, PrCache, SummaryArgs,
-    SummaryFuture, check_place, on_path, project_of_url, remote_url, uri_encode,
+    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobState, JobStatus, LookupFuture, PrCache, Retry,
+    RetryFuture, SummaryArgs, SummaryFuture, check_place, on_path, project_of_url, remote_url, uri_encode,
 };
 use crate::glab;
 use crate::interval::is_network_error;
@@ -141,8 +142,11 @@ impl Forge for Gitlab {
         Box::pin(async move { lookup::lookup_pr(&repo, &branch).await })
     }
 
-    fn retry_job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
-        Box::pin(gitlab_job(repo, job_id, "/retry", &["--method", "POST"]))
+    fn retry_job(&self, repo: PathBuf, job_id: u64) -> RetryFuture<'_> {
+        Box::pin(async move {
+            let new = gitlab_job(repo, job_id, "/retry", &["--method", "POST"]).await?;
+            Ok(Retry::Started(new))
+        })
     }
 
     fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {

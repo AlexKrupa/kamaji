@@ -9,7 +9,7 @@ use crate::core::worktrees::Target;
 use crate::daemon::Daemon;
 use crate::forge::event::{Event, EventKind, FailedJob};
 use crate::forge::{JobState, remote_host};
-use crate::job::{Wait, WaitContext, WaitEnd, wait};
+use crate::job::{PollEnd, Wait, WaitContext, WaitEnd, start, wait};
 use crate::platform::{now_seconds, online};
 use crate::report::{Add, AddSection, ReportInput};
 
@@ -45,9 +45,26 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             let text = format!("{branch}: job {name} failed 3 times (runner failure), stopped");
             return add_row(&daemon, &target, text, &url).await;
         }
-        let new = match forge.retry_job(target.repo.clone(), job.id).await {
-            Ok(new) => new,
-            Err(error) => {
+        let context = DaemonWait {
+            daemon: &daemon,
+            repo: &target.repo,
+            host: remote_host(&target.repo),
+        };
+        let mut times = Wait {
+            interval: daemon.retry_interval,
+            timeout: daemon.retry_timeout,
+        };
+        let new = match start(&*forge, &target.repo, job.id, &mut times, &context).await {
+            PollEnd::Done(new) => new,
+            PollEnd::Timeout => {
+                let text = format!("{branch}: the CI run of job {name} did not end in 1 hour");
+                return add_row(&daemon, &target, text, &url).await;
+            }
+            PollEnd::Stopped => {
+                let text = format!("{branch}: job {name}: kamaji stopped before the retry");
+                return add_row(&daemon, &target, text, &url).await;
+            }
+            PollEnd::Failed(error) => {
                 return add_row(
                     &daemon,
                     &target,
@@ -64,15 +81,6 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             .set_retry_count(&target.slug, &count_key, count + 1);
         let text = format!("{branch}: job {name} retried (runner failure), {} of 2", count + 1);
         add_row(&daemon, &target, text, &url).await;
-        let context = DaemonWait {
-            daemon: &daemon,
-            repo: &target.repo,
-            host: remote_host(&target.repo),
-        };
-        let times = Wait {
-            interval: daemon.retry_interval,
-            timeout: daemon.retry_timeout,
-        };
         let status = match wait(&*forge, &target.repo, &new, times, &context).await {
             WaitEnd::Finished(status) => status,
             WaitEnd::Timeout(_) => {
