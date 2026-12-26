@@ -34,8 +34,8 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
     let count_key = format!("{ci}:{name}");
     let forge = match daemon.forges.of(&target.repo) {
         Ok(forge) => forge,
-        Err(reason) => {
-            let text = format!("{branch}: job {name}: no supported forge ({reason})");
+        Err(error) => {
+            let text = format!("{branch}: job {name}: {error}");
             return add_row(&daemon, &target, text, &url).await;
         }
     };

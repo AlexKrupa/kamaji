@@ -1,0 +1,414 @@
+{
+ "Base": {
+  "number": 23718,
+  "title": "Add foo",
+  "url": "https://github.com/me/app/pull/23718",
+  "state": "OPEN",
+  "isDraft": false,
+  "body": "Text of the comment",
+  "updatedAt": "2026-12-24T04:02:09Z",
+  "totalCommentsCount": 6,
+  "assignees": {
+   "nodes": [
+    {
+     "login": "anna"
+    }
+   ]
+  },
+  "labels": {
+   "nodes": [
+    {
+     "name": "internal"
+    }
+   ]
+  },
+  "headRefName": "feat/foo",
+  "headRefOid": "a9184b494686ed16e0fd4c6552e78b071aa54b36",
+  "baseRefName": "main",
+  "baseRefOid": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
+  "mergeable": "MERGEABLE",
+  "mergedBy": null,
+  "latestOpinionatedReviews": {
+   "nodes": [
+    {
+     "state": "APPROVED",
+     "author": {
+      "login": "bob"
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "totalCount": 4
+  },
+  "reviewThreads": {
+   "nodes": [
+    {
+     "id": "PRRT_kwDOKbIFZc7Fp3a5",
+     "isResolved": true
+    },
+    {
+     "id": "PRRT_kwDOKbIFZc7HLUtK",
+     "isResolved": true
+    }
+   ]
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "CLEAN"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": null,
+   "rules": {
+    "nodes": [
+     {
+      "parameters": {}
+     },
+     {
+      "parameters": {
+       "requiredStatusChecks": [
+        {
+         "context": "all required jobs passed"
+        }
+       ]
+      }
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     }
+    ]
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "a9184b494686ed16e0fd4c6552e78b071aa54b36",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "workflowRun": {
+          "databaseId": 51505520172,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51505520172",
+          "workflow": {
+           "databaseId": 82881044,
+           "name": "CI"
+          }
+         }
+        },
+        {
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "workflowRun": null
+        }
+       ]
+      },
+      "statusCheckRollup": {
+       "contexts": {
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": null
+        },
+        "nodes": [
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOKbIFZc8AAAAlD4TeJw",
+          "databaseId": 159174155815,
+          "name": "plan / plan",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51505520172/job/159174155815",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51505520172
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOKbIFZc8AAAAlD4To1w",
+          "databaseId": 159174158551,
+          "name": "check / cargo lockfile changes",
+          "status": "COMPLETED",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51505520172/job/159174158551",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51505520172
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOKbIFZc8AAAAlD4q6PA",
+          "databaseId": 159174539836,
+          "name": "check / crates / cargo-vet in .",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51505520172/job/159174539836",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51505520172
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOKbIFZc8AAAAlECqVcQ",
+          "databaseId": 159185016177,
+          "name": "all required jobs passed",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51505520172/job/159185016177",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51505520172
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": [
+    {
+     "editor": {
+      "login": "anna"
+     }
+    }
+   ]
+  },
+  "reactions": {
+   "nodes": []
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "fullDatabaseId": "7636431268",
+     "url": "https://github.com/me/app/pull/23718#issuecomment-7636431268",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-11T22:07:23Z",
+     "publishedAt": "2026-12-11T22:07:23Z",
+     "author": {
+      "login": "carol"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "7636600907",
+     "url": "https://github.com/me/app/pull/23718#issuecomment-7636600907",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-11T22:13:30Z",
+     "publishedAt": "2026-12-11T22:13:30Z",
+     "author": {
+      "login": "anna"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-21T19:24:10Z",
+     "fullDatabaseId": "6447033953",
+     "url": "https://github.com/me/app/pull/23718#pullrequestreview-6447033953",
+     "body": "",
+     "createdAt": "2026-12-21T19:24:10Z",
+     "publishedAt": "2026-12-21T19:24:10Z",
+     "author": {
+      "login": "dave"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-21T21:31:19Z",
+     "fullDatabaseId": "6448968639",
+     "url": "https://github.com/me/app/pull/23718#pullrequestreview-6448968639",
+     "body": "",
+     "createdAt": "2026-12-21T21:31:19Z",
+     "publishedAt": "2026-12-21T21:31:19Z",
+     "author": {
+      "login": "anna"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "state": "APPROVED",
+     "submittedAt": "2026-12-22T16:20:42Z",
+     "fullDatabaseId": "6463896701",
+     "url": "https://github.com/me/app/pull/23718#pullrequestreview-6463896701",
+     "body": "",
+     "createdAt": "2026-12-22T16:20:42Z",
+     "publishedAt": "2026-12-22T16:20:42Z",
+     "author": {
+      "login": "bob"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "id": "PRRT_kwDOKbIFZc7Fp3a5",
+     "isResolved": true,
+     "path": "src/foo.rs",
+     "line": 1,
+     "originalLine": 1,
+     "resolvedBy": {
+      "login": "anna"
+     },
+     "comments": {
+      "pageInfo": {
+       "hasPreviousPage": false,
+       "startCursor": null
+      },
+      "nodes": [
+       {
+        "state": "SUBMITTED",
+        "fullDatabaseId": "4964749537",
+        "url": "https://github.com/me/app/pull/23718#discussion_r4964749537",
+        "body": "Text of the comment",
+        "createdAt": "2026-12-17T15:40:21Z",
+        "publishedAt": "2026-12-17T15:40:21Z",
+        "author": {
+         "login": "anna"
+        },
+        "reactions": {
+         "nodes": []
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "PRRT_kwDOKbIFZc7HLUtK",
+     "isResolved": true,
+     "path": "src/foo.rs",
+     "line": 20,
+     "originalLine": 20,
+     "resolvedBy": {
+      "login": "anna"
+     },
+     "comments": {
+      "pageInfo": {
+       "hasPreviousPage": false,
+       "startCursor": null
+      },
+      "nodes": [
+       {
+        "state": "SUBMITTED",
+        "fullDatabaseId": "5006645072",
+        "url": "https://github.com/me/app/pull/23718#discussion_r5006645072",
+        "body": "Text of the comment",
+        "createdAt": "2026-12-21T19:24:10Z",
+        "publishedAt": "2026-12-21T19:24:10Z",
+        "author": {
+         "login": "dave"
+        },
+        "reactions": {
+         "nodes": [
+          {
+           "content": "THUMBS_DOWN",
+           "user": {
+            "login": "anna"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "state": "SUBMITTED",
+        "fullDatabaseId": "5008230646",
+        "url": "https://github.com/me/app/pull/23718#discussion_r5008230646",
+        "body": "Text of the comment",
+        "createdAt": "2026-12-21T21:31:19Z",
+        "publishedAt": "2026-12-21T21:31:19Z",
+        "author": {
+         "login": "anna"
+        },
+        "reactions": {
+         "nodes": []
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "LabeledEvent",
+     "actor": {
+      "login": "anna"
+     }
+    },
+    {
+     "__typename": "ReadyForReviewEvent",
+     "actor": {
+      "login": "anna"
+     }
+    }
+   ]
+  }
+ }
+}

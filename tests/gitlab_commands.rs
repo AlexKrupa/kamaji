@@ -545,7 +545,7 @@ fn job_retry_needs_a_supported_forge_and_its_cli() {
     );
     env.git(
         &env.repo,
-        &["remote", "set-url", "origin", "https://github.com/me/app.git"],
+        &["remote", "set-url", "origin", "https://github.example.com/me/app.git"],
     );
     let no_forge = retry_job(&env, &[]);
 
@@ -554,7 +554,7 @@ fn job_retry_needs_a_supported_forge_and_its_cli() {
         (4, "kamaji: retry of job 11: glab not installed")
     );
     assert_eq!(no_forge.code, 1);
-    assert!(no_forge.err.contains("(github.com)"), "{}", no_forge.err);
+    assert!(no_forge.err.contains("(github.example.com)"), "{}", no_forge.err);
     assert_eq!(env.calls(), "");
 }
 

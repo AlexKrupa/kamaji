@@ -26,7 +26,9 @@ impl From<ForgeError> for Failure {
     fn from(error: ForgeError) -> Failure {
         match error {
             ForgeError::Permanent(message) => Failure::new(NO_ACCESS, message),
-            ForgeError::Network(message) => Failure::new(NETWORK, message),
+            ForgeError::Network(message) | ForgeError::RateLimited { text: message, .. } => {
+                Failure::new(NETWORK, message)
+            }
             ForgeError::Other(message) => Failure::other(message),
         }
     }

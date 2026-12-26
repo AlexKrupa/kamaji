@@ -232,7 +232,9 @@ impl CheckContext {
     fn summary(&self) -> Result<&Summary, ForgeError> {
         match self.cache.summary()? {
             super::Summary::Gitlab(summary) => Ok(summary),
-            super::Summary::Empty => Err(ForgeError::Other("the round has no summary".to_string())),
+            super::Summary::Github(_) | super::Summary::Empty => {
+                Err(ForgeError::Other("the round has no summary".to_string()))
+            }
         }
     }
 

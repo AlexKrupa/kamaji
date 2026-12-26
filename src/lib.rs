@@ -4,6 +4,7 @@ pub mod config;
 mod core;
 pub mod daemon;
 pub mod forge;
+mod gh;
 mod glab;
 mod interval;
 pub mod job;

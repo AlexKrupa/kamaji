@@ -7,7 +7,8 @@ use crate::forge::ForgeError;
 use crate::forge::ci::{CiId, CiStatus};
 use crate::forge::event::Event;
 use crate::forge::prs::{
-    NormCi, NormComment, NormPr, NormReaction, Position, ResolvedThread, Unaddressed, prs_compare,
+    MissingCi, NoCiRepeat, NormCi, NormComment, NormPr, NormReaction, Position, ResolvedThread, Unaddressed,
+    prs_compare,
 };
 use crate::forge::state::{self, MergeStatus, PrStage, PrsState};
 use crate::glab::permission_for;
@@ -52,13 +53,13 @@ pub struct MrData {
     pub project: MrProject,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MrProject {
     pub merge_request: GqlMr,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GqlMr {
     #[serde(flatten)]
@@ -455,7 +456,8 @@ fn merge_status(detailed: &str) -> Option<MergeStatus> {
 
 /// A manual, skipped, or canceled pipeline counts as missing only while the merge needs a pipeline,
 /// because the CI configuration can stop it on purpose.
-fn missing_pipeline(pr: &GqlMr, detailed_merge_status: &str) -> Option<String> {
+fn missing_pipeline(pr: &GqlMr, detailed_merge_status: &str) -> Option<MissingCi> {
+    let missing = |detail: String| MissingCi { detail, url: None };
     let head = pr.diff_refs.as_ref()?.head_sha.as_ref()?;
     if stage(&pr.base.state) != PrStage::Opened {
         return None;
@@ -466,12 +468,15 @@ fn missing_pipeline(pr: &GqlMr, detailed_merge_status: &str) -> Option<String> {
             || pipeline.sha.as_ref() == Some(head)
     };
     match pr.base.head_pipeline.as_ref().filter(of_head) {
-        None => Some(format!("no CI for {}", head.chars().take(8).collect::<String>())),
+        None => Some(missing(format!(
+            "no CI for {}",
+            head.chars().take(8).collect::<String>()
+        ))),
         Some(pipeline) => {
             let status = ci_status(&pipeline.status.to_lowercase());
             let stopped = matches!(status, CiStatus::Held | CiStatus::Skipped | CiStatus::Canceled);
             (stopped && detailed_merge_status == "ci_must_pass")
-                .then(|| format!("CI {} {}", num(&pipeline.id), status.as_str()))
+                .then(|| missing(format!("CI {} {}", num(&pipeline.id), status.as_str())))
         }
     }
 }
@@ -592,11 +597,15 @@ pub fn normalize(data: &MrData, me: &str) -> NormPr {
             NormCi {
                 id: CiId::new(id),
                 status: ci_status(&pipeline.status.to_lowercase()),
+                // A retry of a pipeline keeps its id, and its next result is a new event.
+                is_reported: false,
                 logs: id.to_string(),
                 url: format!("{project}/-/pipelines/{id}"),
             }
         }),
         missing_ci: missing_pipeline(pr, &detailed_merge_status),
+        required_ci_missing: false,
+        no_ci_repeat: NoCiRepeat::EachHead,
         approved_by: pr
             .base
             .approved_by

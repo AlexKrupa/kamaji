@@ -21,6 +21,7 @@ use crate::core::watches::SessionKey;
 use crate::core::worktrees::{WorktreeState, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
+use crate::forge::NoForge;
 use crate::key::worktree_top;
 use crate::local::{repo_of, work_branch};
 use crate::paths::session_id;
@@ -305,10 +306,13 @@ async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
     // `--repo` can name a repo other than the folder of the client.
     let repo = block_in_place(|| repo_of(&request.repo));
     if request.role != Role::Hub
-        && let Err(reason) = daemon.forges.of(&request.repo)
+        && let Err(error) = daemon.forges.of(&request.repo)
     {
         let shown = repo.as_deref().unwrap_or(&request.repo).display();
-        let text = format!("no supported forge for {shown} ({reason})");
+        let text = match error {
+            NoForge::Unsupported(reason) => format!("no supported forge for {shown} ({reason})"),
+            NoForge::NoCli(_) => format!("{error}, and {shown} needs it"),
+        };
         return Response::Error { text };
     }
     {

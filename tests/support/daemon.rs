@@ -184,7 +184,7 @@ impl Kamaji {
         kamaji
     }
 
-    pub fn with_gitlab_forge() -> Kamaji {
+    pub fn with_real_forges() -> Kamaji {
         let mut kamaji = Kamaji::new();
         kamaji.fake_forge = false;
         kamaji

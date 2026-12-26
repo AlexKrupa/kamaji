@@ -1,0 +1,470 @@
+{
+ "Base": {
+  "number": 103877,
+  "title": "Add foo",
+  "url": "https://github.com/me/app/pull/103877",
+  "state": "OPEN",
+  "isDraft": false,
+  "body": "Text of the comment",
+  "updatedAt": "2026-12-25T20:45:57Z",
+  "totalCommentsCount": 2,
+  "assignees": {
+   "nodes": []
+  },
+  "labels": {
+   "nodes": [
+    {
+     "name": "created-by: Next.js team"
+    },
+    {
+     "name": "Documentation"
+    }
+   ]
+  },
+  "headRefName": "feat/foo",
+  "headRefOid": "43999e82287c81f6817a9660a54e24876c71a918",
+  "baseRefName": "canary",
+  "baseRefOid": "217d3f3687a4137794e0b8e67ba0c5ac536ad9b3",
+  "mergeable": "MERGEABLE",
+  "mergedBy": null,
+  "latestOpinionatedReviews": {
+   "nodes": [
+    {
+     "state": "APPROVED",
+     "author": {
+      "login": "anna"
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "totalCount": 1
+  },
+  "reviewThreads": {
+   "nodes": []
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "BLOCKED"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": null,
+   "rules": {
+    "nodes": [
+     {
+      "parameters": null
+     },
+     {
+      "parameters": {
+       "requiredStatusChecks": [
+        {
+         "context": "thank you, next"
+        },
+        {
+         "context": "thank you, build"
+        },
+        {
+         "context": "Potentially publish release"
+        },
+        {
+         "context": "Vercel Security Review"
+        }
+       ]
+      }
+     },
+     {
+      "parameters": {}
+     },
+     {
+      "parameters": {}
+     },
+     {
+      "parameters": {}
+     },
+     {
+      "parameters": {}
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": {}
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     },
+     {
+      "parameters": null
+     }
+    ]
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "43999e82287c81f6817a9660a54e24876c71a918",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "workflowRun": {
+          "databaseId": 51845180460,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51845180460",
+          "workflow": {
+           "databaseId": 58813578,
+           "name": "build-and-deploy"
+          }
+         }
+        },
+        {
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "workflowRun": {
+          "databaseId": 51845180548,
+          "event": "pull_request_target",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51845180548",
+          "workflow": {
+           "databaseId": 266005875,
+           "name": "Pull Request Auto-Labeler"
+          }
+         }
+        },
+        {
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "workflowRun": {
+          "databaseId": 51845180575,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51845180575",
+          "workflow": {
+           "databaseId": 57419851,
+           "name": "build-and-test"
+          }
+         }
+        },
+        {
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "workflowRun": {
+          "databaseId": 51845180695,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51845180695",
+          "workflow": {
+           "databaseId": 458481786,
+           "name": "Webpack tests"
+          }
+         }
+        },
+        {
+         "status": "QUEUED",
+         "conclusion": null,
+         "workflowRun": null
+        }
+       ]
+      },
+      "statusCheckRollup": {
+       "contexts": {
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": null
+        },
+        "nodes": [
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbuCFA",
+          "databaseId": 160285032980,
+          "name": "Potentially publish release",
+          "status": "COMPLETED",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51845180460/job/160285032980",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51845180460
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbt5xw",
+          "databaseId": 160285030855,
+          "name": "thank you, build",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51845180460/job/160285030855",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51845180460
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUb4bOw",
+          "databaseId": 160285203259,
+          "name": "thank you, next",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51845180575/job/160285203259",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51845180575
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbj-xw",
+          "databaseId": 160284868295,
+          "name": "Vercel Security Review",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://ci.example.com/1",
+          "checkSuite": {
+           "app": {
+            "slug": "vercel"
+           },
+           "workflowRun": null
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbkbRw",
+          "databaseId": 160284875591,
+          "name": "webpack",
+          "status": "COMPLETED",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51845180695/job/160284875591",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51845180695
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbj_YQ",
+          "databaseId": 160284868449,
+          "name": "label",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51845180548/job/160284868449",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51845180548
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbkBOA",
+          "databaseId": 160284868920,
+          "name": "deploy-target",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51845180460/job/160284868920",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51845180460
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUbmOmg",
+          "databaseId": 160284905114,
+          "name": "Socket Security: Project Report",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://ci.example.com/1",
+          "checkSuite": {
+           "app": {
+            "slug": "socket-security"
+           },
+           "workflowRun": null
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOBC3Cis8AAAAlUc9eoQ",
+          "databaseId": 160286334625,
+          "name": "Vercel Agent Approval",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://ci.example.com/1",
+          "checkSuite": {
+           "app": {
+            "slug": "vercel"
+           },
+           "workflowRun": null
+          }
+         },
+         {
+          "__typename": "StatusContext",
+          "context": "Vercel CI",
+          "state": "SUCCESS",
+          "targetUrl": "https://ci.example.com/1",
+          "createdAt": "2026-12-25T20:43:27Z"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": [
+    {
+     "editor": {
+      "login": "bob"
+     }
+    }
+   ]
+  },
+  "reactions": {
+   "nodes": []
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "fullDatabaseId": "8061662273",
+     "url": "https://github.com/me/app/pull/103877#issuecomment-8061662273",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-25T08:59:13Z",
+     "publishedAt": "2026-12-25T08:59:13Z",
+     "author": {
+      "login": "carol"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "8075994900",
+     "url": "https://github.com/me/app/pull/103877#issuecomment-8075994900",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-25T20:43:09Z",
+     "publishedAt": "2026-12-25T20:43:09Z",
+     "author": {
+      "login": "anna"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "state": "APPROVED",
+     "submittedAt": "2026-12-25T20:45:52Z",
+     "fullDatabaseId": "6510267697",
+     "url": "https://github.com/me/app/pull/103877#pullrequestreview-6510267697",
+     "body": "",
+     "createdAt": "2026-12-25T20:45:52Z",
+     "publishedAt": "2026-12-25T20:45:52Z",
+     "author": {
+      "login": "anna"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "RenamedTitleEvent",
+     "actor": {
+      "login": "bob"
+     }
+    },
+    {
+     "__typename": "RenamedTitleEvent",
+     "actor": {
+      "login": "bob"
+     }
+    },
+    {
+     "__typename": "ReadyForReviewEvent",
+     "actor": {
+      "login": "bob"
+     }
+    }
+   ]
+  }
+ }
+}

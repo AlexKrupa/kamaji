@@ -1,0 +1,71 @@
+#!/bin/sh
+# `gh api --include`. The answers are files in `$MOCK_DIR/gh/`:
+# - `pr_<number>.json`: the parts of a PR by query name, for the queries with a PR.
+# - `annotations.json`: the texts of the failed jobs by node id.
+# - `<path>.json` or `<path>.txt`: a REST answer. The path is in the repo, with `_` for each other
+#   character. A POST moves the files of `<path>.d/` to the answers.
+# - `reply_<name>`: the full output of a call, for example with an error status.
+data="$MOCK_DIR/gh"
+reply() {
+  printf 'HTTP/2.0 %s\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 4000\r\n' "$1"
+  printf 'X-Ratelimit-Reset: 4102444800\r\n\r\n'
+}
+[ "$1 $2 $3 $4" = "api --hostname github.com --include" ] || { echo "unexpected gh call: $*" >&2; exit 2; }
+for name in GH_TOKEN GITHUB_TOKEN CLAUDECODE AI_AGENT; do
+  printenv "$name" >/dev/null && { echo "unexpected variable: $name" >&2; exit 2; }
+done
+shift 6
+path=$1
+input=$(cat)
+case "$path" in
+  graphql)
+    query=$(printf '%s' "$input" | jq -r .query)
+    name=${query#query }
+    name=${name%%[!A-Za-z]*} ;;
+  *) name=$(printf '%s' "${path#repos/me/app/}" | tr -c 'A-Za-z0-9' _) ;;
+esac
+perl -e 'syswrite STDOUT, "@ARGV\n"' -- gh "$@" "$name" >>"$MOCK_LOG"
+if [ -n "${MOCK_NOAUTH:-}" ]; then
+  echo "To get started with GitHub CLI, please run:  gh auth login" >&2
+  exit 4
+fi
+if [ -f "$data/reply_$name" ]; then
+  cat "$data/reply_$name"
+  echo "gh: refused" >&2
+  exit 1
+fi
+if [ "$path" != graphql ]; then
+  case " $* " in *" --method POST "*)
+    mv "$data/$name.d/"* "$data/" || exit 2
+    reply "201 Created"
+    echo '{}'
+    exit ;;
+  esac
+  for file in "$data/$name.json" "$data/$name.txt"; do
+    [ -f "$file" ] && { reply "200 OK"; cat "$file"; exit; }
+  done
+  reply "404 Not Found"
+  echo '{"message": "Not Found"}'
+  echo "gh: Not Found (HTTP 404)" >&2
+  exit 1
+fi
+reply "200 OK"
+variables=$(printf '%s' "$input" | jq -c .variables)
+case "$name" in
+  Base|Merge|Ci)
+    for number in $(printf '%s' "$query" | grep -o 'number: [0-9]*' | cut -d' ' -f2); do
+      if [ -f "$data/pr_$number.json" ]; then
+        jq -c --arg number "$number" --arg name "$name" '{("p" + $number): .[$name]}' "$data/pr_$number.json"
+      else
+        echo "{\"p$number\": null}"
+      fi
+    done | jq -s -c '{data: {viewer: {login: "me"}, repository: add}}' ;;
+  Detail)
+    number=$(printf '%s' "$variables" | jq .number)
+    jq -c '{data: {repository: {pullRequest: .Detail}}}' "$data/pr_$number.json" ;;
+  Annotations)
+    texts=$(cat "$data/annotations.json" 2>/dev/null || echo '{}')
+    printf '%s' "$variables" | jq -c --argjson texts "$texts" '{data: {nodes: [.ids[] | {id: .,
+      annotations: {nodes: [($texts[.] // [])[] | {annotationLevel: "FAILURE", message: .}]}}]}}' ;;
+  *) cat "$data/$name.json" 2>/dev/null || echo '{"data": null, "errors": [{"type": "NOT_FOUND", "message": "no answer"}]}' ;;
+esac

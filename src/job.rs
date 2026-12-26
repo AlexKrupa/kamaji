@@ -5,8 +5,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::forge::failure::{Failure, finish};
-use crate::forge::{Forge, ForgeError, Forges, JobState, JobStatus, remote_host};
+use crate::forge::failure::{Failure, NO_ACCESS, finish};
+use crate::forge::{Forge, ForgeError, Forges, JobState, JobStatus, NoForge, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::digits;
 use crate::paths::StateDirs;
@@ -59,7 +59,12 @@ async fn retry(job_id: u64, times: Wait) -> Result<String, Failure> {
     let repo = std::env::current_dir().map_err(|error| Failure::other(format!("the current folder: {error}")))?;
     let forge = Forges::new(&StateDirs::from_env())
         .of(&repo)
-        .map_err(|reason| Failure::other(format!("no supported forge for {} ({reason})", repo.display())))?;
+        .map_err(|error| match error {
+            NoForge::Unsupported(reason) => {
+                Failure::other(format!("no supported forge for {} ({reason})", repo.display()))
+            }
+            NoForge::NoCli(_) => Failure::new(NO_ACCESS, error.to_string()),
+        })?;
     let new = forge
         .retry_job(repo.clone(), job_id)
         .await
@@ -200,7 +205,7 @@ pub(crate) async fn wait(
                 JobState::Pending | JobState::Running => last = status.status,
             },
             // The network is up, as for HTTP 502.
-            Err(ForgeError::Network(_)) => {}
+            Err(ForgeError::Network(_) | ForgeError::RateLimited { .. }) => {}
             Err(error @ (ForgeError::Permanent(_) | ForgeError::Other(_))) => return WaitEnd::Failed(error),
         }
         waited += counted;

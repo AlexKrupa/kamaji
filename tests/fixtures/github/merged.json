@@ -1,0 +1,291 @@
+{
+ "Base": {
+  "number": 4,
+  "title": "New title",
+  "url": "https://github.com/me/app/pull/4",
+  "state": "MERGED",
+  "isDraft": false,
+  "body": "Body of skip",
+  "updatedAt": "2026-12-25T22:49:50Z",
+  "totalCommentsCount": 3,
+  "assignees": {
+   "nodes": [
+    {
+     "login": "me"
+    }
+   ]
+  },
+  "labels": {
+   "nodes": [
+    {
+     "name": "flaky"
+    }
+   ]
+  },
+  "headRefName": "skip",
+  "headRefOid": "2ed7d95952b1a6d8205e2b54dfa2597aa8089388",
+  "baseRefName": "main",
+  "baseRefOid": "8ba8aba47c84d163518a2527de713379804b4921",
+  "mergeable": "UNKNOWN",
+  "mergedBy": {
+   "login": "me"
+  },
+  "latestOpinionatedReviews": {
+   "nodes": []
+  },
+  "reviews": {
+   "totalCount": 3
+  },
+  "reviewThreads": {
+   "nodes": [
+    {
+     "id": "PRRT_kwDOWh2HHM7I_Yy1",
+     "isResolved": true
+    }
+   ]
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "UNKNOWN"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": null,
+   "rules": {
+    "nodes": []
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "2ed7d95952b1a6d8205e2b54dfa2597aa8089388",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "Y3Vyc29yOnYyOpHPAAAAIKMErRs="
+       },
+       "nodes": [
+        {
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "workflowRun": {
+          "databaseId": 51859940984,
+          "event": "workflow_dispatch",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51859940984",
+          "workflow": {
+           "databaseId": 468528530,
+           "name": "CI"
+          }
+         }
+        }
+       ]
+      },
+      "statusCheckRollup": {
+       "contexts": {
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": "MQ"
+        },
+        "nodes": [
+         {
+          "__typename": "StatusContext",
+          "context": "ext/ci",
+          "state": "FAILURE",
+          "targetUrl": null,
+          "createdAt": "2026-12-25T22:48:37Z"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": []
+  },
+  "reactions": {
+   "nodes": [
+    {
+     "content": "HEART",
+     "user": {
+      "login": "me"
+     }
+    }
+   ]
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": "Y3Vyc29yOnYyOpHPAAAAAeGBF84="
+   },
+   "nodes": [
+    {
+     "fullDatabaseId": "8078301134",
+     "url": "https://github.com/me/app/pull/4#issuecomment-8078301134",
+     "body": "Edited",
+     "createdAt": "2026-12-25T22:48:13Z",
+     "publishedAt": "2026-12-25T22:48:13Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": [
+       {
+        "content": "EYES",
+        "user": {
+         "login": "me"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMi0yNVQyMjo0ODoyMVq0MjAyNi0xMi0yNVQyMjo0ODoyMVrPAAAAAYQS3oc="
+   },
+   "nodes": [
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-25T22:48:21Z",
+     "fullDatabaseId": "6510796423",
+     "url": "https://github.com/me/app/pull/4#pullrequestreview-6510796423",
+     "body": "",
+     "createdAt": "2026-12-25T22:48:21Z",
+     "publishedAt": "2026-12-25T22:48:21Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-25T22:48:24Z",
+     "fullDatabaseId": "6510796634",
+     "url": "https://github.com/me/app/pull/4#pullrequestreview-6510796634",
+     "body": "",
+     "createdAt": "2026-12-25T22:48:24Z",
+     "publishedAt": "2026-12-25T22:48:24Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-25T22:48:34Z",
+     "fullDatabaseId": "6510797285",
+     "url": "https://github.com/me/app/pull/4#pullrequestreview-6510797285",
+     "body": "Review body",
+     "createdAt": "2026-12-25T22:48:34Z",
+     "publishedAt": "2026-12-25T22:48:34Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yNVQyMjo0ODoyMVrOyP2MtQ=="
+   },
+   "nodes": [
+    {
+     "id": "PRRT_kwDOWh2HHM7I_Yy1",
+     "isResolved": true,
+     "path": "k.txt",
+     "line": 1,
+     "originalLine": 1,
+     "resolvedBy": {
+      "login": "me"
+     },
+     "comments": {
+      "pageInfo": {
+       "hasPreviousPage": false,
+       "startCursor": null
+      },
+      "nodes": [
+       {
+        "state": "SUBMITTED",
+        "fullDatabaseId": "5057516440",
+        "url": "https://github.com/me/app/pull/4#discussion_r5057516440",
+        "body": "Thread",
+        "createdAt": "2026-12-25T22:48:21Z",
+        "publishedAt": "2026-12-25T22:48:21Z",
+        "author": {
+         "login": "me"
+        },
+        "reactions": {
+         "nodes": []
+        }
+       },
+       {
+        "state": "SUBMITTED",
+        "fullDatabaseId": "5057516647",
+        "url": "https://github.com/me/app/pull/4#discussion_r5057516647",
+        "body": "Reply",
+        "createdAt": "2026-12-25T22:48:24Z",
+        "publishedAt": "2026-12-25T22:48:24Z",
+        "author": {
+         "login": "me"
+        },
+        "reactions": {
+         "nodes": []
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "LabeledEvent",
+     "actor": {
+      "login": "me"
+     }
+    },
+    {
+     "__typename": "RenamedTitleEvent",
+     "actor": {
+      "login": "me"
+     }
+    },
+    {
+     "__typename": "ConvertToDraftEvent",
+     "actor": {
+      "login": "me"
+     }
+    },
+    {
+     "__typename": "ReadyForReviewEvent",
+     "actor": {
+      "login": "me"
+     }
+    },
+    {
+     "__typename": "ClosedEvent",
+     "actor": {
+      "login": "me"
+     }
+    }
+   ]
+  }
+ }
+}

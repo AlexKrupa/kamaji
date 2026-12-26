@@ -56,9 +56,37 @@ pub struct Unaddressed {
 pub struct NormCi {
     pub id: CiId,
     pub status: CiStatus,
+    /// The result of the last `ci` event is still true, also while other CI of the head runs.
+    pub is_reported: bool,
     /// The argument of `failed-logs`.
     pub logs: String,
     pub url: String,
+}
+
+impl NormCi {
+    fn result(&self) -> CiResult {
+        CiResult {
+            id: self.id.clone(),
+            status: self.status,
+        }
+    }
+}
+
+/// Why the open PR has no usable CI, by the rule of the forge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MissingCi {
+    pub detail: String,
+    /// Of the CI run that waits for a person, else None.
+    pub url: Option<String>,
+}
+
+/// When the PR can get a `no-ci` event again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoCiRepeat {
+    /// Each head can get one event.
+    EachHead,
+    /// Only after a head had CI that finished: a push that starts no CI must not make a loop.
+    AfterFinishedCi,
 }
 
 #[derive(Clone, Debug)]
@@ -83,8 +111,10 @@ pub struct NormPr {
     pub head: Option<String>,
     pub resolved_mine: Vec<ResolvedThread>,
     pub ci: Option<NormCi>,
-    /// Why the open PR has no usable CI, by the rule of the forge.
-    pub missing_ci: Option<String>,
+    pub missing_ci: Option<MissingCi>,
+    /// A required check has no result. A conflict, and CI that runs or failed, hide it in `missing_ci`.
+    pub required_ci_missing: bool,
+    pub no_ci_repeat: NoCiRepeat,
     pub approved_by: Vec<String>,
     /// `None` while the forge computes it. The last known values then stay.
     pub merge_status: Option<MergeStatus>,
@@ -144,10 +174,11 @@ fn new_state(pr: &NormPr, old: &PrState, me: &str, now: i64) -> PrState {
     PrState {
         state: Some(pr.state),
         draft: Some(pr.draft),
-        ci: pr.ci.as_ref().map(|ci| CiResult {
-            id: ci.id.clone(),
-            status: ci.status,
-        }),
+        ci: pr.ci.as_ref().map(NormCi::result),
+        reported_ci: match &pr.ci {
+            Some(ci) if matches!(ci.status, CiStatus::Passed | CiStatus::Failed) => Some(ci.result()),
+            _ => old.reported_ci.clone(),
+        },
         ci_url: pr.ci.as_ref().map(|ci| ci.url.clone()),
         had_ci: old.had_ci || pr.ci.is_some(),
         approved_by: Some(pr.approved_by.clone()),
@@ -168,12 +199,23 @@ fn new_state(pr: &NormPr, old: &PrState, me: &str, now: i64) -> PrState {
         resolved: Some(pr.resolved_mine.iter().map(|thread| thread.id.clone()).collect()),
         url: Some(pr.url.clone()),
         text_changed_at: if same_text { old.text_changed_at } else { now },
-        // A push gets one check interval, because the forge starts the CI after the push.
-        no_ci_head: if pr.missing_ci.is_some() && old.head == pr.head {
-            pr.head.clone()
-        } else {
-            old.no_ci_head.clone()
-        },
+        no_ci_head: no_ci_head(pr, old),
+    }
+}
+
+/// The head of the last `no-ci` event.
+fn no_ci_head(pr: &NormPr, old: &PrState) -> Option<String> {
+    let has_finished_ci = pr.ci.as_ref().is_some_and(|ci| match ci.status {
+        CiStatus::Passed | CiStatus::Failed | CiStatus::Skipped => true,
+        CiStatus::Running | CiStatus::Held | CiStatus::Canceled => false,
+    });
+    // A push gets one check interval, because the forge starts the CI after the push.
+    let is_missing = pr.missing_ci.is_some() && old.head == pr.head;
+    match pr.no_ci_repeat {
+        NoCiRepeat::EachHead if is_missing => pr.head.clone(),
+        NoCiRepeat::AfterFinishedCi if is_missing && old.no_ci_head.is_none() => pr.head.clone(),
+        NoCiRepeat::AfterFinishedCi if pr.missing_ci.is_none() && !pr.required_ci_missing && has_finished_ci => None,
+        NoCiRepeat::EachHead | NoCiRepeat::AfterFinishedCi => old.no_ci_head.clone(),
     }
 }
 
@@ -223,6 +265,7 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
     }
     if let Some(ci) = &pr.ci
         && new.ci != old.ci
+        && !ci.is_reported
     {
         let finished = |result: &str| Event {
             ci: Some(ci.logs.clone()),
@@ -333,9 +376,9 @@ fn pr_events(pr: &NormPr, old: &PrState, new: &PrState, me: &str) -> Vec<Event> 
         });
     }
     if new.no_ci_head != old.no_ci_head
-        && let Some(detail) = &pr.missing_ci
+        && let Some(MissingCi { detail, url }) = &pr.missing_ci
     {
-        let missing = event(EventKind::NoCi, pr, "", detail, None);
+        let missing = event(EventKind::NoCi, pr, "", detail, url.as_deref());
         let missing = Event {
             new_head: Some(new.no_ci_head.clone()),
             ..missing
@@ -444,13 +487,16 @@ pub fn prs_compare(
     let mut present = Vec::new();
     for (pr, s) in &open {
         present.extend(pr.unaddressed.iter().map(|thread| format!("thread:{}", thread.thread)));
-        if ci_failed(s) {
+        // The CI of the head can run again for another reason, while the failure stays.
+        let failure_stays = pr.ci.as_ref().is_some_and(|ci| ci.is_reported)
+            && s.reported_ci.as_ref().is_some_and(|ci| ci.status == CiStatus::Failed);
+        if ci_failed(s) || failure_stays {
             present.push(format!("ci:{}", pr.number));
         }
         if conflict(s) {
             present.push(format!("conflict:{}", pr.number));
         }
-        if pr.missing_ci.is_some() {
+        if pr.missing_ci.is_some() || (pr.required_ci_missing && s.no_ci_head.is_some()) {
             present.push(format!("no-ci:{}", pr.number));
         }
     }

@@ -1,0 +1,100 @@
+{
+ "Base": {
+  "number": 3,
+  "title": "PR conflict",
+  "url": "https://github.com/me/app/pull/3",
+  "state": "CLOSED",
+  "isDraft": false,
+  "body": "Body of conflict",
+  "updatedAt": "2026-12-25T22:49:53Z",
+  "totalCommentsCount": 0,
+  "assignees": {
+   "nodes": []
+  },
+  "labels": {
+   "nodes": []
+  },
+  "headRefName": "conflict",
+  "headRefOid": "52e78507fe157985c1f0c2b0e8301167a810b1b9",
+  "baseRefName": "main",
+  "baseRefOid": "8ba8aba47c84d163518a2527de713379804b4921",
+  "mergeable": "UNKNOWN",
+  "mergedBy": null,
+  "latestOpinionatedReviews": {
+   "nodes": []
+  },
+  "reviews": {
+   "totalCount": 0
+  },
+  "reviewThreads": {
+   "nodes": []
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "UNKNOWN"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": null,
+   "rules": {
+    "nodes": []
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "52e78507fe157985c1f0c2b0e8301167a810b1b9",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": []
+      },
+      "statusCheckRollup": null
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": []
+  },
+  "reactions": {
+   "nodes": []
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "ClosedEvent",
+     "actor": {
+      "login": "me"
+     }
+    }
+   ]
+  }
+ }
+}

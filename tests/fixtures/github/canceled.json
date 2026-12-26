@@ -1,0 +1,196 @@
+{
+ "Base": {
+  "number": 2,
+  "title": "PR slow",
+  "url": "https://github.com/me/app/pull/2",
+  "state": "OPEN",
+  "isDraft": false,
+  "body": "Body of slow",
+  "updatedAt": "2026-12-25T22:51:24Z",
+  "totalCommentsCount": 1,
+  "assignees": {
+   "nodes": []
+  },
+  "labels": {
+   "nodes": []
+  },
+  "headRefName": "slow",
+  "headRefOid": "ca23867368132578eaa3f672735c3e704dffc95b",
+  "baseRefName": "main",
+  "baseRefOid": "8ba8aba47c84d163518a2527de713379804b4921",
+  "mergeable": "MERGEABLE",
+  "mergedBy": null,
+  "latestOpinionatedReviews": {
+   "nodes": []
+  },
+  "reviews": {
+   "totalCount": 0
+  },
+  "reviewThreads": {
+   "nodes": []
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "UNSTABLE"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": null,
+   "rules": {
+    "nodes": []
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "ca23867368132578eaa3f672735c3e704dffc95b",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "Y3Vyc29yOnYyOpHPAAAAIKL41xw="
+       },
+       "nodes": [
+        {
+         "status": "COMPLETED",
+         "conclusion": "CANCELLED",
+         "workflowRun": {
+          "databaseId": 51859668343,
+          "event": "pull_request",
+          "runAttempt": 2,
+          "url": "https://github.com/me/app/actions/runs/51859668343",
+          "workflow": {
+           "databaseId": 468528530,
+           "name": "CI"
+          }
+         }
+        }
+       ]
+      },
+      "statusCheckRollup": {
+       "contexts": {
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": "Mw"
+        },
+        "nodes": [
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOWh2HHM8AAAAlVI8-Aw",
+          "databaseId": 160332463619,
+          "name": "test",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51859668343/job/160332463619",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51859668343
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOWh2HHM8AAAAlVI816w",
+          "databaseId": 160332461547,
+          "name": "slow",
+          "status": "COMPLETED",
+          "conclusion": "CANCELLED",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51859668343/job/160332461547",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51859668343
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOWh2HHM8AAAAlVI_7zw",
+          "databaseId": 160332512207,
+          "name": "after",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51859668343/job/160332512207",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51859668343
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": []
+  },
+  "reactions": {
+   "nodes": [
+    {
+     "content": "HEART",
+     "user": {
+      "login": "me"
+     }
+    }
+   ]
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": "Y3Vyc29yOnYyOpHPAAAAAeGB8fw="
+   },
+   "nodes": [
+    {
+     "fullDatabaseId": "8078356988",
+     "url": "https://github.com/me/app/pull/2#issuecomment-8078356988",
+     "body": "C",
+     "createdAt": "2026-12-25T22:51:24Z",
+     "publishedAt": "2026-12-25T22:51:24Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": [
+       {
+        "content": "EYES",
+        "user": {
+         "login": "me"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "timelineItems": {
+   "nodes": []
+  }
+ }
+}

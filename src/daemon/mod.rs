@@ -31,7 +31,7 @@ use crate::core::worktrees::{
 use crate::forge::event::{Event, EventKind};
 use crate::forge::kind::{ForgeKind, project_of_repo};
 use crate::forge::state::OwnPr;
-use crate::forge::{CheckArgs, Forge, ForgeError, Forges, PrCache, Summary, SummaryArgs, remote_host};
+use crate::forge::{CheckArgs, Forge, ForgeError, Forges, PrCache, Summary, SummaryArgs, Throttle, remote_host};
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
@@ -101,6 +101,7 @@ pub struct Daemon {
 
 #[derive(Default)]
 struct CheckEnd {
+    /// A network error or a rate limit: the check can work later with no change.
     network: bool,
     /// The forge found an event, before the filter of the watch.
     active: bool,
@@ -113,6 +114,18 @@ const IDLE_INTERVAL: Duration = Duration::from_secs(900);
 
 fn backoff(base: Duration, cap: Duration, quiet_rounds: u32) -> Duration {
     base.saturating_mul(2_u32.saturating_pow(quiet_rounds)).min(cap)
+}
+
+/// The wait for the next round, `elapsed` after the last one. `interval` is the one with no rate limit
+/// of the forge.
+fn wait_left(interval: Duration, elapsed: Duration, throttle: Throttle, now: i64) -> Duration {
+    let until = |time: i64| Duration::from_secs(u64::try_from(time - now).unwrap_or_default());
+    let left = interval.saturating_sub(elapsed);
+    match throttle {
+        Throttle::None => left,
+        Throttle::Slow(reset) => left.max(until(reset).min(IDLE_INTERVAL.saturating_sub(elapsed))),
+        Throttle::Stop(reset) => left.max(until(reset)),
+    }
 }
 
 pub struct Memory {
@@ -499,12 +512,14 @@ impl Daemon {
         };
         let result = match forge.check(args, cache).await {
             Ok(events) => Ok(self.mark_pushes(forge.kind(), &target, events).await),
-            Err(ForgeError::Network(text)) => Err(ForgeError::Network(text)),
+            Err(error @ (ForgeError::Network(_) | ForgeError::RateLimited { .. })) => Err(error),
             // Some errors of an outage have no network text, for example a failed `glab auth status`.
-            Err(error) => match online(remote_host(&target.repo).as_deref()).await {
-                true => Err(error),
-                false => Err(ForgeError::Network(error.message().to_string())),
-            },
+            Err(error @ (ForgeError::Permanent(_) | ForgeError::Other(_))) => {
+                match online(remote_host(&target.repo).as_deref()).await {
+                    true => Err(error),
+                    false => Err(ForgeError::Network(error.message().to_string())),
+                }
+            }
         };
         let mut memory = self.lock().await;
         // The filter and the router of this round use the new role.
@@ -541,6 +556,10 @@ impl Daemon {
             }
             Err(ForgeError::Network(text)) => {
                 self.log(slug, key, &format!("network error: {}", first_line(&text)));
+                end.network = true;
+            }
+            Err(ForgeError::RateLimited { text, .. }) => {
+                self.log(slug, key, first_line(&text));
                 end.network = true;
             }
             Err(ForgeError::Permanent(text)) => {
@@ -1050,7 +1069,7 @@ impl Daemon {
                 if known.get(&worktree.path).is_some_and(|state| state.key == key) {
                     continue;
                 }
-                let kind = *kind.get_or_insert_with(|| self.forges.of(&repo).ok().map(|forge| forge.kind()));
+                let kind = *kind.get_or_insert_with(|| self.forges.kind(&repo).ok());
                 let branches = match (&refs.spice, stack_branches.is_empty()) {
                     (Some(_), false) => {
                         let all = spice.get_or_insert_with(|| {
@@ -1395,7 +1414,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
     daemon.log(&slug, "", &format!("managed loop start: {}", repo.display()));
     let host = remote_host(&repo);
     let mut no_trunk_logged = false;
-    let mut logged_reason = None;
+    let mut logged_error = None;
     loop {
         if daemon.stopping() || !daemon.is_managed(&repo).await {
             break;
@@ -1429,14 +1448,14 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             Some(_) => no_trunk_logged = false,
         }
         let forge = daemon.forges.of(&repo);
-        let unsupported = forge.as_ref().err().cloned();
-        if unsupported != logged_reason {
-            if let Some(reason) = &unsupported {
-                daemon.log(&slug, "", &format!("no supported forge ({reason}): git only"));
+        let error = forge.as_ref().err().cloned();
+        if error != logged_error {
+            if let Some(error) = &error {
+                daemon.log(&slug, "", &format!("{error}: git only"));
             }
-            logged_reason = unsupported;
+            logged_error = error;
         }
-        let work = match forge {
+        let work = match forge.clone() {
             Ok(forge) => {
                 daemon.lookups(&*forge, &repo, &slug, trunk.as_deref()).await;
                 let (targets, skip) = daemon.round_targets(&repo, &slug).await;
@@ -1462,10 +1481,9 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
         // the new interval.
         let end = loop {
             daemon.lock().await.resets.remove(&slug);
-            let left = daemon
-                .interval_after_round(&slug)
-                .await
-                .saturating_sub(round_end.elapsed());
+            let throttle = forge.as_ref().map_or(Throttle::None, |forge| forge.throttle());
+            let interval = daemon.interval_after_round(&slug).await;
+            let left = wait_left(interval, round_end.elapsed(), throttle, now_seconds());
             daemon
                 .lock()
                 .await
@@ -1812,6 +1830,23 @@ mod tests {
 
         assert_eq!(intervals, [120, 240, 480, 600, 600]);
         assert_eq!(backoff(base, cap, u32::MAX), cap);
+    }
+
+    #[test]
+    fn a_rate_limit_makes_the_interval_longer() {
+        let after = |elapsed: u64, interval: u64, throttle: Throttle| {
+            let [interval, elapsed] = [interval, elapsed].map(Duration::from_secs);
+            wait_left(interval, elapsed, throttle, 1000).as_secs()
+        };
+        let seconds = |interval: u64, throttle: Throttle| after(0, interval, throttle);
+
+        assert_eq!(seconds(120, Throttle::None), 120);
+        assert_eq!(seconds(120, Throttle::Slow(4000)), 900);
+        assert_eq!(seconds(120, Throttle::Slow(1300)), 300);
+        assert_eq!(seconds(1800, Throttle::Slow(4000)), 1800);
+        assert_eq!(after(840, 120, Throttle::Slow(4000)), 60);
+        assert_eq!(seconds(120, Throttle::Stop(4000)), 3000);
+        assert_eq!(seconds(120, Throttle::Stop(900)), 120);
     }
 
     #[test]

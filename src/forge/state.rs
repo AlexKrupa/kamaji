@@ -166,6 +166,9 @@ pub struct PrState {
     pub state: Option<PrStage>,
     pub draft: Option<bool>,
     pub ci: Option<CiResult>,
+    /// The passed or failed CI of the last `ci` event, or of the first check.
+    #[serde(default)]
+    pub reported_ci: Option<CiResult>,
     #[serde(default)]
     pub ci_url: Option<String>,
     /// A head of the PR had CI.

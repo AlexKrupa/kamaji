@@ -1,0 +1,191 @@
+{
+ "Base": {
+  "number": 5,
+  "title": "PR stacked",
+  "url": "https://github.com/me/app/pull/5",
+  "state": "OPEN",
+  "isDraft": false,
+  "body": "Body of stacked",
+  "updatedAt": "2026-12-25T22:50:58Z",
+  "totalCommentsCount": 0,
+  "assignees": {
+   "nodes": []
+  },
+  "labels": {
+   "nodes": []
+  },
+  "headRefName": "stacked",
+  "headRefOid": "b6845a99bf65bce5d6a5f25f2cac6942b3183175",
+  "baseRefName": "fail",
+  "baseRefOid": "c0f0655fe0554b3c63504d0e4e1baf96badeae6d",
+  "mergeable": "MERGEABLE",
+  "mergedBy": null,
+  "latestOpinionatedReviews": {
+   "nodes": []
+  },
+  "reviews": {
+   "totalCount": 1
+  },
+  "reviewThreads": {
+   "nodes": []
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "UNSTABLE"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": null,
+   "rules": {
+    "nodes": []
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "b6845a99bf65bce5d6a5f25f2cac6942b3183175",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "Y3Vyc29yOnYyOpHPAAAAIKL5GxM="
+       },
+       "nodes": [
+        {
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "workflowRun": {
+          "databaseId": 51859674268,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51859674268",
+          "workflow": {
+           "databaseId": 468528530,
+           "name": "CI"
+          }
+         }
+        }
+       ]
+      },
+      "statusCheckRollup": {
+       "contexts": {
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": "NA"
+        },
+        "nodes": [
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOWh2HHM8AAAAlVH_8nQ",
+          "databaseId": 160331463837,
+          "name": "test",
+          "status": "COMPLETED",
+          "conclusion": "FAILURE",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51859674268/job/160331463837",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51859674268
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOWh2HHM8AAAAlVH_-Fg",
+          "databaseId": 160331464214,
+          "name": "slow",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51859674268/job/160331464214",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51859674268
+           }
+          }
+         },
+         {
+          "__typename": "CheckRun",
+          "id": "CR_kwDOWh2HHM8AAAAlVIE0Tw",
+          "databaseId": 160331543631,
+          "name": "after",
+          "status": "COMPLETED",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/me/app/actions/runs/51859674268/job/160331543631",
+          "checkSuite": {
+           "app": {
+            "slug": "github-actions"
+           },
+           "workflowRun": {
+            "databaseId": 51859674268
+           }
+          }
+         },
+         {
+          "__typename": "StatusContext",
+          "context": "ext",
+          "state": "SUCCESS",
+          "targetUrl": null,
+          "createdAt": "2026-12-25T22:51:25Z"
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": []
+  },
+  "reactions": {
+   "nodes": []
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": "Y3Vyc29yOnYyOpO0MjAyNi0xMi0yNVQyMjo1MDo1OFq0MjAyNi0xMi0yNVQyMjo1MDo1OFrPAAAAAYQTCFU="
+   },
+   "nodes": [
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-25T22:50:58Z",
+     "fullDatabaseId": "6510807125",
+     "url": "https://github.com/me/app/pull/5#pullrequestreview-6510807125",
+     "body": "B",
+     "createdAt": "2026-12-25T22:50:58Z",
+     "publishedAt": "2026-12-25T22:50:58Z",
+     "author": {
+      "login": "me"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": []
+  },
+  "timelineItems": {
+   "nodes": []
+  }
+ }
+}

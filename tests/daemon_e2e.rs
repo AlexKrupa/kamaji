@@ -64,7 +64,7 @@ fn worktree_in_sidebar(w: &Kamaji, worktree: &Path) -> String {
 fn hub_todo() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Kamaji::with_gitlab_forge();
+        let w = Kamaji::with_real_forges();
         let mut c = Checks::default();
         w.env.write_forge_state("app", r#"{"version": 6, "todos": []}"#);
         todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
@@ -82,7 +82,7 @@ fn hub_todo() -> &'static Checks {
 fn hub_manual_todo() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Kamaji::with_gitlab_forge();
+        let w = Kamaji::with_real_forges();
         let mut c = Checks::default();
         w.env.write_forge_state("app", r#"{"version": 6, "todos": []}"#);
         todos(&w.env, &[json!({"id": 11, "action_name": "review_requested", "author": {"username": "anna"},
@@ -108,7 +108,7 @@ fn hub_manual_todo() -> &'static Checks {
 fn review_and_hub() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Kamaji::with_gitlab_forge();
+        let w = Kamaji::with_real_forges();
         let mut c = Checks::default();
         let review_key = format!("{}-review-5", w.author_key());
         gql(&w, 5, |_| {});
@@ -161,7 +161,7 @@ fn review_and_hub() -> &'static Checks {
 fn shared_fetch() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let mut w = Kamaji::with_gitlab_forge();
+        let mut w = Kamaji::with_real_forges();
         w.env.remove_env("KAMAJI_MANAGED_SECONDS");
         let mut c = Checks::default();
         gql(&w, 5, |_| {});
@@ -217,7 +217,7 @@ fn shared_fetch() -> &'static Checks {
 fn author_ci() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
-        let w = Kamaji::with_gitlab_forge();
+        let w = Kamaji::with_real_forges();
         let mut c = Checks::default();
         gql(&w, 5, |_| {});
         w.watch(&["--pr", "5"]);
@@ -273,7 +273,7 @@ fn e2e_author_real_forge_gives_a_ci_event() {
 
 #[test]
 fn e2e_worktree_watch_with_the_real_forge_shows_in_follow() {
-    let mut w = Kamaji::with_gitlab_forge();
+    let mut w = Kamaji::with_real_forges();
     w.env.set_env("KAMAJI_GRACE_SECONDS", "2");
     let wt = w.env.dir.join("wt");
     w.env.commit(&w.env.repo, "one");

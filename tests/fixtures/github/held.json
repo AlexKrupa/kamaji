@@ -1,0 +1,253 @@
+{
+ "Base": {
+  "number": 15453,
+  "title": "Add foo",
+  "url": "https://github.com/me/app/pull/15453",
+  "state": "OPEN",
+  "isDraft": false,
+  "body": "Text of the comment",
+  "updatedAt": "2026-12-26T10:10:50Z",
+  "totalCommentsCount": 4,
+  "assignees": {
+   "nodes": []
+  },
+  "labels": {
+   "nodes": [
+    {
+     "name": "external"
+    },
+    {
+     "name": "ready-for-review"
+    }
+   ]
+  },
+  "headRefName": "trunk",
+  "headRefOid": "cb0b970c7dcfc1cde7c889798be2bbe55174cdee",
+  "baseRefName": "trunk",
+  "baseRefOid": "0c8853fe5d5b5ec65e967daaf026b1f8ea130771",
+  "mergeable": "MERGEABLE",
+  "mergedBy": null,
+  "latestOpinionatedReviews": {
+   "nodes": []
+  },
+  "reviews": {
+   "totalCount": 1
+  },
+  "reviewThreads": {
+   "nodes": [
+    {
+     "id": "PRRT_kwDODKw3uc7JFBTE",
+     "isResolved": true
+    }
+   ]
+  }
+ },
+ "Merge": {
+  "mergeStateStatus": "BLOCKED"
+ },
+ "Ci": {
+  "baseRef": {
+   "refUpdateRule": {
+    "requiredStatusCheckContexts": [
+     "build (macos-latest)",
+     "build (ubuntu-latest)",
+     "build (windows-latest)"
+    ]
+   },
+   "rules": {
+    "nodes": [
+     {
+      "parameters": {}
+     }
+    ]
+   }
+  },
+  "commits": {
+   "nodes": [
+    {
+     "commit": {
+      "oid": "cb0b970c7dcfc1cde7c889798be2bbe55174cdee",
+      "checkSuites": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "status": "COMPLETED",
+         "conclusion": "ACTION_REQUIRED",
+         "workflowRun": {
+          "databaseId": 51932716603,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51932716603",
+          "workflow": {
+           "databaseId": 1208059,
+           "name": "Code Scanning"
+          }
+         }
+        },
+        {
+         "status": "COMPLETED",
+         "conclusion": "ACTION_REQUIRED",
+         "workflowRun": {
+          "databaseId": 51932716622,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51932716622",
+          "workflow": {
+           "databaseId": 925645,
+           "name": "Lint"
+          }
+         }
+        },
+        {
+         "status": "COMPLETED",
+         "conclusion": "ACTION_REQUIRED",
+         "workflowRun": {
+          "databaseId": 51932716651,
+          "event": "pull_request",
+          "runAttempt": 1,
+          "url": "https://github.com/me/app/actions/runs/51932716651",
+          "workflow": {
+           "databaseId": 25016,
+           "name": "Unit and Integration Tests"
+          }
+         }
+        }
+       ]
+      },
+      "statusCheckRollup": null
+     }
+    }
+   ]
+  }
+ },
+ "Detail": {
+  "userContentEdits": {
+   "nodes": []
+  },
+  "reactions": {
+   "nodes": []
+  },
+  "comments": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "fullDatabaseId": "8090195282",
+     "url": "https://github.com/me/app/pull/15453#issuecomment-8090195282",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-26T09:54:55Z",
+     "publishedAt": "2026-12-26T09:54:55Z",
+     "author": {
+      "login": "anna"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    },
+    {
+     "fullDatabaseId": "8090477820",
+     "url": "https://github.com/me/app/pull/15453#issuecomment-8090477820",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-26T10:10:50Z",
+     "publishedAt": "2026-12-26T10:10:50Z",
+     "author": {
+      "login": "bob"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviews": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "state": "COMMENTED",
+     "submittedAt": "2026-12-26T09:59:08Z",
+     "fullDatabaseId": "6513749633",
+     "url": "https://github.com/me/app/pull/15453#pullrequestreview-6513749633",
+     "body": "Text of the comment",
+     "createdAt": "2026-12-26T09:59:07Z",
+     "publishedAt": "2026-12-26T09:59:07Z",
+     "author": {
+      "login": "carol"
+     },
+     "reactions": {
+      "nodes": []
+     }
+    }
+   ]
+  },
+  "reviewThreads": {
+   "pageInfo": {
+    "hasPreviousPage": false,
+    "startCursor": null
+   },
+   "nodes": [
+    {
+     "id": "PRRT_kwDODKw3uc7JFBTE",
+     "isResolved": true,
+     "path": "src/foo.rs",
+     "line": null,
+     "originalLine": 602,
+     "resolvedBy": {
+      "login": "bob"
+     },
+     "comments": {
+      "pageInfo": {
+       "hasPreviousPage": false,
+       "startCursor": null
+      },
+      "nodes": [
+       {
+        "state": "SUBMITTED",
+        "fullDatabaseId": "5059949887",
+        "url": "https://github.com/me/app/pull/15453#discussion_r5059949887",
+        "body": "Text of the comment",
+        "createdAt": "2026-12-26T09:59:07Z",
+        "publishedAt": "2026-12-26T09:59:08Z",
+        "author": {
+         "login": "carol"
+        },
+        "reactions": {
+         "nodes": []
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "timelineItems": {
+   "nodes": [
+    {
+     "__typename": "LabeledEvent",
+     "actor": {
+      "login": "anna"
+     }
+    },
+    {
+     "__typename": "UnlabeledEvent",
+     "actor": {
+      "login": "anna"
+     }
+    },
+    {
+     "__typename": "LabeledEvent",
+     "actor": {
+      "login": "anna"
+     }
+    }
+   ]
+  }
+ }
+}

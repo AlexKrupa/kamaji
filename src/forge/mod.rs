@@ -105,6 +105,7 @@ pub mod event;
 pub mod failure;
 #[cfg(feature = "test-support")]
 pub mod fake;
+pub mod github;
 pub mod gitlab;
 pub mod hub;
 pub mod kind;
@@ -116,9 +117,11 @@ use std::sync::Arc;
 
 use self::ci::FailureClass;
 use self::event::Event;
+use self::github::Github;
 use self::gitlab::Gitlab;
 use self::kind::{ForgeKind, kind_of_repo};
 use crate::core::role::Role;
+pub use crate::gh::Throttle;
 use crate::key::{digits, watch_key};
 use crate::paths::StateDirs;
 
@@ -194,6 +197,11 @@ pub fn pr_number(arg: Option<String>) -> Option<u64> {
 pub enum ForgeError {
     Permanent(String),
     Network(String),
+    /// The forge refuses each call until this Unix time.
+    RateLimited {
+        until: i64,
+        text: String,
+    },
     Other(String),
 }
 
@@ -203,6 +211,10 @@ impl ForgeError {
         match self {
             ForgeError::Permanent(text) => ForgeError::Permanent(line(text)),
             ForgeError::Network(text) => ForgeError::Network(line(text)),
+            ForgeError::RateLimited { until, text } => ForgeError::RateLimited {
+                until,
+                text: line(text),
+            },
             ForgeError::Other(text) => ForgeError::Other(line(text)),
         }
     }
@@ -210,14 +222,17 @@ impl ForgeError {
     pub fn exit_code(&self) -> i32 {
         match self {
             ForgeError::Permanent(_) => 5,
-            ForgeError::Network(_) => 4,
+            ForgeError::Network(_) | ForgeError::RateLimited { .. } => 4,
             ForgeError::Other(_) => 1,
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
-            ForgeError::Permanent(message) | ForgeError::Network(message) | ForgeError::Other(message) => message,
+            ForgeError::Permanent(message)
+            | ForgeError::Network(message)
+            | ForgeError::RateLimited { text: message, .. }
+            | ForgeError::Other(message) => message,
         }
     }
 }
@@ -236,6 +251,7 @@ pub enum Summary {
     #[default]
     Empty,
     Gitlab(gitlab::summary::Summary),
+    Github(github::Summary),
 }
 
 impl Summary {
@@ -244,6 +260,7 @@ impl Summary {
         match self {
             Summary::Empty => {}
             Summary::Gitlab(summary) => prune_details(dir, &summary.project_ref, keep),
+            Summary::Github(summary) => prune_details(dir, &summary.detail_prefix, keep),
         }
     }
 }
@@ -315,6 +332,10 @@ impl JobState {
 pub trait Forge: Send + Sync {
     fn kind(&self) -> ForgeKind;
 
+    fn throttle(&self) -> Throttle {
+        Throttle::None
+    }
+
     /// The text of an error is a line for stderr.
     fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_>;
 
@@ -329,6 +350,7 @@ pub trait Forge: Send + Sync {
 
 pub struct Forges {
     gitlab: Arc<dyn Forge>,
+    github: Arc<dyn Forge>,
     #[cfg(feature = "test-support")]
     fake: Option<Arc<fake::FakeForge>>,
 }
@@ -337,6 +359,7 @@ impl Forges {
     pub fn new(dirs: &StateDirs) -> Forges {
         Forges {
             gitlab: Arc::new(Gitlab { dirs: dirs.clone() }),
+            github: Arc::new(Github::new(dirs)),
             #[cfg(feature = "test-support")]
             fake: std::env::var_os("KAMAJI_FAKE_FORGE")
                 .filter(|value| !value.is_empty())
@@ -356,24 +379,53 @@ impl Forges {
         }
     }
 
-    /// The error is the reason why no forge serves the repo, for example the host of the remote.
-    pub fn of(&self, repo: &Path) -> Result<Arc<dyn Forge>, String> {
+    /// Also for a repo whose forge has no CLI on PATH.
+    pub fn kind(&self, repo: &Path) -> Result<ForgeKind, NoForge> {
         #[cfg(feature = "test-support")]
         if let Some(fake) = &self.fake {
             return match fake.unsupported() {
-                Some(reason) => Err(reason),
-                None => Ok(fake.clone()),
+                Some(reason) => Err(NoForge::Unsupported(reason)),
+                None => Ok(fake.kind()),
             };
         }
-        match kind_of_repo(repo)? {
+        kind_of_repo(repo).map_err(NoForge::Unsupported)
+    }
+
+    pub fn of(&self, repo: &Path) -> Result<Arc<dyn Forge>, NoForge> {
+        let kind = self.kind(repo)?;
+        #[cfg(feature = "test-support")]
+        if let Some(fake) = &self.fake {
+            return Ok(fake.clone());
+        }
+        match kind {
             ForgeKind::Gitlab => Ok(self.gitlab.clone()),
-            ForgeKind::Github => Err("github.com".to_string()),
+            ForgeKind::Github if on_path("gh") => Ok(self.github.clone()),
+            ForgeKind::Github => Err(NoForge::NoCli("gh")),
         }
     }
 }
 
-fn no_forge(reason: String) -> ForgeError {
-    ForgeError::Permanent(format!("no supported forge ({reason})"))
+/// Why no forge serves a repo.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoForge {
+    /// For example the host of the remote.
+    Unsupported(String),
+    NoCli(&'static str),
+}
+
+impl std::fmt::Display for NoForge {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            NoForge::Unsupported(reason) => write!(formatter, "no supported forge ({reason})"),
+            NoForge::NoCli(program) => write!(formatter, "{program} is not installed"),
+        }
+    }
+}
+
+impl From<NoForge> for ForgeError {
+    fn from(error: NoForge) -> ForgeError {
+        ForgeError::Permanent(error.to_string())
+    }
 }
 
 /// The summary of a forge round, for its checks. The checks of one PR wait for each other, so that
@@ -554,7 +606,7 @@ async fn debug_check(args: CheckArgs) -> Result<Vec<Event>, ForgeError> {
     };
     let forge = Forges::new(&dirs)
         .of(&repo)
-        .map_err(|reason| no_forge(reason).into_stderr_line())?;
+        .map_err(|error| ForgeError::from(error).into_stderr_line())?;
     let prepared = async {
         let cache = debug_cache(&*forge, &args, &repo, &base).await?;
         if !saves_state() {
@@ -613,7 +665,7 @@ fn copy_state(args: &CheckArgs, repo: &Path, dirs: &StateDirs) -> Result<(), For
 async fn debug_lookup(repo: Option<PathBuf>, branch: String) -> Result<Option<u64>, ForgeError> {
     let current = std::env::current_dir().unwrap_or_default();
     let repo = repo.map_or(current.clone(), |repo| current.join(repo));
-    let forge = Forges::new(&StateDirs::from_env()).of(&repo).map_err(no_forge)?;
+    let forge = Forges::new(&StateDirs::from_env()).of(&repo)?;
     forge.lookup(repo, branch).await
 }
 

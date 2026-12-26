@@ -10,6 +10,7 @@ const NETWORK_ERRORS: &[&str] = &[
     "Connection refused",
     "connection refused",
     "connection reset",
+    "error connecting to",
     "timed out",
     "Network is unreachable",
     "network is unreachable",

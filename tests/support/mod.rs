@@ -114,6 +114,8 @@ case "$f" in
 esac
 "##;
 
+const FAKE_GH: &str = include_str!("fake-gh");
+
 /// `pmset` output for full wake with the network up.
 const FAKE_PMSET: &str = "#!/bin/sh\necho \"Current System Capabilities are: CPU Graphics Audio Network\"\n";
 const FAKE_NC: &str = "#!/bin/sh\nexit 0\n";
@@ -191,6 +193,7 @@ impl TestEnv {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
         executable(&dir.join("bin/glab"), FAKE_GLAB);
+        executable(&dir.join("bin/gh"), FAKE_GH);
         executable(&dir.join("bin/pmset"), FAKE_PMSET);
         executable(&dir.join("bin/nc"), FAKE_NC);
         executable(&dir.join("bin/git-spice"), FAKE_SPICE);
@@ -211,6 +214,21 @@ impl TestEnv {
         env.fixture("user", r#"{"id": 1, "username": "me"}"#);
         env.fixture("project", r#"{"id": 7, "default_branch": "dev/x"}"#);
         env
+    }
+
+    /// The repo has a GitHub remote.
+    pub fn github() -> TestEnv {
+        let test = TestEnv::new();
+        let url = "https://github.com/me/app.git";
+        test.git(&test.repo, &["remote", "set-url", "origin", url]);
+        test
+    }
+
+    /// An answer of the fake `gh`.
+    pub fn gh_answer(&self, name: &str, text: &str) {
+        let path = self.mock.join("gh").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
 
     /// Writes the user file: the routes of `ROUTES`, the workflow of `WORKFLOW`, then `text`.
@@ -387,6 +405,17 @@ impl Drop for TestEnv {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// Runs an agent command. Its log files go to the folder of the test.
+pub fn kamaji(env: &TestEnv, args: &[&str]) -> Run {
+    Run::of(env.command().env("TMPDIR", &env.dir).args(args).output().unwrap())
+}
+
+/// A real answer of GitHub for a PR, without the data of other people: one value for each query.
+pub fn github_pr(name: &str) -> Value {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github");
+    read_json(&folder.join(format!("{name}.json")))
 }
 
 /// As in the state file names.

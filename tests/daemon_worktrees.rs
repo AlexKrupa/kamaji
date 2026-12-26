@@ -1484,7 +1484,7 @@ fn a_hub_with_no_supported_forge_stays_live_and_gets_the_trunk_with_no_forge_cal
     assert_eq!(w.args(), "", "no forge call");
     assert!(w.has_watch("work"), "{}", w.log());
     assert_eq!(
-        w.log_count("no supported forge (github.com): git only"),
+        w.log_count("work - no supported forge (github.com): git only"),
         1,
         "{}",
         w.log()
@@ -1494,7 +1494,7 @@ fn a_hub_with_no_supported_forge_stays_live_and_gets_the_trunk_with_no_forge_cal
 
 #[test]
 fn a_repo_on_github_enterprise_gets_no_glab_call() {
-    let mut w = Kamaji::with_gitlab_forge();
+    let mut w = Kamaji::with_real_forges();
     w.env.set_env("KAMAJI_MANAGED_SECONDS", "0.2");
     let url = "https://github.example.com/me/app.git";
     w.env.git(&w.env.repo, &["remote", "set-url", "origin", url]);
