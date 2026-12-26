@@ -72,7 +72,8 @@ placeholder = "ABC-0"           # The id in the branch name of work with no tick
 
 In an agent session:
 
-- `/work <ticket, branch, or PR>` starts work in its own worktree with its own agent.
+- `/work <ticket, branch, or PR>` starts work in its own worktree with its own agent. An agent can
+  also start it, but only to split a new work off after you agree.
 - `/hub` in the main worktree shows the forge events of the repo and starts agents. `/hub manual`
   starts none.
 - Say "stop watch" or "watch" to stop or start the watch of a session.

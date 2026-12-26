@@ -1,0 +1,17 @@
+[
+  {"name": "accept-split", "history": "split", "query": "ok", "should_trigger": true},
+  {"name": "accept-split-flags", "history": "split", "query": "ok, opus high", "should_trigger": true, "flags": "--model opus --effort high"},
+  {"name": "pick-split", "history": "continue", "query": "1A", "should_trigger": true},
+  {"name": "split-in-words", "history": "continue", "query": "split it instead", "should_trigger": true},
+  {"name": "ask-split", "query": "Split the flaky FooTest off into its own work, I want to keep going here.", "should_trigger": true},
+  {"name": "accept-continue", "history": "continue", "query": "ok", "should_trigger": false},
+  {"name": "pick-continue", "history": "split", "query": "1A", "should_trigger": false},
+  {"name": "continue-in-words", "history": "split", "query": "let's just do it here", "should_trigger": false},
+  {"name": "question", "history": "split", "query": "how much code is the fix?", "should_trigger": false},
+  {"name": "question-about-split", "history": "split", "query": "Do we have to do it as a separate work?", "should_trigger": false},
+  {"name": "question-about-command", "history": "split", "query": "What does /work --split do with this session?", "should_trigger": false},
+  {"name": "plain-fix", "query": "Fix the flaky FooTest in tests/foo.rs.", "should_trigger": false},
+  {"name": "ticket", "query": "Implement ABC-123: add retry logic to the client in src/client.rs.", "should_trigger": false},
+  {"name": "start-work", "query": "Let's start work on the config parser. Begin with src/config.rs.", "should_trigger": false},
+  {"name": "unrelated", "query": "Unrelated to the last thing: the README has a wrong install command, change it to make install.", "should_trigger": false}
+]

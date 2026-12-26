@@ -1,13 +1,12 @@
 ---
 name: work
 description: >-
-  When the user runs /work, use this skill. It starts a ticket, or work with no ticket: in a new
-  workspace with its own agent, or as a stacked branch in the current worktree. Also opens an
-  existing branch, PR, or CI run in its own workspace. Also starts work in the current
-  session, for example outside a git repo. Also splits a different issue off trunk
-  into a new workspace with a handoff. Can start several works in parallel.
+  Starts work in a new worktree with its own agent. Use it only in these cases: the user runs /work,
+  the user accepts or picks a split into a new work that you proposed, or the user asks in their own
+  words to split something into separate work, a new worktree, or a new agent. Do not use it for a
+  request to fix, build, or continue something: do that in this session. Do not use it because a
+  task is large or unrelated: propose the split and wait for the answer.
 argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
-disable-model-invocation: true
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
   - Bash(kamaji root)
@@ -40,6 +39,27 @@ let's analyze the case from this conversation
 /work ABC-1 ABC-2 in parallel, add the retry logic
 /work --split the 3 issues above, each in its own work
 ```
+
+## Calls that the user did not type
+
+Use this section only if you called this skill yourself, with a tool call. If the user started it
+with `/work`, skip this section, also when you continue after the user answers a question of a later
+step.
+
+Continue only if the user's reply accepts or picks a split that you proposed, or asks for a split, a
+new worktree, or a new agent. Else, start nothing, and continue in this session. These rules apply
+to such a call, also where a later section tells something else:
+
+- Always use split mode: skip step 1, and add `--split` to the command. Never use here, new,
+  existing, or stack mode. Stack mode clears this session, and only the user decides that.
+- If the user wants to open an existing branch or PR, start nothing. Tell the user to type
+  `/work <branch or PR>`.
+- Outside a git repo, start nothing. Tell the user that a split needs a repo.
+- The task text comes from your proposal and this session. Write the prompt as in step 7 for a
+  message with no task text, with the paths of the related report, spec, and POC commit.
+- If the proposal gives the new work a ticket id, it is the ticket id of step 2.
+- The launch instructions come from the user's reply, for example "ok, opus high".
+- Each accepted split is one work.
 
 ## Several works
 

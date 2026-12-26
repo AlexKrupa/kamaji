@@ -1293,6 +1293,8 @@ design spec that the user approved.
   on no file outside it, and it works from any path.
 - W25.12 (spec) `integrations/claude-code/install.sh` links the skills of the folder and installs
   its Claude Code plugin. A second run changes nothing.
+- W25.13 (spec) An agent calls the `work` skill with no typed `/work` only after the user accepts or
+  asks for a split, and only in split mode. Stack mode clears the session of the user.
 - W25.2 A skill change and its daemon change go into the same commit.
 - W25.3 The binary is not in git, and an update of the source builds it again.
 - W25.4 (spec) The binary installs to a folder on `PATH` outside the source, and the agent runs the
@@ -1374,6 +1376,8 @@ design spec that the user approved.
   folder.
 - W26.32 `make check` runs the format check, clippy, and all tests: the Rust tests, the shell tests,
   and the band tests. With no `claude` program, it fails.
+- W26.33 (spec) `skills/work/trigger-eval.sh` checks W25.13 with a real model and a fake start
+  script. It is not part of `make check`.
 
 ## W27 Artifacts
 

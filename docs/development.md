@@ -19,6 +19,7 @@ path. The [sample](../sample/README.md) tries a change with no effect on your re
 | `cd integrations/herdr && bash tests/test.sh` | The tests of the herdr plugin                 |
 | `claude plugin test integrations/claude-code` | The tests of the band                         |
 | `./standalone.test.sh`                        | All shell tests, in a copy with an empty home |
+| `skills/work/trigger-eval.sh`                 | When an agent calls the `work` skill itself   |
 
 The daemon tests in `tests/` start real daemons with a fake forge and real git repos. The tests of
 the forge code run the real binary with a fake `glab` or `gh`. The answers in
@@ -27,6 +28,10 @@ the forge code run the real binary with a fake `glab` or `gh`. The answers in
 `standalone.test.sh` also fails if a file depends on one personal setup. Outside the tests, do not
 write a path, a phase, a kind, or a skill of a setup: these come from the config. The script has the
 list of names.
+
+`trigger-eval.sh` calls a model, so `make check` does not run it. Run it after a change to the
+description of the `work` skill or to its rules for calls that the user did not type. The cases are
+in `skills/work/evals/trigger.json`.
 
 ## Exit codes
 
