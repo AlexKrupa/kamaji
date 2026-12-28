@@ -124,16 +124,6 @@ pub enum Answer {
     Skip,
 }
 
-impl Answer {
-    pub fn parse(text: &str) -> Option<Answer> {
-        match text {
-            "start" => Some(Answer::Start),
-            "skip" => Some(Answer::Skip),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WaitRequest {
     pub session: String,

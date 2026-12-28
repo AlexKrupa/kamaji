@@ -1,4 +1,5 @@
-//! The client commands. `wait` exits with 0 for events or no watch, and with 1 for an error.
+//! The client commands. Each gives its exit code, or the error text for stderr. `wait` exits with 0 for
+//! events or no watch, and with 1 for an error.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,13 +11,13 @@ use crate::config::Config;
 use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
 use crate::core::role::Role;
-use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode};
+use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, Watch};
 use crate::core::works::WorkLine;
 use crate::core::worktrees::PhaseSource;
 use crate::daemon::store::Store;
 use crate::forge::event::EventKind;
 use crate::forge::pr_number;
-use crate::key::{canonical_top, digits, repo_slug, watch_key, worktree_top};
+use crate::key::{canonical_top, digits, key_of, repo_slug, worktree_top};
 use crate::local::{git, repo_of, shared_refs, work_branch};
 use crate::next_phase;
 use crate::paths::{ClientDirs, StateDirs, session_id};
@@ -26,10 +27,7 @@ use crate::protocol::{
 };
 use crate::view::view_text;
 
-fn die(message: &str) -> i32 {
-    eprintln!("kamaji: {message}");
-    1
-}
+const UNEXPECTED: &str = "unexpected answer of the daemon";
 
 #[derive(Default)]
 struct WatchArgs {
@@ -89,6 +87,11 @@ impl WatchArgs {
     }
 }
 
+/// The value with this name in the state files and the socket protocol.
+fn named<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+}
+
 fn kind_name(kind: EventKind) -> String {
     serde_json::to_value(kind)
         .ok()
@@ -114,8 +117,7 @@ fn chosen_kinds(names: &[String], role: Role) -> Result<Vec<EventKind>, String> 
     names
         .iter()
         .map(|name| {
-            serde_json::from_value::<EventKind>(serde_json::Value::String(name.clone()))
-                .ok()
+            named::<EventKind>(name)
                 .filter(|kind| allowed.contains(kind))
                 .ok_or_else(|| {
                     let list: Vec<String> = allowed.iter().copied().map(kind_name).collect();
@@ -151,17 +153,7 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
     let current = std::env::current_dir().map_err(|error| error.to_string())?;
     let repo = args.repo.as_ref().map_or(current.clone(), |repo| current.join(repo));
     let shown = args.repo.clone().unwrap_or(current);
-    let not_a_repo = || format!("not a git repo: {}", shown.display());
-    let git_dir = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&repo)
-        .args(["rev-parse", "--git-dir"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    if !git_dir.is_ok_and(|status| status.success()) {
-        return Err(not_a_repo());
-    }
+    git(&repo, &["rev-parse", "--git-dir"]).map_err(|_| format!("not a git repo: {}", shown.display()))?;
     let top = worktree_top(&repo)?;
     let slug = repo_slug(&repo)?;
     // A `mine` watch with no `--pr` waits for the events of all PRs of the worktree.
@@ -174,7 +166,12 @@ fn target(args: &WatchArgs) -> Result<Target, String> {
         (false, true) if is_author_worktree(&top) => Role::Mine,
         (false, true) => Role::Hub,
     };
-    let key = watch_key(&top, role, args.review.then(|| args.prs.first().copied()).flatten())?;
+    let key = key_of(
+        &slug,
+        &top,
+        role,
+        args.review.then(|| args.prs.first().copied()).flatten(),
+    );
     Ok(Target { top, slug, key, role })
 }
 
@@ -228,10 +225,10 @@ fn envelope(request: Request) -> Envelope {
     }
 }
 
-async fn ask(client: &ClientDirs, request: &Request, start: bool) -> Result<Response, String> {
+async fn ask(client: &ClientDirs, request: Request, start: bool) -> Result<Response, String> {
     let stream = connect(client, start).await?;
     let (read, mut write) = stream.into_split();
-    send(&mut write, &envelope(request.clone()))
+    send(&mut write, &envelope(request))
         .await
         .map_err(|error| error.to_string())?;
     match receive(&mut BufReader::new(read)).await {
@@ -241,26 +238,20 @@ async fn ask(client: &ClientDirs, request: &Request, start: bool) -> Result<Resp
     }
 }
 
-pub async fn watch(args: Vec<String>) -> i32 {
-    let args = match WatchArgs::parse(args) {
-        Ok(args) => args,
-        Err(message) => return die(&message),
-    };
-    let Some(session) = args.session.clone() else {
-        return die("watch needs --session");
-    };
-    let target = match target(&args) {
-        Ok(target) => target,
-        Err(message) => return die(&message),
-    };
-    let hub_mode = match hub_mode_of(args.manual, target.role) {
-        Ok(hub_mode) => hub_mode,
-        Err(message) => return die(&message),
-    };
-    let events = match chosen_kinds(&args.events, target.role) {
-        Ok(events) => events,
-        Err(message) => return die(&message),
-    };
+/// Starts the daemon if none runs. An error of the daemon is an `Err`.
+async fn answer(client: &ClientDirs, request: Request) -> Result<Response, String> {
+    match ask(client, request, true).await? {
+        Response::Error { text } => Err(text),
+        response => Ok(response),
+    }
+}
+
+pub async fn watch(args: Vec<String>) -> Result<i32, String> {
+    let args = WatchArgs::parse(args)?;
+    let session = args.session.clone().ok_or("watch needs --session")?;
+    let target = target(&args)?;
+    let hub_mode = hub_mode_of(args.manual, target.role)?;
+    let events = chosen_kinds(&args.events, target.role)?;
     let client = StateDirs::for_client(&target.top);
     let request = Request::Watch(WatchRequest {
         key: target.key,
@@ -274,10 +265,10 @@ pub async fn watch(args: Vec<String>) -> i32 {
         events,
         hub_mode,
     });
-    ask_ok(&client, &request).await
+    ask_ok(&client, request).await
 }
 
-pub async fn wait(args: Vec<String>) -> i32 {
+pub async fn wait(args: Vec<String>) -> Result<i32, String> {
     let mut session = None;
     let mut harness_pid = None;
     let mut inherit_watches = false;
@@ -285,32 +276,24 @@ pub async fn wait(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--session" => match session_id(args.next()) {
-                Ok(id) => session = Some(id),
-                Err(message) => return die(&message),
-            },
-            "--harness-pid" => match args
-                .next()
-                .filter(|value| digits(value))
-                .and_then(|value| value.parse().ok())
-            {
-                Some(pid) => harness_pid = Some(pid),
-                None => return die("--harness-pid needs a PID"),
-            },
+            "--session" => session = Some(session_id(args.next())?),
+            "--harness-pid" => {
+                let pid = args
+                    .next()
+                    .filter(|value| digits(value))
+                    .and_then(|value| value.parse().ok());
+                harness_pid = Some(pid.ok_or("--harness-pid needs a PID")?);
+            }
             "--inherit-watches" => inherit_watches = true,
-            "--dir" => match args.next() {
-                Some(path) => dir = Some(std::env::current_dir().unwrap_or_default().join(path)),
-                None => return die("--dir needs a path"),
-            },
-            _ => return die(&format!("unexpected argument: {arg}")),
+            "--dir" => {
+                let path = args.next().ok_or("--dir needs a path")?;
+                dir = Some(std::env::current_dir().unwrap_or_default().join(path));
+            }
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
     }
-    let Some(session) = session else {
-        return die("wait needs --session");
-    };
-    let Some(harness_pid) = harness_pid else {
-        return die("wait needs --harness-pid");
-    };
+    let session = session.ok_or("wait needs --session")?;
+    let harness_pid = harness_pid.ok_or("wait needs --harness-pid")?;
     let tick = std::env::var("WATCH_CLIENT_TICK")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -331,12 +314,12 @@ pub async fn wait(args: Vec<String>) -> i32 {
     loop {
         // A gone harness process reads no events: they stay in the inbox for the next waiter.
         if !process_alive(harness_pid) {
-            return 0;
+            return Ok(0);
         }
         let stream = match connect(&client, start).await {
             Ok(stream) => stream,
-            Err(_) if !start => return 0,
-            Err(message) => return die(&message),
+            Err(_) if !start => return Ok(0),
+            Err(message) => return Err(message),
         };
         let (read, mut write) = stream.into_split();
         if send(&mut write, &request).await.is_ok() {
@@ -352,7 +335,7 @@ pub async fn wait(args: Vec<String>) -> i32 {
                     received = &mut receiving => break received,
                     _ = ticks.tick() => {
                         if !process_alive(harness_pid) {
-                            return 0;
+                            return Ok(0);
                         }
                     }
                 }
@@ -377,7 +360,7 @@ struct GuidedLine<'a> {
     guide: &'a Path,
 }
 
-fn deliver(response: Response) -> i32 {
+fn deliver(response: Response) -> Result<i32, String> {
     match response {
         Response::Events {
             events,
@@ -405,38 +388,29 @@ fn deliver(response: Response) -> i32 {
             });
             let all = started.chain(replaced).chain(events).chain(lines);
             let text: String = all.map(|line| line + "\n").collect();
-            match std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes()) {
-                Ok(()) => 0,
-                Err(error) => die(&format!("stdout: {error}")),
-            }
+            std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes())
+                .map_err(|error| format!("stdout: {error}"))?;
+            Ok(0)
         }
         Response::Error { text } => {
             eprint!("{text}");
-            1
+            Ok(1)
         }
-        Response::Replaced => 0,
+        Response::Replaced => Ok(0),
         Response::Status(_)
         | Response::Ok { .. }
         | Response::Report { .. }
         | Response::Text { .. }
         | Response::Cell { .. }
         | Response::State(_)
-        | Response::View { .. } => die("unexpected answer of the daemon"),
+        | Response::View { .. } => Err(UNEXPECTED.into()),
     }
 }
 
-pub async fn unwatch(args: Vec<String>) -> i32 {
-    let args = match WatchArgs::parse(args) {
-        Ok(args) => args,
-        Err(message) => return die(&message),
-    };
-    let Some(session) = args.session.clone() else {
-        return die("unwatch needs --session");
-    };
-    let target = match target(&args) {
-        Ok(target) => target,
-        Err(message) => return die(&message),
-    };
+pub async fn unwatch(args: Vec<String>) -> Result<i32, String> {
+    let args = WatchArgs::parse(args)?;
+    let session = args.session.clone().ok_or("unwatch needs --session")?;
+    let target = target(&args)?;
     let client = StateDirs::for_client(&target.top);
     let request = Request::Unwatch {
         key: target.key,
@@ -445,35 +419,28 @@ pub async fn unwatch(args: Vec<String>) -> i32 {
         session,
         repo: Some(target.top),
     };
-    ask_ok(&client, &request).await
+    ask_ok(&client, request).await
 }
 
-async fn ask_ok(client: &ClientDirs, request: &Request) -> i32 {
+async fn ask_ok(client: &ClientDirs, request: Request) -> Result<i32, String> {
     ask_text(client, request, |_| None).await
 }
 
-async fn ask_text(client: &ClientDirs, request: &Request, text: impl FnOnce(&PhaseSource) -> Option<String>) -> i32 {
-    match ask(client, request, true).await {
-        Ok(Response::Ok { work }) => {
-            if let Some(text) = work.as_ref().and_then(text) {
-                println!("{text}");
-            }
-            0
-        }
-        Ok(Response::Error { text }) => die(&text),
-        Ok(_) => die("unexpected answer of the daemon"),
-        Err(message) => die(&message),
+async fn ask_text(
+    client: &ClientDirs,
+    request: Request,
+    text: impl FnOnce(&PhaseSource) -> Option<String>,
+) -> Result<i32, String> {
+    let Response::Ok { work } = answer(client, request).await? else {
+        return Err(UNEXPECTED.into());
+    };
+    if let Some(text) = work.as_ref().and_then(text) {
+        println!("{text}");
     }
+    Ok(0)
 }
 
-pub async fn role(args: Vec<String>) -> i32 {
-    match role_request(args) {
-        Ok(request) => ask_ok(&current_client(), &request).await,
-        Err(text) => die(&text),
-    }
-}
-
-fn role_request(args: Vec<String>) -> Result<Request, String> {
+pub async fn role(args: Vec<String>) -> Result<i32, String> {
     let mut args = args.into_iter();
     let value: Vec<String> = args.next().into_iter().collect();
     let role = one_value::<Role>(value, "role")?;
@@ -495,65 +462,57 @@ fn role_request(args: Vec<String>) -> Result<Request, String> {
     if manual && session.is_none() {
         return Err("--manual needs --session".to_string());
     }
-    Ok(Request::Role {
+    let request = Request::Role {
         role,
         session,
         hub_mode: hub_mode_of(manual, role)?,
-    })
+    };
+    ask_ok(&current_client(), request).await
 }
 
-pub async fn kind(args: Vec<String>) -> i32 {
-    match known_kind(args) {
-        Ok((kind, config)) => {
-            let text = |work: &PhaseSource| next_phase::after_kind(&config, work);
-            ask_text(&current_client(), &Request::Kind { kind }, text).await
-        }
-        Err(text) => die(&text),
-    }
-}
-
-fn known_kind(args: Vec<String>) -> Result<(String, Config), String> {
+pub async fn kind(args: Vec<String>) -> Result<i32, String> {
     let kind = one_value::<String>(args, "kind")?;
-    let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
+    let config = load_config(Path::new("."))?;
     let kinds: Vec<&str> = config.kinds.0.keys().map(String::as_str).collect();
     match (kinds.contains(&kind.as_str()), kinds.is_empty()) {
-        (true, _) => Ok((kind, config)),
-        (false, false) => Err(format!("unknown kind: {kind}. Kinds: {}", kinds.join(", "))),
-        (false, true) => Err(format!("unknown kind: {kind}. The kamaji config has no kinds")),
+        (true, _) => {}
+        (false, false) => return Err(format!("unknown kind: {kind}. Kinds: {}", kinds.join(", "))),
+        (false, true) => return Err(format!("unknown kind: {kind}. The kamaji config has no kinds")),
     }
+    let text = |work: &PhaseSource| next_phase::after_kind(&config, work);
+    ask_text(&current_client(), Request::Kind { kind }, text).await
 }
 
-pub async fn work(args: Vec<String>) -> i32 {
-    let request = || -> Result<Request, String> {
-        let mut args = args.into_iter();
-        let (mut ticket, mut title, mut name, mut parent) = (None, None, None, None);
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--ticket" => ticket = Some(ticket_id(args.next())?),
-                "--title" => title = Some(args.next().ok_or("--title needs a title")?),
-                "--name" => name = Some(one_line(args.next()).ok_or("--name needs a title")?),
-                "--parent" => {
-                    let folder = args.next().filter(|folder| !folder.is_empty());
-                    parent = Some(
-                        std::env::current_dir()
-                            .unwrap_or_default()
-                            .join(folder.ok_or("--parent needs a path")?),
-                    );
-                }
-                _ => return Err(format!("unexpected argument: {arg}")),
+fn load_config(repo: &Path) -> Result<Config, String> {
+    crate::config::load(repo).map_err(|error| error.to_string())
+}
+
+pub async fn work(args: Vec<String>) -> Result<i32, String> {
+    let mut args = args.into_iter();
+    let (mut ticket, mut title, mut name, mut parent) = (None, None, None, None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--ticket" => ticket = Some(ticket_id(args.next())?),
+            "--title" => title = Some(args.next().ok_or("--title needs a title")?),
+            "--name" => name = Some(one_line(args.next()).ok_or("--name needs a title")?),
+            "--parent" => {
+                let folder = args.next().filter(|folder| !folder.is_empty());
+                parent = Some(
+                    std::env::current_dir()
+                        .unwrap_or_default()
+                        .join(folder.ok_or("--parent needs a path")?),
+                );
             }
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
-        Ok(Request::Work {
-            ticket,
-            title,
-            name,
-            parent,
-        })
-    };
-    match request() {
-        Ok(request) => ask_ok(&current_client(), &request).await,
-        Err(text) => die(&text),
     }
+    let request = Request::Work {
+        ticket,
+        title,
+        name,
+        parent,
+    };
+    ask_ok(&current_client(), request).await
 }
 
 /// `kamaji works` prints a title in one field of one line. None for a blank text.
@@ -562,29 +521,23 @@ fn one_line(text: Option<String>) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-pub async fn works() -> i32 {
-    print_answer(&Request::Works).await
+pub async fn works() -> Result<i32, String> {
+    print_answer(Request::Works).await
 }
 
-pub async fn message(args: Vec<String>) -> i32 {
-    match values(args, "message <work id>|parent|children <text>") {
-        Ok([to, text]) => print_answer(&Request::Message { to, text }).await,
-        Err(text) => die(&text),
-    }
+pub async fn message(args: Vec<String>) -> Result<i32, String> {
+    let [to, text] = values(args, "message <work id>|parent|children <text>")?;
+    print_answer(Request::Message { to, text }).await
 }
 
-pub async fn after(args: Vec<String>) -> i32 {
-    match values(args, "after <work id>") {
-        Ok([work]) => ask_ok(&current_client(), &Request::After { work }).await,
-        Err(text) => die(&text),
-    }
+pub async fn after(args: Vec<String>) -> Result<i32, String> {
+    let [work] = values(args, "after <work id>")?;
+    ask_ok(&current_client(), Request::After { work }).await
 }
 
-pub async fn done(args: Vec<String>) -> i32 {
-    match values(args, "done <result>") {
-        Ok([result]) => ask_ok(&current_client(), &Request::Done { result }).await,
-        Err(text) => die(&text),
-    }
+pub async fn done(args: Vec<String>) -> Result<i32, String> {
+    let [result] = values(args, "done <result>")?;
+    ask_ok(&current_client(), Request::Done { result }).await
 }
 
 fn values<const N: usize>(args: Vec<String>, usage: &str) -> Result<[String; N], String> {
@@ -594,39 +547,23 @@ fn values<const N: usize>(args: Vec<String>, usage: &str) -> Result<[String; N],
         .ok_or_else(|| format!("usage: kamaji {usage}"))
 }
 
-async fn print_answer(request: &Request) -> i32 {
-    match ask(&current_client(), request, true).await {
-        Ok(Response::Text { text }) => {
-            if !text.is_empty() {
-                println!("{text}");
-            }
-            0
-        }
-        Ok(Response::Error { text }) => die(&text),
-        Ok(_) => die("unexpected answer of the daemon"),
-        Err(message) => die(&message),
+async fn print_answer(request: Request) -> Result<i32, String> {
+    let Response::Text { text } = answer(&current_client(), request).await? else {
+        return Err(UNEXPECTED.into());
+    };
+    if !text.is_empty() {
+        println!("{text}");
     }
+    Ok(0)
 }
 
 /// With no arguments, it prints the ticket id from the state files, so that a script starts no
 /// daemon.
-pub async fn ticket(args: Vec<String>) -> i32 {
+pub async fn ticket(args: Vec<String>) -> Result<i32, String> {
     if args.is_empty() {
-        return match current_ticket() {
-            Ok(id) => {
-                id.iter().for_each(|id| println!("{id}"));
-                0
-            }
-            Err(text) => die(&text),
-        };
+        current_ticket()?.iter().for_each(|id| println!("{id}"));
+        return Ok(0);
     }
-    match ticket_request(args) {
-        Ok(request) => ask_ok(&current_client(), &request).await,
-        Err(text) => die(&text),
-    }
-}
-
-fn ticket_request(args: Vec<String>) -> Result<Request, String> {
     let mut args = args.into_iter();
     let (mut id, mut title) = (None, None);
     while let Some(arg) = args.next() {
@@ -637,7 +574,7 @@ fn ticket_request(args: Vec<String>) -> Result<Request, String> {
         }
     }
     let id = id.ok_or("--title needs a ticket id")?;
-    Ok(Request::Ticket { id, title })
+    ask_ok(&current_client(), Request::Ticket { id, title }).await
 }
 
 /// Outside a git worktree, none.
@@ -645,7 +582,7 @@ fn current_ticket() -> Result<Option<String>, String> {
     let Some(top) = canonical_top(Path::new(".")) else {
         return Ok(None);
     };
-    let tickets = crate::config::load(&top).map_err(|error| error.to_string())?.tickets();
+    let tickets = load_config(&top)?.tickets();
     let state = Store::new(current_client().dirs).worktree(&top);
     let branch = work_branch(&top);
     let work = state
@@ -663,34 +600,25 @@ fn one_value<T: serde::de::DeserializeOwned>(args: Vec<String>, name: &str) -> R
     if let Some(arg) = args.next() {
         return Err(format!("unexpected argument: {arg}"));
     }
-    serde_json::from_value::<T>(serde_json::Value::String(value.clone()))
-        .map_err(|_| format!("unknown {name}: {value}"))
+    named(&value).ok_or_else(|| format!("unknown {name}: {value}"))
 }
 
 /// It reads only the config.
-pub fn branch_name(args: Vec<String>) -> i32 {
-    let name = || -> Result<String, String> {
-        let mut ticket = None;
-        let mut slug = None;
-        let mut args = args.into_iter();
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--ticket" => ticket = Some(ticket_id(args.next())?),
-                _ if slug.is_none() && !arg.starts_with("--") => slug = Some(arg),
-                _ => return Err(format!("unexpected argument: {arg}")),
-            }
+pub fn branch_name(args: Vec<String>) -> Result<i32, String> {
+    let mut ticket = None;
+    let mut slug = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--ticket" => ticket = Some(ticket_id(args.next())?),
+            _ if slug.is_none() && !arg.starts_with("--") => slug = Some(arg),
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
-        let slug = slug.filter(|slug| !slug.is_empty()).ok_or("branch-name needs a slug")?;
-        let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
-        Ok(config.branch.format.name(ticket.as_deref(), &slug))
-    };
-    match name() {
-        Ok(name) => {
-            println!("{name}");
-            0
-        }
-        Err(message) => die(&message),
     }
+    let slug = slug.filter(|slug| !slug.is_empty()).ok_or("branch-name needs a slug")?;
+    let config = load_config(Path::new("."))?;
+    println!("{}", config.branch.format.name(ticket.as_deref(), &slug));
+    Ok(0)
 }
 
 fn ticket_id(value: Option<String>) -> Result<String, String> {
@@ -700,56 +628,43 @@ fn ticket_id(value: Option<String>) -> Result<String, String> {
 }
 
 /// It needs no daemon and no repo.
-pub fn root() -> i32 {
+pub fn root() -> Result<i32, String> {
     println!("{}", crate::paths::root().display());
-    0
+    Ok(0)
 }
 
 /// A list of strings or the kinds print one line for each item. An unset key prints nothing.
-pub fn config(args: Vec<String>) -> i32 {
+pub fn config(args: Vec<String>) -> Result<i32, String> {
     let mut args = args.into_iter();
     match args.next().as_deref() {
         Some("get") => {}
-        Some(arg) => return die(&format!("unknown config command: {arg}")),
-        None => return die("config needs a command: get"),
+        Some(arg) => return Err(format!("unknown config command: {arg}")),
+        None => return Err("config needs a command: get".to_string()),
     }
     let mut key = None;
     let mut repo = PathBuf::from(".");
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--repo" => match args.next() {
-                Some(path) => repo = PathBuf::from(path),
-                None => return die("--repo needs a path"),
-            },
+            "--repo" => repo = args.next().ok_or("--repo needs a path")?.into(),
             _ if key.is_none() => key = Some(arg),
-            _ => return die(&format!("unexpected argument: {arg}")),
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
     }
-    let Some(key) = key else {
-        return die("config get needs a key");
-    };
-    let config = match crate::config::load(&repo) {
-        Ok(config) => config,
-        Err(error) => return die(&error.to_string()),
-    };
+    let key = key.ok_or("config get needs a key")?;
+    let config = load_config(&repo)?;
     if let Some(name) = key.strip_prefix("skills.") {
         println!("{}", config.skills.resolve(name));
-        return 0;
+        return Ok(0);
     }
     if key == "kinds" {
         for (kind, phases) in &config.kinds.0 {
             println!("{kind} {}", phases.join(" "));
         }
-        return 0;
+        return Ok(0);
     }
     if let Some(phase) = key.strip_prefix("phases.").filter(|phase| !phase.contains('.')) {
-        return match phase_skill(&config, phase) {
-            Ok(skill) => {
-                println!("{skill}");
-                0
-            }
-            Err(message) => die(&message),
-        };
+        println!("{}", phase_skill(&config, phase)?);
+        return Ok(0);
     }
     let tree = serde_json::to_value(config).unwrap_or_default();
     let value = key.split('.').try_fold(&tree, |value, part| value.get(part));
@@ -763,9 +678,9 @@ pub fn config(args: Vec<String>) -> i32 {
                 .for_each(|item| println!("{item}"));
         }
         Some(serde_json::Value::Null) => {}
-        _ => return die(&format!("unknown key: {key}")),
+        _ => return Err(format!("unknown key: {key}")),
     }
-    0
+    Ok(0)
 }
 
 fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
@@ -784,67 +699,47 @@ fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
 
 /// A path prints the text for the phases after the phase of the file, with `--new` only at the
 /// first record of the file. A file outside the artifact folders needs no daemon.
-pub async fn artifact(args: Vec<String>) -> i32 {
+pub async fn artifact(args: Vec<String>) -> Result<i32, String> {
     let mut args = args.into_iter().peekable();
     let only_new = args.next_if(|arg| arg == "--new").is_some();
-    let Some(target) = args.next() else {
-        return die("artifact needs a path");
-    };
+    let target = args.next().ok_or("artifact needs a path")?;
     if let Some(arg) = args.next() {
-        return die(&format!("unexpected argument: {arg}"));
+        return Err(format!("unexpected argument: {arg}"));
     }
-    let config = match crate::config::load(Path::new(".")) {
-        Ok(config) => config,
-        Err(error) => return die(&error.to_string()),
-    };
+    let config = load_config(Path::new("."))?;
     let folders = config.artifact_folders();
     if target == "--folders" {
         folders.names().for_each(|name| println!("{name}"));
-        return 0;
+        return Ok(0);
     }
-    let target = match std::path::absolute(&target) {
-        Ok(path) => path.to_string_lossy().into_owned(),
-        Err(error) => return die(&format!("{target}: {error}")),
-    };
+    let path = std::path::absolute(&target).map_err(|error| format!("{target}: {error}"))?;
+    let target = path.to_string_lossy().into_owned();
     let Some(folder) = folders.find(&target) else {
-        return 0;
+        return Ok(0);
     };
     let text = |work: &PhaseSource| {
         let phase = folder.is_phase.then_some(&folder.name)?;
         next_phase::after_file(&config, work, phase)
     };
-    ask_text(&current_client(), &Request::Artifact { target, only_new }, text).await
+    ask_text(&current_client(), Request::Artifact { target, only_new }, text).await
 }
 
 /// It needs no daemon and no repo.
-pub fn artifacts_root(args: Vec<String>) -> i32 {
-    let folder = || -> Result<PathBuf, String> {
-        let slug = match optional_value(args)? {
-            Some(name) => name,
-            None => repo_slug(Path::new("."))?,
-        };
-        let config = crate::config::load(Path::new(".")).map_err(|error| error.to_string())?;
-        Ok(config.artifacts.folder_of(&slug))
+pub fn artifacts_root(args: Vec<String>) -> Result<i32, String> {
+    let slug = match optional_value(args)? {
+        Some(name) => name,
+        None => repo_slug(Path::new("."))?,
     };
-    match folder() {
-        Ok(folder) => {
-            println!("{}", folder.display());
-            0
-        }
-        Err(message) => die(&message),
-    }
+    let config = load_config(Path::new("."))?;
+    println!("{}", config.artifacts.folder_of(&slug).display());
+    Ok(0)
 }
 
 /// It needs no daemon and no repo.
-pub fn repo_name(args: Vec<String>) -> i32 {
-    let folder = optional_value(args).map(|folder| folder.unwrap_or_else(|| ".".to_string()));
-    match folder.and_then(|folder| repo_slug(Path::new(&folder))) {
-        Ok(name) => {
-            println!("{name}");
-            0
-        }
-        Err(message) => die(&message),
-    }
+pub fn repo_name(args: Vec<String>) -> Result<i32, String> {
+    let folder = optional_value(args)?.unwrap_or_else(|| ".".to_string());
+    println!("{}", repo_slug(Path::new(&folder))?);
+    Ok(0)
 }
 
 fn optional_value(args: Vec<String>) -> Result<Option<String>, String> {
@@ -859,26 +754,24 @@ fn optional_value(args: Vec<String>) -> Result<Option<String>, String> {
 /// The variables that `bin/mux.sh` and its backends read to find the multiplexer and its session.
 const MULTIPLEXER: [&str; 4] = ["HERDR_ENV", "HERDR_SOCKET_PATH", "REX_SESSION", "REX_BIN_DIR"];
 
-pub async fn submit_after_turn(args: Vec<String>) -> i32 {
+pub async fn submit_after_turn(args: Vec<String>) -> Result<i32, String> {
     let mut args = args.into_iter().peekable();
-    let Some(pane) = args.next().filter(|pane| !pane.is_empty()) else {
-        return die("submit-after-turn needs a pane");
-    };
+    let pane = args
+        .next()
+        .filter(|pane| !pane.is_empty())
+        .ok_or("submit-after-turn needs a pane")?;
     let mut clear = None;
     if args.next_if(|arg| arg == "--clear").is_some() {
-        match args.next().filter(|title| !title.is_empty()) {
-            Some(title) => clear = Some(format!("clear {title}")),
-            None => return die("--clear needs a title"),
-        }
+        let title = args.next().filter(|title| !title.is_empty());
+        clear = Some(format!("clear {}", title.ok_or("--clear needs a title")?));
     }
     let actions: Vec<String> = args.collect();
     let mut prompt = String::new();
-    if let Err(error) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt) {
-        return die(&format!("submit-after-turn: could not read the prompt: {error}"));
-    }
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut prompt)
+        .map_err(|error| format!("submit-after-turn: could not read the prompt: {error}"))?;
     let prompt = prompt.trim_end_matches('\n').to_string();
     if prompt.is_empty() && actions.is_empty() {
-        return die("submit-after-turn needs a prompt on stdin or an action");
+        return Err("submit-after-turn needs a prompt on stdin or an action".to_string());
     }
     let multiplexer = MULTIPLEXER
         .iter()
@@ -890,10 +783,10 @@ pub async fn submit_after_turn(args: Vec<String>) -> i32 {
         actions: clear.into_iter().chain(actions).collect(),
         prompt,
     });
-    ask_ok(&current_client(), &request).await
+    ask_ok(&current_client(), request).await
 }
 
-pub async fn route(args: Vec<String>) -> i32 {
+pub async fn route(args: Vec<String>) -> Result<i32, String> {
     let mut repo = None;
     let mut number = None;
     let mut row = None;
@@ -903,87 +796,61 @@ pub async fn route(args: Vec<String>) -> i32 {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--repo" => match args.next() {
-                Some(path) => repo = Some(PathBuf::from(path)),
-                None => return die("--repo needs a path"),
-            },
-            "--pr" => match pr_number(args.next()) {
-                Some(parsed) => number = Some(parsed),
-                None => return die("--pr needs a PR number"),
-            },
-            "--row" => match args.next().and_then(|text| text.parse::<u64>().ok()) {
-                Some(parsed) => row = Some(parsed),
-                None => return die("--row needs a row number"),
-            },
-            "--note" => match args.next() {
-                Some(text) => note = Some(text),
-                None => return die("--note needs a text"),
-            },
-            "--reset-local" => reset_local = true,
-            "--action" => match args.next() {
-                Some(value) => action = Some(value),
-                None => return die("--action needs an action"),
-            },
-            "--session" => {
-                if let Err(message) = session_id(args.next()) {
-                    return die(&message);
-                }
+            "--repo" => repo = Some(args.next().ok_or("--repo needs a path")?.into()),
+            "--pr" => number = Some(pr_number(args.next()).ok_or("--pr needs a PR number")?),
+            "--row" => {
+                let parsed = args.next().and_then(|text| text.parse::<u64>().ok());
+                row = Some(parsed.ok_or("--row needs a row number")?);
             }
-            _ => return die(&format!("unexpected argument: {arg}")),
+            "--note" => note = Some(args.next().ok_or("--note needs a text")?),
+            "--reset-local" => reset_local = true,
+            "--action" => action = Some(args.next().ok_or("--action needs an action")?),
+            "--session" => {
+                session_id(args.next())?;
+            }
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
     }
-    let action_text = action.unwrap_or_default();
-    let unknown = || die(&format!("unknown action: {action_text}"));
+    let action = action.unwrap_or_default();
+    let unknown = || format!("unknown action: {action}");
     let choice = match (number, row) {
-        (Some(_), Some(_)) => return die("give one of --pr and --row"),
-        (None, None) => return die("route needs --pr or --row"),
-        (Some(_), None) if reset_local => return die("--reset-local needs --row"),
-        (Some(number), None) => match (RouteAction::parse(&action_text), &note) {
-            (_, Some(_)) => return die("--note needs --row"),
-            (Some(action), None) => RouteChoice::Action(number, action),
-            (None, None) => return unknown(),
-        },
-        (None, Some(row)) => match (Answer::parse(&action_text), &note) {
-            (Some(answer), _) => RouteChoice::Answer(row, answer),
-            (None, _) => return unknown(),
-        },
+        (Some(_), Some(_)) => return Err("give one of --pr and --row".to_string()),
+        (None, None) => return Err("route needs --pr or --row".to_string()),
+        (Some(_), None) if reset_local => return Err("--reset-local needs --row".to_string()),
+        (Some(_), None) if note.is_some() => return Err("--note needs --row".to_string()),
+        (Some(number), None) => RouteChoice::Action(number, named(&action).ok_or_else(unknown)?),
+        (None, Some(row)) => RouteChoice::Answer(row, named(&action).ok_or_else(unknown)?),
     };
-    let target = match target(&WatchArgs {
+    let target = target(&WatchArgs {
         repo,
         ..WatchArgs::default()
-    }) {
-        Ok(target) => target,
-        Err(message) => return die(&message),
-    };
+    })?;
     let client = StateDirs::for_client(&target.top);
     let key = target.key;
-    match choice {
-        RouteChoice::Action(number, action) => ask_ok(&client, &Request::Route { key, number, action }).await,
-        RouteChoice::Answer(row, action) => {
-            let note = note.unwrap_or_default();
-            let answer = Request::Answer {
-                key,
-                row,
-                action,
-                note,
-                reset_local,
-            };
-            match ask(&client, &answer, true).await {
-                Ok(Response::Cell { text }) => {
-                    println!("{text}");
-                    0
-                }
-                Ok(Response::Ok { .. }) => 0,
-                Ok(Response::Error { text }) if action == Answer::Start => {
-                    eprintln!("{text}");
-                    1
-                }
-                Ok(Response::Error { text }) => die(&text),
-                Ok(_) => die("unexpected answer of the daemon"),
-                Err(message) => die(&message),
-            }
+    let (row, action) = match choice {
+        RouteChoice::Action(number, action) => {
+            return ask_ok(&client, Request::Route { key, number, action }).await;
         }
+        RouteChoice::Answer(row, action) => (row, action),
+    };
+    let request = Request::Answer {
+        key,
+        row,
+        action,
+        note: note.unwrap_or_default(),
+        reset_local,
+    };
+    match ask(&client, request, true).await? {
+        Response::Cell { text } => println!("{text}"),
+        Response::Ok { .. } => {}
+        Response::Error { text } if action == Answer::Start => {
+            eprintln!("{text}");
+            return Ok(1);
+        }
+        Response::Error { text } => return Err(text),
+        _ => return Err(UNEXPECTED.into()),
     }
+    Ok(0)
 }
 
 enum RouteChoice {
@@ -992,41 +859,23 @@ enum RouteChoice {
 }
 
 /// With no view, it prints nothing.
-pub async fn rows(args: Vec<String>) -> i32 {
-    let args = match WatchArgs::parse(args) {
-        Ok(args) => args,
-        Err(message) => return die(&message),
-    };
-    let target = match target(&args) {
-        Ok(target) => target,
-        Err(message) => return die(&message),
-    };
+pub async fn rows(args: Vec<String>) -> Result<i32, String> {
+    let target = target(&WatchArgs::parse(args)?)?;
     let request = Request::View { key: target.key };
-    match ask(&StateDirs::for_client(&target.top), &request, true).await {
-        Ok(Response::View { view }) => {
-            if let Some(view) = view {
-                print!("{}", view_text(&view));
-            }
-            0
-        }
-        Ok(Response::Error { text }) => die(&text),
-        Ok(_) => die("unexpected answer of the daemon"),
-        Err(message) => die(&message),
+    let Response::View { view } = answer(&StateDirs::for_client(&target.top), request).await? else {
+        return Err(UNEXPECTED.into());
+    };
+    if let Some(view) = view {
+        print!("{}", view_text(&view));
     }
+    Ok(0)
 }
 
 /// Without `--print`, only errors print.
-pub async fn report(args: Vec<String>) -> i32 {
+pub async fn report(args: Vec<String>) -> Result<i32, String> {
     let print = args.iter().any(|arg| arg == "--print");
-    let args = args.into_iter().filter(|arg| arg != "--print").collect();
-    let args = match WatchArgs::parse(args) {
-        Ok(args) => args,
-        Err(message) => return die(&message),
-    };
-    let target = match target(&args) {
-        Ok(target) => target,
-        Err(message) => return die(&message),
-    };
+    let args = WatchArgs::parse(args.into_iter().filter(|arg| arg != "--print").collect())?;
+    let target = target(&args)?;
     let mut text = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text);
     if text.trim().is_empty() {
@@ -1034,36 +883,29 @@ pub async fn report(args: Vec<String>) -> i32 {
     }
     let value: serde_json::Value = match serde_json::from_str(&text) {
         Ok(value @ serde_json::Value::Object(_)) => value,
-        _ => return die("report needs a JSON object on stdin"),
+        _ => return Err("report needs a JSON object on stdin".to_string()),
     };
-    let input = match serde_json::from_value(value) {
-        Ok(input) => input,
-        Err(error) => return die(&format!("report: could not read the input: {error}")),
-    };
+    let input = serde_json::from_value(value).map_err(|error| format!("report: could not read the input: {error}"))?;
     let request = Request::Report {
         key: target.key,
         role: target.role,
-        prs: args.prs.clone(),
+        prs: args.prs,
         input,
     };
-    match ask(&StateDirs::for_client(&target.top), &request, true).await {
-        Ok(Response::Report { text }) => {
-            if print {
-                println!("{text}");
-            }
-            0
-        }
-        Ok(Response::Error { text }) => die(&text),
-        Ok(_) => die("unexpected answer of the daemon"),
-        Err(message) => die(&message),
+    let Response::Report { text } = answer(&StateDirs::for_client(&target.top), request).await? else {
+        return Err(UNEXPECTED.into());
+    };
+    if print {
+        println!("{text}");
     }
+    Ok(0)
 }
 
-pub async fn status() -> i32 {
+pub async fn status() -> Result<i32, String> {
     let client = current_client();
-    let report = match ask(&client, &Request::Status, false).await {
+    let report = match ask(&client, Request::Status, false).await {
         Ok(Response::Status(report)) => report,
-        Err(message) if !client.start => return die(&message),
+        Err(message) if !client.start => return Err(message),
         _ => StatusReport {
             pid: None,
             repos: Vec::new(),
@@ -1080,84 +922,77 @@ pub async fn status() -> i32 {
     }
     for status in &report.watches {
         let watch = &status.watch;
-        let prs: Vec<String> = watch.prs.iter().map(u64::to_string).collect();
-        let prs = if prs.is_empty() { "-".to_string() } else { prs.join(",") };
         let live = if status.live { "live" } else { "away" };
         println!(
-            "{}\t{}\t{prs}\t{live}\t{}",
+            "{}\t{}\t{}\t{live}\t{}",
             watch.key,
             watch.role.as_str(),
+            pr_list(watch),
             status.inbox_lines
         );
     }
-    0
+    Ok(0)
+}
+
+fn pr_list(watch: &Watch) -> String {
+    let prs: Vec<String> = watch.prs.iter().map(u64::to_string).collect();
+    if prs.is_empty() { "-".to_string() } else { prs.join(",") }
 }
 
 /// Reads the state files, so that a hook starts no daemon.
-pub fn watches(args: Vec<String>) -> i32 {
+pub fn watches(args: Vec<String>) -> Result<i32, String> {
     let mut session = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--session" => match session_id(args.next()) {
-                Ok(id) => session = Some(id),
-                Err(message) => return die(&message),
-            },
-            _ => return die(&format!("unexpected argument: {arg}")),
+            "--session" => session = Some(session_id(args.next())?),
+            _ => return Err(format!("unexpected argument: {arg}")),
         }
     }
-    let Some(session) = session else {
-        return die("watches needs --session");
-    };
+    let session = session.ok_or("watches needs --session")?;
     for watch in Store::new(current_client().dirs).watches() {
         if watch.session == session {
-            let prs: Vec<String> = watch.prs.iter().map(u64::to_string).collect();
-            let prs = if prs.is_empty() { "-".to_string() } else { prs.join(",") };
-            println!("{}\t{}\t{prs}", watch.role.as_str(), watch.repo.display());
+            println!("{}\t{}\t{}", watch.role.as_str(), watch.repo.display(), pr_list(&watch));
         }
     }
-    0
+    Ok(0)
 }
 
-pub async fn debug_state() -> i32 {
+pub async fn debug_state() -> Result<i32, String> {
     let client = current_client();
-    let state = match ask(&client, &Request::DebugState, false).await {
+    let state = match ask(&client, Request::DebugState, false).await {
         Ok(Response::State(state)) => *state,
-        Err(message) if !client.start => return die(&message),
+        Err(message) if !client.start => return Err(message),
         _ => Store::new(client.dirs).debug_disk(),
     };
     println!(
         "{}",
         serde_json::to_string_pretty(&state).expect("the state serializes")
     );
-    0
+    Ok(0)
 }
 
-pub async fn follow(after: Option<u64>) -> i32 {
+pub async fn follow(after: Option<u64>) -> Result<i32, String> {
     // A follower has no repo. The sample follower selects its daemon with `XDG_STATE_HOME`.
     let client = ClientDirs {
         dirs: StateDirs::from_env(),
         start: true,
     };
-    let stream = match connect(&client, true).await {
-        Ok(stream) => stream,
-        Err(message) => return die(&message),
-    };
-    let (read, mut write) = stream.into_split();
-    if let Err(error) = send(&mut write, &envelope(Request::Follow { after })).await {
-        return die(&error.to_string());
-    }
+    let (read, mut write) = connect(&client, true).await?.into_split();
+    send(&mut write, &envelope(Request::Follow { after }))
+        .await
+        .map_err(|error| error.to_string())?;
     let mut reader = BufReader::new(read);
     let mut line = String::new();
     loop {
         line.clear();
         match tokio::io::AsyncBufReadExt::read_line(&mut reader, &mut line).await {
-            Ok(0) | Err(_) => return 0,
+            Ok(0) | Err(_) => return Ok(0),
             Ok(_) => {
                 use std::io::Write;
                 let mut stdout = std::io::stdout().lock();
                 if stdout.write_all(line.as_bytes()).and_then(|()| stdout.flush()).is_err() {
-                    return 0;
+                    return Ok(0);
                 }
             }
         }

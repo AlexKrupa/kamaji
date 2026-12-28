@@ -34,17 +34,6 @@ pub enum RouteAction {
     None,
 }
 
-impl RouteAction {
-    pub fn parse(text: &str) -> Option<RouteAction> {
-        match text {
-            "bump" => Some(RouteAction::Bump),
-            "review" => Some(RouteAction::Review),
-            "none" => Some(RouteAction::None),
-            _ => Option::None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct EventLine {
     /// Increases from line to line, also across daemon restarts, so that a reader can go on after it.

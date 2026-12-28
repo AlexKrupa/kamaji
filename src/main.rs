@@ -94,9 +94,9 @@ enum DebugCommand {
 
 #[tokio::main]
 async fn main() {
-    let code = match Cli::parse().command {
-        Commands::Check(Trailing { args }) => forge::main(args).await,
-        Commands::Daemon => daemon::main().await,
+    let result = match Cli::parse().command {
+        Commands::Check(Trailing { args }) => Ok(forge::main(args).await),
+        Commands::Daemon => Ok(daemon::main().await),
         Commands::Watch(Trailing { args }) => client::watch(args).await,
         Commands::Wait(Trailing { args }) => client::wait(args).await,
         Commands::Unwatch(Trailing { args }) => client::unwatch(args).await,
@@ -117,9 +117,9 @@ async fn main() {
         Commands::Artifact(Trailing { args }) => client::artifact(args).await,
         Commands::ArtifactsRoot(Trailing { args }) => client::artifacts_root(args),
         Commands::RepoName(Trailing { args }) => client::repo_name(args),
-        Commands::Pr(Trailing { args }) => forge::commands::pr(args).await,
-        Commands::Ci(Trailing { args }) => forge::commands::ci(args).await,
-        Commands::Job(Trailing { args }) => job::main(args).await,
+        Commands::Pr(Trailing { args }) => Ok(forge::commands::pr(args).await),
+        Commands::Ci(Trailing { args }) => Ok(forge::commands::ci(args).await),
+        Commands::Job(Trailing { args }) => Ok(job::main(args).await),
         Commands::SubmitAfterTurn(Trailing { args }) => client::submit_after_turn(args).await,
         Commands::Report(Trailing { args }) => client::report(args).await,
         Commands::Rows(Trailing { args }) => client::rows(args).await,
@@ -128,5 +128,9 @@ async fn main() {
         } => client::debug_state().await,
         Commands::Follow { after } => client::follow(after).await,
     };
+    let code = result.unwrap_or_else(|message| {
+        eprintln!("kamaji: {message}");
+        1
+    });
     std::process::exit(code);
 }
