@@ -597,8 +597,8 @@ design spec that the user approved.
 - W10.12 After any restart, each session that had a watch has the watch again, with no user input
   and no agent turn, except for a watch that a format change cannot keep (W10.13).
 - W10.13 An upgrade has no migrations: at a change of the format version, the daemon deletes all
-  state, except the watches, the review links, and the facts of each worktree that the new format
-  can read. The facts are the path, repo, role, works with their last phases, artifacts, ended PRs,
+  state, except the watches, the review links, the works of each repo, and the facts of each worktree
+  that the new format can read. The facts are the path, repo, role, works with their last phases, artifacts, ended PRs,
   merged branches, end stage, and hub session, because the daemon cannot compute them again. A fact
   that the new format cannot read does not drop the others. The rounds compute the rest, for example
   the phase of the active work. A first check fetches the PR state again.
@@ -631,7 +631,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `work`, `works`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -1094,8 +1094,9 @@ design spec that the user approved.
   works ended. An older work is open while it is not `done` and has a local branch that has no ended
   PR and is not merged.
 
-- W19.34 (spec) `kamaji work [--ticket <id>] [--title <ticket title>]` starts a new work in the
-  worktree of the current folder, with the saved ticket `<id>`. With no `--ticket`, a work whose
+- W19.34 (spec) `kamaji work [--ticket <id>] [--title <ticket title>] [--name <title>]
+  [--parent <path>]` starts a new work in the worktree of the current folder, with the saved ticket
+  `<id>`. W32 has `--name` and `--parent`. With no `--ticket`, a work whose
   first branch is the first branch of an older work gets the saved ticket and the title of that
   work. `work-start.sh` gives it the ticket id in each mode, but never the placeholder id. Its first
   branch is the checked-out branch, or none on trunk. The branch leaves the work that had it.
@@ -1686,3 +1687,24 @@ GitHub:
   a PR ends its process.
 - W31.14 (spec) A failure of the streams never stops the forge rounds. While the rate limit of W3.28
   makes the interval longer, an event starts no forge round.
+
+## W32 Parent and child works
+
+- W32.1 (spec) Each work has a work id that is unique in the repo: `w12`. The first child of `w12`
+  is `w12.1`, and the second child of that one is `w12.1.2`. There is no limit on depth. An id never
+  comes back, also after its worktree is gone and after a format change.
+- W32.2 (spec) `kamaji work --parent <path>` makes a child of the active work of the worktree
+  `<path>`. If that worktree has no work, the command starts one there. With the main worktree as
+  `<path>`, the new work is a top-level work. A path outside the worktrees of the repo exits 1 and
+  starts no work.
+- W32.3 (spec) With no `--parent`, `kamaji work` in a worktree with a work makes a follow-up: it
+  keeps the parent and gets its own id. A child keeps its id when its parent is gone.
+- W32.4 (spec) The title of a work comes from `kamaji work --name <title>`, else it is the name of
+  its first branch.
+- W32.5 (spec) A work from before the work ids gets an id and no parent.
+- W32.6 (spec) `kamaji works` prints one line for each open work of the repo, with a tab between the
+  fields, and each parent before its children: the id, the phase with its `N/M` progress, the title,
+  the branches, and the files. The branches and the files have commas between them. An empty field is
+  `-`. The files are the artifacts of the work that exist.
+- W32.7 (spec) The list has the active work of each worktree and each older work with an open branch,
+  also in `theirs` and `bot` worktrees. A hub is not a work.

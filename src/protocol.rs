@@ -11,6 +11,7 @@ use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RowEvent};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
+use crate::core::works::RepoWorks;
 use crate::core::worktrees::{PhaseSource, WorktreeState};
 use crate::forge::event::EventKind;
 use crate::report::ReportInput;
@@ -65,9 +66,17 @@ pub enum Request {
     Work {
         #[serde(default)]
         ticket: Option<String>,
+        /// The title of the ticket.
         #[serde(default)]
         title: Option<String>,
+        /// The title of the work.
+        #[serde(default)]
+        name: Option<String>,
+        /// The worktree of the parent work.
+        #[serde(default)]
+        parent: Option<PathBuf>,
     },
+    Works,
     Ticket {
         id: String,
         title: Option<String>,
@@ -187,6 +196,10 @@ pub enum Response {
     Report {
         text: String,
     },
+    /// Lines for stdout, with no newline at the end.
+    Text {
+        text: String,
+    },
     Cell {
         text: String,
     },
@@ -207,6 +220,8 @@ pub struct DebugState {
     pub forge: BTreeMap<String, serde_json::Value>,
     pub worktrees: BTreeMap<String, WorktreeState>,
     pub sessions: BTreeMap<String, Session>,
+    #[serde(default)]
+    pub works: BTreeMap<String, RepoWorks>,
     pub repos: Option<BTreeMap<String, RepoTimes>>,
     pub rounds: Option<BTreeMap<String, u64>>,
     pub waiters: Option<BTreeMap<String, u64>>,

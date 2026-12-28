@@ -1645,6 +1645,7 @@ pub async fn main() -> i32 {
         eprintln!("kamaji: {}: {error}", dirs.kamaji.display());
         return 1;
     }
+    store.add_work_ids();
     store.trim_log();
     let _ = std::fs::remove_dir_all(dirs.rounds());
     let listener = match listen(&dirs) {

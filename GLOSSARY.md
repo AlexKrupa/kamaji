@@ -38,6 +38,11 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | multiplexer          | herdr or Rex                                                                                                                                                         |
 | workspace, tab, pane | Multiplexer parts. The hub has the workspace of the main worktree. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
 | work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, and maybe a ticket.                                          |
+| open work            | A work of `kamaji works`: it has not ended, and it is the active work of its worktree or has an open branch. A hub has none.                                         |
+| work id              | The id of a work in its repo, for example `w12.1`. The part before the last dot is the id of the parent work (`WorkId`).                                              |
+| parent work          | The work whose agent started another work with a split                                                                                                                |
+| child work           | A work that has a parent work                                                                                                                                        |
+| follow-up            | A new work in a worktree that has a work. It keeps the parent work of the work that it replaces.                                                                      |
 | active work          | The newest work of a worktree                                                                                                                                        |
 | merged branch        | A local branch of a work with an own commit after the start of the work, whose head is on `origin/<trunk>`. It has no PR.                                            |
 | tree                 | The lowest git-spice branch above the trunk and all branches above it, also the other branches of a fork                                                             |

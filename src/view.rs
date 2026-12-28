@@ -426,7 +426,7 @@ fn place_tickets(worktree: &WorktreeState, works: &mut [ViewWork], tickets: &Tic
 }
 
 /// `progress` is of the phase that it is stored with.
-fn phase_text(phase: Option<Phase>, progress: Option<(u32, u32)>) -> Option<String> {
+pub(crate) fn phase_text(phase: Option<Phase>, progress: Option<(u32, u32)>) -> Option<String> {
     let name = String::from(phase?);
     match progress {
         Some((done, total)) => Some(format!("{name} {done}/{total}")),
@@ -678,14 +678,10 @@ mod tests {
     fn work(id: u64, branches: &[&str], ticket_title: Option<&str>) -> Work {
         Work {
             id,
-            started_at: 0,
             branches: branches.iter().map(|name| name.to_string()).collect(),
-            ticket: None,
             ticket_title: ticket_title.map(str::to_string),
             kind: Some("change".into()),
-            phase: None,
-            stop_mark: false,
-            watched: false,
+            ..Work::default()
         }
     }
 

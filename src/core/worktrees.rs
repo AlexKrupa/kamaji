@@ -11,6 +11,7 @@ use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
 use crate::core::ticket::Tickets;
 use crate::core::watches::{HubMode, Watch};
+use crate::core::works::WorkId;
 use crate::forge::kind::ForgeKind;
 use crate::forge::state::{OwnPr, WorktreeStatus};
 use crate::key::review_key;
@@ -86,10 +87,16 @@ pub struct WorktreeState {
 }
 
 /// Stack branches of a worktree. A branch is in one work and stays in it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Work {
     /// 1, 2, ... in each worktree.
     pub id: u64,
+    /// Unique in the repo. The store sets it at the first write of the work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<WorkId>,
+    /// From `kamaji work --name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub started_at: i64,
     /// The first branch is first.
     #[serde(default)]
@@ -112,6 +119,12 @@ pub struct Work {
     /// A watch of the work started: a later start keeps the forge state of its key.
     #[serde(default, skip_serializing_if = "is_false")]
     pub watched: bool,
+}
+
+impl Work {
+    pub fn shown_title(&self) -> Option<String> {
+        self.title.clone().or_else(|| self.branches.first().cloned())
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -365,6 +378,17 @@ impl WorktreeState {
         self.works.last()
     }
 
+    /// The work of the agent of the worktree. A hub has none.
+    pub fn agent_work(&self) -> Option<&Work> {
+        self.active_work().filter(|_| self.role != Some(Role::Hub))
+    }
+
+    /// An older work with no open branch is not open, because nothing can end it.
+    pub fn is_open_work(&self, work: &Work) -> bool {
+        let is_newest = self.agent_work().is_some_and(|newest| newest.id == work.id);
+        work.phase != Some(Phase::Done) && self.role != Some(Role::Hub) && (is_newest || self.has_open_branch(work))
+    }
+
     pub fn work_of(&self, branch: &str) -> Option<&Work> {
         self.works
             .iter()
@@ -443,12 +467,8 @@ impl WorktreeState {
             id,
             started_at: now,
             branches: first.into_iter().collect(),
-            ticket: None,
             ticket_title,
-            kind: None,
-            phase: None,
-            stop_mark: false,
-            watched: false,
+            ..Work::default()
         });
         self.works.last_mut().expect("a work was started")
     }
@@ -460,7 +480,7 @@ impl WorktreeState {
         ticket: Option<String>,
         title: Option<String>,
         now: i64,
-    ) {
+    ) -> &mut Work {
         let old = first.as_ref().and_then(|first| {
             self.works
                 .iter()
@@ -470,7 +490,9 @@ impl WorktreeState {
             (None, Some(old)) => (old.ticket.clone(), title.or_else(|| old.ticket_title.clone())),
             (ticket, _) => (ticket, title),
         };
-        self.start_work(first, title, now).ticket = ticket;
+        let work = self.start_work(first, title, now);
+        work.ticket = ticket;
+        work
     }
 
     /// Saves the ticket on the work of `branch`, else on the active work. A title stays only with

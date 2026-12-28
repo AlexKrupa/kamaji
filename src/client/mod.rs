@@ -400,6 +400,7 @@ fn deliver(response: Response) -> i32 {
         Response::Status(_)
         | Response::Ok { .. }
         | Response::Report { .. }
+        | Response::Text { .. }
         | Response::Cell { .. }
         | Response::State(_)
         | Response::View { .. } => die("unexpected answer of the daemon"),
@@ -507,19 +508,57 @@ fn known_kind(args: Vec<String>) -> Result<(String, Config), String> {
 pub async fn work(args: Vec<String>) -> i32 {
     let request = || -> Result<Request, String> {
         let mut args = args.into_iter();
-        let (mut ticket, mut title) = (None, None);
+        let (mut ticket, mut title, mut name, mut parent) = (None, None, None, None);
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--ticket" => ticket = Some(ticket_id(args.next())?),
                 "--title" => title = Some(args.next().ok_or("--title needs a title")?),
+                "--name" => name = Some(one_line(args.next()).ok_or("--name needs a title")?),
+                "--parent" => {
+                    let folder = args.next().filter(|folder| !folder.is_empty());
+                    parent = Some(
+                        std::env::current_dir()
+                            .unwrap_or_default()
+                            .join(folder.ok_or("--parent needs a path")?),
+                    );
+                }
                 _ => return Err(format!("unexpected argument: {arg}")),
             }
         }
-        Ok(Request::Work { ticket, title })
+        Ok(Request::Work {
+            ticket,
+            title,
+            name,
+            parent,
+        })
     };
     match request() {
         Ok(request) => ask_ok(&current_client(), &request).await,
         Err(text) => die(&text),
+    }
+}
+
+/// `kamaji works` prints a title in one field of one line. None for a blank text.
+fn one_line(text: Option<String>) -> Option<String> {
+    let words: Vec<String> = text?.split_whitespace().map(str::to_string).collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+pub async fn works() -> i32 {
+    print_answer(&Request::Works).await
+}
+
+async fn print_answer(request: &Request) -> i32 {
+    match ask(&current_client(), request, true).await {
+        Ok(Response::Text { text }) => {
+            if !text.is_empty() {
+                println!("{text}");
+            }
+            0
+        }
+        Ok(Response::Error { text }) => die(&text),
+        Ok(_) => die("unexpected answer of the daemon"),
+        Err(message) => die(&message),
     }
 }
 

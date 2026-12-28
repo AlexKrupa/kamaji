@@ -70,6 +70,7 @@ the hub, plus a hash of the worktree for other watches, plus `-review-<number>` 
 | `repos.json`                               | The managed repos                                              |
 | `reviews.json`                             | The PR that each review worktree reviews                       |
 | `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts            |
+| `works/HASH.json`                          | The last used work ids of one repo                             |
 | `watches/KEY.json`                         | One watch                                                      |
 | `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches  |
 | `inbox/KEY.*`                              | The events that wait, the last delivery, and the error         |

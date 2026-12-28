@@ -1,6 +1,8 @@
 //! The daemon state files, with the daemon as the only writer: each function runs under its state
 //! lock.
 
+mod works;
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -38,9 +40,16 @@ pub const ALL_ENDED: &str = "all PRs merged or closed";
 
 pub const UPGRADE_TEXT: &str = "the state format changed. The watch of this session ended. Run `kamaji watch` again.";
 
-/// The entries of the state folder that a format change keeps: a running daemon holds them, and
-/// the forge state has its own version.
-const KEPT_ENTRIES: [&str; 5] = ["daemon.lock", "daemon.pid", "daemon.sock", "kamaji.log", "forge"];
+/// The entries of the state folder that a format change keeps: a running daemon holds them, the
+/// forge state has its own version, and a work id must not come back.
+const KEPT_ENTRIES: [&str; 6] = [
+    "daemon.lock",
+    "daemon.pid",
+    "daemon.sock",
+    "kamaji.log",
+    "forge",
+    "works",
+];
 
 fn unreadable() -> String {
     "report: jq could not read the input or the state".to_string()
@@ -166,6 +175,7 @@ impl Store {
             "asks",
             "routes",
             "submits",
+            "works",
         ] {
             std::fs::create_dir_all(self.dirs.kamaji.join(dir))?;
         }
@@ -177,7 +187,7 @@ impl Store {
     }
 
     /// No migrations: at a different format, all state goes away, except the watches, the review
-    /// links, and the facts of each worktree that the current format can read. Each session of a
+    /// links, the works of each repo, and the facts of each worktree that the current format can read. Each session of a
     /// watch that it cannot read gets the upgrade error at its next wait. A new folder only gets
     /// the format file.
     pub fn reset_on_format_change(&self) {
@@ -506,6 +516,9 @@ impl Store {
         if !gone.is_empty() {
             self.write_repos(kept);
         }
+        for repo in &gone {
+            remove(&self.dirs.works(repo));
+        }
         gone
     }
 
@@ -542,8 +555,13 @@ impl Store {
         self.read(&self.dirs.worktree(path))
     }
 
+    /// A work with no work id becomes a top-level work.
     pub fn write_worktree(&self, state: &WorktreeState) {
-        if let Err(error) = save(&self.dirs.worktree(&state.path), state) {
+        let mut state = state.clone();
+        for work in state.works.iter_mut().filter(|work| work.work_id.is_none()) {
+            work.work_id = Some(self.next_work_id(&state.repo, None));
+        }
+        if let Err(error) = save(&self.dirs.worktree(&state.path), &state) {
             self.log("", "", &format!("{}: state not written: {error}", state.path.display()));
         }
     }
@@ -1788,6 +1806,7 @@ impl Store {
                 .map(|state| (state.path.display().to_string(), state))
                 .collect(),
             sessions: self.json_files(&self.dirs.kamaji.join("sessions"), ".json"),
+            works: self.json_files(&self.dirs.kamaji.join("works"), ".json"),
             ..DebugState::default()
         }
     }

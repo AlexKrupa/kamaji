@@ -119,6 +119,11 @@ impl StateDirs {
         self.kamaji.join(format!("worktrees/{hash}.json"))
     }
 
+    pub fn works(&self, repo: &Path) -> PathBuf {
+        let hash = shasum12(&repo.to_string_lossy());
+        self.kamaji.join(format!("works/{hash}.json"))
+    }
+
     /// A stop or a restart does not wait for a round, so the next daemon start deletes the folder.
     pub fn rounds(&self) -> PathBuf {
         self.kamaji.join("rounds")

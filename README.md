@@ -83,6 +83,7 @@ In a shell:
 ```sh
 kamaji status            # The daemon, the last check of each repo, and the watches
 kamaji rows              # What the watch of this worktree shows
+kamaji works             # The open works of this repo, with their ids and files
 kamaji ticket <id>       # Save the ticket of the work of this branch, also after the PR is open
 kamaji config get <key>  # One config value
 kamaji --help            # All commands

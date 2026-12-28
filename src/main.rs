@@ -50,11 +50,13 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE].
+    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE] [--name TITLE] [--parent PATH]. PATH is the worktree of the parent work. With no --parent, the new work keeps the parent of the work that it replaces.
     Work {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// The open works of the repo of the current folder, one line each with tabs: ID, PHASE, TITLE, BRANCHES, FILES. An empty field is `-`.
+    Works,
     /// Save the ticket of the work of the checked-out branch, or print its id with no arguments: [ID [--title TICKET_TITLE]].
     Ticket {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -154,6 +156,7 @@ async fn main() {
         Commands::Role { args } => client::role(args).await,
         Commands::Kind { args } => client::kind(args).await,
         Commands::Work { args } => client::work(args).await,
+        Commands::Works => client::works().await,
         Commands::Ticket { args } => client::ticket(args).await,
         Commands::BranchName { args } => client::branch_name(args),
         Commands::Config { args } => client::config(args),

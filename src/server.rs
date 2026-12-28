@@ -18,6 +18,7 @@ use tokio::task::block_in_place;
 use crate::core::eventlog::{LogLine, id_of, route_line};
 use crate::core::role::Role;
 use crate::core::watches::SessionKey;
+use crate::core::works::list_text;
 use crate::core::worktrees::{WorktreeState, set_role};
 use crate::daemon::Daemon;
 use crate::daemon::store::{Store, UPGRADE_TEXT};
@@ -184,13 +185,51 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             .await;
             Response::Ok { work: work.flatten() }
         }
-        Request::Work { ticket, title } => {
-            update_work(&daemon, folder.as_deref(), |_, state, first| {
-                state.start_work_with_ticket(first, ticket, title, now_seconds());
-            })
-            .await;
-            Response::Ok { work: None }
+        Request::Work {
+            ticket,
+            title,
+            name,
+            parent,
+        } => {
+            let repo = folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder)));
+            let split = match (repo, parent) {
+                (Some(repo), Some(parent)) => match block_in_place(|| worktree_in(&repo, &parent)) {
+                    Some(top) => {
+                        let memory = daemon.lock().await;
+                        Ok(Some(block_in_place(|| memory.store.split_parent(&repo, &top))))
+                    }
+                    None => Err(format!("no worktree of this repo: {}", parent.display())),
+                },
+                (_, _) => Ok(None),
+            };
+            match split {
+                Ok(split) => {
+                    update_work(&daemon, folder.as_deref(), |store, state, first| {
+                        // A follow-up keeps the parent of the work that it replaces.
+                        let replaced = || state.agent_work()?.work_id.as_ref()?.parent();
+                        let parent = split.unwrap_or_else(replaced);
+                        let id = store.next_work_id(&state.repo, parent.as_ref());
+                        let work = state.start_work_with_ticket(first, ticket, title, now_seconds());
+                        work.work_id = Some(id);
+                        work.title = name;
+                    })
+                    .await;
+                    Response::Ok { work: None }
+                }
+                Err(text) => Response::Error { text },
+            }
         }
+        Request::Works => match folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder))) {
+            Some(repo) => {
+                let memory = daemon.lock().await;
+                Response::Text {
+                    text: list_text(&block_in_place(|| memory.store.works(&repo))),
+                }
+            }
+            None => Response::Error {
+                text: "works needs a folder in a git repo".to_string(),
+            },
+        },
         Request::Ticket { id, title } => {
             update_work(&daemon, folder.as_deref(), |store, state, branch| {
                 let tickets = store.config.get(&state.repo).tickets();
@@ -269,6 +308,10 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     let _ = send(&mut write, &response).await;
 }
 
+fn worktree_in(repo: &Path, folder: &Path) -> Option<PathBuf> {
+    canonical_top(folder).filter(|top| repo_of(top).as_deref() == Some(repo))
+}
+
 /// Outside a git worktree, nothing changes, and the result is none.
 async fn update_work<T>(
     daemon: &Arc<Daemon>,
@@ -295,6 +338,7 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::Status
         | Request::Kind { .. }
         | Request::Work { .. }
+        | Request::Works
         | Request::Ticket { .. }
         | Request::Route { .. }
         | Request::Answer { .. }
