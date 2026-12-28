@@ -18,7 +18,7 @@ pub struct BranchFormat(String);
 
 impl BranchFormat {
     pub fn check(&self) -> Result<(), String> {
-        self.filled("", "").map_err(|error| error.text)?;
+        self.filled("", "")?;
         let count = |variable: &str| self.0.matches(variable).count();
         match (count(SLUG), count(TICKET_ID)) {
             (1, 0 | 1) => Ok(()),
@@ -44,7 +44,7 @@ impl BranchFormat {
         self.filled("*", slug).unwrap_or_default()
     }
 
-    fn filled(&self, ticket_id: &str, slug: &str) -> Result<String, crate::config::ConfigError> {
+    fn filled(&self, ticket_id: &str, slug: &str) -> Result<String, String> {
         fill(&self.0, &[("ticket-id", ticket_id), ("slug", slug)])
     }
 

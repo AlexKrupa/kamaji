@@ -305,7 +305,7 @@ impl Route {
         self.matcher.as_ref()?.kind().ok()
     }
 
-    pub fn launch(&self, vars: &Vars) -> Result<Launch, ConfigError> {
+    pub fn launch(&self, vars: &Vars) -> Result<Launch, String> {
         let values = [
             ("url", vars.url),
             ("number", vars.number),
@@ -318,10 +318,10 @@ impl Route {
                 skill: skill.clone(),
                 args: fill(self.args.as_deref().unwrap_or_default(), &values)?,
             }),
-            (None, Some(_)) if self.args.is_some() => Err(ConfigError::new(Path::new(""), "args needs a skill")),
+            (None, Some(_)) if self.args.is_some() => Err("args needs a skill".to_string()),
             (None, Some(prompt)) => Ok(Launch::Prompt(fill(prompt, &values)?)),
-            (Some(_), Some(_)) => Err(ConfigError::new(Path::new(""), "skill and prompt are both set")),
-            (None, None) => Err(ConfigError::new(Path::new(""), "needs a skill or a prompt")),
+            (Some(_), Some(_)) => Err("skill and prompt are both set".to_string()),
+            (None, None) => Err("needs a skill or a prompt".to_string()),
         }
     }
 }
@@ -524,115 +524,117 @@ fn parse(table: toml::Table, path: &Path) -> Result<Config, ConfigError> {
     let config: Config = table
         .try_into()
         .map_err(|error: toml::de::Error| ConfigError::new(path, error.message()))?;
-    let error = |key: &str, error: ConfigError| ConfigError::new(path, format!("{key}: {}", error.text));
-    for (name, route) in &config.routes.0 {
-        let key = format!("routes.{name}");
-        if name == "review" && route.role.is_some() {
-            return Err(error(
-                &format!("{key}.role"),
-                ConfigError::new(path, "the review route is always theirs"),
-            ));
-        }
-        let built_in = BUILT_IN_ROUTES.contains(&name.as_str());
-        match (&route.matcher, built_in) {
-            (Some(_), true) => return Err(error(&key, ConfigError::new(path, "a built-in route has no match"))),
-            (None, false) => return Err(error(&key, ConfigError::new(path, "needs a match"))),
-            (Some(matcher), false) => {
-                if !is_name(name) {
-                    return Err(error(&key, ConfigError::new(path, NAME_RULE)));
-                }
-                matcher
-                    .kind()
-                    .map_err(|text| error(&format!("{key}.match"), ConfigError::new(path, text)))?;
-            }
-            (None, true) => {}
-        }
-        let off = built_in && route.skill.is_none() && route.prompt.is_none() && route.args.is_none();
-        if !off {
-            route.launch(&Vars::default()).map_err(|text| error(&key, text))?;
-        }
-    }
-    fill(&config.artifacts.root, &[("repo", "")]).map_err(|text| error("artifacts.root", text))?;
-    let format = config.branch.format.check();
-    format.map_err(|text| error("branch.format", ConfigError::new(path, text)))?;
-    if let Some(url) = &config.ticket.url {
-        fill(url, &[("id", "")]).map_err(|text| error("ticket.url", text))?;
-    }
-    check_workflow(&config).map_err(|(key, text)| ConfigError::new(path, format!("{key}: {text}")))?;
-    for (name, skill) in &config.skills.0 {
-        if !is_skill_name(name) || !is_skill_name(skill) {
-            return Err(error(
-                &format!("skills.{name}"),
-                ConfigError::new(path, SKILL_NAME_RULE),
-            ));
-        }
-    }
+    check(&config).map_err(|text| ConfigError::new(path, text))?;
     Ok(config)
 }
 
-fn check_workflow(config: &Config) -> Result<(), (String, String)> {
+/// The text of an error starts with its key.
+fn check(config: &Config) -> Result<(), String> {
+    for (name, route) in &config.routes.0 {
+        check_route(name, route)?;
+    }
+    fill(&config.artifacts.root, &[("repo", "")]).map_err(|text| format!("artifacts.root: {text}"))?;
+    let format = config.branch.format.check();
+    format.map_err(|text| format!("branch.format: {text}"))?;
+    if let Some(url) = &config.ticket.url {
+        fill(url, &[("id", "")]).map_err(|text| format!("ticket.url: {text}"))?;
+    }
+    check_workflow(config)?;
+    for (name, skill) in &config.skills.0 {
+        if !is_skill_name(name) || !is_skill_name(skill) {
+            return Err(format!("skills.{name}: {SKILL_NAME_RULE}"));
+        }
+    }
+    Ok(())
+}
+
+fn check_route(name: &str, route: &Route) -> Result<(), String> {
+    let key = format!("routes.{name}");
+    if name == "review" && route.role.is_some() {
+        return Err(format!("{key}.role: the review route is always theirs"));
+    }
+    let built_in = BUILT_IN_ROUTES.contains(&name);
+    match (&route.matcher, built_in) {
+        (Some(_), true) => return Err(format!("{key}: a built-in route has no match")),
+        (None, false) => return Err(format!("{key}: needs a match")),
+        (Some(_), false) if !is_name(name) => return Err(format!("{key}: {NAME_RULE}")),
+        (Some(matcher), false) => {
+            matcher.kind().map_err(|text| format!("{key}.match: {text}"))?;
+        }
+        (None, true) => {}
+    }
+    let off = built_in && route.skill.is_none() && route.prompt.is_none() && route.args.is_none();
+    if !off {
+        route
+            .launch(&Vars::default())
+            .map_err(|text| format!("{key}: {text}"))?;
+    }
+    Ok(())
+}
+
+fn check_workflow(config: &Config) -> Result<(), String> {
     for (name, phase) in &config.phases.0 {
         check_phase(name, phase)?;
     }
     for name in config.artifacts.entries.keys() {
         let key = format!("artifacts.{name}");
         if !is_name(name) {
-            return Err((key, NAME_RULE.to_string()));
+            return Err(format!("{key}: {NAME_RULE}"));
         }
         if config.phases.0.contains_key(name) {
-            return Err((key, "a phase has the same name".to_string()));
+            return Err(format!("{key}: a phase has the same name"));
         }
         if name == HANDOFF {
-            return Err((key, BUILT_IN_RULE.to_string()));
+            return Err(format!("{key}: {BUILT_IN_RULE}"));
         }
     }
     check_folders(config)?;
     for (kind, phases) in &config.kinds.0 {
         let key = format!("kinds.{kind}");
         if !is_name(kind) {
-            return Err((key, NAME_RULE.to_string()));
+            return Err(format!("{key}: {NAME_RULE}"));
         }
         if phases.is_empty() {
-            return Err((key, "needs one or more phases".to_string()));
+            return Err(format!("{key}: needs one or more phases"));
         }
         check_list(config, &key, phases)?;
     }
     check_list(config, "workflow.theirs", &config.workflow.theirs)?;
     match &config.roles.mine.skill {
-        Some(skill) if !is_skill_name(skill) => Err(("roles.mine.skill".to_string(), SKILL_NAME_RULE.to_string())),
+        Some(skill) if !is_skill_name(skill) => Err(format!("roles.mine.skill: {SKILL_NAME_RULE}")),
         _ => Ok(()),
     }
 }
 
-fn check_phase(name: &str, phase: &PhaseEntry) -> Result<(), (String, String)> {
+fn check_phase(name: &str, phase: &PhaseEntry) -> Result<(), String> {
     let key = format!("phases.{name}");
     if !is_name(name) {
-        return Err((key, NAME_RULE.to_string()));
+        return Err(format!("{key}: {NAME_RULE}"));
     }
     let is_reserved = match Phase::from(name.to_string()) {
         Phase::Watching | Phase::Stopped | Phase::Done => true,
         Phase::Workflow(_) => name == HANDOFF,
     };
     if is_reserved {
-        return Err((key, BUILT_IN_RULE.to_string()));
+        return Err(format!("{key}: {BUILT_IN_RULE}"));
     }
     if phase.skill.as_deref().is_some_and(|skill| !is_skill_name(skill)) {
-        return Err((format!("{key}.skill"), SKILL_NAME_RULE.to_string()));
+        return Err(format!("{key}.skill: {SKILL_NAME_RULE}"));
     }
     for (property, pattern) in [("task", &phase.task), ("done_task", &phase.done_task)] {
         let Some(pattern) = pattern else { continue };
-        regex::Regex::new(pattern).map_err(|error| (format!("{key}.{property}"), error.to_string()))?;
+        regex::Regex::new(pattern).map_err(|error| format!("{key}.{property}: {error}"))?;
     }
     if phase.task.is_some() != phase.done_task.is_some() {
-        return Err((key, "needs both task and done_task, or none".to_string()));
+        return Err(format!("{key}: needs both task and done_task, or none"));
     }
     if let Some(name) = &phase.pr_file {
-        fill(name, &[("number", "")]).map_err(|error| (format!("{key}.pr_file"), error.text))?;
+        fill(name, &[("number", "")]).map_err(|text| format!("{key}.pr_file: {text}"))?;
     }
     Ok(())
 }
 
-fn check_folders(config: &Config) -> Result<(), (String, String)> {
+fn check_folders(config: &Config) -> Result<(), String> {
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut folders = config.folders();
     // The handoffs come first, so that the error has a key of the config.
@@ -641,23 +643,22 @@ fn check_folders(config: &Config) -> Result<(), (String, String)> {
         let table = if folder.is_phase { "phases" } else { "artifacts" };
         let key = format!("{table}.{}.folder", folder.name);
         if folder.folder.is_empty() || folder.folder.contains('/') || folder.folder.starts_with('.') {
-            return Err((key, "needs the name of one folder".to_string()));
+            return Err(format!("{key}: needs the name of one folder"));
         }
         if let Some(other) = names.insert(folder.folder.clone(), folder.name) {
-            return Err((key, format!("{} is also the folder of {other}", folder.folder)));
+            return Err(format!("{key}: {} is also the folder of {other}", folder.folder));
         }
     }
     Ok(())
 }
 
-fn check_list(config: &Config, key: &str, phases: &[String]) -> Result<(), (String, String)> {
+fn check_list(config: &Config, key: &str, phases: &[String]) -> Result<(), String> {
     if let Some(unknown) = phases.iter().find(|name| !config.phases.0.contains_key(*name)) {
-        return Err((key.to_string(), format!("unknown phase: {unknown}")));
+        return Err(format!("{key}: unknown phase: {unknown}"));
     }
     match config.started_by_commits(phases).collect::<Vec<_>>()[..] {
-        [first, second, ..] => Err((
-            key.to_string(),
-            format!("{first} and {second} have starts_on, but a list can have only one such phase"),
+        [first, second, ..] => Err(format!(
+            "{key}: {first} and {second} have starts_on, but a list can have only one such phase"
         )),
         _ => Ok(()),
     }
@@ -714,7 +715,7 @@ pub fn glob_matches(pattern: &str, text: &str) -> bool {
 }
 
 /// A `{` with no `}` stays as it is.
-pub fn fill(template: &str, values: &[(&str, &str)]) -> Result<String, ConfigError> {
+pub fn fill(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
     let mut filled = String::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {
@@ -723,7 +724,7 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> Result<String, ConfigErr
         };
         let name = &rest[start + 1..start + length];
         let Some((_, value)) = values.iter().find(|(key, _)| *key == name) else {
-            return Err(ConfigError::new(Path::new(""), format!("unknown variable: {{{name}}}")));
+            return Err(format!("unknown variable: {{{name}}}"));
         };
         filled.push_str(&rest[..start]);
         filled.push_str(value);

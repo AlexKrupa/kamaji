@@ -275,7 +275,7 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: b
         branch: &start.branch,
         note,
     };
-    let launch = route.launch(&vars).map_err(|error| error.to_string())?;
+    let launch = route.launch(&vars)?;
     let title = start.title.clone();
     Ok(match new_branch {
         None => RouteLaunch::Existing(AgentStart {
@@ -424,19 +424,16 @@ fn start_agent(
         note: "",
     };
     let route = built_in(ctx.config, start.route);
-    let result = route
-        .launch(&vars)
-        .map_err(|error| StartError::Failed(error.to_string()))
-        .and_then(|launch| {
-            let start = AgentStart {
-                title: start.title.clone(),
-                branch: start.branch.clone(),
-                role: route_role(start.route, route),
-                launch,
-                reset_local: false,
-            };
-            tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, &start))
-        });
+    let result = route.launch(&vars).map_err(StartError::Failed).and_then(|launch| {
+        let start = AgentStart {
+            title: start.title.clone(),
+            branch: start.branch.clone(),
+            role: route_role(start.route, route),
+            launch,
+            reset_local: false,
+        };
+        tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, &start))
+    });
     let (cell, ok) = match result {
         Ok(()) => {
             routing.input.agent.push(row.into());
