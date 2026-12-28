@@ -150,7 +150,7 @@ here.
 | `watching`, `stopped`, `done` | A watch runs, the watch ended while PRs are open, and each branch of the work ended: its PR ended, or it is a merged branch                                                           |
 | task counter                  | The patterns `task` and `done_task` of a phase. They count the tasks of its newest file.                                                                                              |
 | progress                      | The result of a task counter: the done and total tasks (`N/M`)                                                                                                                        |
-| method                        | How the agent does the work. It is not in this folder: `workflow.instructions` of the config has the path of its file. `references/workflow.md` tells the agent to read it.           |
+| method                        | How the agent does the work. It is not in this folder: `workflow.instructions` of the config has the path of its file. The agent reads it first, see `references/workflow.md`.        |
 
 ## Tickets
 

@@ -48,7 +48,7 @@ step.
 
 Continue only if the user's reply accepts or picks a split that you proposed, or asks for a split, a
 new worktree, or a new agent. Else, start nothing, and continue in this session. These rules apply
-to such a call, also where a later section tells something else:
+to such a call, also where a later section is different:
 
 - Always use split mode: skip step 1, and add `--split` to the command. Never use here, new,
   existing, or stack mode. Stack mode clears this session, and only the user decides that.
@@ -90,10 +90,9 @@ Do these steps in place of the sections below:
 3. Start the entry phase of the kind.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
-before the first commit. `kamaji branch-name [--ticket <id>] <slug>` prints the name. With no
-ticket id in the message, use the placeholder id (`kamaji config get ticket.placeholder`), if the
-repo has one. Do not ask. If the user's instructions tell another rule for the repo, follow that
-rule.
+before the first commit. `kamaji branch-name [--ticket <id>] <slug>` prints the name. With no ticket
+id in the message, use the placeholder id (`kamaji config get ticket.placeholder`), if the repo has
+one. Do not ask. If the user's instructions have another rule for the repo, follow that rule.
 
 In a git repo, if the message gives a ticket id, save it with
 `kamaji ticket '<id>' [--title '<title>']` after the branch exists, with each `'` in the title
@@ -215,15 +214,15 @@ session. Several works cannot run here: ask the user which one to start.
    - Handoff: always write a summary of this session for the new agent. When the multiplexer gives
      the session ID, the script adds it. Rex gives none, and the handoff has the summary only. If
      the PR URL of the current branch is in this session, add `--pr <URL>`. Else the script finds
-     it. The summary tells:
+     it. Put in the summary:
      - the status of the current branch: done, pushed, or with pending items
      - decisions, with their reasons
      - facts that this session found and the next work needs
      - the related spec and plan files that are important, and why
    - If the user selected a top branch in step 3, add `--onto <branch>`.
 
-   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode, that tells
-   only what the new work needs:
+   Split mode: add `--split` and no `--pr`. The handoff has a summary, as in stack mode, with only
+   what the new work needs:
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found about the cause, and what it did not find
    - the files and the commands that are important

@@ -1,10 +1,10 @@
 # Watch: common rules
 
 A watch is a background task that checks the forge. The daemon starts and ends it from the state of
-the work. Each check with events gives a result. You handle the events and report. The harness file
-tells how a result arrives. Between events, the user can use the session for other work.
+the work. Each check with events gives a result. You handle the events and report. For how a result
+arrives, see the harness file. Between events, the user can use the session for other work.
 
-The forge file has the words of its forge.
+For the words of the forge, see the forge file.
 
 Name a PR by its title. Put its id, `!<number>` on GitLab or `#<number>` on GitHub, only after the
 title, never alone.
@@ -38,8 +38,8 @@ start rule of the role applies:
 
 ## Task
 
-- The daemon starts and ends the watches. Do not start or end a watch, except as the rules of this
-  file tell.
+- The daemon starts and ends the watches. Do not start or end a watch, unless a rule of this file
+  requires it.
 - The first result after a start has a `watch-started` line with `key`, `role`, and `role_file`.
   Read this file, the forge file, and the role file. Then do the "Start" steps of the role file.
 - If the user says "stop watch", run the unwatch command of the forge file. It ends the watch and
@@ -54,14 +54,14 @@ start rule of the role applies:
 
 | Exit | Action                                                                                            |
 | ---- | ------------------------------------------------------------------------------------------------- |
-| `0`  | Handle the events and report, as the role file tells. The watch continues: do not start it again. |
-| `1`  | Report the stderr text. Do not start again, except as the rule below tells. See the forge file.   |
+| `0`  | Follow the role file to handle the events and report. The watch continues: do not start it again. |
+| `1`  | Report the stderr text. Do not start again, except in the case below. See the forge file.         |
 
 On exit `1`, if the stderr text has "Run `kamaji watch` again", run the watch command of the role
 again, with no question.
 
 On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`, `actor`,
-`detail`, `branch`, `key`, and `role`. The role file tells the other fields of its events.
+`detail`, `branch`, `key`, and `role`. For the other fields of an event, see the role file.
 
 If all watched PRs are merged or closed, the result has their `merged` or `closed` events. Write the
 report as usual. The daemon ends the watch. Do not run the unwatch command, because it sets the stop
@@ -85,8 +85,8 @@ This part is for the roles that watch PRs: `author.md`, `review.md`, and `bot.md
 - A `resolved` event is a thread that the user started and a different user resolved.
 - An `assigned` event comes when the user joins the assignees of the PR. An `unassigned` event comes
   when the user leaves them. A `bot` or `theirs` watch becomes `mine` on `assigned`, and goes back
-  on `unassigned`. For a watch that starts as `mine`, both events are Info rows. The role file tells
-  the action.
+  on `unassigned`. For a watch that starts as `mine`, both events are Info rows. For the action, see
+  the role file.
 
 Each role gets only the kinds of its list. The lists are in `../src/core/filter.rs`.
 

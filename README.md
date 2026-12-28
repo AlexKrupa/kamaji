@@ -66,7 +66,7 @@ format = "{ticket-id}/{slug}"   # The names of new branches. Default: "{slug}"
 placeholder = "ABC-0"           # The id in the branch name of work with no ticket
 ```
 
-[docs/config.md](docs/config.md) has all keys and the permissions of the forge token.
+For all keys and the permissions of the forge token, see [Config](docs/config.md).
 
 ## Use
 

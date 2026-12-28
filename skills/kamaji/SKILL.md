@@ -35,8 +35,8 @@ Read only the file for the question.
 | `integrations/herdr/README.md`       | The sidebar and the notifications of herdr                                 |
 | `integrations/rex/README.md`         | The notifications of Rex                                                   |
 
-`GLOSSARY.md` has the terms. The watch rules are in `references/common.md` and the role files in
-`references/`. During a watch, the `watch-started` event gives them.
+For the terms, see `GLOSSARY.md`. The watch rules are in `references/common.md` and the role files
+in `references/`. During a watch, the `watch-started` event gives them.
 
 To change the kamaji source, read `docs/development.md` and `REQUIREMENTS.md` first. Then run
 `build.sh`.

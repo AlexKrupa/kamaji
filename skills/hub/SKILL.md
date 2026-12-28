@@ -24,10 +24,9 @@ worktree on the newest commit of the trunk. If it cannot fast-forward it, the wa
 `pull-blocked` item with the reason, for example changes in tracked files. The user fixes the cause.
 
 At the start, run `kamaji root`. It prints the kamaji folder, `<kamaji>` below. Then run
-`kamaji role hub --session <id>`, with the session ID that the harness file of
-`<kamaji>/references/common.md` tells, and with `--manual` in manual mode (see "Mode"). It sets the
-role of the main worktree and starts the hub watch of this session. Outside a git repo, it does
-nothing.
+`kamaji role hub --session <id>`, with the session ID (see the harness file in
+`<kamaji>/references/common.md`), and with `--manual` in manual mode (see "Mode"). It sets the role
+of the main worktree and starts the hub watch of this session. Outside a git repo, it does nothing.
 
 Then check the ticket config. If `kamaji config get ticket.url` prints nothing, and a branch name in
 `git for-each-ref --format='%(refname:short)' refs/heads refs/remotes` has a ticket id
@@ -58,7 +57,7 @@ Give the status when `/hub` starts, and each time the user asks for it.
 1. Run `hub-status.sh` in the skill folder. Each output line is TSV: pane id, status, branch, cwd,
    title. If the script exits `1`, report its stderr text.
 2. For each agent, find what it does:
-   - If the title tells it, use the title.
+   - If the title has it, use the title.
    - Else, run `<kamaji>/bin/mux.sh pane-read <pane-id> 60`. Find the agent's last message on the
      screen and use one short sentence from it.
 3. Output one line for each agent:

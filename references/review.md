@@ -3,8 +3,8 @@
 The role file of the `theirs` role: one PR of a different person, for its reviewer. The daemon
 starts the watch when the work has an open PR, also before or during the review.
 
-The last reviewed head is the PR head of the review of this session, as the session's skill tells,
-or the `new_head` of the last push that you reviewed.
+The last reviewed head is the PR head of the review of this session (see the session's skill), or
+the `new_head` of the last push that you reviewed.
 
 ## Constraints
 
@@ -54,17 +54,17 @@ Handle a `pushed` event first. Then the other events read the new code.
    daemon moves it.
 2. If `new_head` is the last reviewed head, you reviewed this push already. Put its row in `agent`.
    Stop here.
-3. Compare the old version of the PR (`old_base`, `old_head`) with the new version (`new_base`,
-   `new_head`), as the session's skill tells. If no skill tells it, run
+3. Follow the session's skill to compare the old version of the PR (`old_base`, `old_head`) with the
+   new version (`new_base`, `new_head`). If no skill has steps for this, run
    `git range-diff <old_base>..<old_head> <new_base>..<new_head>`. A commit pair with `=` did not
    change.
    - If the old version is not in the local repo, put it under Needs you, and propose a full review
      of the PR. Stop here.
    - If the content did not change, put "Rebased, no content change." under Info. Stop here.
 4. Review only the lines of the comparison. Read the files at `new_head` with
-   `git show <new_head>:<path>`, because the working tree can have the old version. Grade the
-   findings as the session's skill tells. Do not review the full PR again.
-5. Update the review file in place, in the format for a next round, as the session's skill tells.
+   `git show <new_head>:<path>`, because the working tree can have the old version. Follow the
+   session's skill to grade the findings. Do not review the full PR again.
+5. Follow the session's skill to update the review file in place, in the format for a next round.
    The commit of the round is `new_head`. If a finding of a selected thread changes, also update the
    thread in Discussions.
 6. Under Needs you: one item for each new finding, with its id. Under Agent: "Reviewed the push,

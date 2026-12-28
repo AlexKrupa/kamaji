@@ -32,5 +32,5 @@ entry. These need your attention:
 - `wait.sh` wakes Claude one time for the same error text.
 - `start-claude` is the only way to start an agent from a nono sandbox. It runs outside the sandbox,
   so it checks its arguments.
-- [watch-harness.md](watch-harness.md) tells the agent how to read the events.
+- For the agent instructions about events, see [watch-harness.md](watch-harness.md).
 - Tests: `bash <script>.test.sh`, and `claude plugin test integrations/claude-code` for the band.

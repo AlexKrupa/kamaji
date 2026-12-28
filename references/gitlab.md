@@ -29,7 +29,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Start the CI of a PR                  | `glab api --method POST projects/:fullpath/merge_requests/<iid>/pipelines`                          |
 | Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                         |
 
-- `<id>` is the session ID. The harness file tells how to get it.
+- `<id>` is the session ID. To get it, see the harness file.
 - The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
   `kamaji watch` again" error (see `common.md`). The daemon starts and ends the watches.
 - The daemon deletes the state of an earlier `theirs` watch of the MR at the first start, as

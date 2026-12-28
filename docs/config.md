@@ -201,7 +201,7 @@ Keys of `[phases.<name>]`, all optional:
 
 ## Errors
 
-Most errors tell the file and the key. These need an explanation:
+Most errors include the file and the key. These need an explanation:
 
 - `needs exactly one of label, comment, ...`: a `match` has no form or two forms. Make two routes.
 - `kamaji has a built-in entry with this name`: `watching`, `stopped`, `done`, and `handoff` are

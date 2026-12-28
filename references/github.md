@@ -29,7 +29,7 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Start the CI of a PR                  | None: see "Missing CI"                                                                     |
 | Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                |
 
-- `<id>` is the session ID. The harness file tells how to get it.
+- `<id>` is the session ID. To get it, see the harness file.
 - The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
   `kamaji watch` again" error (see `common.md`). The daemon starts and ends the watches.
 - The daemon deletes the state of an earlier `theirs` watch of the PR at the first start, as
@@ -73,7 +73,7 @@ with the PR, or earlier:
 
 No call starts the CI of a PR. Do not close and reopen the PR, and do not push an empty commit.
 
-A CI run can wait for approval: the `detail` of the `no-ci` event tells it, and its `url` is the CI
+A CI run can wait for approval: the `detail` of the `no-ci` event shows it, and its `url` is the CI
 run. Never approve a run, because the approval runs code of another person. Put the event under
 Needs you with the URL.
 

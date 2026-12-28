@@ -880,14 +880,14 @@ design spec that the user approved.
   runner failure.
 - W15.6 A failure that needs a decision of the user goes under "Needs you" with the cause and a
   proposed fix.
-- W15.7 `roles.mine.skill` of the config is the name of the skill that tells the agent how to do a
-  fix, a conflict, a restack after a merge, and missing CI. With no value, the agent makes a
-  normal commit for a fix, pushes the branch, and does not restack.
+- W15.7 `roles.mine.skill` of the config is the name of the skill with the steps for a fix, a
+  conflict, a restack after a merge, and missing CI. With no value, the agent makes a normal commit
+  for a fix, pushes the branch, and does not restack.
 - W15.8 The agent pushes fixes with the assumption that a push does not remove approvals.
 - W15.11 With no skill, a conflict and a restack go under "Needs you".
-- W15.12 On a merge conflict, the idle agent restacks the stack and pushes it, as the skill tells.
-  If the skill stops, its reason goes under "Needs you".
-- W15.13 After a `merged` event, the agent restacks and pushes, as the skill tells, only when it is
+- W15.12 On a merge conflict, the idle agent follows the skill to restack the stack and push it. If
+  the skill stops, its reason goes under "Needs you".
+- W15.13 After a `merged` event, the agent follows the skill to restack and push, only when it is
   idle and a branch of the stack is above, also on a side of a fork, with or without a PR.
 - W15.14 The agent does auto-fixes only when the session is idle: a clean working tree, no rebase in
   progress, and no other task.
@@ -911,9 +911,9 @@ design spec that the user approved.
   the branch, and it reports under "Needs you" that the local branch is behind or diverged.
 - W15.26 An agent never commits or pushes on its own on the PR of a different person, unless the
   user is an assignee of the PR, and it commits or pushes when the user tells it to.
-- W15.27 After a `no-ci` event, the idle agent restacks and pushes, as the skill tells. If the
-  head did not change, or with no skill, it starts the CI of the PR. On GitHub, no call starts it, so
-  the agent puts the PR under "Needs you". It never approves a CI run that waits, and it never closes
+- W15.27 After a `no-ci` event, the idle agent follows the skill to restack and push. If the head
+  did not change, or with no skill, it starts the CI of the PR. On GitHub, no call starts it, so the
+  agent puts the PR under "Needs you". It never approves a CI run that waits, and it never closes
   and reopens a PR.
 
 ## W16 Review agent
@@ -939,7 +939,7 @@ design spec that the user approved.
 - W16.11 On an author push, the agent reviews only the content change and adds a round to the review
   report, and an amend or a force push gives no review of the whole branch.
 - W16.12 A push with no content change gives one Info row and does not change the review report.
-- W16.13 The agent gets the content change of a push as the skill of the session tells.
+- W16.13 The agent follows the skill of the session to get the content change of a push.
 - W16.14 (spec) A push review updates the review report in place: the statuses of the findings, the
   verdict, the counts, and one round line with the short new head, the fixed findings, and the new
   findings.
@@ -981,7 +981,7 @@ design spec that the user approved.
 - W18.3 The `mine` watch rules have no host-specific commands and no name of a wrapper skill.
 - W18.4 The forge commands of the watch come from one forge file for each forge: `gitlab.md` or
   `github.md`. The host of the remote selects it.
-- W18.5 The role files tell the result of an action and call no git script. The skill of
+- W18.5 The role files define the result of an action and call no git script. The skill of
   `roles.mine.skill` has the steps of the `mine` role, and the skill of the session has the
   comparison of two versions of a PR for the `theirs` role.
 - W18.6 When the user says "stop watch", the agent runs the unwatch command, and when the user says
@@ -991,10 +991,10 @@ design spec that the user approved.
 - W18.8 On a `replaced` event, the agent does not start the watch again.
 - W18.9 (spec) On a watch error, the agent reports the error text and does not start the watch
   again.
-- W18.10 (spec) The harness file tells the agent that the daemon starts the watch, to take the
-  events from the `Stop` hook feedback as JSON lines, to follow the role file of a `watch-started`
-  line, and not to start the watch again after a result. The manual watch command runs with
-  `--session` in the Bash tool.
+- W18.10 (spec) The harness file has these rules: the daemon starts the watch, take the events from
+  the `Stop` hook feedback as JSON lines, follow the role file of a `watch-started` line, and do not
+  start the watch again after a result. The manual watch command runs with `--session` in the Bash
+  tool.
 - W18.11 The `hub` skill allows `Bash(kamaji *)`, and it runs `kamaji` with no permission prompt.
 - W18.12 (spec) The forge file documents the optional `--events <kinds>` flag.
 
@@ -1112,10 +1112,10 @@ design spec that the user approved.
 - W19.36 (spec) The config defines the kinds and the workflow phases. kamaji has no name of a kind
   or a workflow phase. With no workflow config, it shows only the PR phases, and `/work` tells the
   agent nothing about a workflow. The sidebar gets the name of the kind.
-- W19.37 (spec) `references/workflow.md` tells an agent how to follow the config: pick and record
-  the kind, do its phases in order with their skills, stop after a phase with `approval`, and read
-  the file of `workflow.instructions` before the entry phase. The config overrides the skills and
-  the hooks of workflow plugins. The method and the skills of the phases are not in the folder.
+- W19.37 (spec) `references/workflow.md` has the rules to follow the config: pick and record the
+  kind, do its phases in order with their skills, stop after a phase with `approval`, and read the
+  file of `workflow.instructions` before the entry phase. The config overrides the skills and the
+  hooks of workflow plugins. The method and the skills of the phases are not in the folder.
 
 ## W20 herdr glyphs and layout
 

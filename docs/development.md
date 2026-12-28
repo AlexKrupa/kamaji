@@ -7,7 +7,7 @@ Read [REQUIREMENTS.md](../REQUIREMENTS.md) for the behaviors, and use the terms 
 
 `build.sh` installs the release binary to `~/.local/bin/kamaji`, and your running daemon restarts
 with it. The binary contains the path of the clone and `defaults.toml`. `KAMAJI_ROOT` overrides the
-path. The [sample](../sample/README.md) tries a change with no effect on your real daemon.
+path. To try a change with no effect on your real daemon, use the [sample](../sample/README.md).
 
 ## Tests
 

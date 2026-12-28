@@ -1,7 +1,7 @@
 # Watches
 
 A watch connects a session to the events of its PRs. The daemon starts and ends it: you do not run a
-command. The [glossary](../GLOSSARY.md) has the terms.
+command. For the terms, see the [glossary](../GLOSSARY.md).
 
 ## Start
 
@@ -128,4 +128,4 @@ asks in these cases:
 - A failed start of any agent: the agent can fix the cause and start again.
 
 If `branch.format` has `{ticket-id}` and there is no `ticket.placeholder`, `debug` and the custom
-routes that need a new branch start no agent, and the row tells it.
+routes that need a new branch start no agent, and the row shows this.

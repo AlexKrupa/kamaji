@@ -5,12 +5,12 @@ fix that needs the user's decision waits under Needs you.
 
 ## Skill of the role
 
-`kamaji config get roles.mine.skill` prints the name of the skill that tells how to change the
+`kamaji config get roles.mine.skill` prints the name of the skill with the steps to change the
 branches of the PRs. Run the command before the first fix, push, or restack of the session.
 
-- It prints a name: use that skill for each fix, conflict, restack after a merge, and missing
-  CI. This file tells when to do it and the result. The skill tells the steps, and its steps
-  replace the text for "no skill" below.
+- It prints a name: use that skill for each fix, conflict, restack after a merge, and missing CI.
+  Use this file for when to do it and for the result. Use the skill for the steps: they replace the
+  text for "no skill" below.
 - It prints nothing: there is no skill. Do the text for "no skill".
 
 If the skill stops or cannot do a step, put its reason under Needs you.
@@ -95,14 +95,14 @@ Get the logs of the failed jobs with the command of the forge file. Find the cau
 ## Conflicts
 
 If the session is not idle, put the conflict under Needs you as "fix waits, session not idle". Else
-restack the stack on the newest trunk and push it, as the skill tells. With no skill, put the
+follow the skill to restack the stack on the newest trunk and push it. With no skill, put the
 conflict under Needs you.
 
 ## Merged PRs
 
 If no branch of the stack is above the branch of the merged PR, do nothing more. A branch with no PR
 counts, and so does each branch of a fork. If the session is not idle, put the restack under Needs
-you as "fix waits, session not idle". Else restack the stack and push it, as the skill tells. With
+you as "fix waits, session not idle". Else follow the skill to restack the stack and push it. With
 no skill, put the restack under Needs you.
 
 ## Missing CI
@@ -110,11 +110,11 @@ no skill, put the restack under Needs you.
 A `no-ci` event is an open PR with no usable CI for its head `new_head`. The forge started no CI run,
 or the CI run of the head stopped (held, skipped, or canceled) and the merge needs CI.
 
-If the `detail` tells that a CI run waits for approval, put the event under Needs you with its
+If the `detail` shows that a CI run waits for approval, put the event under Needs you with its
 `url`. Never approve a CI run: the approval runs code of another person. Stop here.
 
 1. If the session is not idle, put the event under Needs you as "fix waits, session not idle". Stop.
-2. Restack the stack and push it, as the skill tells. With no skill, skip this step.
+2. Follow the skill to restack the stack and push it. With no skill, skip this step.
 3. If `git rev-parse <branch>` does not give `new_head`, stop: the push starts CI. On GitLab, the
    watch gives a new `no-ci` event if the forge does not show it. On GitHub, there is no second
    event: keep the row under Needs you, not under Agent, until the item is gone.
