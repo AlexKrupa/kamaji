@@ -21,7 +21,9 @@ use crate::core::artifacts::dated;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
-use crate::core::phase::{Phase, commit_time, counted_file, needs_commits, older_phase, phase, phase_facts};
+use crate::core::phase::{
+    Phase, commit_time, counted_file, needs_commits, older_phase, phase, phase_before_end, phase_facts,
+};
 use crate::core::role::Role;
 use crate::core::start::start_rule;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, SessionKey, Watch, assignment_role};
@@ -1006,6 +1008,7 @@ impl Daemon {
             measured.push((state.path.clone(), work.id, config, folders, tasks, has_commits));
         }
         let memory = self.lock().await;
+        let open_parents = block_in_place(|| memory.store.open_parents());
         let mut moved = false;
         for (path, measured_id, config, folders, tasks, has_commits) in measured {
             let Some(stored) = memory.store.worktree(&path) else {
@@ -1022,7 +1025,7 @@ impl Daemon {
             };
             let mut progress = None;
             let mut open_ids = Vec::new();
-            let phases: Vec<Option<Phase>> = state
+            let phases: Vec<(Option<Phase>, bool)> = state
                 .works
                 .iter()
                 .map(|work| {
@@ -1032,7 +1035,15 @@ impl Daemon {
                     let is_active = Some(work.id) == active_id;
                     let phase = match is_active {
                         true => phase(&facts, has_commits),
-                        false => older_phase(&facts, work.phase.clone()),
+                        false => {
+                            let waited = work.waits_for_child.then_some(Phase::Done);
+                            older_phase(&facts, waited.or(work.phase.clone()))
+                        }
+                    };
+                    let waits_for_child = phase == Some(Phase::Done) && open_parents.contains(&state.repo, work);
+                    let phase = match waits_for_child {
+                        true => phase_before_end(&state, work, &dated),
+                        false => phase,
                     };
                     if is_active {
                         progress = tasks.filter(|_| phase.is_some() && phase == on_commit);
@@ -1040,11 +1051,12 @@ impl Daemon {
                     if phase != Some(Phase::Done) {
                         open_ids.push(work.id);
                     }
-                    phase
+                    (phase, waits_for_child)
                 })
                 .collect();
-            for (work, phase) in state.works.iter_mut().zip(phases) {
+            for (work, (phase, waits_for_child)) in state.works.iter_mut().zip(phases) {
                 work.phase = phase;
+                work.waits_for_child = waits_for_child;
             }
             // A work that only `ensure_work` started stays only with a phase.
             if stored.works.is_empty() && state.works.iter().all(|work| work.phase.is_none()) {

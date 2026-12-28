@@ -120,7 +120,7 @@ register_work() {
   (cd "$1" && "$watch_client" role "$role") >/dev/null 2>&1 || true
 }
 
-# `kamaji works` does not list an ended or a replaced parent, so its id comes from the state.
+# `kamaji works` does not list each ended or replaced parent, so its id comes from the state.
 open_children() {
   local own
   own=$("$watch_client" debug state 2>/dev/null \

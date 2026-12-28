@@ -1027,7 +1027,7 @@ design spec that the user approved.
   glyph with no cause.
 - W19.11 The `done` phase shows when all PRs are merged or closed, or the branches with no PR are
   merged into the trunk of `origin`. It stays while the workspace is open, until a branch gets a new
-  commit or a new PR.
+  commit or a new PR. A work with an open child work is not `done` (W32.21).
 - W19.12 A stack in which only some branches are merged is not `done`, also when the open branches
   have no PR, are on another side of a fork, or are not in the stack of the checked-out branch.
 - W19.13 A merged worktree shows `done` and no conflict glyph.
@@ -1435,9 +1435,9 @@ design spec that the user approved.
 
   `handoff` is built in, with the folder `handoffs` and `newest_only`.
 
-  `newest_only` compares file times. A work ends when it has PRs and all of them ended. A work with
-  branches, no open or ended PR, and no local branch of its branches does not end: it gets no phase
-  (W19.33), and its artifacts stay.
+  `newest_only` compares file times. A work ends when it has PRs, all of them ended, and it
+  has no open child work (W32.21). A work with branches, no open or ended PR, and no local branch of
+  its branches does not end: it gets no phase (W19.33), and its artifacts stay.
 
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
   view and the phase, the daemon reads the file time of each artifact. A missing file does not show.
@@ -1728,8 +1728,8 @@ GitHub:
   fields, and each parent before its children: the id, the phase with its `N/M` progress, the title,
   the branches, and the files. The branches and the files have commas between them. An empty field is
   `-`. The files are the artifacts of the work that exist.
-- W32.7 (spec) The list has the active work of each worktree and each older work with an open branch,
-  also in `theirs` and `bot` worktrees. A hub does not count as a work. An ended child stays in the list while
+- W32.7 (spec) The list has the active work of each worktree and each older work with an open branch
+  or an open child work after its branches ended (W32.21), also in `theirs` and `bot` worktrees. A hub does not count as a work. An ended child stays in the list while
   its parent is open, also after its worktree is gone. It has its end state in place of the phase.
 - W32.8 (spec) A work ends in one of three states:
   - `done`: its phase is `done` (W19.33) and no branch has a PR that was closed without a merge as
@@ -1739,14 +1739,16 @@ GitHub:
     at that time gives `done`.
 - W32.9 (spec) A stack with an open branch has not ended, and the end of a session ends no work. An
   ended work with an open branch again (W19.33), for example after a new PR, is open again, and its
-  next end is told again. After `kamaji done`, only `kamaji kind` opens the work again.
+  next end is told again. After `kamaji done`, only `kamaji kind` or a new child work
+  opens the work again.
 - W32.10 (spec) `kamaji done <result>` ends the active work with the result, for work with nothing to
-  merge. With an open PR, it exits 1. `kamaji kind` opens the work again.
+  merge. With an open PR or an open child work, it exits 1. `kamaji kind` opens the work again.
 - W32.11 (spec) When a work ends, the worktree of its parent and each worktree with a work that ran
   `kamaji after <work id>` for it get one line:
   `{"kind":"work-ended","work":"<id>","title":"<title>","state":"<state>","result":"<result>"}`. The
   `result` is only from `kamaji done`. `kamaji after` for an ended work gives the line at once.
-  For a replaced work with no open branch it exits 1, because nothing ends that work.
+  For a replaced work with no open branch that does not wait for a child work (W32.21), it exits 1,
+  because nothing ends that work.
 - W32.12 (spec) A work line is not an event: it has no row and does not go to the hub, and
   `kamaji report` does not know it. The next wait of a session in the worktree gets it, also with no
   PR and no watch, after `/clear`, and after a restart of the daemon. It arrives one time. A client
@@ -1774,3 +1776,8 @@ GitHub:
 - W32.20 (spec) If the works of two worktrees are on one stack, each work has only its own branches
   in the test. The commits of a branch below that is merged or belongs to another work give no
   conflict.
+- W32.21 (spec) A work with an open child work has not ended, also if all its branches ended. It
+  keeps the workflow phase from before the merge, else it has the phase of its newest file, and its
+  files show. It ends after its last child ends, also if a follow-up replaced it. If its worktree is
+  gone first, it ends as `done` or `closed`. A new child opens an ended work again, also after
+  `kamaji done`, but not if a follow-up replaced the work after `kamaji done`.

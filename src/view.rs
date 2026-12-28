@@ -365,8 +365,11 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
     for (index, entry) in entries {
         let work = &works[index];
         let stored = worktree.works.iter().find(|stored| stored.id == work.id);
+        let waits_for_child = stored.is_some_and(|stored| stored.waits_for_child);
         let ended = stored.is_some_and(|stored| stored.phase == Some(Phase::Done))
-            || (!work.branches.is_empty() && work.branches.iter().all(|branch| branch.ended.is_some()));
+            || (!waits_for_child
+                && !work.branches.is_empty()
+                && work.branches.iter().all(|branch| branch.ended.is_some()));
         let is_shown = match entry.folder.scope {
             Scope::Work => !ended || entry.folder.keep_after_end,
             // The open branches of the work have their files.
@@ -1161,6 +1164,28 @@ mod tests {
         assert!(branch.rows.is_empty());
         assert_eq!(branch.artifacts, [artifact("PR", PR_URL)]);
         assert_eq!(view.works[1].branches[0].name.as_deref(), Some("APP-2-y"));
+    }
+
+    #[test]
+    fn a_merged_work_that_waits_for_a_child_shows_its_files() {
+        let review = "/ai/app/reviews/review.md";
+        let shown = |waits_for_child: bool| {
+            let worktree = WorktreeState {
+                ended_watches: vec![ended("APP-1-x", 410)],
+                works: vec![Work {
+                    waits_for_child,
+                    ..work(1, &["APP-1-x"], None)
+                }],
+                ..worktree(&[], &[])
+            };
+            let files = [dated(review, 1, None, 1)];
+            let prs = PrsState::default();
+            let view = compose("app", &worktree, &files, &prs, &[], &no_drafts(), &tickets());
+            view.works[0].artifacts.clone()
+        };
+
+        assert_eq!(shown(true), [artifact("review", review)]);
+        assert_eq!(shown(false), []);
     }
 
     #[test]

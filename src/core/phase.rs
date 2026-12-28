@@ -173,6 +173,23 @@ fn newest_file<'a>(
         .max_by_key(|file| file.modified)
 }
 
+/// The phase of a work whose branches all ended while it still has an open child work. The files of
+/// its ended branches count.
+pub fn phase_before_end(state: &WorktreeState, work: &Work, dated: &[Dated]) -> Option<Phase> {
+    if let Some(Phase::Workflow(_)) = &work.phase {
+        return work.phase.clone();
+    }
+    let owner = |file: &Dated| {
+        let owner = file.branch.as_ref().and_then(|branch| state.work_of(branch));
+        owner.map_or(file.work, |owner| owner.id)
+    };
+    let files = dated
+        .iter()
+        .filter(|file| file.folder.is_phase && owner(file) == work.id);
+    let newest = files.max_by_key(|file| file.modified)?;
+    Some(Phase::Workflow(newest.folder.name.clone()))
+}
+
 pub fn counted_file<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Option<(&'a str, &'a TaskCounter)> {
     let file = newest_file(state, work, dated, |file| file.folder.counter.is_some())?;
     Some((&file.target, file.folder.counter.as_ref()?))
@@ -681,6 +698,25 @@ mod tests {
             older_phase(&facts_of(&state, &state.works[0], &[], &[], &[]), workflow("plan")),
             Some(Phase::Done)
         );
+    }
+
+    #[test]
+    fn the_phase_before_the_end_is_the_stored_one_else_that_of_the_newest_file() {
+        let mut state = two_works(&["a", "b"]);
+        let recorded = [
+            dated("plans/p.md", 1, None, 7),
+            dated("reviews/r.md", 1, Some("a"), 8),
+            dated("prs/c.md", 1, Some("c"), 9),
+        ];
+        let mut before_end = |stored: Option<Phase>, files: &[Dated]| {
+            state.works[0].phase = stored;
+            phase_before_end(&state, &state.works[0], files)
+        };
+
+        assert_eq!(before_end(workflow("implement"), &recorded), workflow("implement"));
+        assert_eq!(before_end(Some(Phase::Watching), &recorded), workflow("review"));
+        assert_eq!(before_end(Some(Phase::Done), &recorded), workflow("review"));
+        assert_eq!(before_end(Some(Phase::Done), &[]), None);
     }
 
     #[test]

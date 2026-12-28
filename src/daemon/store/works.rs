@@ -1,6 +1,6 @@
 //! The works of all worktrees of a repo.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::Store;
@@ -8,7 +8,7 @@ use crate::core::artifacts::{ArtifactFolders, dated};
 use crate::core::conflicts::WorkPair;
 use crate::core::phase::{is_ended, open_prs};
 use crate::core::works::{EndState, RepoWork, RepoWorks, WorkEnd, WorkId, WorkLine};
-use crate::core::worktrees::WorktreeState;
+use crate::core::worktrees::{Work, WorktreeState};
 use crate::local::file_time;
 use crate::persist::save;
 use crate::platform::{now_seconds, process_alive};
@@ -68,11 +68,30 @@ impl Store {
         self.worktree(top)?.agent_work()?.work_id.clone()
     }
 
+    /// The works that have an open child work.
+    pub fn open_parents(&self) -> OpenParents {
+        let parents = self.worktrees().into_iter().flat_map(|state| {
+            let open = state.works.iter().filter(|work| state.is_open_work(work));
+            let ids: Vec<WorkId> = open.filter_map(|work| work.work_id.as_ref()?.parent()).collect();
+            ids.into_iter().map(move |id| (state.repo.clone(), id))
+        });
+        OpenParents(parents.collect())
+    }
+
     /// Sets the end of each work, and tells it. Returns true if an end changed.
     pub fn update_ends(&self) -> bool {
         let mut changed = false;
+        let open_parents = self.open_parents();
         for state in self.worktrees() {
-            let ends = state.ends();
+            let active_id = state.active_work().map(|work| work.id);
+            // The agent of a replaced work is gone: it cannot run `kamaji done` again.
+            let is_final = |work: &Work, end: &WorkEnd| end.result.is_some() && Some(work.id) != active_id;
+            let ends: Vec<Option<WorkEnd>> = state
+                .ends()
+                .into_iter()
+                .zip(&state.works)
+                .map(|(end, work)| end.filter(|end| is_final(work, end) || !open_parents.contains(&state.repo, work)))
+                .collect();
             if state.works.iter().map(|work| &work.end).eq(&ends) {
                 continue;
             }
@@ -119,14 +138,20 @@ impl Store {
 
     fn record_gone(&self, state: &WorktreeState) {
         let folders = self.config.get(&state.repo).artifact_folders();
+        let removed = WorkEnd {
+            state: EndState::Removed,
+            result: None,
+        };
+        let new_end = |id: &WorkId| {
+            let mut waiting = state.works.iter().filter(|work| work.waits_for_child);
+            let waiting = waiting.find(|work| work.work_id.as_ref() == Some(id));
+            waiting.map_or(removed.clone(), |work| state.branches_end(work))
+        };
         let gone: Vec<RepoWork> = works_in(state, &folders)
             .into_iter()
             .map(|work| {
                 let end = work.end.clone().unwrap_or_else(|| {
-                    let end = WorkEnd {
-                        state: EndState::Removed,
-                        result: None,
-                    };
+                    let end = new_end(&work.id);
                     self.tell_end(&state.repo, Some(&work.id), work.title.clone(), &end);
                     end
                 });
@@ -152,6 +177,9 @@ impl Store {
         };
         if !open_prs(&state, work).is_empty() || has_open_review() {
             return Err("the work has an open PR: it ends when the PR is merged or closed".to_string());
+        }
+        if self.open_parents().contains(&state.repo, work) {
+            return Err("the work has an open child work: it can end after its children".to_string());
         }
         let end = WorkEnd {
             state: EndState::Done,
@@ -289,6 +317,15 @@ impl Store {
             state.lines.splice(0..0, lines.iter().cloned());
             self.write_worktree(&state);
         }
+    }
+}
+
+pub struct OpenParents(BTreeSet<(PathBuf, WorkId)>);
+
+impl OpenParents {
+    pub fn contains(&self, repo: &Path, work: &Work) -> bool {
+        let id = work.work_id.clone();
+        id.is_some_and(|id| self.0.contains(&(repo.to_path_buf(), id)))
     }
 }
 

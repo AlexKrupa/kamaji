@@ -128,6 +128,10 @@ pub struct Work {
     pub watched: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<WorkEnd>,
+    /// Its branches all ended while a child work is open. The facts of their PRs can be gone before
+    /// the child ends.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waits_for_child: bool,
     /// The works of `kamaji after` that have not ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<WorkId>,
@@ -407,29 +411,35 @@ impl WorktreeState {
             .filter(|work| work.end.is_none() && work.branches == [first] && !has_other_ticket(work))
     }
 
-    /// An older work with no open branch is not open, because nothing can end it.
+    /// An older work with no open branch is open only while it waits for a child work, because
+    /// nothing else can end it.
     pub fn is_open_work(&self, work: &Work) -> bool {
         let is_newest = self.agent_work().is_some_and(|newest| newest.id == work.id);
-        work.end.is_none() && self.role != Some(Role::Hub) && (is_newest || self.has_open_branch(work))
+        let can_end = is_newest || work.waits_for_child || self.has_open_branch(work);
+        work.end.is_none() && self.role != Some(Role::Hub) && can_end
     }
 
     /// The end of each work, from its phase. An end stays until the work has an open branch again,
     /// and the end of `kamaji done` stays until `kamaji kind`.
     pub fn ends(&self) -> Vec<Option<WorkEnd>> {
         let is_done = |work: &Work| work.phase == Some(Phase::Done);
-        let new_end = |work: &Work| WorkEnd {
+        let end = |work: &Work| match &work.end {
+            Some(end) if end.result.is_some() || is_done(work) || !self.has_open_branch(work) => Some(end.clone()),
+            Some(_) => None,
+            None => is_done(work).then(|| self.branches_end(work)),
+        };
+        self.works.iter().map(end).collect()
+    }
+
+    /// The end of a work whose branches all ended.
+    pub fn branches_end(&self, work: &Work) -> WorkEnd {
+        WorkEnd {
             state: match work.branches.iter().any(|name| self.closed_branches.contains(name)) {
                 true => EndState::Closed,
                 false => EndState::Done,
             },
             result: None,
-        };
-        let end = |work: &Work| match &work.end {
-            Some(end) if end.result.is_some() || is_done(work) || !self.has_open_branch(work) => Some(end.clone()),
-            Some(_) => None,
-            None => is_done(work).then(|| new_end(work)),
-        };
-        self.works.iter().map(end).collect()
+        }
     }
 
     /// Adds the end of a work if it is a child of a work of this worktree, or if a work of this

@@ -356,6 +356,119 @@ fn a_child_is_done_only_after_all_branches_of_its_stack_are_merged() {
 }
 
 #[test]
+fn a_merged_work_with_an_open_child_ends_after_the_child() {
+    let w = repo();
+    let (parent, child) = parent_and_stack(&w);
+    run_in(&w, &child, &["kind", "change"]);
+    let deep = work(&w, "deep", Some(&child));
+    let agent = idle_agent(&w, &parent);
+
+    end_pr(&w, &child, "merged", 1, "child");
+    end_pr(&w, &child, "merged", 2, "top");
+    w.local_rounds(3);
+    assert!(agent.running(), "the child of the merged work is open");
+    assert_eq!(ids(&w), ["w1 parent", "w1.1 child", "w1.1.1 deep"]);
+    assert_ne!(w.worktree_state(&child)["works"][0]["phase"], "done");
+    assert_eq!(
+        run_in(&w, &deep, &["message", "parent", "Hello"]),
+        format!("w1.1: {WAITS}")
+    );
+    run_in(&w, &deep, &["done", "Report"]);
+
+    assert_eq!(output(agent), ended("w1.1", "child", "done"));
+    assert_eq!(w.worktree_state(&child)["works"][0]["phase"], "done");
+}
+
+#[test]
+fn a_merged_work_that_a_follow_up_replaced_ends_after_its_child() {
+    let w = repo();
+    let (parent, child) = parent_and_stack(&w);
+    run_in(&w, &child, &["kind", "change"]);
+    let deep = work(&w, "deep", Some(&child));
+    end_pr(&w, &child, "merged", 1, "child");
+    end_pr(&w, &child, "merged", 2, "top");
+    w.local_rounds(2);
+    let agent = idle_agent(&w, &parent);
+
+    w.env.git(&child, &["checkout", "-q", "-b", "next", "main"]);
+    run_in(&w, &child, &["work"]);
+    w.env.fake_spice(&child, r#"{"name":"main"}"#);
+    w.env.commit(&w.env.repo, "two");
+    w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
+    let has_no_prs = wait_for(5, || w.worktree_state(&child)["prs"] == json!([]));
+    assert!(has_no_prs, "{}", w.worktree_state(&child));
+    w.local_rounds(2);
+    assert!(w.worktree_state(&child)["ended_watches"].is_null());
+    assert_eq!(ids(&w), ["w1 parent", "w1.1 child", "w1.1.1 deep", "w1.2 next"]);
+    assert!(agent.running(), "the child of the merged work is open");
+    run_in(&w, &deep, &["done", "Report"]);
+
+    assert_eq!(output(agent), ended("w1.1", "child", "done"));
+    assert_waits(&w, &parent);
+}
+
+#[test]
+fn a_merged_work_with_an_open_child_is_done_when_its_worktree_goes_away() {
+    let w = repo();
+    let (parent, child) = parent_and_stack(&w);
+    work(&w, "deep", Some(&child));
+    end_pr(&w, &child, "merged", 1, "child");
+    end_pr(&w, &child, "merged", 2, "top");
+    w.local_rounds(2);
+
+    remove_worktree(&w, &child);
+
+    assert_eq!(next_lines(&w, &parent), ended("w1.1", "child", "done"));
+    assert_waits(&w, &parent);
+}
+
+#[test]
+fn a_new_child_does_not_open_a_replaced_work_after_done() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    run_in(&w, &child, &["done", "Part"]);
+    run_in(&w, &parent, &["done", "Report"]);
+    for (folder, branch) in [(&parent, "parent-next"), (&child, "child-next")] {
+        w.env.git(folder, &["checkout", "-q", "-b", branch]);
+        run_in(&w, folder, &["work"]);
+    }
+    w.local_rounds(2);
+
+    let end = &w.worktree_state(&parent)["works"][0]["end"];
+    assert_eq!(end, &json!({"state": "done", "result": "Report"}));
+}
+
+#[test]
+fn a_split_opens_an_ended_work_again() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    run_in(&w, &parent, &["done", "Report"]);
+    let child = work(&w, "child", Some(&parent));
+    w.local_rounds(2);
+
+    assert_eq!(ids(&w), ["w1 parent", "w1.1 child"]);
+    assert_eq!(
+        run_in(&w, &child, &["message", "parent", "Hello"]),
+        format!("w1: {WAITS}")
+    );
+}
+
+#[test]
+fn done_fails_with_an_open_child() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+
+    let run = w.client_in(&parent, &["done", "Report"]);
+    run_in(&w, &child, &["done", "Report"]);
+
+    let error = "kamaji: the work has an open child work: it can end after its children";
+    assert_eq!((run.code, run.err.as_str()), (1, error));
+    run_in(&w, &parent, &["done", "Report"]);
+}
+
+#[test]
 fn a_child_with_a_pr_that_was_not_merged_is_closed() {
     let w = repo();
     let (parent, child) = parent_and_stack(&w);

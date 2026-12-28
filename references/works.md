@@ -43,5 +43,5 @@ Only the main agent of a work runs these commands, never a subagent.
   for each work with no running agent. The message waits there for the next agent.
 - `kamaji after <work id>`: get the `work-ended` line of a work that is not your child.
 - `kamaji done "<result>"`: end your work if it has nothing to merge, for example a report. Run it
-  after the user accepts the result. The result says where to find it. If the work continues after
-  that, run `kamaji kind <kind>`: it opens the work again.
+  after the user accepts the result and all your child works have ended. The result says where to
+  find it. If the work continues after that, run `kamaji kind <kind>`: it opens the work again.
