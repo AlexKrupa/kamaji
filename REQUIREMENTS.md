@@ -1182,6 +1182,8 @@ design spec that the user approved.
 - W21.13 The restart covers the `kamaji`, `labels`, and `caffeinate` watchers, and a watcher that
   does not run stays stopped.
 - W21.14 A setup script of the user's dotfiles links the herdr `kamaji` plugin.
+- W21.15 (spec) The token `watch_work` is the work id of the work that the sidebar shows. The token
+  `watch_child` is `1` if the workspace of its parent work is open in the same repo group.
 
 ## W22 herdr workspace order
 
@@ -1197,6 +1199,9 @@ design spec that the user approved.
 - W22.7 (spec) The sort touches only the worktree groups with at least one workspace that its
   follower knows.
 - W22.8 In each other role, the done worktrees come last.
+- W22.9 A child work is directly below its parent work and moves with it, at each level and also when
+  it is done. The children of one work are in the order of their ids. If the workspace of the parent
+  is not open, the child sorts as the other worktrees.
 
 ## W23 Claude Code plugin
 

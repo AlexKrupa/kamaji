@@ -1764,6 +1764,7 @@ impl Store {
                 let mut value = serde_json::to_value(&state).expect("a worktree state serializes");
                 value["work_kind"] = serde_json::json!(kind);
                 value["phase"] = serde_json::json!(phase);
+                value["work_id"] = serde_json::json!(shown.and_then(|work| work.work_id.as_ref()));
                 (state.path.display().to_string(), value)
             })
             .collect();
@@ -1940,6 +1941,18 @@ mod tests {
             serde_json::json!({"app-1-review-5": ["unaddressed", "new-commits"], "app-2": ["unaddressed", "draft"]})
         );
         assert_eq!(sidebar["status_order"][0], "todo");
+    }
+
+    #[test]
+    fn sidebar_has_the_work_id_of_each_worktree() {
+        let base = Scratch::new("store", "sidebar-work-id");
+        let store = Store::new(StateDirs::from_base(&base));
+        store.ensure_dirs().unwrap();
+        let mut state = WorktreeState::new("/r-wt".into(), "/r".into(), None, String::new(), &[]);
+        state.start_work(None, None, 0);
+        store.write_worktree(&state);
+
+        assert_eq!(store.sidebar()["worktrees"]["/r-wt"]["work_id"], "w1");
     }
 
     #[test]

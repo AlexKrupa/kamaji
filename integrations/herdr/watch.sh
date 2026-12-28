@@ -55,7 +55,7 @@ notify() { # notify <log line>...
 
 # An empty value clears the token. A follower before `watch_role` wrote `watch_kind`.
 NO_TOKENS='{"watch_role": "", "watch_phase": "", "watch_status": "", "watch_stack": "",
-  "watch_conflict": "", "watch_kind": ""}'
+  "watch_conflict": "", "watch_kind": "", "watch_work": "", "watch_child": ""}'
 
 meta() { # meta <workspace id> <tokens json>
   local id=$1 arg args=()
@@ -80,16 +80,26 @@ FOLDERS_PROGRAM='
           | [$s.panes[]? | select(.pane_id == $pane)][0].cwd))}]
   | map(select(.value)) | from_entries'
 
+# The linked worktrees with an open repo row: order.jq sorts only these.
+GROUP_KEYS_PROGRAM='
+  .result.snapshot.workspaces
+  | [.[] | select(.worktree.is_linked_worktree == false) | .worktree.repo_key] as $repos
+  | map(select(.worktree.is_linked_worktree and (.worktree.repo_key | IN($repos[])))
+    | {key: .workspace_id, value: .worktree.repo_key})
+  | from_entries'
+
 # Writes the tokens that changed since the last write, for the workspaces that herdr has. A follower
 # of another daemon writes the other workspaces, so this one writes only the workspaces of its
 # daemon and of its own cache.
 sidebar() { # sidebar <sidebar line>
-  local snapshot ids folders id desired changes value written=''
+  local snapshot ids folders groups id desired changes value written=''
   snapshot=$(herdr api snapshot 2>/dev/null)
   ids=$(jq -c '[.result.snapshot.workspaces[].workspace_id]' <<<"$snapshot" 2>/dev/null)
   [ -n "$ids" ] || return 0
   folders=$(jq -c "$FOLDERS_PROGRAM" <<<"$snapshot" 2>/dev/null) || folders='{}'
-  desired=$(jq -c --argjson folders "$folders" '{worktrees, status_order, folders: $folders,
+  groups=$(jq -c "$GROUP_KEYS_PROGRAM" <<<"$snapshot" 2>/dev/null) || groups='{}'
+  desired=$(jq -c --argjson folders "$folders" --argjson groups "$groups" '{worktrees, status_order,
+      folders: $folders, groups: $groups,
       watches: [.forge_status as $status | .watches[] | . + {forge_status: ($status[.key] // [])}]}' <<<"$1" \
     | jq -c -f "$root/sidebar.jq") || return 0
   changes=$(jq -r --argjson ids "$ids" --argjson none "$NO_TOKENS" \
