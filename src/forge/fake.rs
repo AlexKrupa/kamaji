@@ -107,14 +107,7 @@ impl FakeForge {
         if full {
             self.log("full");
         }
-        let line = arguments(&args).join(" ") + "\n";
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.dir.join("args"));
-        if let Ok(mut log) = log {
-            let _ = std::io::Write::write_all(&mut log, line.as_bytes());
-        }
+        self.log(&arguments(&args).join(" "));
         let repo = args.repo.clone().unwrap_or_else(|| PathBuf::from("."));
         let key = match &args.key {
             Some(key) => key.clone(),
@@ -167,13 +160,7 @@ impl Forge for FakeForge {
     /// The file `lookup-<branch>` gives the PR number. The call adds `lookup <branch>` to `args`.
     fn lookup(&self, _repo: PathBuf, branch: String) -> LookupFuture<'_> {
         Box::pin(async move {
-            let log = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.dir.join("args"));
-            if let Ok(mut log) = log {
-                let _ = std::io::Write::write_all(&mut log, format!("lookup {branch}\n").as_bytes());
-            }
+            self.log(&format!("lookup {branch}"));
             let file = self.dir.join(format!("lookup-{}", branch.replace('/', "%2F")));
             let text = std::fs::read_to_string(file).unwrap_or_default();
             Ok(text.trim().parse().ok())
