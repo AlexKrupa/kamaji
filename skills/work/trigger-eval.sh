@@ -36,7 +36,7 @@ printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/kamaji"
 cat >"$tmp/repo/.claude/skills/work/work-start.sh" <<'FAKE'
 #!/usr/bin/env bash
 if [[ ${1:-} == mode ]]; then echo stack; exit; fi
-if [[ ${1:-} == tops ]]; then exit; fi
+if [[ ${1:-} == tops || ${1:-} == children ]]; then exit; fi
 echo "$*" >>"$EVAL_LOG"
 echo '{"mode": "split", "branch": "foo", "base": "main", "worktree": "/tmp/foo", "agent": "foo"}'
 FAKE

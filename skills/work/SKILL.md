@@ -170,10 +170,21 @@ this session. Only one work can run here, so if there are several, ask the user 
    `No ticket config for this repo: add [ticket] url and placeholder, and [branch] format, to .kamaji.toml in the main checkout.`
 
 3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a
-   branch, it is existing mode. Otherwise, run `work-start.sh mode` in the skill folder. Stack mode:
-   run `work-start.sh tops`. Each output line is a top branch of the stack above the current branch.
-   If it prints anything, ask the user whether to stack on the current branch or on a top branch,
-   and on which one if there are several. Then end the turn and continue after they answer.
+   branch, it is existing mode. Otherwise, run `work-start.sh mode` in the skill folder.
+
+   Stack mode: first run `work-start.sh children`. Each output line is the id and the title of a
+   child work that is still open. This session coordinates these works, and stack mode replaces it.
+   If it prints anything, tell the user this with the titles, and ask where to start the new work.
+   Then end the turn and continue after they answer:
+   - In its own worktree. Recommend this. Use new mode, and run the script of step 7 in the main
+     worktree (the first line of `git worktree list`), because in a linked worktree it stacks.
+   - In this worktree, in stack mode. The summary of step 6 then hands over the child works.
+
+   In stack mode, then run `work-start.sh tops`. Each output line is a top branch of the stack above
+   the current branch. If it prints anything, ask the user whether to stack on the current branch or
+   on a top branch, and on which one if there are several. Then end the turn and continue after they
+   answer.
+
 4. Slug text, always in English. Translate it if the source is in another language, but keep code
    identifiers and product names as they are. The script also uses it for the session name.
    - A PR from step 1: the slug text is the PR title, in English.
@@ -224,6 +235,10 @@ this session. Only one work can run here, so if there are several, ask the user 
      - decisions, with their reasons
      - facts that this session found and the next work needs
      - the related spec and plan files that are important, and why
+     - the open child works, if step 3 found any: their ids and titles, the path of the shared spec,
+       and the parts of the split that have not started. Say that the new session now coordinates
+       them, and that it writes to them with `kamaji message <id>`, because
+       `kamaji message children` does not reach them.
    - If the user selected a top branch in step 3, add `--onto <branch>`.
 
    Split mode: add `--split`, but not `--pr`. The handoff has a summary, as in stack mode, but with

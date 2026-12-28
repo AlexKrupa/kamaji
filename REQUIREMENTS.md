@@ -539,6 +539,10 @@ design spec that the user approved.
   in split mode the current worktree with `--parent`. The handoff tells a child work that
   it is a child of the work of the previous session, and to read the shared spec first if the summary
   has its path.
+- W8.71 (spec) In stack mode, `/work` lists the open child works of the worktree and asks where to
+  start the new work, because stack mode replaces the session that coordinates them. It recommends a
+  new worktree. The list also has the children of an ended or replaced work of the worktree. If the
+  user picks this worktree, the handoff has the open child works and the path of the shared spec.
 
 ## W9 Pending items
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: work-start.sh mode
 #        work-start.sh tops
+#        work-start.sh children
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
 #          [--split] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--placeholder ID] [--harness HARNESS]
@@ -31,9 +32,12 @@
 # from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
 # agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
 # prompt gets a handoff: the current branch, the session id of the agent in the pane (left out if
-# the multiplexer gives none), the work id and the title of the parent work, and the summary on fd 3.
+# the multiplexer gives none), that the new work is a child, if it has a parent, and the summary on
+# fd 3.
 # "tops" prints the top branches of the git-spice stack above the current branch, one on each
 # line. No output: no branch is above the current branch.
+# "children" prints the id and the title of each open child work of the works of the current
+# worktree, one on each line. No output also if kamaji does not run or does not know the worktree.
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
 # on top of BRANCH. Adds a handoff to the prompt: the stack base, the session id of the agent in
 # the pane (left out if the multiplexer gives none), the PR of the current branch (URL, else from
@@ -116,6 +120,18 @@ register_work() {
   (cd "$1" && "$watch_client" role "$role") >/dev/null 2>&1 || true
 }
 
+# `kamaji works` does not list an ended or a replaced parent, so its id comes from the state.
+open_children() {
+  local own
+  own=$("$watch_client" debug state 2>/dev/null \
+    | jq -r --arg path "$(git rev-parse --show-toplevel)" \
+      '[.worktrees[$path].works[]?.work_id // empty] | join(" ")') || return 0
+  "$watch_client" works 2>/dev/null | awk -F '\t' -v own="$own" '
+    BEGIN { count = split(own, ids, " "); for (i = 1; i <= count; i++) is_own[ids[i]] = 1 }
+    { parent = $1; sub(/\.?[^.]*$/, "", parent) }
+    parent in is_own && $2 !~ /^(done|closed|removed)$/ { print $1, $3 }' || true
+}
+
 add_role_lines() {
   if [[ $role != theirs && -n $kinds ]]; then
     prompt+=$'\n'"Before the entry phase, read \`$kamaji_root/references/workflow.md\` and run \`classify\`, then record the kind with \`kamaji kind <kind>\`."
@@ -124,6 +140,7 @@ add_role_lines() {
 
 if [[ ${1:-} == mode && $# -eq 1 ]]; then mode_of; exit 0; fi
 git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repo: $PWD"
+if [[ ${1:-} == children && $# -eq 1 ]]; then open_children; exit 0; fi
 if [[ ${1:-} == tops && $# -eq 1 ]]; then
   current=$(git branch --show-current)
   log=$(git-spice log short --json --no-cr-status --no-cr-comments) \

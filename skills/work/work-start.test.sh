@@ -89,7 +89,8 @@ EOF
 # MOCK_SUBMIT_FAIL is its error. MOCK_KINDS is the output of `config get kinds` (default: one kind),
 # and MOCK_CONFIG_FAIL is its error. MOCK_PR is the output of `pr show` (default: no open PR),
 # MOCK_ROLE of `pr role`, and MOCK_MERGED is the head of a merged PR for `pr merged`. MOCK_TICKET is
-# the ticket of the old work: `ticket` prints it only before `work`.
+# the ticket of the old work: `ticket` prints it only before `work`. MOCK_WORKS is the output of
+# `works`, and MOCK_STATE of `debug state`.
 REAL_KAMAJI=${KAMAJI:-$HOME/.local/bin/kamaji}
 export REAL_KAMAJI
 cat >"$tmp/bin/kamaji" <<'EOF'
@@ -114,6 +115,8 @@ fi
 if [ "$*" = ticket ]; then
   grep -q '^kamaji work' "$MOCK_LOG" || printf '%s\n' "${MOCK_TICKET:-}"; exit 0
 fi
+if [ "$*" = works ]; then printf '%s' "${MOCK_WORKS:-}"; exit 0; fi
+if [ "$*" = "debug state" ]; then printf '%s' "${MOCK_STATE:-}"; exit 0; fi
 if [ "$1 $2" = "pr role" ]; then
   printf 'pr role %s\n' "$3" >>"$MOCK_LOG"
   [ -n "${MOCK_ROLE:-}" ] || exit 2
@@ -242,6 +245,33 @@ check "mode: linked worktree is stack" stack "$out"
 mkdir -p "$d/no-repo"
 cwd="$d/no-repo" run '' mode
 check "mode: outside a git repo is here" here "$out"
+
+own_works() {
+  jq -n --arg path "$(git -C "$d/linked" rev-parse --show-toplevel)" \
+    '{worktrees: {"/other": {works: [{work_id: "w1"}]},
+      ($path): {works: ($ARGS.positional | map({work_id: .}))}}}' --args "$@"
+}
+export MOCK_WORKS=$'w1\t-\tOther\tother\t-
+w1.1\t-\tChild of other\tx\t-
+w2\timplement 1/2\tLogin\tABC-1/base,ABC-1/old\t-
+w2.1\tdesign\tForm\tform\t-
+w2.1.1\tplan\tField\tfield\t-
+w2.2\tdone\tButton\tbutton\t-
+w2.3\tremoved\tIcon\ticon\t-
+w2.10\t-\tError text\terrors\t-
+w21\t-\tUnrelated\ty\t-
+w21.1\t-\tChild of unrelated\tz\t-
+w3.1\t-\tChild of a merged work\tv\t-
+'
+MOCK_STATE=$(own_works w2) cwd="$d/linked" run '' children
+check "children: the open direct children of the work" $'w2.1 Form\nw2.10 Error text' "$out"
+MOCK_STATE=$(own_works w3 w4) cwd="$d/linked" run '' children
+check "children: also of an older work that is not in the list" "w3.1 Child of a merged work" "$out"
+MOCK_STATE=$(own_works) cwd="$d/linked" run '' children
+check "children: a worktree with no work has none" "0 " "$code $out"
+KAMAJI="$d/no-kamaji" cwd="$d/linked" run '' children
+check "children: none if kamaji does not run" "0 " "$code $out"
+unset MOCK_WORKS
 
 fresh_repo
 run 'ABC-0 fix the typo' ABC-0 'Fix README typo!' --placeholder ABC-0
