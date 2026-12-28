@@ -1,5 +1,6 @@
 //! The daemon: one process for each user, with one managed loop for each managed repo.
 
+mod conflicts;
 pub mod store;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -156,6 +157,9 @@ struct ManagedTask {
     wake: Arc<Notify>,
     slug: String,
 }
+
+/// The commit of each local branch, for each repo that the scan could read.
+type RepoHeads = HashMap<PathBuf, BTreeMap<String, String>>;
 
 struct LocalRead {
     state: WorktreeState,
@@ -923,7 +927,7 @@ impl Daemon {
                 .collect();
             (known, memory.store.repos())
         };
-        let (changed, seen) = block_in_place(|| self.scan_worktrees(&known, repos));
+        let (changed, seen, heads) = block_in_place(|| self.scan_worktrees(&known, repos));
         let gone: Vec<&PathBuf> = known.keys().filter(|path| !seen.contains(*path)).collect();
         let moved = !changed.is_empty() || !gone.is_empty();
         if moved {
@@ -946,8 +950,9 @@ impl Daemon {
                 ended
             })
         };
+        let conflicted = self.conflict_round(&heads).await;
         let started = self.start_linked(&mut *self.lock().await);
-        if phased || moved || ended || started {
+        if phased || moved || ended || conflicted || started {
             self.changed.notify_waiters();
         }
     }
@@ -1061,8 +1066,9 @@ impl Daemon {
         &self,
         known: &HashMap<PathBuf, WorktreeState>,
         repos: Vec<PathBuf>,
-    ) -> (Vec<LocalRead>, HashSet<PathBuf>) {
+    ) -> (Vec<LocalRead>, HashSet<PathBuf>, RepoHeads) {
         let mut seen = HashSet::new();
+        let mut heads = RepoHeads::new();
         let mut changed = Vec::new();
         for repo in repos {
             // After a failed read, all branches would look deleted, and works would end.
@@ -1135,7 +1141,7 @@ impl Daemon {
                     .collect();
                 if let Some(trunk) = &refs.trunk {
                     for test in conflict_tests(state.branch.as_deref(), trunk, &branches, &state.ended_branches) {
-                        match conflict(&state.path, trunk, test.base.as_deref(), &test.tip) {
+                        match conflict(&state.path, &format!("origin/{trunk}"), test.base.as_deref(), &test.tip) {
                             Ok(files) if files.is_empty() => {}
                             Ok(files) => {
                                 state.conflict.extend(files);
@@ -1153,8 +1159,9 @@ impl Daemon {
                     merged,
                 });
             }
+            heads.insert(repo, refs.heads);
         }
-        (changed, seen)
+        (changed, seen, heads)
     }
 
     async fn is_managed(&self, repo: &Path) -> bool {

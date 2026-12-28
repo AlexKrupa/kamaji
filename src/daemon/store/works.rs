@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::Store;
 use crate::core::artifacts::{ArtifactFolders, dated};
+use crate::core::conflicts::WorkPair;
 use crate::core::phase::{is_ended, open_prs};
 use crate::core::works::{EndState, RepoWork, RepoWorks, WorkEnd, WorkId, WorkLine};
 use crate::core::worktrees::WorktreeState;
@@ -234,6 +235,20 @@ impl Store {
             }
         }
         Ok(waiting.join("\n"))
+    }
+
+    pub fn pairs(&self, repo: &Path) -> Vec<WorkPair> {
+        self.repo_works(repo).pairs
+    }
+
+    /// The lines come before the write of the pairs: after a crash between the two, a conflict is told
+    /// again and not lost.
+    pub fn set_pairs(&self, repo: &Path, pairs: Vec<WorkPair>, lines: Vec<(PathBuf, WorkLine)>) {
+        for (worktree, line) in lines {
+            self.update_worktree(&worktree, |state| state.add_line(line));
+        }
+        let works = self.repo_works(repo);
+        self.write_repo_works(repo, &RepoWorks { pairs, ..works });
     }
 
     /// The live session of the worktree that gets its lines: the one with a watch there, else the

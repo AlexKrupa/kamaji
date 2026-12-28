@@ -32,7 +32,8 @@ and no multiplexer.
   binary, and runs the local round. It stops the daemon after 10 minutes with no live session in a
   managed worktree, no live watch, no follower, and no waiting `submit-after-turn` request.
 - Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
-  for conflicts with the trunk, computes the phases, finds the works that ended, and starts watches.
+  for conflicts with the trunk, computes the phases, finds the works that ended, tests the open works
+  against each other for conflicts, and starts watches.
 - Forge round, one loop for each repo: fetches origin, fast-forwards the main worktree, finds the
   PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
   live agent, because a fetch can ask to unlock the SSH key. For a repo with no supported forge, the
@@ -70,7 +71,7 @@ the hub, plus a hash of the worktree for other watches, plus `-review-<number>` 
 | `repos.json`                               | The managed repos                                                 |
 | `reviews.json`                             | The PR that each review worktree reviews                          |
 | `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts, work lines   |
-| `works/HASH.json`                          | One repo: the last used work ids, and the works of gone worktrees |
+| `works/HASH.json`                          | One repo: the last work ids, gone works, and conflicts of works   |
 | `watches/KEY.json`                         | One watch                                                         |
 | `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches     |
 | `inbox/KEY.*`                              | The events that wait, the last delivery, and the error            |

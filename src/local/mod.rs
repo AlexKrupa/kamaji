@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::core::conflicts::WorkTip;
 use crate::core::worktrees::{SpiceBranch, parse_spice_log};
 use crate::interval::is_network_error;
 use crate::platform::{output_of, shasum12};
@@ -300,15 +301,15 @@ fn only_remote_commits(worktree: &Path, branch: &str, old_head: Option<&str>) ->
     git(worktree, &args).is_ok_and(|local| local.trim().is_empty())
 }
 
-/// With `merge_base`, only the commits of `top` that are not in `merge_base` count.
-pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &str) -> Result<Vec<String>, String> {
-    let base = format!("origin/{trunk}");
+/// The files of a merge of `top` into `base` that conflict. With `merge_base`, only the commits of
+/// `top` that are not in `merge_base` count.
+pub fn conflict(folder: &Path, base: &str, merge_base: Option<&str>, top: &str) -> Result<Vec<String>, String> {
     let output = Command::new("git")
         .arg("-C")
-        .arg(worktree)
+        .arg(folder)
         .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
         .args(merge_base.map(|commit| format!("--merge-base={commit}")))
-        .args([&base, top])
+        .args([base, top])
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("git merge-tree: {error}"))?;
@@ -327,6 +328,20 @@ pub fn conflict(worktree: &Path, trunk: &str, merge_base: Option<&str>, top: &st
             String::from_utf8_lossy(&output.stderr).trim_end()
         )),
     }
+}
+
+/// After a squash merge of a base, a plain merge gives a false conflict with a tip that has the
+/// squash commit. So the merge with each base as the merge base must conflict too.
+pub fn tip_conflict(folder: &Path, tips: [&WorkTip; 2]) -> Result<Vec<String>, String> {
+    let [first, second] = tips;
+    let mut files = conflict(folder, &first.head, None, &second.head)?;
+    for base in [&first.base, &second.base].into_iter().flatten() {
+        if files.is_empty() {
+            break;
+        }
+        files = conflict(folder, &first.head, Some(base), &second.head)?;
+    }
+    Ok(files)
 }
 
 /// The same in each worktree. `pr_of_url` gives the PR number of the URL of a change.
@@ -770,8 +785,8 @@ mod tests {
         git(&pusher, &["push", "-q", "origin", "main"]);
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
 
-        assert_eq!(conflict(&clone, "main", None, "b"), Ok(vec!["f".to_string()]));
-        assert_eq!(conflict(&clone, "main", None, "c"), Ok(Vec::new()));
+        assert_eq!(conflict(&clone, "origin/main", None, "b"), Ok(vec!["f".to_string()]));
+        assert_eq!(conflict(&clone, "origin/main", None, "c"), Ok(Vec::new()));
     }
 
     fn commit_f(folder: &Path, text: &str) {
@@ -794,8 +809,40 @@ mod tests {
         git(&pusher, &["push", "-q", "origin", "main"]);
         fetch_now(&clone, "main", FETCH_TIMEOUT).unwrap();
 
-        assert_eq!(conflict(&clone, "main", None, "upper"), Ok(vec!["f".to_string()]));
-        assert_eq!(conflict(&clone, "main", Some("lower"), "upper"), Ok(Vec::new()));
+        assert_eq!(
+            conflict(&clone, "origin/main", None, "upper"),
+            Ok(vec!["f".to_string()])
+        );
+        assert_eq!(conflict(&clone, "origin/main", Some("lower"), "upper"), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn tip_conflict_leaves_out_a_merged_branch_below() {
+        let dir = scratch("tip-conflict");
+        let repo = repo_with_commit(&dir);
+        commit_f(&repo, "1\n2\n3\n4\n5\n");
+        let commit_on = |branch: &str, start: &str, text: &str| {
+            git(&repo, &["switch", "-q", "-c", branch, start]);
+            commit_f(&repo, text);
+        };
+        commit_on("lower", "main", "1\nB\n3\n4\n5\n");
+        commit_on("upper", "lower", "1\nC\n3\n4\n5\n");
+        commit_on("before-merge", "main", "1\n2\n3\n4\nE\n");
+        commit_on("squash", "main", "1\nB\n3\n4\n5\n");
+        commit_on("after-merge", "squash", "1\nB\n3\n4\nE\n");
+        commit_on("same-line", "squash", "1\nD\n3\n4\n5\n");
+        let tip = |branch: &str, base: Option<&str>| WorkTip {
+            branch: branch.to_string(),
+            head: git(&repo, &["rev-parse", branch]),
+            base: base.map(|base| git(&repo, &["rev-parse", base])),
+        };
+        let upper = tip("upper", Some("lower"));
+
+        for (other, files) in [("before-merge", &[][..]), ("after-merge", &[]), ("same-line", &["f"])] {
+            let other_tip = tip(other, None);
+            assert_eq!(tip_conflict(&repo, [&upper, &other_tip]).unwrap(), files, "{other}");
+            assert_eq!(tip_conflict(&repo, [&other_tip, &upper]).unwrap(), files, "{other}");
+        }
     }
 
     #[test]

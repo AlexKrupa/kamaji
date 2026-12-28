@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::conflicts::WorkTip;
 use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
 use crate::core::ticket::Tickets;
@@ -493,6 +494,28 @@ impl WorktreeState {
 
     pub fn has_open_branch(&self, work: &Work) -> bool {
         work.branches.iter().any(|branch| self.is_open(branch))
+    }
+
+    /// `checkouts` has the checked-out branches of the other worktrees: they belong to the works there.
+    /// `heads` has the commit of each local branch.
+    pub fn tips(&self, work: &Work, checkouts: &[&String], heads: &BTreeMap<String, String>) -> Vec<WorkTip> {
+        let branches = work.branches.iter();
+        let open: Vec<&String> = branches
+            .filter(|branch| self.is_open(branch) && !checkouts.contains(branch))
+            .collect();
+        let has_upper = |branch: &String| open.iter().any(|upper| self.parents.get(*upper) == Some(branch));
+        let tip = |branch: &&String| {
+            let base = self.below(branch).find(|lower| !open.contains(lower));
+            Some(WorkTip {
+                branch: branch.to_string(),
+                head: heads.get(*branch)?.clone(),
+                base: base.and_then(|base| heads.get(base)).cloned(),
+            })
+        };
+        open.iter()
+            .filter(|branch| !has_upper(branch))
+            .filter_map(tip)
+            .collect()
     }
 
     fn open_work_branches(&self, checkouts: &[String]) -> Vec<String> {

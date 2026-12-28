@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::conflicts::WorkPair;
 use crate::key::digits;
 use crate::paths::root;
 
@@ -97,6 +98,12 @@ pub enum WorkLine {
         title: Option<String>,
         text: String,
     },
+    WorkConflict {
+        work: WorkId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        files: Vec<String>,
+    },
 }
 
 impl WorkLine {
@@ -126,6 +133,9 @@ pub struct RepoWorks {
     /// The works of the worktrees that are gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<RepoWork>,
+    /// The last conflict test of each two open works.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<WorkPair>,
 }
 
 impl RepoWorks {

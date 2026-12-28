@@ -731,3 +731,161 @@ fn the_session_with_the_watch_gets_the_lines_else_the_newest_one() {
     assert_eq!(output(first), ended_with("w1.1", "child", "Two"));
     end(other);
 }
+
+/// Writes each git call of the daemon to a file. It must run before the daemon starts.
+fn log_git(w: &Kamaji) {
+    let find = Command::new("sh").args(["-c", "command -v git"]).output().unwrap();
+    let git = String::from_utf8(find.stdout).unwrap();
+    let log = w.env.dir.join("git.log");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"{}\"\nexec {} \"$@\"\n",
+        log.display(),
+        git.trim_end()
+    );
+    support::executable(&w.env.dir.join("bin/git"), &script);
+}
+
+fn merge_tests(w: &Kamaji) -> usize {
+    let log = std::fs::read_to_string(w.env.dir.join("git.log")).unwrap_or_default();
+    log.lines().filter(|line| line.contains("merge-tree")).count()
+}
+
+/// A repo with the file `f`, whose git calls are in a log.
+fn repo_with_file() -> Kamaji {
+    let w = Kamaji::new();
+    log_git(&w);
+    std::fs::write(w.env.repo.join("f"), "one\n").unwrap();
+    w.env.git(&w.env.repo, &["add", "f"]);
+    w.env.commit(&w.env.repo, "one");
+    w
+}
+
+fn commit_file(w: &Kamaji, folder: &Path, name: &str, text: &str) {
+    std::fs::write(folder.join(name), text).unwrap();
+    w.env.git(folder, &["add", name]);
+    w.env.commit(folder, text.trim_end());
+}
+
+fn work_with_role(w: &Kamaji, name: &str, role: &str) -> PathBuf {
+    let folder = work(w, name, None);
+    run_in(w, &folder, &["role", role]);
+    folder
+}
+
+fn conflict_with(work: &str, title: &str) -> String {
+    format!(r#"{{"kind":"work-conflict","work":"{work}","title":"{title}","files":["f"]}}"#)
+}
+
+fn has_lines(w: &Kamaji, folder: &Path) -> bool {
+    w.worktree_state(folder)["lines"].is_array()
+}
+
+#[test]
+fn a_conflict_of_two_works_is_told_once_to_both() {
+    let w = repo_with_file();
+    let first = work_with_role(&w, "first", "mine");
+    let second = work_with_role(&w, "second", "mine");
+    commit_file(&w, &first, "f", "first\n");
+    commit_file(&w, &second, "f", "second\n");
+
+    assert_eq!(next_lines(&w, &first), conflict_with("w2", "second"));
+    assert_eq!(next_lines(&w, &second), conflict_with("w1", "first"));
+
+    let tests = merge_tests(&w);
+    w.stop_daemon();
+    run_in(&w, &first, &["works"]);
+    w.local_rounds(2);
+    assert_eq!(merge_tests(&w), tests, "no branch moved");
+    commit_file(&w, &first, "f", "first again\n");
+    assert!(wait_for(5, || merge_tests(&w) > tests), "{}", w.log());
+    w.local_rounds(2);
+    assert!(!has_lines(&w, &first) && !has_lines(&w, &second), "the conflict stayed");
+}
+
+#[test]
+fn a_conflict_that_comes_back_is_told_again() {
+    let w = repo_with_file();
+    let first = work_with_role(&w, "first", "mine");
+    let second = work_with_role(&w, "second", "mine");
+    commit_file(&w, &first, "f", "first\n");
+    commit_file(&w, &second, "f", "second\n");
+    next_lines(&w, &first);
+    next_lines(&w, &second);
+
+    let tests = merge_tests(&w);
+    w.env.git(&second, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(wait_for(5, || merge_tests(&w) > tests), "{}", w.log());
+    w.local_rounds(2);
+    assert!(!has_lines(&w, &first) && !has_lines(&w, &second), "no conflict");
+    commit_file(&w, &second, "f", "back\n");
+
+    assert_eq!(next_lines(&w, &first), conflict_with("w2", "second"));
+    assert_eq!(next_lines(&w, &second), conflict_with("w1", "first"));
+}
+
+/// The pairs of works that the daemon knows.
+fn pairs(w: &Kamaji) -> Value {
+    let file = w.kamaji.join(format!("works/{}.json", support::hash12(&w.env.repo)));
+    support::read_json(&file)["pairs"].clone()
+}
+
+#[test]
+fn an_ended_or_removed_work_leaves_the_pairs() {
+    let w = repo_with_file();
+    let first = work_with_role(&w, "first", "mine");
+    let second = work_with_role(&w, "second", "mine");
+    let third = work_with_role(&w, "third", "mine");
+    for folder in [&first, &second, &third] {
+        commit_file(&w, folder, "f", &format!("{}\n", folder.display()));
+    }
+    assert!(wait_for(5, || pairs(&w)
+        .as_array()
+        .is_some_and(|pairs| pairs.len() == 3)));
+
+    run_in(&w, &first, &["done", "Report"]);
+    w.local_rounds(2);
+    let after_end = pairs(&w);
+    remove_worktree(&w, &third);
+    w.local_rounds(2);
+
+    assert_eq!(after_end.as_array().map(Vec::len), Some(1));
+    assert_eq!(after_end[0]["works"], json!(["w2", "w3"]));
+    assert_eq!(pairs(&w), Value::Null);
+}
+
+#[test]
+fn only_works_of_the_user_in_different_worktrees_are_tested() {
+    let w = repo_with_file();
+    let own = work_with_role(&w, "own", "mine");
+    let review = work_with_role(&w, "review", "theirs");
+    let bot = work_with_role(&w, "bot", "bot");
+    for folder in [&own, &review, &bot] {
+        commit_file(&w, folder, "f", &format!("{}\n", folder.display()));
+    }
+    w.env.git(&own, &["checkout", "-q", "-b", "own-2", "main"]);
+    run_in(&w, &own, &["work"]);
+    commit_file(&w, &own, "f", "own-2\n");
+    w.local_rounds(3);
+
+    assert_eq!(ids(&w).len(), 4, "all works are open");
+    assert_eq!(merge_tests(&w), 0);
+    for folder in [&own, &review, &bot] {
+        assert!(!has_lines(&w, folder), "{}", w.worktree_state(folder));
+    }
+}
+
+#[test]
+fn a_branch_that_contains_the_other_one_is_no_conflict() {
+    let w = repo_with_file();
+    let lower = work_with_role(&w, "lower", "mine");
+    commit_file(&w, &lower, "f", "lower\n");
+    let upper = work_with_role(&w, "upper", "mine");
+    w.env.git(&upper, &["reset", "-q", "--hard", "lower"]);
+    commit_file(&w, &upper, "f", "upper\n");
+
+    assert!(wait_for(5, || pairs(&w).is_array()), "{}", w.log());
+    w.local_rounds(3);
+
+    assert_eq!(pairs(&w)[0]["has_conflict"], json!(false));
+    assert!(!has_lines(&w, &lower) && !has_lines(&w, &upper));
+}

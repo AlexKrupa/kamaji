@@ -90,7 +90,8 @@ design spec that the user approved.
   changes in tracked files, or cannot fast-forward.
 - W2.25 (spec) The fetch continues while the fast-forward is skipped, and the daemon tries the
   fast-forward again in each forge round.
-- W2.26 The daemon does not compare the branches of parallel worktrees for overlapping work.
+- W2.26 The daemon tests the open works of the user in different worktrees of a repo against each
+  other for conflicts, and tells the agents of both works (W32.17). It compares only commits.
 - W2.27 (spec) If a PR is in the stacks of several worktrees, only one worktree gets its events: the
   one whose checked-out branch is the branch of the PR, or is below or above it. With no such
   worktree or with several, a live author watch decides.
@@ -1741,3 +1742,14 @@ GitHub:
   The message waits there for the next session, also after a follow-up.
 - W32.16 (spec) Each work line has the field `guide` with the path of `references/works.md`, which
   tells the agent what to do. A session with no watch reads no other watch file.
+- W32.17 (spec) The local round merges the top branches of each two open works with the role `mine`
+  in different worktrees, as in the conflict test with the trunk. When two works conflict, the
+  worktree of each gets one line with the other work:
+  `{"kind":"work-conflict","work":"<id>","title":"<title>","files":["<file>"]}`.
+- W32.18 (spec) A conflict is told one time, also across a restart of the daemon. After it went away
+  and came back, it is told again. A branch that contains the other one has no conflict with it.
+- W32.19 (spec) The daemon tests two works again only after a branch of one of them moved or their
+  open branches changed. A work that ended or is gone leaves the state of the tests.
+- W32.20 (spec) If the works of two worktrees are on one stack, each work has only its own branches
+  in the test. The commits of a branch below that is merged or belongs to another work give no
+  conflict.
