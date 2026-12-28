@@ -423,7 +423,7 @@ fn history(commits: &[Value]) -> Value {
 /// A real answer: the newest commit has two failed runs, and one of them has no job.
 fn failed_trunk() -> Value {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github");
-    read_json(&folder.join("trunk-failed.json"))
+    moved(read_json(&folder.join("trunk-failed.json")), "2026-12-26T15:07:00Z")
 }
 
 fn trunk_commits(trunk: &mut Value) -> &mut Vec<Value> {
