@@ -56,6 +56,8 @@ sequenceDiagram
 
 - Only events with an action for the role wake the agent. The others are Info rows in the view.
 - Events that come during a turn wait for its end.
+- Messages from other works, ended works, and conflicts between works come in the same way. They
+  need no watch and no PR.
 - If you close the session, its events wait for its return. After 30 minutes, the watch ends, and
   its open points go to the hub.
 - After `/clear`, the new session takes the watches of the old one.

@@ -63,6 +63,9 @@ without asking.
 On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`, `actor`,
 `detail`, `branch`, `key`, and `role`. Any other fields are described in the role file.
 
+A line with a `guide` field is not an event. It is about another work of the repo: read the file in
+`guide` and follow it.
+
 When all watched PRs are merged or closed, the result contains their `merged` or `closed` events.
 Write the report as usual. The daemon ends the watch. Do not run the unwatch command, because it
 would also set the stop mark.
