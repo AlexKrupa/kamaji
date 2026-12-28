@@ -271,7 +271,7 @@ $classify_line --wait --until working --until blocked --timeout 10000" "$(grep -
 check "new: output has pane, worktree, and agent" "wT:p1 $tmp/wt-path abc-0-fix-readme-typo-wt-p1" \
   "$(jq -r '"\(.pane_id) \(.worktree) \(.agent)"' <<<"$out")"
 check "new: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "new: sets the role mine in the new worktree" "kamaji work
+check "new: sets the role mine in the new worktree" "kamaji work --name Fix README typo!
 kamaji role mine $tmp/wt-path" \
   "$(grep '^kamaji' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
@@ -296,7 +296,7 @@ check "no ticket: the slug text is the session name" \
 fresh_repo
 branch_format '{slug}'
 run p ABC-7 'Add login'
-check "slug format: kamaji work has the ticket id" "kamaji work --ticket ABC-7" \
+check "slug format: kamaji work has the ticket id" "kamaji work --name [ABC-7] Add login --ticket ABC-7" \
   "$(grep '^kamaji work' "$MOCK_LOG")"
 check "slug format: the branch has no ticket id" "add-login" "$(jq -r .branch <<<"$out")"
 check "slug format: the session name has the ticket id" \
@@ -469,7 +469,7 @@ Summary of the previous session:
 s" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 check "stack: no worktree create" "" "$(grep '^herdr worktree create' "$MOCK_LOG")"
 check "stack: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "stack: sets the ticket and the role mine" "kamaji work --ticket ABC-2
+check "stack: sets the ticket and the role mine" "kamaji work --name [ABC-2] Second part --ticket ABC-2
 kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 
 fresh_repo
@@ -615,12 +615,34 @@ $classify_line
 ---
 Handoff from a session in another worktree:
 - Previous session: \"ABC-1/old\", id sid-1
+- This work is a child of the work of that session. If the summary has the path of a shared spec, read the spec first.
 
 Summary of the previous session:
 FooTest is flaky on main." "$(cat "$MOCK_PROMPT")"
+check "split: the new work is a child of the linked worktree" \
+  "kamaji work --name Fix flaky FooTest --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
 check "split: linked worktree stays on its branch" ABC-1/old \
   "$(git -C "$d/linked" branch --show-current)"
 check "split: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
+
+fresh_repo
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+mkdir -p "$d/linked/src"
+summary=s cwd="$d/linked/src" run p ABC-0 'Fix flaky FooTest' --split --placeholder ABC-0
+check "split of a child: the handoff tells it to read the shared spec" \
+  '- Previous session: "ABC-1/old", id sid-1
+- This work is a child of the work of that session. If the summary has the path of a shared spec, read the spec first.
+
+Summary of the previous session:
+s' "$(tail -n5 "$MOCK_PROMPT")"
+check "split from a subfolder: the parent is the worktree" \
+  "kamaji work --name Fix flaky FooTest --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
+
+fresh_repo
+summary=s run p ABC-0 'Fix flaky FooTest' --split
+check "split from the main worktree: the handoff has no parent" \
+  $'- Previous session: "main", id sid-1\n\nSummary of the previous session:\ns' \
+  "$(tail -n4 "$MOCK_PROMPT")"
 
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
@@ -641,6 +663,7 @@ $classify_line
 ---
 Handoff from a session in another worktree:
 - Previous session: \"ABC-1/old\"
+- This work is a child of the work of that session. If the summary has the path of a shared spec, read the spec first.
 
 Summary of the previous session:
 s" "$(cat "$MOCK_PROMPT")"
@@ -712,7 +735,7 @@ herdr worktree create --cwd $work --branch ABC-5/review-me --no-focus" \
   "$(grep -E '^(git-spice|herdr worktree create)' "$MOCK_LOG")"
 check "existing: main not moved" "$before" "$(git -C "$work" rev-parse main)"
 check "existing: main worktree stays on main" main "$(git -C "$work" branch --show-current)"
-check "existing: sets the ticket and the role mine in the worktree" "kamaji work --ticket ABC-5
+check "existing: sets the ticket and the role mine in the worktree" "kamaji work --name [ABC-5] Review me --ticket ABC-5
 kamaji role mine $tmp/wt-path" \
   "$(grep '^kamaji' "$MOCK_LOG") $(cat "$MOCK_LOG.folder")"
 
@@ -1018,7 +1041,7 @@ run 'not a prompt' 'Review me' --branch ABC-5/review-me --no-track --skill revie
 check "existing with --skill: exit 0" 0 "$code"
 check "existing with --skill: the prompt is the adapter skill line and the classify line" \
   $'SKILL <review-pr> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
-check "existing with --skill and no PR: sets the role mine" "kamaji work
+check "existing with --skill and no PR: sets the role mine" "kamaji work --name Review me
 kamaji role mine" \
   "$(grep '^kamaji' "$MOCK_LOG")"
 fresh_repo
@@ -1058,7 +1081,7 @@ fresh_repo
 push_branch ABC-5/bump-it
 run '' 'Bump it' --branch ABC-5/bump-it --no-track --role bot --skill bump https://g/mr/5
 check "role bot: exit 0" 0 "$code"
-check "role bot: sets the role, no kind" "kamaji work
+check "role bot: sets the role, no kind" "kamaji work --name Bump it
 kamaji role bot" \
   "$(grep '^kamaji' "$MOCK_LOG")"
 check "role bot: the prompt has the classify line, no watch line" \
@@ -1067,7 +1090,7 @@ fresh_repo
 push_branch ABC-5/review-me
 run '' 'Review me' --branch ABC-5/review-me --no-track --role theirs --skill review-pr https://g/mr/5
 check "role theirs: exit 0" 0 "$code"
-check "role theirs: sets the role, no kind" $'kamaji work\nkamaji role theirs' \
+check "role theirs: sets the role, no kind" $'kamaji work --name Review me\nkamaji role theirs' \
   "$(grep '^kamaji' "$MOCK_LOG")"
 check "role theirs: no PR lookup" "" "$(grep '^pr role' "$MOCK_LOG")"
 check "role theirs: the prompt has no classify line and no watch line" \
@@ -1076,7 +1099,7 @@ fresh_repo
 push_branch ABC-5/debug-it
 run '' 'Debug it' --branch ABC-5/debug-it --no-track --role mine --skill debug https://g/mr/5
 check "role mine with skill: exit 0" 0 "$code"
-check "role mine with skill: sets the role, no kind" "kamaji work
+check "role mine with skill: sets the role, no kind" "kamaji work --name Debug it
 kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 check "role mine with skill: the classify line, no watch line" \
   $'SKILL <debug> <https://g/mr/5>\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
@@ -1091,7 +1114,7 @@ fresh_repo
 push_branch ABC-5/own
 MOCK_ROLE=mine run 'task' 'Own' --branch ABC-5/own --no-track
 check "PR of the user: exit 0" 0 "$code"
-check "PR of the user: sets the role mine" $'kamaji work\nkamaji role mine' \
+check "PR of the user: sets the role mine" $'kamaji work --name Own\nkamaji role mine' \
   "$(grep '^kamaji' "$MOCK_LOG")"
 check "PR of the user: looks up the role of the branch" \
   "pr role ABC-5/own" "$(grep '^pr role' "$MOCK_LOG")"
@@ -1115,7 +1138,7 @@ check "PR of another person: the prompt has no watch line" \
 fresh_repo
 push_branch ABC-5/no-pr
 run 'task' 'No PR' --branch ABC-5/no-pr --no-track
-check "no PR or a failed lookup: sets the role mine" $'kamaji work\nkamaji role mine' \
+check "no PR or a failed lookup: sets the role mine" $'kamaji work --name No PR\nkamaji role mine' \
   "$(grep '^kamaji' "$MOCK_LOG")"
 
 # A GitHub repo with the real `kamaji pr` and a fake gh. A fake ssh of git serves github.com:me/app.git
@@ -1169,25 +1192,25 @@ check "GitHub merged head: no glab call" "" "$(grep '^glab' "$MOCK_LOG")"
 fresh_repo
 run 'task' ABC-7 'Add login' --ticket-title 'Add login form'
 check "new with a ticket title: kamaji work has the id and the title" \
-  "kamaji work --ticket ABC-7 --title Add login form" "$(grep '^kamaji work' "$MOCK_LOG")"
+  "kamaji work --name [ABC-7] Add login --ticket ABC-7 --title Add login form" "$(grep '^kamaji work' "$MOCK_LOG")"
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-8 'Next part' --ticket-title 'Next part'
 check "stack with a ticket title: kamaji work has the id and the title" \
-  "kamaji work --ticket ABC-8 --title Next part" "$(grep '^kamaji work' "$MOCK_LOG")"
+  "kamaji work --name [ABC-8] Next part --ticket ABC-8 --title Next part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-9 'Other part' --split --ticket-title 'Other part'
 check "split with a ticket title: kamaji work has the id and the title" \
-  "kamaji work --ticket ABC-9 --title Other part" "$(grep '^kamaji work' "$MOCK_LOG")"
+  "kamaji work --name [ABC-9] Other part --ticket ABC-9 --title Other part --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 push_branch ABC-5/titled
 run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'
 check "existing with a ticket title: kamaji work has the id and the title" \
-  "kamaji work --ticket ABC-5 --title Titled" "$(grep '^kamaji work' "$MOCK_LOG")"
+  "kamaji work --name [ABC-5] Titled --ticket ABC-5 --title Titled" "$(grep '^kamaji work' "$MOCK_LOG")"
 
 fresh_repo
 run 'task' 'Fix typo'
-check "no role: sets the role mine" "kamaji work
+check "no role: sets the role mine" "kamaji work --name Fix typo
 kamaji role mine" "$(grep '^kamaji' "$MOCK_LOG")"
 check "no role: the prompt is stdin and the classify line" $'task\n'"$classify_line" "$(cat "$MOCK_PROMPT")"
 fresh_repo

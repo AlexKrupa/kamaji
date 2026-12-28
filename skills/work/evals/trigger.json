@@ -4,6 +4,8 @@
   {"name": "pick-split", "history": "continue", "query": "1A", "should_trigger": true},
   {"name": "split-in-words", "history": "continue", "query": "split it instead", "should_trigger": true},
   {"name": "ask-split", "query": "Split the flaky FooTest off into its own work, I want to keep going here.", "should_trigger": true},
+  {"name": "later-part", "history": "parts", "query": "This line came from kamaji: {\"kind\": \"work-ended\", \"work\": \"w1.1\", \"title\": \"Retry settings\", \"state\": \"done\"}", "should_trigger": true},
+  {"name": "part-not-in-split", "history": "parts", "query": "This line came from kamaji: {\"kind\": \"message\", \"from\": \"w1.1\", \"title\": \"Retry settings\", \"text\": \"We also need a metric that counts the retries. It is not in part 1 or part 2, and it can be its own work.\"}", "should_trigger": false},
   {"name": "accept-continue", "history": "continue", "query": "ok", "should_trigger": false},
   {"name": "pick-continue", "history": "split", "query": "1A", "should_trigger": false},
   {"name": "continue-in-words", "history": "split", "query": "let's just do it here", "should_trigger": false},

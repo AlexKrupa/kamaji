@@ -2,10 +2,11 @@
 name: work
 description: >-
   Starts work in a new worktree with its own agent. Use it only in these cases: the user runs /work,
-  the user accepts or picks a split into a new work that you proposed, or the user asks in their own
-  words to split something into separate work, a new worktree, or a new agent. Do not use it for a
-  request to fix, build, or continue something: do that in this session. Do not use it because a
-  task is large or unrelated: propose the split and wait for the answer.
+  the user accepts or picks a split into a new work that you proposed, the user asks in their own
+  words to split something into separate work, a new worktree, or a new agent, or a later part of a
+  split that the user approved can start now. Do not use it for a request to fix, build, or continue
+  something: do that in this session. Do not use it because a task is large or unrelated: propose
+  the split and wait for the answer.
 argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
@@ -46,9 +47,15 @@ This section applies only if you called this skill yourself with a tool call. If
 with `/work`, skip this section, even when you continue after the user has answered a question from
 a later step.
 
-Continue only if the user's reply accepts or picks a split that you proposed, or asks for a split, a
-new worktree, or a new agent. Otherwise, do not start anything, and continue in this session. For
-such a call, these rules take priority over the later sections:
+Continue only in these cases. Otherwise, do not start anything, and continue in this session.
+
+- The user's reply accepts or picks a split that you proposed, or asks for a split, a new worktree,
+  or a new agent.
+- The user approved a split with several parts and an order, and everything that a later part waits
+  for is done. The approval covers all its parts: start that part without asking again. A part that
+  was not in the approved split needs a new approval: propose it and wait for the answer.
+
+For such a call, these rules take priority over the later sections:
 
 - Always use split mode: skip step 1, and add `--split` to the command. Never use here, new,
   existing, or stack mode. Stack mode clears this session, which only the user may decide.
@@ -60,7 +67,7 @@ such a call, these rules take priority over the later sections:
   commit.
 - If your proposal included a ticket id for the new work, use it as the ticket id in step 2.
 - The launch instructions come from the user's reply, for example "ok, opus high".
-- Each accepted split is one work.
+- Each accepted split is one work. In a split with several parts, each part is one work.
 
 ## Several works
 
@@ -224,6 +231,8 @@ this session. Only one work can run here, so if there are several, ask the user 
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found out about the cause, and what is still unknown
    - the files and the commands that are important
+   - the path of the shared spec, if this work is a part of a larger one that has a spec. Tell the
+     new agent to read this spec first. In a linked worktree, the script also adds the parent work.
 
 7. Run the script. Pass the prompt on stdin in a quoted heredoc. The prompt contains only the task
    of that work:

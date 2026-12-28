@@ -535,6 +535,10 @@ design spec that the user approved.
   `artifacts.root` has this folder, by default `~/.ai/{repo}`. `{repo}` in the value is the repo
   slug (W6.30), and a leading `~/` is the home folder. The scripts get the folder from
   `kamaji artifacts-root` (W11.17).
+- W8.70 (spec) `work-start.sh` gives `kamaji work` the session name with `--name` in each mode, and
+  in split mode the current worktree with `--parent`. The handoff tells a child work that
+  it is a child of the work of the previous session, and to read the shared spec first if the summary
+  has its path.
 
 ## W9 Pending items
 
@@ -1301,7 +1305,8 @@ design spec that the user approved.
 - W25.12 (spec) `integrations/claude-code/install.sh` links the skills of the folder and installs
   its Claude Code plugin. A second run changes nothing.
 - W25.13 (spec) An agent calls the `work` skill with no typed `/work` only after the user accepts or
-  asks for a split, and only in split mode. Stack mode clears the session of the user.
+  asks for a split, and only in split mode. Stack mode clears the session of the user. The approval
+  of a split with several parts and an order covers its later parts, but no other part.
 - W25.2 A skill change and its daemon change go into the same commit.
 - W25.3 The binary is not in git, and an update of the source builds it again.
 - W25.4 (spec) The binary installs to a folder on `PATH` outside the source, and the agent runs the

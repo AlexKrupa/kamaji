@@ -31,7 +31,7 @@
 # from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
 # agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
 # prompt gets a handoff: the current branch, the session id of the agent in the pane (left out if
-# the multiplexer gives none), and the summary on fd 3.
+# the multiplexer gives none), the work id and the title of the parent work, and the summary on fd 3.
 # "tops" prints the top branches of the git-spice stack above the current branch, one on each
 # line. No output: no branch is above the current branch.
 # Mode "stack" (linked worktree): creates the branch with git-spice on top of the current branch, or
@@ -50,7 +50,9 @@
 # worktree has no local changes: a bot can reuse the branch name of a merged PR.
 # In each mode, `kamaji work` starts a new work in the worktree of the branch, before `kamaji role`.
 # It gets the ticket id with `--ticket`, except the placeholder ID. --ticket-title TITLE gives it
-# the title of the ticket, with `--title`.
+# the title of the ticket, with `--title`. The session name is its title, with `--name`. With
+# --split it also gets the current worktree with `--parent`, so the new work is its child. A split
+# from the main worktree has no parent.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `kamaji role`. With no
 # --role, existing mode gets the role from `kamaji pr role`, which reads the author of the open PR of
 # the branch. No PR or an error of the lookup gives mine. Other modes default to mine. For mine and
@@ -106,9 +108,10 @@ short_slug() {
 # The work and the role are only for the herdr sidebar, the band, and the watch: an error does not
 # stop the work.
 register_work() {
-  local work_args=()
+  local work_args=(--name "$title")
   [[ -z $ticket || $ticket == "$placeholder" ]] || work_args+=(--ticket "$ticket")
   [[ -z $ticket_title ]] || work_args+=(--title "$ticket_title")
+  [[ -z $split ]] || work_args+=(--parent "$(git rev-parse --show-toplevel)")
   (cd "$1" && "$watch_client" work "${work_args[@]}") >/dev/null 2>&1 || true
   (cd "$1" && "$watch_client" role "$role") >/dev/null 2>&1 || true
 }
@@ -308,17 +311,6 @@ trunk."
   exit 0
 fi
 [[ -z $onto$pr ]] || die "--onto and --pr apply only in a linked worktree"
-if [[ -n $handoff_needed ]]; then
-  prompt+="
-
----
-Handoff from a session in another worktree:
-- Previous session: \"$(git branch --show-current)\"${session:+, id $session}
-
-Summary of the previous session:
-$summary"
-fi
-
 origin_head() { git symbolic-ref --quiet --short refs/remotes/origin/HEAD; }
 ref=$(origin_head || { git remote set-head origin --auto >/dev/null 2>&1 && origin_head; }) \
   || die "cannot find trunk: origin/HEAD is not set"
@@ -423,6 +415,21 @@ else
   IFS=$'\t' read -r worktree workspace pane <<<"$made"
   mode=new
   register_work "$worktree"
+fi
+
+if [[ -n $handoff_needed ]]; then
+  prompt+="
+
+---
+Handoff from a session in another worktree:
+- Previous session: \"$(git branch --show-current)\"${session:+, id $session}"
+  [[ -z $split || $(git rev-parse --show-toplevel) == "$main" ]] || prompt+="
+- This work is a child of the work of that session. If the summary has the path of a shared spec, \
+read the spec first."
+  prompt+="
+
+Summary of the previous session:
+$summary"
 fi
 
 # herdr agent names: a lowercase letter first, then [a-z0-9_-], 32 characters max, unique among

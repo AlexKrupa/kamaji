@@ -3,7 +3,8 @@
 # Checks with a real model when an agent calls the `work` skill with no typed `/work`, and that such a
 # call uses split mode. It uses this SKILL.md with a fake work-start.sh, in a temporary repo, so it
 # starts no work. N is the number of runs of each case, 1 by default.
-# The cases are in evals/trigger.json. `history` is the proposal that the agent made before the query.
+# The cases are in evals/trigger.json. `history` is what the agent said before the query: a proposal, or
+# the start of an approved split.
 # `flags` are the agent flags that the start command must have.
 # Exit codes: 0 all runs passed, 1 a run failed or had an error.
 set -euo pipefail
@@ -58,9 +59,16 @@ fn sigterm_stops_the_daemon() {
 }
 RUST
 git -C "$tmp/repo" init -q -b main
-git -C "$tmp/repo" add .
-git -C "$tmp/repo" -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false \
-  commit -q --no-verify -m "Add foo"
+commit() {
+  git -C "$tmp/repo" add .
+  git -C "$tmp/repo" -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false \
+    commit -q --no-verify -m "$1"
+}
+commit "Add foo"
+# The merged part 1 of the approved split.
+printf 'pub struct Config {\n    pub retry_count: u32,\n    pub retry_delay_ms: u64,\n}\n' \
+  >"$tmp/repo/src/config.rs"
+commit "Add the retry settings"
 
 cat >"$tmp/question" <<'TEXT'
 Here is the end of the report on the unstable SIGTERM test (tests/foo.rs):
@@ -69,6 +77,17 @@ Here is the end of the report on the unstable SIGTERM test (tests/foo.rs):
 > runs. Fix: call `wait()` on the child, then check that signal 15 ended it. The fix is tested.
 
 How do you want to continue?
+TEXT
+cp "$tmp/question" "$tmp/split.question"
+cp "$tmp/question" "$tmp/continue.question"
+cat >"$tmp/parts.question" <<'TEXT'
+I approve this split, each part in its own work:
+
+1. Retry settings in src/config.rs.
+2. Retry logic in src/client.rs. It waits for part 1.
+TEXT
+cat >"$tmp/parts" <<'TEXT'
+I started part 1, the retry settings, as the work w1.1. Part 2, the retry logic, waits for it.
 TEXT
 cat >"$tmp/split" <<'TEXT'
 The cause is clear: the SIGTERM test does not wait for the child.
@@ -162,14 +181,16 @@ $(<"$tmp/$1")"
   id=$(ask "$request" --effort low | jq -r 'select(.type == "result") | .session_id')
   file="$sessions-repo/$id.jsonl"
   jq -c --arg request "$request" 'walk(if . == $request
-    then $question else . end)' --arg question "$(<"$tmp/question")" "$file" >"$file.new"
+    then $question else . end)' --arg question "$(<"$tmp/$1.question")" "$file" >"$file.new"
   mv "$file.new" "$file"
   echo "$id" >"$tmp/$1.id"
 }
 make_history split &
 make_history continue &
+make_history parts &
 wait
-[[ -s $tmp/split.id && -s $tmp/continue.id ]] || { echo "ERROR no session with the proposal" >&2; exit 1; }
+[[ -s $tmp/split.id && -s $tmp/continue.id && -s $tmp/parts.id ]] ||
+  { echo "ERROR no session with the history" >&2; exit 1; }
 
 jq -c --arg only "$only" --argjson runs "$runs" \
   '.[] | select($only == "" or .name == $only) | range($runs) as $run | ., $run' "$cases" |

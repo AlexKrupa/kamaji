@@ -73,7 +73,8 @@ For all keys and the permissions of the forge token, see [Config](docs/config.md
 In an agent session:
 
 - `/work <ticket, branch, or PR>` starts work in its own worktree with its own agent. An agent can
-  also start it, but only to split a new work off after you agree.
+  also start it, but only to split a new work off after you agree. If you approve a split with
+  several parts, it also starts the later parts.
 - `/hub` in the main worktree shows the forge events of the repo and starts agents. `/hub manual`
   starts none.
 - Say "stop watch" or "watch" to stop or start the watch of a session.
