@@ -1,4 +1,4 @@
-//! The works of a repo: their ids, and the list for the agents.
+//! The works of a repo: their ids, their ends, and the lines and the list for the agents.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,6 +49,60 @@ impl TryFrom<String> for WorkId {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EndState {
+    /// All branches of the work are merged, or its agent ran `kamaji done`.
+    Done,
+    /// All branches of the work ended, and a PR was closed without a merge.
+    Closed,
+    /// The worktree was gone before one of the other states.
+    Removed,
+}
+
+impl EndState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EndState::Done => "done",
+            EndState::Closed => "closed",
+            EndState::Removed => "removed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkEnd {
+    pub state: EndState,
+    /// Only `kamaji done` gives a result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+}
+
+/// A line of `kamaji wait` for the agent of a work. It is not a forge event and has no row.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum WorkLine {
+    WorkEnded {
+        work: WorkId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        state: EndState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
+    },
+}
+
+impl WorkLine {
+    pub fn ended(work: WorkId, title: Option<String>, end: WorkEnd) -> WorkLine {
+        WorkLine::WorkEnded {
+            work,
+            title,
+            state: end.state,
+            result: end.result,
+        }
+    }
+}
+
 /// The state of a repo that stays after its worktrees are gone.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RepoWorks {
@@ -57,6 +111,9 @@ pub struct RepoWorks {
     /// The last used number of the children of each parent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub last_children: BTreeMap<WorkId, u64>,
+    /// The works of the worktrees that are gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<RepoWork>,
 }
 
 impl RepoWorks {
@@ -71,28 +128,44 @@ impl RepoWorks {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RepoWork {
     pub id: WorkId,
     pub title: Option<String>,
-    /// Like `spec` or `implement 3/7`.
-    pub phase: Option<String>,
     pub branches: Vec<String>,
     pub files: Vec<String>,
-    pub worktree: PathBuf,
+    pub end: Option<WorkEnd>,
+    /// Like `spec` or `implement 3/7`.
+    #[serde(skip)]
+    pub phase: Option<String>,
+    /// None for a worktree that is gone.
+    #[serde(skip)]
+    pub worktree: Option<PathBuf>,
+    #[serde(skip)]
     pub is_open: bool,
 }
 
-/// One line for each open work, with a tab between the fields.
+/// One line for each open work and for each ended child of an open work, with a tab between the
+/// fields.
 pub fn list_text(works: &[RepoWork]) -> String {
-    let lines: Vec<String> = works.iter().filter(|work| work.is_open).map(line).collect();
+    let has_open_parent = |work: &RepoWork| {
+        let parent = work.id.parent();
+        works
+            .iter()
+            .any(|other| other.is_open && Some(&other.id) == parent.as_ref())
+    };
+    let is_shown = |work: &&RepoWork| work.is_open || (work.end.is_some() && has_open_parent(work));
+    let lines: Vec<String> = works.iter().filter(is_shown).map(line).collect();
     lines.join("\n")
 }
 
 fn line(work: &RepoWork) -> String {
     let fields = [
         work.id.to_string(),
-        work.phase.clone().unwrap_or_default(),
+        match &work.end {
+            Some(end) => end.state.as_str().to_string(),
+            None => work.phase.clone().unwrap_or_default(),
+        },
         work.title.clone().unwrap_or_default(),
         work.branches.join(","),
         work.files.join(","),

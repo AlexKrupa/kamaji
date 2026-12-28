@@ -21,7 +21,7 @@ flowchart LR
   daemon -->|"runs"| scripts["work-start.sh, mux.sh"]
 ```
 
-`kamaji wait` and `kamaji follow` stay connected. A waiter blocks until its session has events. A
+`kamaji wait` and `kamaji follow` stay connected. A waiter blocks until its session has events or work lines. A
 follower gets each event, sidebar change, and view. The daemon starts agents and calls the
 multiplexer only through scripts in `skills/`, `bin/`, and `integrations/`, so it knows no harness
 and no multiplexer.
@@ -32,7 +32,7 @@ and no multiplexer.
   binary, and runs the local round. It stops the daemon after 10 minutes with no live session in a
   managed worktree, no live watch, no follower, and no waiting `submit-after-turn` request.
 - Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
-  for conflicts with the trunk, computes the phases, and starts watches.
+  for conflicts with the trunk, computes the phases, finds the works that ended, and starts watches.
 - Forge round, one loop for each repo: fetches origin, fast-forwards the main worktree, finds the
   PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
   live agent, because a fetch can ask to unlock the SSH key. For a repo with no supported forge, the
@@ -61,26 +61,26 @@ folder, and never start one. The [sample](../sample/README.md) uses it for its t
 They are in `$XDG_STATE_HOME/kamaji`, by default `~/.local/state/kamaji`. A key is the repo name for
 the hub, plus a hash of the worktree for other watches, plus `-review-<number>` for a review.
 
-| Path                                       | Content                                                        |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| `daemon.sock`, `daemon.lock`, `daemon.pid` | The socket, the lock, and the PID of the daemon                |
-| `kamaji.log`                               | The text log                                                   |
-| `events.jsonl`                             | The event log of the last 7 days                               |
-| `format`                                   | The format version of the state                                |
-| `repos.json`                               | The managed repos                                              |
-| `reviews.json`                             | The PR that each review worktree reviews                       |
-| `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts            |
-| `works/HASH.json`                          | The last used work ids of one repo                             |
-| `watches/KEY.json`                         | One watch                                                      |
-| `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches  |
-| `inbox/KEY.*`                              | The events that wait, the last delivery, and the error         |
-| `items/KEY.*`                              | The open points, the rows, and the retry counts                |
-| `asks/KEY.json`                            | The asks with no answer                                        |
-| `routes/KEY.json`                          | The custom routes that started, with their PRs                 |
-| `submits/ID.*`                             | The `submit-after-turn` requests that wait, and failed prompts |
-| `forge/KEY.json`                           | What the forge showed at the last check                        |
-| `details/PROJECT-NUMBER.json`              | The cached description and discussions of one PR               |
-| `rounds/`                                  | Scratch files of the running forge rounds                      |
+| Path                                       | Content                                                           |
+| ------------------------------------------ | ----------------------------------------------------------------- |
+| `daemon.sock`, `daemon.lock`, `daemon.pid` | The socket, the lock, and the PID of the daemon                   |
+| `kamaji.log`                               | The text log                                                      |
+| `events.jsonl`                             | The event log of the last 7 days                                  |
+| `format`                                   | The format version of the state                                   |
+| `repos.json`                               | The managed repos                                                 |
+| `reviews.json`                             | The PR that each review worktree reviews                          |
+| `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts, work lines   |
+| `works/HASH.json`                          | One repo: the last used work ids, and the works of gone worktrees |
+| `watches/KEY.json`                         | One watch                                                         |
+| `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches     |
+| `inbox/KEY.*`                              | The events that wait, the last delivery, and the error            |
+| `items/KEY.*`                              | The open points, the rows, and the retry counts                   |
+| `asks/KEY.json`                            | The asks with no answer                                           |
+| `routes/KEY.json`                          | The custom routes that started, with their PRs                    |
+| `submits/ID.*`                             | The `submit-after-turn` requests that wait, and failed prompts    |
+| `forge/KEY.json`                           | What the forge showed at the last check                           |
+| `details/PROJECT-NUMBER.json`              | The cached description and discussions of one PR                  |
+| `rounds/`                                  | Scratch files of the running forge rounds                         |
 
 `kamaji debug state` prints the state as JSON.
 

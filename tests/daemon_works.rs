@@ -1,11 +1,14 @@
-//! The works of a repo: their ids, their parents, and the list.
+//! The works of a repo: their ids, their parents, their ends, and the list.
 
 mod support;
 
+use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::{Value, json};
-use support::daemon::{Kamaji, wait_for};
+use support::daemon::{Background, Kamaji, end, session, wait_for};
 
 /// A repo with one commit, so that it can have linked worktrees.
 fn repo() -> Kamaji {
@@ -230,4 +233,358 @@ fn works_outside_a_repo_is_an_error() {
         (run.code, run.err.as_str()),
         (1, "kamaji: works needs a folder in a git repo")
     );
+}
+
+fn wait_command(w: &Kamaji, id: &str, folder: &Path) -> Command {
+    let mut command = w.as_session(w.wait_command(), id, w.session_pid());
+    command.args(["--dir", folder.to_str().unwrap()]);
+    command
+}
+
+/// An idle agent in `folder`.
+fn idle_agent(w: &Kamaji, folder: &Path) -> Background {
+    let waiter = w.start(wait_command(w, "agent", folder));
+    assert!(wait_for(5, || w.waiting("agent")), "{}", w.log());
+    waiter
+}
+
+/// The next wait of the agent, which has lines already.
+fn next_lines(w: &Kamaji, folder: &Path) -> String {
+    output(w.start(wait_command(w, "agent", folder)))
+}
+
+fn output(waiter: Background) -> String {
+    let run = waiter.wait(10).expect("the wait ends");
+    assert_eq!((run.code, run.err.as_str()), (0, ""));
+    run.out
+}
+
+/// The next wait of the agent has nothing to give.
+fn assert_waits(w: &Kamaji, folder: &Path) {
+    let waiter = idle_agent(w, folder);
+    w.local_rounds(3);
+    assert!(waiter.running(), "{}", w.worktree_state(folder));
+}
+
+fn ended(work: &str, title: &str, state: &str) -> String {
+    format!(r#"{{"kind":"work-ended","work":"{work}","title":"{title}","state":"{state}"}}"#)
+}
+
+fn ended_with(work: &str, title: &str, result: &str) -> String {
+    ended(work, title, "done").replace('}', &format!(r#","result":"{result}"}}"#))
+}
+
+fn spice_line(name: &str, down: &str, pr: Option<u64>) -> String {
+    let mut line = json!({"name": name, "down": {"name": down}});
+    if let Some(pr) = pr {
+        line["change"] = json!({"id": format!("!{pr}"), "url": format!("{}/{pr}", support::URL)});
+    }
+    format!("{line}\n")
+}
+
+/// A parent work, and a child with the stack `child`, `top`, with the PRs 1 and 2.
+fn parent_and_stack(w: &Kamaji) -> (PathBuf, PathBuf) {
+    let parent = work(w, "parent", None);
+    let child = work(w, "child", Some(&parent));
+    w.env.git(&child, &["checkout", "-q", "-b", "top"]);
+    let trunk = r#"{"name":"main","ups":[{"name":"child"}]}"#;
+    let lines = [
+        spice_line("child", "main", Some(1)).replace("}\n", r#","ups":[{"name":"top"}]}"#),
+        spice_line("top", "child", Some(2)),
+    ];
+    w.env
+        .fake_spice(&child, &format!("{trunk}\n{}\n{}", lines[0], lines[1]));
+    w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
+    let has_prs = wait_for(5, || w.worktree_state(&child)["prs"] == json!([1, 2]));
+    assert!(has_prs, "{}", w.worktree_state(&child));
+    (parent, child)
+}
+
+/// The forge gives the end of a PR.
+fn end_pr(w: &Kamaji, folder: &Path, kind: &str, number: u64, branch: &str) {
+    let event = json!({
+        "kind": kind, "number": number, "title": "T", "url": "u", "actor": "anna", "detail": "d", "branch": branch,
+    });
+    w.events(&format!("app-{}", support::hash12(folder)), &[event.to_string()]);
+    let has_ended = || {
+        let ended = w.worktree_state(folder)["ended"].clone();
+        ended.as_array().is_some_and(|ended| ended.contains(&json!(number)))
+    };
+    assert!(wait_for(10, has_ended), "{}", w.log());
+}
+
+#[test]
+fn a_child_is_done_only_after_all_branches_of_its_stack_are_merged() {
+    let w = repo();
+    let (parent, child) = parent_and_stack(&w);
+    let agent = idle_agent(&w, &parent);
+
+    end_pr(&w, &child, "merged", 1, "child");
+    w.local_rounds(3);
+    assert!(agent.running(), "a part of the stack is open");
+    end_pr(&w, &child, "merged", 2, "top");
+
+    assert_eq!(output(agent), ended("w1.1", "child", "done"));
+    assert_eq!(ids(&w), ["w1 parent", "w1.1 child"]);
+    assert_waits(&w, &parent);
+}
+
+#[test]
+fn a_child_with_a_pr_that_was_not_merged_is_closed() {
+    let w = repo();
+    let (parent, child) = parent_and_stack(&w);
+    let agent = idle_agent(&w, &parent);
+
+    end_pr(&w, &child, "closed", 1, "child");
+    end_pr(&w, &child, "merged", 2, "top");
+
+    assert_eq!(output(agent), ended("w1.1", "child", "closed"));
+}
+
+#[test]
+fn a_child_with_a_removed_worktree_is_removed_and_stays_in_the_list_of_its_parent() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    let agent = idle_agent(&w, &parent);
+
+    remove_worktree(&w, &child);
+
+    assert_eq!(output(agent), ended("w1.1", "child", "removed"));
+    let list = run_in(&w, &parent, &["works"]);
+    assert_eq!(list.lines().last(), Some("w1.1\tremoved\tchild\tchild\t-"));
+    run_in(&w, &parent, &["done", "Report"]);
+    assert_eq!(ids(&w), Vec::<String>::new(), "the parent ended");
+}
+
+#[test]
+fn a_merged_child_whose_worktree_is_gone_before_the_next_round_is_done() {
+    let w = repo();
+    let (parent, child) = parent_and_stack(&w);
+    edit_state(&w, &child, |state| state["ended"] = json!([1, 2]));
+    let args = ["worktree", "remove", "--force", child.to_str().unwrap()];
+    w.env.git(&w.env.repo, &args);
+
+    assert_eq!(next_lines(&w, &parent), ended("w1.1", "child", "done"));
+    assert_waits(&w, &parent);
+}
+
+#[test]
+fn done_ends_a_work_with_nothing_to_merge_and_gives_the_result() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    let agent = idle_agent(&w, &parent);
+
+    run_in(&w, &child, &["done", "See /report.md"]);
+
+    assert_eq!(output(agent), ended_with("w1.1", "child", "See /report.md"));
+    remove_worktree(&w, &child);
+    assert_waits(&w, &parent);
+    let list = run_in(&w, &parent, &["works"]);
+    assert_eq!(list.lines().last(), Some("w1.1\tdone\tchild\tchild\t-"));
+}
+
+#[test]
+fn done_fails_with_an_open_pr() {
+    let w = repo();
+    let (_, child) = parent_and_stack(&w);
+
+    let run = w.client_in(&child, &["done", "Report"]);
+
+    let error = "kamaji: the work has an open PR: it ends when the PR is merged or closed";
+    assert_eq!((run.code, run.err.as_str()), (1, error));
+    assert!(w.worktree_state(&child)["works"][0]["end"].is_null());
+}
+
+#[test]
+fn done_fails_for_a_review_of_an_open_pr() {
+    let w = repo();
+    let review = work(&w, "review", None);
+    run_in(&w, &review, &["role", "theirs"]);
+    run_in(&w, &review, &["watch", "--session", "agent", "--review", "--pr", "5"]);
+
+    let run = w.client_in(&review, &["done", "Report"]);
+
+    let error = "kamaji: the work has an open PR: it ends when the PR is merged or closed";
+    assert_eq!((run.code, run.err.as_str()), (1, error));
+}
+
+#[test]
+fn kind_after_done_opens_the_work_again() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    run_in(&w, &child, &["done", "Report"]);
+    let first = next_lines(&w, &parent);
+
+    run_in(&w, &child, &["kind", "change"]);
+    w.local_rounds(2);
+    let list = run_in(&w, &w.env.repo, &["works"]);
+    let agent = idle_agent(&w, &parent);
+    run_in(&w, &child, &["done", "Changed"]);
+
+    assert_eq!(first, ended_with("w1.1", "child", "Report"));
+    assert_eq!(list.lines().last(), Some("w1.1\tdesign\tchild\tchild\t-"));
+    assert_eq!(output(agent), ended_with("w1.1", "child", "Changed"));
+}
+
+#[test]
+fn after_gives_the_end_of_another_work_one_time() {
+    let w = repo();
+    let first = work(&w, "first", None);
+    let second = work(&w, "second", None);
+    run_in(&w, &second, &["after", "w1"]);
+    run_in(&w, &second, &["after", "w1"]);
+    let agent = idle_agent(&w, &second);
+    w.local_rounds(2);
+    assert!(agent.running(), "the other work is open");
+
+    run_in(&w, &first, &["done", "Report"]);
+
+    assert_eq!(output(agent), ended_with("w1", "first", "Report"));
+    assert_waits(&w, &second);
+}
+
+#[test]
+fn after_a_work_that_ended_gives_the_end_at_once() {
+    let w = repo();
+    let first = work(&w, "first", None);
+    let gone = work(&w, "gone", None);
+    let last = work(&w, "last", None);
+    run_in(&w, &first, &["done", "Report"]);
+    remove_worktree(&w, &gone);
+
+    run_in(&w, &last, &["after", "w1"]);
+    run_in(&w, &last, &["after", "w2"]);
+
+    let lines = [ended_with("w1", "first", "Report"), ended("w2", "gone", "removed")];
+    assert_eq!(next_lines(&w, &last), lines.join("\n"));
+}
+
+#[test]
+fn after_and_done_need_a_work_and_a_known_id() {
+    let w = repo();
+    let folder = work(&w, "first", None);
+    let replaced = work(&w, "replaced", None);
+    run_in(&w, &replaced, &["work"]);
+    let empty = add_worktree(&w, "empty");
+    let cases = [
+        (&folder, &["after", "w9"][..], "unknown work: w9"),
+        (&folder, &["after", "w1"], "this is the work of this folder: w1"),
+        (
+            &folder,
+            &["after", "w2"],
+            "another work replaced it, and it has no open branch: w2",
+        ),
+        (&folder, &["after"], "usage: kamaji after <work id>"),
+        (&folder, &["done", " "], "usage: kamaji done <result>"),
+        (&empty, &["after", "w1"], "this folder has no work"),
+        (&empty, &["done", "Report"], "this folder has no work"),
+        (&w.env.dir, &["done", "Report"], "this folder has no work"),
+    ];
+
+    for (folder, args, error) in cases {
+        let run = w.client_in(folder, args);
+
+        assert_eq!((run.code, run.err), (1, format!("kamaji: {error}")), "{args:?}");
+    }
+}
+
+#[test]
+fn an_end_during_a_turn_arrives_after_clear_and_after_a_restart() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    let turn = idle_agent(&w, &parent);
+    let newer = w.start(wait_command(&w, "agent", &parent));
+    output(turn);
+    run_in(&w, &child, &["done", "One"]);
+    let first = output(newer);
+
+    run_in(&w, &child, &["done", "Two"]);
+    w.stop_daemon();
+    let mut cleared = wait_command(&w, "cleared", &parent);
+    cleared.arg("--inherit-watches");
+    let second = w.run(cleared);
+    w.stop_daemon();
+
+    assert_eq!(first, ended_with("w1.1", "child", "One"));
+    assert_eq!(second.out, ended_with("w1.1", "child", "Two"), "{}", second.err);
+    let waiter = w.start(wait_command(&w, "cleared", &parent));
+    assert!(wait_for(10, || w.waiting("cleared")));
+    w.local_rounds(3);
+    assert!(waiter.running(), "each end arrives one time");
+}
+
+/// The wait request of the agent in `folder` with the fields of `extra`, from no client.
+fn send_wait(w: &Kamaji, folder: &Path, extra: &Value) -> UnixStream {
+    let mut request = json!({"type": "wait", "session": "agent", "harness_pid": w.session_pid(), "dir": folder});
+    let fields = extra.as_object().unwrap().clone();
+    request.as_object_mut().unwrap().extend(fields);
+    let mut stream = UnixStream::connect(w.kamaji.join("daemon.sock")).unwrap();
+    stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+    stream
+}
+
+#[test]
+fn a_line_waits_for_a_client_that_knows_lines() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    let old_client = send_wait(&w, &parent, &json!({}));
+    assert!(wait_for(5, || w.waiting("agent")), "{}", w.log());
+
+    run_in(&w, &child, &["done", "Report"]);
+    w.local_rounds(2);
+
+    assert!(w.waiting("agent"), "the old client still waits");
+    assert_eq!(next_lines(&w, &parent), ended_with("w1.1", "child", "Report"));
+    drop(old_client);
+}
+
+#[test]
+fn a_failed_send_leaves_the_line_for_the_next_wait() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    // Larger than the socket buffer: the send blocks until the client closes.
+    let result = "x".repeat(500_000);
+    run_in(&w, &child, &["done", &result]);
+    let has_line = || w.worktree_state(&parent)["lines"].is_array();
+    assert!(has_line());
+
+    let stream = send_wait(&w, &parent, &json!({"takes_lines": true}));
+    let taken = wait_for(10, || !has_line());
+    drop(stream);
+
+    assert!(taken, "the daemon did not start the send");
+    let out = next_lines(&w, &parent);
+    assert!(out == ended_with("w1.1", "child", &result), "{} bytes", out.len());
+}
+
+#[test]
+fn the_session_with_the_watch_gets_the_lines_else_the_newest_one() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    let other = session();
+    let first = idle_agent(&w, &parent);
+    // The time of a link is in seconds.
+    support::daemon::sleep(1);
+    let mut newest = w.as_session(w.wait_command(), "newest", other.id());
+    newest.args(["--dir", parent.to_str().unwrap()]);
+    let newest = w.start(newest);
+    assert!(wait_for(5, || w.waiting("newest")));
+
+    run_in(&w, &child, &["done", "One"]);
+    let without_watch = output(newest);
+    let first_runs = first.running();
+    run_in(&w, &parent, &["watch", "--session", "agent"]);
+    run_in(&w, &child, &["done", "Two"]);
+
+    assert_eq!(without_watch, ended_with("w1.1", "child", "One"));
+    assert!(first_runs);
+    assert_eq!(output(first), ended_with("w1.1", "child", "Two"));
+    end(other);
 }

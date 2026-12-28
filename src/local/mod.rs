@@ -124,7 +124,12 @@ pub fn work_branch(folder: &Path) -> Option<String> {
     (!branch.is_empty() && trunk.as_deref() != Some(branch.as_str())).then_some(branch)
 }
 
+/// No refs after an error.
 pub fn shared_refs(repo: &Path) -> SharedRefs {
+    read_refs(repo).unwrap_or_default()
+}
+
+pub fn read_refs(repo: &Path) -> Result<SharedRefs, String> {
     let format = "--format=%(refname) %(objectname) %(symref)";
     let text = git(
         repo,
@@ -135,8 +140,7 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
             "refs/remotes/origin/HEAD",
             "refs/heads",
         ],
-    )
-    .unwrap_or_default();
+    )?;
     let mut refs = SharedRefs::default();
     for line in text.lines() {
         let mut fields = line.split(' ');
@@ -159,7 +163,7 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
             }
         }
     }
-    refs
+    Ok(refs)
 }
 
 #[derive(Debug)]
@@ -847,6 +851,7 @@ mod tests {
             ..SharedRefs::default()
         };
         assert_eq!(shared_refs(&repo), main_only);
+        assert!(read_refs(&dir).is_err());
 
         git(&repo, &["update-ref", "refs/remotes/origin/dev/x", "HEAD"]);
         git(

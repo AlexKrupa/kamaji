@@ -20,7 +20,9 @@ use crate::local::{git, repo_of, shared_refs, work_branch};
 use crate::next_phase;
 use crate::paths::{ClientDirs, StateDirs, session_id};
 use crate::platform::{local_time, process_alive, spawn_detached};
-use crate::protocol::{Answer, Envelope, Request, Response, StatusReport, SubmitRequest, WatchRequest, receive, send};
+use crate::protocol::{
+    Answer, Envelope, Request, Response, StatusReport, SubmitRequest, WaitRequest, WatchRequest, receive, send,
+};
 use crate::view::view_text;
 
 fn die(message: &str) -> i32 {
@@ -318,12 +320,13 @@ pub async fn wait(args: Vec<String>) -> i32 {
     let start = inherit_watches
         || client.dirs.session(&session).exists()
         || dir.as_deref().is_some_and(|dir| is_managed(&client, dir));
-    let request = envelope(Request::Wait {
+    let request = envelope(Request::Wait(WaitRequest {
         session,
         harness_pid,
         inherit_watches,
         dir,
-    });
+        takes_lines: true,
+    }));
     loop {
         // A gone harness process reads no events: they stay in the inbox for the next waiter.
         if !process_alive(harness_pid) {
@@ -372,6 +375,7 @@ fn deliver(response: Response) -> i32 {
             events,
             replaced,
             started,
+            lines,
         } => {
             let started = started.iter().map(|key| {
                 let name = serde_json::to_string(&key.key).expect("a key serializes");
@@ -386,8 +390,12 @@ fn deliver(response: Response) -> i32 {
             let events = events
                 .iter()
                 .map(|event| serde_json::to_string(event).expect("an event serializes"));
-            let lines: String = started.chain(replaced).chain(events).map(|line| line + "\n").collect();
-            match std::io::Write::write_all(&mut std::io::stdout(), lines.as_bytes()) {
+            let lines = lines
+                .iter()
+                .map(|line| serde_json::to_string(line).expect("a line serializes"));
+            let all = started.chain(replaced).chain(events).chain(lines);
+            let text: String = all.map(|line| line + "\n").collect();
+            match std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes()) {
                 Ok(()) => 0,
                 Err(error) => die(&format!("stdout: {error}")),
             }
@@ -546,6 +554,27 @@ fn one_line(text: Option<String>) -> Option<String> {
 
 pub async fn works() -> i32 {
     print_answer(&Request::Works).await
+}
+
+pub async fn after(args: Vec<String>) -> i32 {
+    match values(args, "after <work id>") {
+        Ok([work]) => ask_ok(&current_client(), &Request::After { work }).await,
+        Err(text) => die(&text),
+    }
+}
+
+pub async fn done(args: Vec<String>) -> i32 {
+    match values(args, "done <result>") {
+        Ok([result]) => ask_ok(&current_client(), &Request::Done { result }).await,
+        Err(text) => die(&text),
+    }
+}
+
+fn values<const N: usize>(args: Vec<String>, usage: &str) -> Result<[String; N], String> {
+    <[String; N]>::try_from(args)
+        .ok()
+        .filter(|values| values.iter().all(|value| !value.trim().is_empty()))
+        .ok_or_else(|| format!("usage: kamaji {usage}"))
 }
 
 async fn print_answer(request: &Request) -> i32 {

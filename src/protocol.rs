@@ -11,7 +11,7 @@ use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RowEvent};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
-use crate::core::works::RepoWorks;
+use crate::core::works::{RepoWorks, WorkLine};
 use crate::core::worktrees::{PhaseSource, WorktreeState};
 use crate::forge::event::EventKind;
 use crate::report::ReportInput;
@@ -30,16 +30,7 @@ pub struct Envelope {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Watch(WatchRequest),
-    Wait {
-        session: String,
-        harness_pid: u32,
-        /// The live session of the same harness process gives its watches to this session.
-        #[serde(default)]
-        inherit_watches: bool,
-        /// The folder of the session: the daemon links the session to its managed worktree.
-        #[serde(default)]
-        dir: Option<PathBuf>,
-    },
+    Wait(WaitRequest),
     /// The request of an older client. The daemon answers it with an error.
     Subscribe(serde_json::Value),
     /// `repo` is the worktree of the stop mark. An older client sends none.
@@ -77,6 +68,12 @@ pub enum Request {
         parent: Option<PathBuf>,
     },
     Works,
+    After {
+        work: String,
+    },
+    Done {
+        result: String,
+    },
     Ticket {
         id: String,
         title: Option<String>,
@@ -134,6 +131,21 @@ impl Answer {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WaitRequest {
+    pub session: String,
+    pub harness_pid: u32,
+    /// The live session of the same harness process gives its watches to this session.
+    #[serde(default)]
+    pub inherit_watches: bool,
+    /// The folder of the session: the daemon links the session to its managed worktree.
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
+    /// An older client ignores the work lines of an answer.
+    #[serde(default)]
+    pub takes_lines: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WatchRequest {
     pub key: String,
     pub slug: String,
@@ -180,6 +192,8 @@ pub enum Response {
         replaced: Vec<SessionKey>,
         #[serde(default)]
         started: Vec<SessionKey>,
+        #[serde(default)]
+        lines: Vec<WorkLine>,
     },
     /// The text for stderr, with its newline.
     Error {

@@ -36,7 +36,7 @@ use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
     FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_head, file_time, follow_head,
-    has_commits_since, list_worktrees, merged_commit_time, repo_of, shared_refs, spice_log, worktree_key,
+    has_commits_since, list_worktrees, merged_commit_time, read_refs, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::StateDirs;
 use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
@@ -935,13 +935,19 @@ impl Daemon {
                     current.set_merged(&read.merged);
                 });
             }
-            for path in gone {
-                memory.store.remove_worktree(path);
-            }
         }
         let phased = self.phase_round().await;
+        let ended = {
+            let memory = self.lock().await;
+            block_in_place(|| {
+                let ended = memory.store.update_ends();
+                // The removal comes last, so that a merge since the last round ends the work as `done`.
+                memory.store.remove_worktrees(&gone);
+                ended
+            })
+        };
         let started = self.start_linked(&mut *self.lock().await);
-        if phased || moved || started {
+        if phased || moved || ended || started {
             self.changed.notify_waiters();
         }
     }
@@ -1059,7 +1065,8 @@ impl Daemon {
         let mut seen = HashSet::new();
         let mut changed = Vec::new();
         for repo in repos {
-            let Ok(worktrees) = list_worktrees(&repo) else {
+            // After a failed read, all branches would look deleted, and works would end.
+            let (Ok(worktrees), Ok(refs)) = (list_worktrees(&repo), read_refs(&repo)) else {
                 seen.extend(
                     known
                         .values()
@@ -1068,7 +1075,6 @@ impl Daemon {
                 );
                 continue;
             };
-            let refs = shared_refs(&repo);
             let mut spice: Option<Vec<SpiceBranch>> = None;
             let mut kind: Option<Option<ForgeKind>> = None;
             let checkouts: Vec<String> = worktrees

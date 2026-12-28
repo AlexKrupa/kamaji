@@ -21,15 +21,15 @@ use crate::core::watches::SessionKey;
 use crate::core::works::list_text;
 use crate::core::worktrees::{WorktreeState, set_role};
 use crate::daemon::Daemon;
-use crate::daemon::store::{Store, UPGRADE_TEXT};
+use crate::daemon::store::{NO_WORK, Store, UPGRADE_TEXT};
 use crate::forge::NoForge;
 use crate::key::{canonical_top, worktree_top};
 use crate::local::{repo_of, work_branch};
 use crate::paths::session_id;
 use crate::platform::{now_seconds, process_alive};
 use crate::protocol::{
-    DebugState, Envelope, KeyedEvent, RepoRound, RepoTimes, Request, Response, StatusReport, WatchRequest, receive,
-    send,
+    DebugState, Envelope, KeyedEvent, RepoRound, RepoTimes, Request, Response, StatusReport, WaitRequest, WatchRequest,
+    receive, send,
 };
 use crate::view::View;
 
@@ -70,7 +70,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     let folder = folder.filter(|_| {
         !matches!(
             request,
-            Request::Follow { .. } | Request::Wait { .. } | Request::Subscribe(_)
+            Request::Follow { .. } | Request::Wait(_) | Request::Subscribe(_)
         )
     });
     if let Some(repo) = folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder))) {
@@ -78,12 +78,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     }
     let response = match request {
         Request::Watch(request) => watch(&daemon, &request).await,
-        Request::Wait {
-            session,
-            harness_pid,
-            inherit_watches,
-            dir,
-        } => return wait(daemon, session, harness_pid, inherit_watches, dir, reader, write).await,
+        Request::Wait(request) => return wait(daemon, request, reader, write).await,
         Request::Subscribe(_) => Response::Error {
             text: OLD_CLIENT.to_string(),
         },
@@ -230,6 +225,12 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 text: "works needs a folder in a git repo".to_string(),
             },
         },
+        Request::After { work } => {
+            change_works(&daemon, folder.as_deref(), |store, top| store.tell_after(top, &work)).await
+        }
+        Request::Done { result } => {
+            change_works(&daemon, folder.as_deref(), |store, top| store.finish_work(top, result)).await
+        }
         Request::Ticket { id, title } => {
             update_work(&daemon, folder.as_deref(), |store, state, branch| {
                 let tickets = store.config.get(&state.repo).tickets();
@@ -327,18 +328,40 @@ async fn update_work<T>(
     Some(result)
 }
 
+async fn change_works(
+    daemon: &Arc<Daemon>,
+    folder: Option<&Path>,
+    change: impl FnOnce(&Store, &Path) -> Result<(), String>,
+) -> Response {
+    let Some(top) = folder.and_then(|folder| block_in_place(|| canonical_top(folder))) else {
+        return Response::Error {
+            text: NO_WORK.to_string(),
+        };
+    };
+    let memory = daemon.lock().await;
+    let result = block_in_place(|| change(&memory.store, &top));
+    daemon.changed.notify_waiters();
+    match result {
+        Ok(()) => Response::Ok { work: None },
+        Err(text) => Response::Error { text },
+    }
+}
+
 /// The session ID is a file name of the daemon. A request that does not come from the client can
 /// have any text.
 fn session_of(request: &Request) -> Option<&str> {
     match request {
         Request::Watch(watch) => Some(&watch.session),
-        Request::Wait { session, .. } | Request::Unwatch { session, .. } => Some(session),
+        Request::Wait(wait) => Some(&wait.session),
+        Request::Unwatch { session, .. } => Some(session),
         Request::Role { session, .. } => session.as_deref(),
         Request::Subscribe(_)
         | Request::Status
         | Request::Kind { .. }
         | Request::Work { .. }
         | Request::Works
+        | Request::After { .. }
+        | Request::Done { .. }
         | Request::Ticket { .. }
         | Request::Route { .. }
         | Request::Answer { .. }
@@ -375,7 +398,8 @@ async fn watch(daemon: &Arc<Daemon>, request: &WatchRequest) -> Response {
     Response::Ok { work: None }
 }
 
-fn pending(store: &Store, session: &str) -> bool {
+/// The lines stay in the worktree for a client that does not take them.
+fn pending(store: &Store, session: &str, takes_lines: bool) -> bool {
     let state = store.session(session).unwrap_or_default();
     let watches = store.session_watches(session);
     state.upgraded
@@ -383,6 +407,10 @@ fn pending(store: &Store, session: &str) -> bool {
         || !state.replaced.is_empty()
         || !state.started.is_empty()
         || watches.iter().any(|watch| store.inbox_lines(&watch.key) > 0)
+        || state
+            .worktree
+            .filter(|_| takes_lines)
+            .is_some_and(|worktree| !store.lines_for(session, &worktree).is_empty())
 }
 
 /// Returns `None` while the waiter waits, and the ended key of an `Error`. The upgrade error has
@@ -390,7 +418,7 @@ fn pending(store: &Store, session: &str) -> bool {
 /// If a different session has a new watch of an ended key, the error stays here and the inbox goes
 /// to the watch. An ended key stays in `ended` after its error, so that the next delivery takes
 /// its inbox.
-fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey>)> {
+fn delivery(store: &Store, session: &str, takes_lines: bool) -> Option<(Response, Option<SessionKey>)> {
     let watches = store.session_watches(session);
     let mut state = store.session(session).unwrap_or_default();
     if state.upgraded {
@@ -457,14 +485,19 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
         .into_iter()
         .filter(|started| watches.iter().any(|watch| watch.key == started.key))
         .collect();
+    let lines = match &state.worktree {
+        Some(worktree) if takes_lines => store.take_lines(session, worktree),
+        Some(_) | None => Vec::new(),
+    };
     // A session in a managed worktree waits for a watch from the start rule.
-    let nothing = events.is_empty() && replaced.is_empty() && started.is_empty();
+    let nothing = events.is_empty() && replaced.is_empty() && started.is_empty() && lines.is_empty();
     match (nothing, watches.is_empty() && state.worktree.is_none()) {
         (false, _) | (true, true) => Some((
             Response::Events {
                 events,
                 replaced,
                 started,
+                lines,
             },
             None,
         )),
@@ -474,16 +507,20 @@ fn delivery(store: &Store, session: &str) -> Option<(Response, Option<SessionKey
 
 async fn wait(
     daemon: Arc<Daemon>,
-    session: String,
-    harness_pid: u32,
-    inherit_watches: bool,
-    dir: Option<PathBuf>,
+    request: WaitRequest,
     mut reader: BufReader<tokio::net::unix::OwnedReadHalf>,
     mut write: tokio::net::unix::OwnedWriteHalf,
 ) {
+    let WaitRequest {
+        session,
+        harness_pid,
+        inherit_watches,
+        dir,
+        takes_lines,
+    } = request;
     // With a folder, the link of the session changes to the worktree of the folder.
     let top = dir.map(|dir| block_in_place(|| canonical_top(&dir)));
-    let number = {
+    let (number, worktree) = {
         let mut memory = daemon.lock().await;
         if inherit_watches && let Some(old) = memory.store.inherit_watches(&session, harness_pid) {
             memory.waiters.remove(&old);
@@ -492,22 +529,21 @@ async fn wait(
         // A session with no watch and no managed worktree gets no session file: its next wait does
         // not start the daemon. The agent made the report of the last delivery before this wait.
         let state = memory.store.session(&session);
+        let mut worktree = None;
         if state.is_some() || link.clone().flatten().is_some() {
             let mut state = state.unwrap_or_default();
             state.harness_pid = Some(harness_pid);
             state.harness_gone_at = None;
             state.delivered.clear();
-            let relinked = link.as_ref().is_some_and(|link| *link != state.worktree);
-            if let Some(link) = link {
-                state.worktree = link;
-            }
+            let relinked = link.is_some_and(|link| state.link(link, now_seconds()));
             memory.store.write_session(&session, &state);
-            if let Some(worktree) = state.worktree {
+            if let Some(worktree) = &state.worktree {
                 if relinked {
-                    Daemon::poke_lookup(&mut memory, &worktree);
+                    Daemon::poke_lookup(&mut memory, worktree);
                 }
-                daemon.start_for(&mut memory, &session, &worktree);
+                daemon.start_for(&mut memory, &session, worktree);
             }
+            worktree = state.worktree;
         }
         for other in memory.store.leave_other_sessions(&session, harness_pid, now_seconds()) {
             memory.waiters.remove(&other);
@@ -516,7 +552,7 @@ async fn wait(
         let number = memory.next_waiter;
         memory.waiters.insert(session.clone(), number);
         memory.reset_backoff(&session);
-        number
+        (number, worktree)
     };
     // An older waiter of the session gets its answer.
     daemon.changed.notify_waiters();
@@ -531,8 +567,8 @@ async fn wait(
             match memory.waiters.get(&session) == Some(&number) {
                 // The events of a gone harness process stay in the inbox until the session is back.
                 // The client exits at its next harness check.
-                true if pending(&memory.store, &session) && !process_alive(harness_pid) => None,
-                true => delivery(&memory.store, &session),
+                true if pending(&memory.store, &session, takes_lines) && !process_alive(harness_pid) => None,
+                true => delivery(&memory.store, &session, takes_lines),
                 false => Some((Response::Replaced, None)),
             }
         };
@@ -558,10 +594,17 @@ async fn wait(
                 events,
                 replaced,
                 started,
+                lines,
             }),
             _,
             false,
-        ) => put_back(&memory.store, &session, events, replaced, started),
+        ) => {
+            put_back(&memory.store, &session, events, replaced, started);
+            // The session can have a new ID since the delivery.
+            if let Some(worktree) = &worktree {
+                memory.store.put_back_lines(worktree, lines);
+            }
+        }
         (Some(Response::Error { text }), Some(ended), false) => memory.store.put_back_error(&session, ended, text),
         (Some(Response::Error { .. }), None, false) => memory.store.put_back_upgrade(&session),
         _ => {}

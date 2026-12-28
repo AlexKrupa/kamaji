@@ -38,11 +38,12 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | multiplexer          | herdr or Rex                                                                                                                                                         |
 | workspace, tab, pane | Multiplexer parts. The hub has the workspace of the main worktree. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
 | work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, and maybe a ticket.                                          |
-| open work            | A work of `kamaji works`: it has not ended, and it is the active work of its worktree or has an open branch. A hub has none.                                         |
-| work id              | The id of a work in its repo, for example `w12.1`. The part before the last dot is the id of the parent work (`WorkId`).                                              |
-| parent work          | The work whose agent started another work with a split                                                                                                                |
+| open work            | A work that has not ended and is the active work of its worktree or has an open branch. A hub has none.                                         |
+| work id              | The id of a work in its repo, for example `w12.1`. The part before the last dot is the id of the parent work (`WorkId`).                                             |
+| parent work          | The work whose agent started another work with a split                                                                                                               |
 | child work           | A work that has a parent work                                                                                                                                        |
-| follow-up            | A new work in a worktree that has a work. It keeps the parent work of the work that it replaces.                                                                      |
+| follow-up            | A new work in a worktree that has a work. It keeps the parent work of the work that it replaces.                                                                     |
+| ended work           | A work with an end state: `done`, `closed`, or `removed` (`WorkEnd`). `kamaji done` also ends a work.                                                                |
 | active work          | The newest work of a worktree                                                                                                                                        |
 | merged branch        | A local branch of a work with an own commit after the start of the work, whose head is on `origin/<trunk>`. It has no PR.                                            |
 | tree                 | The lowest git-spice branch above the trunk and all branches above it, also the other branches of a fork                                                             |
@@ -105,26 +106,27 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 
 ## Events and display
 
-| Term            | Definition                                                                                                                 |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| event           | One change on the forge that a check finds, or a notice of kamaji. Its kind is an event kind.                              |
-| notice          | An event with a free-text detail for the hub, from kamaji and not from the forge. It tells the user about an unusual case. |
-| inbox           | The events of a key that no waiter took yet                                                                                |
-| delivery        | The daemon gives the inbox to the waiter. Then the harness wakes the agent.                                                |
-| wake set        | The event kinds that wake the agent of a role                                                                              |
-| handled event   | An event that the daemon or the router acted on with no agent. It becomes an Info row.                                     |
-| pending item    | An open point that waits for an action. The daemon or the agent must act on it.                                            |
-| row             | One line of a report or a view, in one section: Needs you, Agent, or Info                                                  |
-| report          | What an agent tells kamaji about its actions. It gives the rows.                                                           |
-| view            | The display data of one key, for the sidebar and the band                                                                  |
-| worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`)                                                         |
-| PR status       | The display text of one PR in the view (`pr_status`)                                                                       |
-| sidebar         | The herdr sidebar                                                                                                          |
-| band            | The Claude Code strip above the prompt that draws the view                                                                 |
-| artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.         |
-| link            | A URL that kamaji derives for a branch: PR, CI, and ticket                                                                 |
-| stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.            |
-| event log       | The file of the events and the router actions (`events.jsonl`)                                                             |
+| Term            | Definition                                                                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| event           | One change on the forge that a check finds, or a notice of kamaji. Its kind is an event kind.                                             |
+| notice          | An event with a free-text detail for the hub, from kamaji and not from the forge. It tells the user about an unusual case.                |
+| inbox           | The events of a key that no waiter took yet                                                                                               |
+| delivery        | The daemon gives the inbox and the work lines to the waiter. Then the harness wakes the agent.                                            |
+| work line       | A line of a delivery for the agent of a work, for example the end of a child work. It is not an event: it has no row and needs no report. |
+| wake set        | The event kinds that wake the agent of a role                                                                                             |
+| handled event   | An event that the daemon or the router acted on with no agent. It becomes an Info row.                                                    |
+| pending item    | An open point that waits for an action. The daemon or the agent must act on it.                                                           |
+| row             | One line of a report or a view, in one section: Needs you, Agent, or Info                                                                 |
+| report          | What an agent tells kamaji about its actions. It gives the rows.                                                                          |
+| view            | The display data of one key, for the sidebar and the band                                                                                 |
+| worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`)                                                                        |
+| PR status       | The display text of one PR in the view (`pr_status`)                                                                                      |
+| sidebar         | The herdr sidebar                                                                                                                         |
+| band            | The Claude Code strip above the prompt that draws the view                                                                                |
+| artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.                        |
+| link            | A URL that kamaji derives for a branch: PR, CI, and ticket                                                                                |
+| stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.                           |
+| event log       | The file of the events and the router actions (`events.jsonl`)                                                                            |
 
 ## Hub
 

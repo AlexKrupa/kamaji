@@ -359,8 +359,8 @@ design spec that the user approved.
 
 ## W7 Sessions and delivery
 
-- W7.1 (spec) `kamaji wait --session <id> --harness-pid <pid>` blocks until the session has events,
-  prints them, and exits 0.
+- W7.1 (spec) `kamaji wait --session <id> --harness-pid <pid>` blocks until the session has events
+  or work lines (W32.12), prints them, and exits 0.
 - W7.2 (spec) `kamaji wait` exits with no output when the harness process ends or a newer waiter of
   the session replaces it.
 - W7.3 The waiter checks only the harness PID, every 3 seconds, and the end of a process above the
@@ -599,7 +599,7 @@ design spec that the user approved.
 - W10.13 An upgrade has no migrations: at a change of the format version, the daemon deletes all
   state, except the watches, the review links, the works of each repo, and the facts of each worktree
   that the new format can read. The facts are the path, repo, role, works with their last phases, artifacts, ended PRs,
-  merged branches, end stage, and hub session, because the daemon cannot compute them again. A fact
+  merged branches, closed branches, end stage, hub session, and waiting work lines, because the daemon cannot compute them again. A fact
   that the new format cannot read does not drop the others. The rounds compute the rest, for example
   the phase of the active work. A first check fetches the PR state again.
 - W10.14 After a format change deletes a watch, the next `wait` of its session gets the upgrade
@@ -631,7 +631,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `work`, `works`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `work`, `works`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -1707,4 +1707,29 @@ GitHub:
   the branches, and the files. The branches and the files have commas between them. An empty field is
   `-`. The files are the artifacts of the work that exist.
 - W32.7 (spec) The list has the active work of each worktree and each older work with an open branch,
-  also in `theirs` and `bot` worktrees. A hub is not a work.
+  also in `theirs` and `bot` worktrees. A hub does not count as a work. An ended child stays in the list while
+  its parent is open, also after its worktree is gone. It has its end state in place of the phase.
+- W32.8 (spec) A work ends in one of three states:
+  - `done`: its phase is `done` (W19.33) and no branch has a PR that was closed without a merge as
+    its last PR, or its agent ran `kamaji done`.
+  - `closed`: its phase is `done`, and a branch has such a PR.
+  - `removed`: its worktree is gone before one of the other two states. A merge that the daemon knows
+    at that time gives `done`.
+- W32.9 (spec) A stack with an open branch has not ended, and the end of a session ends no work. An
+  ended work with an open branch again (W19.33), for example after a new PR, is open again, and its
+  next end is told again. After `kamaji done`, only `kamaji kind` opens the work again.
+- W32.10 (spec) `kamaji done <result>` ends the active work with the result, for work with nothing to
+  merge. With an open PR, it exits 1. `kamaji kind` opens the work again.
+- W32.11 (spec) When a work ends, the worktree of its parent and each worktree with a work that ran
+  `kamaji after <work id>` for it get one line:
+  `{"kind":"work-ended","work":"<id>","title":"<title>","state":"<state>","result":"<result>"}`. The
+  `result` is only from `kamaji done`. `kamaji after` for an ended work gives the line at once.
+  For a replaced work with no open branch it exits 1, because nothing ends that work.
+- W32.12 (spec) A work line is not an event: it has no row and does not go to the hub, and
+  `kamaji report` does not know it. The next wait of a session in the worktree gets it, also with no
+  PR and no watch, after `/clear`, and after a restart of the daemon. It arrives one time. A client
+  from before the work lines does not get it: it waits for a newer client. If the
+  worktree has several live sessions, the one with a watch of the worktree gets the lines, else the
+  newest one.
+- W32.13 (spec) An unknown work id, a folder with no work, and a missing or empty argument of
+  `kamaji after` and `kamaji done` exit 1 with the reason.

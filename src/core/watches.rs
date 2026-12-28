@@ -75,9 +75,24 @@ pub struct Session {
     /// session from the state of its work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<PathBuf>,
+    /// The time when `worktree` became the worktree of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_at: Option<i64>,
     /// The watches that the daemon started since the last delivery: the next delivery tells them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub started: Vec<SessionKey>,
+}
+
+impl Session {
+    /// Returns true if the session had a different worktree.
+    pub fn link(&mut self, worktree: Option<PathBuf>, now: i64) -> bool {
+        if self.worktree == worktree {
+            return false;
+        }
+        self.worktree = worktree;
+        self.linked_at = Some(now);
+        true
+    }
 }
 
 /// Returns true if this made all PRs of the watch end. With no `--pr` list, the PRs of the

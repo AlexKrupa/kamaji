@@ -23,7 +23,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Wait for the events of the watches of the session, one JSON line each: --session ID --harness-pid PID [--inherit-watches] [--dir PATH].
+    /// Wait for the events of the watches of the session and the work lines of its worktree, one JSON line each: --session ID --harness-pid PID [--inherit-watches] [--dir PATH].
     Wait {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -45,7 +45,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Set the work kind of the worktree of the current folder, one of the kinds of the config, and print the next phases: KIND.
+    /// Set the work kind of the worktree of the current folder, one of the kinds of the config, and print the next phases: KIND. It opens a work again that `kamaji done` ended.
     Kind {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -55,8 +55,18 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The open works of the repo of the current folder, one line each with tabs: ID, PHASE, TITLE, BRANCHES, FILES. An empty field is `-`.
+    /// The open works of the repo of the current folder and their ended children, one line each with tabs: ID, PHASE, TITLE, BRANCHES, FILES. An empty field is `-`.
     Works,
+    /// Give the end of another work to the agent of the current folder, at once if the work ended already: WORK_ID.
+    After {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// End the active work of the current folder, which has nothing to merge, and give the result to its parent work and to each work that waits for it: RESULT.
+    Done {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Save the ticket of the work of the checked-out branch, or print its id with no arguments: [ID [--title TICKET_TITLE]].
     Ticket {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -157,6 +167,8 @@ async fn main() {
         Commands::Kind { args } => client::kind(args).await,
         Commands::Work { args } => client::work(args).await,
         Commands::Works => client::works().await,
+        Commands::After { args } => client::after(args).await,
+        Commands::Done { args } => client::done(args).await,
         Commands::Ticket { args } => client::ticket(args).await,
         Commands::BranchName { args } => client::branch_name(args),
         Commands::Config { args } => client::config(args),

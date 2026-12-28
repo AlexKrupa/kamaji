@@ -3,6 +3,8 @@
 
 mod works;
 
+pub use self::works::NO_WORK;
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -454,7 +456,7 @@ impl Store {
             harness_gone_at: Some(now),
             ..Session::default()
         });
-        session.worktree = Some(worktree.to_path_buf());
+        session.link(Some(worktree.to_path_buf()), now);
         self.write_session(id, &session);
     }
 
@@ -1278,6 +1280,7 @@ impl Store {
                     EventKind::Merged => "merged",
                     _ => "closed",
                 };
+                state.set_closed(&event.branch, event.kind == EventKind::Closed);
                 state.ended_watches.retain(|ended| ended.number != number);
                 state.ended_watches.push(EndedWatch {
                     branch: event.branch.clone(),

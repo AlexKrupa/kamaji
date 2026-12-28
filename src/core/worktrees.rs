@@ -11,7 +11,7 @@ use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
 use crate::core::ticket::Tickets;
 use crate::core::watches::{HubMode, Watch};
-use crate::core::works::WorkId;
+use crate::core::works::{EndState, WorkEnd, WorkId, WorkLine};
 use crate::forge::kind::ForgeKind;
 use crate::forge::state::{OwnPr, WorktreeStatus};
 use crate::key::review_key;
@@ -56,6 +56,9 @@ pub struct WorktreeState {
     /// of a branch comes before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged_branches: Vec<String>,
+    /// The branches whose last PR was closed without a merge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed_branches: Vec<String>,
     #[serde(default)]
     pub lookup_branch: Option<String>,
     /// From `kamaji role` or the first agent.
@@ -84,6 +87,9 @@ pub struct WorktreeState {
     pub ended_watches: Vec<EndedWatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<HubSession>,
+    /// The lines that wait for the next delivery to a session of the worktree.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<WorkLine>,
 }
 
 /// Stack branches of a worktree. A branch is in one work and stays in it.
@@ -119,6 +125,11 @@ pub struct Work {
     /// A watch of the work started: a later start keeps the forge state of its key.
     #[serde(default, skip_serializing_if = "is_false")]
     pub watched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<WorkEnd>,
+    /// The works of `kamaji after` that have not ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<WorkId>,
 }
 
 impl Work {
@@ -326,6 +337,7 @@ impl WorktreeState {
             ended_branches: Vec::new(),
             deleted_branches: Vec::new(),
             merged_branches: Vec::new(),
+            closed_branches: Vec::new(),
             lookup_branch: None,
             role: None,
             first_role: None,
@@ -336,6 +348,7 @@ impl WorktreeState {
             artifacts: Vec::new(),
             ended_watches: Vec::new(),
             hub: None,
+            lines: Vec::new(),
         }
     }
 
@@ -368,8 +381,10 @@ impl WorktreeState {
             ended_watches: fact(&raw, "ended_watches").unwrap_or_default(),
             // A deleted branch has no reflog that shows its merge.
             merged_branches: fact(&raw, "merged_branches").unwrap_or_default(),
+            closed_branches: fact(&raw, "closed_branches").unwrap_or_default(),
             stage: fact(&raw, "stage"),
             hub: fact(&raw, "hub"),
+            lines: fact(&raw, "lines").unwrap_or_default(),
             ..state
         })
     }
@@ -386,7 +401,55 @@ impl WorktreeState {
     /// An older work with no open branch is not open, because nothing can end it.
     pub fn is_open_work(&self, work: &Work) -> bool {
         let is_newest = self.agent_work().is_some_and(|newest| newest.id == work.id);
-        work.phase != Some(Phase::Done) && self.role != Some(Role::Hub) && (is_newest || self.has_open_branch(work))
+        work.end.is_none() && self.role != Some(Role::Hub) && (is_newest || self.has_open_branch(work))
+    }
+
+    /// The end of each work, from its phase. An end stays until the work has an open branch again,
+    /// and the end of `kamaji done` stays until `kamaji kind`.
+    pub fn ends(&self) -> Vec<Option<WorkEnd>> {
+        let is_done = |work: &Work| work.phase == Some(Phase::Done);
+        let new_end = |work: &Work| WorkEnd {
+            state: match work.branches.iter().any(|name| self.closed_branches.contains(name)) {
+                true => EndState::Closed,
+                false => EndState::Done,
+            },
+            result: None,
+        };
+        let end = |work: &Work| match &work.end {
+            Some(end) if end.result.is_some() || is_done(work) || !self.has_open_branch(work) => Some(end.clone()),
+            Some(_) => None,
+            None => is_done(work).then(|| new_end(work)),
+        };
+        self.works.iter().map(end).collect()
+    }
+
+    /// Adds the end of a work if it is a child of a work of this worktree, or if a work of this
+    /// worktree waits for it.
+    pub fn tell_end(&mut self, id: &WorkId, line: &WorkLine) -> bool {
+        let parent = id.parent();
+        let is_told = |work: &Work| work.after.contains(id) || (parent.is_some() && work.work_id == parent);
+        if !self.works.iter().any(is_told) {
+            return false;
+        }
+        for work in &mut self.works {
+            work.after.retain(|waited| waited != id);
+        }
+        self.add_line(line.clone());
+        true
+    }
+
+    pub fn add_line(&mut self, line: WorkLine) {
+        if !self.lines.contains(&line) {
+            self.lines.push(line);
+        }
+    }
+
+    /// The last ended PR of a branch decides.
+    pub fn set_closed(&mut self, branch: &str, is_closed: bool) {
+        self.closed_branches.retain(|closed| closed != branch);
+        if is_closed {
+            self.closed_branches.push(branch.to_string());
+        }
     }
 
     pub fn work_of(&self, branch: &str) -> Option<&Work> {
@@ -461,6 +524,7 @@ impl WorktreeState {
                 work.branches.retain(|branch| branch != first);
             }
             self.merged_branches.retain(|branch| branch != first);
+            self.closed_branches.retain(|branch| branch != first);
         }
         let id = self.works.last().map_or(1, |work| work.id + 1);
         self.works.push(Work {
@@ -522,7 +586,10 @@ impl WorktreeState {
     }
 
     pub fn set_kind(&mut self, kind: String, first: Option<String>, now: i64) {
-        self.active_work_mut(first, now).kind = Some(kind);
+        let work = self.active_work_mut(first, now);
+        work.kind = Some(kind);
+        // After `kamaji done`, the work continues.
+        work.end.take_if(|end| end.result.is_some());
     }
 
     /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
@@ -903,6 +970,47 @@ mod tests {
             !kept_after(&["a"], &[(Some("c"), &[])]),
             "a new branch with no git-spice stack"
         );
+    }
+
+    #[test]
+    fn an_end_goes_away_only_for_an_open_branch_or_a_kind_after_done() {
+        let end = |state: EndState, result: Option<&str>| WorkEnd {
+            state,
+            result: result.map(str::to_string),
+        };
+        let ends_of = |phase: Phase, old: Option<WorkEnd>, ended: &[&str], closed: &[&str]| {
+            let mut state = worktree("/w", &[], &[]);
+            let work = state.start_work(Some("a".into()), None, 1);
+            work.phase = Some(phase);
+            work.end = old;
+            state.ended_branches = ended.iter().map(|name| name.to_string()).collect();
+            state.closed_branches = closed.iter().map(|name| name.to_string()).collect();
+            state.ends().remove(0)
+        };
+        let plan = || Phase::Workflow("plan".into());
+        let done = end(EndState::Done, None);
+        let closed = end(EndState::Closed, None);
+        let marked = end(EndState::Done, Some("Report"));
+
+        assert_eq!(ends_of(plan(), None, &[], &[]), None);
+        assert_eq!(ends_of(Phase::Done, None, &["a"], &[]), Some(done.clone()));
+        assert_eq!(ends_of(Phase::Done, None, &["a"], &["a"]), Some(closed.clone()));
+        assert_eq!(ends_of(Phase::Done, None, &["a"], &["b"]), Some(done.clone()));
+        assert_eq!(
+            ends_of(plan(), Some(done.clone()), &["a"], &[]),
+            Some(done.clone()),
+            "the phase of an ended work can change with a checkout of another branch"
+        );
+        assert_eq!(ends_of(plan(), Some(done), &[], &[]), None, "a new commit");
+        assert_eq!(ends_of(plan(), Some(marked.clone()), &[], &[]), Some(marked.clone()));
+
+        let mut state = worktree("/w", &[], &[]);
+        state.start_work(None, None, 1).end = Some(marked);
+        state.set_kind("change".into(), None, 2);
+        assert_eq!(state.works[0].end, None);
+        state.works[0].end = Some(closed.clone());
+        state.set_kind("change".into(), None, 2);
+        assert_eq!(state.works[0].end, Some(closed), "only the end of `kamaji done`");
     }
 
     fn own(numbers: &[u64]) -> Vec<OwnPr> {
