@@ -155,21 +155,6 @@ status() {
   echo "log: $log"
 }
 
-list() {
-  local scenario number folder index mark
-  if [ -s "$step_file" ]; then read -r scenario number <"$step_file"; fi
-  for folder in "$scenarios"/*/; do
-    basename "$folder"
-    index=0
-    while IFS= read -r step; do
-      index=$((index + 1))
-      mark=' '
-      if [ "$(basename "$folder")" = "${scenario:-}" ] && [ "$index" = "${number:-}" ]; then mark='*'; fi
-      echo "  $mark $index $(basename "$step" | cut -d- -f2-)"
-    done < <(steps_of "$(basename "$folder")")
-  done
-}
-
 # A reset makes the step file of the scenario before wrong.
 run_scenario() { # run_scenario <scenario> <step number>
   local index
@@ -233,8 +218,7 @@ all_steps() { # one line `<scenario> <step number> <step name>` for each step, i
   done
 }
 
-# The ui numbers all steps in one list, so that one number selects a scenario and a step.
-step_list() {
+print_steps() { # print_steps scenario|all: the numbers start at 1 in each scenario, or only once
   local current='' last='' count=0 scenario number name mark
   if [ -s "$step_file" ]; then current=$(<"$step_file"); fi
   while read -r scenario number name; do
@@ -242,9 +226,15 @@ step_list() {
     if [ "$scenario" != "$last" ]; then echo "$scenario"; last=$scenario; fi
     mark=' '
     if [ "$scenario $number" = "$current" ]; then mark='*'; fi
-    printf '  %s %2d %s\n' "$mark" "$count" "$name"
+    if [ "$1" = all ]; then number=$(printf '%2d' "$count"); fi
+    echo "  $mark $number $name"
   done < <(all_steps)
 }
+
+list() { print_steps scenario; }
+
+# The ui numbers all steps in one list, so that one number selects a scenario and a step.
+step_list() { print_steps all; }
 
 # Each action runs in its own `sample` process, so that a failed step shows its error here.
 # A `clear` before each draw shows a blank screen while `status` runs. The ui draws over the old
