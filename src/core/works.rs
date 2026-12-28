@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::key::digits;
+use crate::paths::root;
 
 /// The number of a top-level work, then the number of the child at each level: `w12.1.2`. A parent
 /// sorts before its children.
@@ -90,9 +91,20 @@ pub enum WorkLine {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<String>,
     },
+    Message {
+        from: WorkId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        text: String,
+    },
 }
 
 impl WorkLine {
+    /// The file that tells the agent what to do with a line.
+    pub fn guide_file() -> PathBuf {
+        root().join("references").join("works.md")
+    }
+
     pub fn ended(work: WorkId, title: Option<String>, end: WorkEnd) -> WorkLine {
         WorkLine::WorkEnded {
             work,

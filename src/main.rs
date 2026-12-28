@@ -57,6 +57,11 @@ enum Commands {
     },
     /// The open works of the repo of the current folder and their ended children, one line each with tabs: ID, PHASE, TITLE, BRANCHES, FILES. An empty field is `-`.
     Works,
+    /// Send a text to the agents of other open works of the repo: WORK_ID|parent|children TEXT. Prints a line for each work with no running agent. The message waits there.
+    Message {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Give the end of another work to the agent of the current folder, at once if the work ended already: WORK_ID.
     After {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -167,6 +172,7 @@ async fn main() {
         Commands::Kind { args } => client::kind(args).await,
         Commands::Work { args } => client::work(args).await,
         Commands::Works => client::works().await,
+        Commands::Message { args } => client::message(args).await,
         Commands::After { args } => client::after(args).await,
         Commands::Done { args } => client::done(args).await,
         Commands::Ticket { args } => client::ticket(args).await,

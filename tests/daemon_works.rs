@@ -1,4 +1,4 @@
-//! The works of a repo: their ids, their parents, their ends, and the list.
+//! The works of a repo: their ids, their parents, their ends, their messages, and the list.
 
 mod support;
 
@@ -253,10 +253,21 @@ fn next_lines(w: &Kamaji, folder: &Path) -> String {
     output(w.start(wait_command(w, "agent", folder)))
 }
 
+/// The lines without their guide.
 fn output(waiter: Background) -> String {
     let run = waiter.wait(10).expect("the wait ends");
     assert_eq!((run.code, run.err.as_str()), (0, ""));
-    run.out
+    without_guides(&run.out)
+}
+
+fn without_guides(out: &str) -> String {
+    let without_guide = |line: &str| {
+        let (line, guide) = line.rsplit_once(r#","guide":""#).expect("a guide");
+        assert!(guide.ends_with(r#"/references/works.md"}"#), "{guide}");
+        format!("{line}}}")
+    };
+    let lines: Vec<String> = out.lines().map(without_guide).collect();
+    lines.join("\n")
 }
 
 /// The next wait of the agent has nothing to give.
@@ -491,6 +502,133 @@ fn after_and_done_need_a_work_and_a_known_id() {
     }
 }
 
+fn message(from: &str, title: &str, text: &str) -> String {
+    format!(r#"{{"kind":"message","from":"{from}","title":"{title}","text":"{text}"}}"#)
+}
+
+const WAITS: &str = "no agent runs in its worktree, the message waits";
+
+#[test]
+fn a_message_wakes_an_idle_agent_and_names_the_guide() {
+    let w = repo();
+    let first = work(&w, "first", None);
+    let second = work(&w, "second", None);
+    let agent = idle_agent(&w, &first);
+
+    let answer = run_in(&w, &second, &["message", "w1", "I change src/main.rs"]);
+
+    let run = agent.wait(10).expect("the wait ends");
+    let guide = w.root().join("references/works.md");
+    let line = message("w2", "second", "I change src/main.rs");
+    let line = line.replace("\"}", &format!(r#"","guide":"{}"}}"#, guide.display()));
+    assert_eq!((answer.as_str(), run.out), ("", line));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(source.join("references/works.md").is_file());
+    assert_waits(&w, &first);
+}
+
+#[test]
+fn messages_during_a_turn_arrive_in_order_at_its_end() {
+    let w = repo();
+    let first = work(&w, "first", None);
+    let second = work(&w, "second", None);
+    let agent = idle_agent(&w, &first);
+    run_in(&w, &second, &["message", "w1", "One"]);
+    output(agent);
+
+    let answers = ["Two", "Three", "Three"].map(|text| run_in(&w, &second, &["message", "w1", text]));
+
+    assert_eq!(answers, ["", "", ""], "the agent runs");
+    let lines = ["Two", "Three", "Three"].map(|text| message("w2", "second", text));
+    assert_eq!(next_lines(&w, &first), lines.join("\n"));
+}
+
+#[test]
+fn a_message_waits_for_the_next_agent_of_the_worktree() {
+    let w = repo();
+    let first = work(&w, "first", None);
+    let second = work(&w, "second", None);
+    let closed = session();
+    let mut wait = w.as_session(w.wait_command(), "closed", closed.id());
+    wait.args(["--dir", first.to_str().unwrap()]);
+    let waiter = w.start(wait);
+    assert!(wait_for(5, || w.waiting("closed")));
+    end(closed);
+    waiter.wait(10);
+
+    let answer = run_in(&w, &second, &["message", "w1", "Hello"]);
+    // A follow-up replaces the work and its agent.
+    run_in(&w, &first, &["work", "--name", "follow-up"]);
+
+    assert_eq!(answer, format!("w1: {WAITS}"));
+    assert_eq!(next_lines(&w, &first), message("w2", "second", "Hello"));
+}
+
+#[test]
+fn a_message_goes_to_the_parent_and_to_the_open_children() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let one = work(&w, "one", Some(&parent));
+    let two = work(&w, "two", Some(&parent));
+    let three = work(&w, "three", Some(&parent));
+    let deep = work(&w, "deep", Some(&one));
+    run_in(&w, &three, &["done", "Report"]);
+    next_lines(&w, &parent);
+
+    let to_parent = run_in(&w, &two, &["message", "parent", "Up"]);
+    let to_children = run_in(&w, &parent, &["message", "children", "Down"]);
+
+    assert_eq!(to_parent, "");
+    assert_eq!(to_children, format!("w1.1: {WAITS}\nw1.2: {WAITS}"));
+    assert_eq!(next_lines(&w, &parent), message("w1.2", "two", "Up"));
+    assert_eq!(next_lines(&w, &one), message("w1", "parent", "Down"));
+    for folder in [&three, &deep] {
+        assert!(w.worktree_state(folder)["lines"].is_null());
+    }
+}
+
+#[test]
+fn a_child_and_its_follow_up_get_a_message_to_the_children_once() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    w.env.git(&child, &["checkout", "-q", "-b", "next"]);
+    run_in(&w, &child, &["work"]);
+
+    run_in(&w, &parent, &["message", "children", "Down"]);
+
+    assert_eq!(next_lines(&w, &child), message("w1", "parent", "Down"));
+}
+
+#[test]
+fn a_message_needs_a_text_and_an_open_target() {
+    let w = repo();
+    let first = work(&w, "first", None);
+    let ended = work(&w, "ended", None);
+    let gone = work(&w, "gone", None);
+    let empty = add_worktree(&w, "empty");
+    run_in(&w, &ended, &["done", "Report"]);
+    remove_worktree(&w, &gone);
+    let usage = "usage: kamaji message <work id>|parent|children <text>";
+    let cases = [
+        (&first, &["message", "w9", "Hi"][..], "unknown work: w9"),
+        (&first, &["message", "w1", "Hi"], "this is the work of this folder: w1"),
+        (&first, &["message", "w2", "Hi"], "the work has ended: w2"),
+        (&first, &["message", "w3", "Hi"], "the work has ended: w3"),
+        (&first, &["message", "parent", "Hi"], "this work has no parent"),
+        (&first, &["message", "children", "Hi"], "this work has no open child"),
+        (&first, &["message", "w2"], usage),
+        (&first, &["message", "w2", " "], usage),
+        (&empty, &["message", "w1", "Hi"], "this folder has no work"),
+    ];
+
+    for (folder, args, error) in cases {
+        let run = w.client_in(folder, args);
+
+        assert_eq!((run.code, run.err), (1, format!("kamaji: {error}")), "{args:?}");
+    }
+}
+
 #[test]
 fn an_end_during_a_turn_arrives_after_clear_and_after_a_restart() {
     let w = repo();
@@ -510,7 +648,12 @@ fn an_end_during_a_turn_arrives_after_clear_and_after_a_restart() {
     w.stop_daemon();
 
     assert_eq!(first, ended_with("w1.1", "child", "One"));
-    assert_eq!(second.out, ended_with("w1.1", "child", "Two"), "{}", second.err);
+    assert_eq!(
+        without_guides(&second.out),
+        ended_with("w1.1", "child", "Two"),
+        "{}",
+        second.err
+    );
     let waiter = w.start(wait_command(&w, "cleared", &parent));
     assert!(wait_for(10, || w.waiting("cleared")));
     w.local_rounds(3);

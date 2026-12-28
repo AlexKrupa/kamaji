@@ -68,6 +68,10 @@ pub enum Request {
         parent: Option<PathBuf>,
     },
     Works,
+    Message {
+        to: String,
+        text: String,
+    },
     After {
         work: String,
     },

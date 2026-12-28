@@ -106,27 +106,28 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 
 ## Events and display
 
-| Term            | Definition                                                                                                                                |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| event           | One change on the forge that a check finds, or a notice of kamaji. Its kind is an event kind.                                             |
-| notice          | An event with a free-text detail for the hub, from kamaji and not from the forge. It tells the user about an unusual case.                |
-| inbox           | The events of a key that no waiter took yet                                                                                               |
-| delivery        | The daemon gives the inbox and the work lines to the waiter. Then the harness wakes the agent.                                            |
-| work line       | A line of a delivery for the agent of a work, for example the end of a child work. It is not an event: it has no row and needs no report. |
-| wake set        | The event kinds that wake the agent of a role                                                                                             |
-| handled event   | An event that the daemon or the router acted on with no agent. It becomes an Info row.                                                    |
-| pending item    | An open point that waits for an action. The daemon or the agent must act on it.                                                           |
-| row             | One line of a report or a view, in one section: Needs you, Agent, or Info                                                                 |
-| report          | What an agent tells kamaji about its actions. It gives the rows.                                                                          |
-| view            | The display data of one key, for the sidebar and the band                                                                                 |
-| worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`)                                                                        |
-| PR status       | The display text of one PR in the view (`pr_status`)                                                                                      |
-| sidebar         | The herdr sidebar                                                                                                                         |
-| band            | The Claude Code strip above the prompt that draws the view                                                                                |
-| artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.                        |
-| link            | A URL that kamaji derives for a branch: PR, CI, and ticket                                                                                |
-| stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.                           |
-| event log       | The file of the events and the router actions (`events.jsonl`)                                                                            |
+| Term            | Definition                                                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| event           | One change on the forge that a check finds, or a notice of kamaji. Its kind is an event kind.                                                          |
+| notice          | An event with a free-text detail for the hub, from kamaji and not from the forge. It tells the user about an unusual case.                             |
+| inbox           | The events of a key that no waiter took yet                                                                                                            |
+| delivery        | The daemon gives the inbox and the work lines to the waiter. Then the harness wakes the agent.                                                         |
+| work line       | A line of a delivery for the agent of a work, for example a message or the end of a child work. It is not an event: it has no row and needs no report. |
+| message         | A text that the agent of one work sends to another work                                                                                                |
+| wake set        | The event kinds that wake the agent of a role                                                                                                          |
+| handled event   | An event that the daemon or the router acted on with no agent. It becomes an Info row.                                                                 |
+| pending item    | An open point that waits for an action. The daemon or the agent must act on it.                                                                        |
+| row             | One line of a report or a view, in one section: Needs you, Agent, or Info                                                                              |
+| report          | What an agent tells kamaji about its actions. It gives the rows.                                                                                       |
+| view            | The display data of one key, for the sidebar and the band                                                                                              |
+| worktree status | The status values of a worktree for the sidebar (`WorktreeStatus`)                                                                                     |
+| PR status       | The display text of one PR in the view (`pr_status`)                                                                                                   |
+| sidebar         | The herdr sidebar                                                                                                                                      |
+| band            | The Claude Code strip above the prompt that draws the view                                                                                             |
+| artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.                                     |
+| link            | A URL that kamaji derives for a branch: PR, CI, and ticket                                                                                             |
+| stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.                                        |
+| event log       | The file of the events and the router actions (`events.jsonl`)                                                                                         |
 
 ## Hub
 

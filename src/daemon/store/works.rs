@@ -1,5 +1,6 @@
 //! The works of all worktrees of a repo.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::Store;
@@ -191,6 +192,48 @@ impl Store {
     fn known_work(&self, repo: &Path, id: &str) -> Result<RepoWork, String> {
         let known = self.works(repo).into_iter().find(|work| work.id.to_string() == id);
         known.ok_or_else(|| format!("unknown work: {id}"))
+    }
+
+    /// Returns a line for each work with no running agent.
+    pub fn send_message(&self, folder: &Path, to: &str, text: &str) -> Result<String, String> {
+        let state = self.worktree(folder).ok_or(NO_WORK)?;
+        let own = state.agent_work().ok_or(NO_WORK)?;
+        let own_id = own.work_id.clone().ok_or(NO_WORK)?;
+        let targets = match to {
+            "parent" => {
+                let parent = own_id.parent().ok_or("this work has no parent")?;
+                vec![self.known_work(&state.repo, &parent.to_string())?]
+            }
+            "children" => {
+                let mut works = self.works(&state.repo);
+                works.retain(|work| work.end.is_none() && work.id.parent().as_ref() == Some(&own_id));
+                // A child and its follow-up are in one worktree with one agent.
+                let mut worktrees = HashSet::new();
+                works.retain(|work| worktrees.insert(work.worktree.clone()));
+                works
+            }
+            id => vec![self.other_work(&state.repo, Some(&own_id), id)?],
+        };
+        if targets.is_empty() {
+            return Err("this work has no open child".to_string());
+        }
+        let line = WorkLine::Message {
+            from: own_id,
+            title: own.shown_title(),
+            text: text.to_string(),
+        };
+        let mut waiting = Vec::new();
+        for work in targets {
+            let worktree = work
+                .worktree
+                .filter(|_| work.end.is_none())
+                .ok_or_else(|| format!("the work has ended: {}", work.id))?;
+            self.update_worktree(&worktree, |state| state.lines.push(line.clone()));
+            if self.line_session(&worktree).is_none() {
+                waiting.push(format!("{}: no agent runs in its worktree, the message waits", work.id));
+            }
+        }
+        Ok(waiting.join("\n"))
     }
 
     /// The live session of the worktree that gets its lines: the one with a watch there, else the

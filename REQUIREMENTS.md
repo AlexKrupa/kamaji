@@ -631,7 +631,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `work`, `works`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, and `follow`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -1731,5 +1731,13 @@ GitHub:
   from before the work lines does not get it: it waits for a newer client. If the
   worktree has several live sessions, the one with a watch of the worktree gets the lines, else the
   newest one.
-- W32.13 (spec) An unknown work id, a folder with no work, and a missing or empty argument of
-  `kamaji after` and `kamaji done` exit 1 with the reason.
+- W32.13 (spec) An unknown work id, the id of the own work, a folder with no work, and a missing or empty argument of
+  `kamaji message`, `kamaji after`, and `kamaji done` exit 1 with the reason.
+- W32.14 (spec) `kamaji message <work id>|parent|children <text>` gives the worktree of each target
+  one line: `{"kind":"message","from":"<id>","title":"<title>","text":"<text>"}`. The sender is the
+  active work of the folder. `children` are the works that have the sender as their direct parent and
+  have not ended. A worktree with several of them gets the line one time. An ended target, a missing parent, and no open child exit 1 with the reason.
+- W32.15 (spec) `kamaji message` prints one line for each target with no live session in its worktree.
+  The message waits there for the next session, also after a follow-up.
+- W32.16 (spec) Each work line has the field `guide` with the path of `references/works.md`, which
+  tells the agent what to do. A session with no watch reads no other watch file.

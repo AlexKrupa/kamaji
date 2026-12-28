@@ -225,11 +225,21 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 text: "works needs a folder in a git repo".to_string(),
             },
         },
+        Request::Message { to, text } => {
+            let change = |store: &Store, top: &Path| {
+                let text = store.send_message(top, &to, &text)?;
+                Ok(Response::Text { text })
+            };
+            change_works(&daemon, folder.as_deref(), change).await
+        }
         Request::After { work } => {
-            change_works(&daemon, folder.as_deref(), |store, top| store.tell_after(top, &work)).await
+            let change = |store: &Store, top: &Path| store.tell_after(top, &work).map(|()| Response::Ok { work: None });
+            change_works(&daemon, folder.as_deref(), change).await
         }
         Request::Done { result } => {
-            change_works(&daemon, folder.as_deref(), |store, top| store.finish_work(top, result)).await
+            let change =
+                |store: &Store, top: &Path| store.finish_work(top, result).map(|()| Response::Ok { work: None });
+            change_works(&daemon, folder.as_deref(), change).await
         }
         Request::Ticket { id, title } => {
             update_work(&daemon, folder.as_deref(), |store, state, branch| {
@@ -331,7 +341,7 @@ async fn update_work<T>(
 async fn change_works(
     daemon: &Arc<Daemon>,
     folder: Option<&Path>,
-    change: impl FnOnce(&Store, &Path) -> Result<(), String>,
+    change: impl FnOnce(&Store, &Path) -> Result<Response, String>,
 ) -> Response {
     let Some(top) = folder.and_then(|folder| block_in_place(|| canonical_top(folder))) else {
         return Response::Error {
@@ -341,10 +351,7 @@ async fn change_works(
     let memory = daemon.lock().await;
     let result = block_in_place(|| change(&memory.store, &top));
     daemon.changed.notify_waiters();
-    match result {
-        Ok(()) => Response::Ok { work: None },
-        Err(text) => Response::Error { text },
-    }
+    result.unwrap_or_else(|text| Response::Error { text })
 }
 
 /// The session ID is a file name of the daemon. A request that does not come from the client can
@@ -360,6 +367,7 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::Kind { .. }
         | Request::Work { .. }
         | Request::Works
+        | Request::Message { .. }
         | Request::After { .. }
         | Request::Done { .. }
         | Request::Ticket { .. }

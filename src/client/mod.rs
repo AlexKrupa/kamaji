@@ -11,6 +11,7 @@ use crate::core::eventlog::RouteAction;
 use crate::core::filter::kinds;
 use crate::core::role::Role;
 use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode};
+use crate::core::works::WorkLine;
 use crate::core::worktrees::PhaseSource;
 use crate::daemon::store::Store;
 use crate::forge::event::EventKind;
@@ -369,6 +370,13 @@ fn is_managed(client: &ClientDirs, dir: &Path) -> bool {
     repo_of(dir).is_some_and(|repo| Store::new(client.dirs.clone()).repos().contains(&repo))
 }
 
+#[derive(serde::Serialize)]
+struct GuidedLine<'a> {
+    #[serde(flatten)]
+    line: &'a WorkLine,
+    guide: &'a Path,
+}
+
 fn deliver(response: Response) -> i32 {
     match response {
         Response::Events {
@@ -390,9 +398,11 @@ fn deliver(response: Response) -> i32 {
             let events = events
                 .iter()
                 .map(|event| serde_json::to_string(event).expect("an event serializes"));
-            let lines = lines
-                .iter()
-                .map(|line| serde_json::to_string(line).expect("a line serializes"));
+            let guide = WorkLine::guide_file();
+            let lines = lines.iter().map(|line| {
+                let guided = GuidedLine { line, guide: &guide };
+                serde_json::to_string(&guided).expect("a line serializes")
+            });
             let all = started.chain(replaced).chain(events).chain(lines);
             let text: String = all.map(|line| line + "\n").collect();
             match std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes()) {
@@ -554,6 +564,13 @@ fn one_line(text: Option<String>) -> Option<String> {
 
 pub async fn works() -> i32 {
     print_answer(&Request::Works).await
+}
+
+pub async fn message(args: Vec<String>) -> i32 {
+    match values(args, "message <work id>|parent|children <text>") {
+        Ok([to, text]) => print_answer(&Request::Message { to, text }).await,
+        Err(text) => die(&text),
+    }
 }
 
 pub async fn after(args: Vec<String>) -> i32 {

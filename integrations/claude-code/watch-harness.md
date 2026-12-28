@@ -34,6 +34,8 @@ immediately, and the `Stop` hook at the end of the turn starts waiting for event
 
 - Events arrive as a system reminder from the `Stop` hook ("Stop hook feedback"), one JSON line per
   event. Do what `common.md` says for exit `0`. The watch continues, so do not start it again.
+- A line with a `guide` field is about another work, for example a message of its agent. It also comes
+  with no watch. Do what the file in `guide` says.
 - The band above the prompt shows the watch view, with the rows of the report and the artifacts of
   the work. Do not repeat the rows in the chat.
 - A `replaced` event: another session is now watching the key. Do not start the watch again.
