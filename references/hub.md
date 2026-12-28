@@ -1,142 +1,144 @@
 # Watch: hub
 
-The role file of `hub`: the hub role for the project of the repo. The watch finds to-do items, new
-PRs of other people, comments on PRs of other people, reactions on your comments in these PRs, and
-failed CI runs of the trunk. The hub has its own report. Thus the "PR events" part of `common.md`
-does not apply.
+The role file of `hub`: the hub role for the project of the repo. The watch finds to-do items, other
+people's new PRs, comments on their PRs, reactions to the user's comments there, and failed CI runs
+on the trunk. The hub has its own report, so the "PR events" part of `common.md` does not apply.
 
 ## Start
 
-No steps. `kamaji role hub --session <id>` of the `hub` skill starts the watch, with `--manual` in
-manual mode. Only the session of that command gets the hub watch.
+There is nothing to do. The `hub` skill starts the watch with `kamaji role hub --session <id>`, plus
+`--manual` in manual mode. Only the session that ran that command gets the hub watch.
 
 ## Events
 
-A PR can have a live watch with a review key, for example of a `theirs` agent or a bump agent. For
-that PR, the watch gives only the review request, the `opened` event, and the `labels` event. That
-agent reports the other events.
+A PR may already be watched with a review key, for example by a `theirs` agent or a bump agent. For
+such a PR, the hub watch reports only the review request, the `opened` event, and the `labels`
+event. The other agent reports the rest.
 
-The watch gives only the events that need the agent. The daemon handles the other events, and the
-watch view shows them: `pull-blocked`, `notice`, `comment`, `reaction`, and the items of own worktrees.
-The next report also has their rows.
+The watch only gives you events that need you. The daemon handles the others and shows them in the
+watch view: `pull-blocked`, `notice`, `comment`, `reaction`, and the items of the user's own
+worktrees. Their rows are also in the next report.
 
-A `trunk-failed` event is a failed CI run of the trunk. Its `number` and `title` are null. Its
-`previous` is the status of the earlier CI run of the trunk. All other events are PR events. The `actor`
+A `trunk-failed` event is a failed CI run on the trunk. Its `number` and `title` are null, and
+`previous` is the status of the previous trunk CI run. All other events are PR events. The `actor`
 of an `opened` event is the PR author.
 
-Each event has `row`: the id of its row. The user does not see it. An event that waits for the user
-is a pending item, for example a to-do item or a failed CI run. The watch keeps the pending items
-and removes them when the forge shows that their cause is gone.
+Each event has a `row`, the id of its row, which the user does not see. An event that is waiting for
+the user, for example a to-do item or a failed CI run, is a pending item. The watch keeps pending
+items until the forge shows that they are resolved.
 
 For each result with exit `0`, do these steps:
 
-1. For each event whose `ask` has `failed`, do "Failed agent start". For each other `trunk-failed`
-   event, do "Auto-debug". For each other event with `ask`, do "Ask of a custom route". Start no
-   agent for an `opened` or `todo` event with no `ask`. The daemon starts the review and bump agents
-   (see "Review and bump agents"). Such an event comes if the daemon cannot read the PR author. A
-   new hub session also gets the pending items of the hub. Each action gives a cell: the Proposal or
-   result text of a row.
-2. Run the command "Report" of the forge file with the JSON of your actions. It prints nothing on
-   success. The watch view shows the rows. Then write one short line in the chat, or nothing. If a
-   row needs a decision or a conversation, add it to Needs you, and write to the user. The JSON
+1. For each event whose `ask` has `failed`, follow "Failed agent start". For any other
+   `trunk-failed` event, follow "Auto-debug". For any other event with `ask`, follow "Ask of a
+   custom route". Do not start an agent for an `opened` or `todo` event without an `ask`, because
+   the daemon starts the review and bump agents (see "Review and bump agents"). You get such an
+   event if the daemon cannot read the PR author. A new hub session also gets the hub's pending
+   items. Each action produces a cell, which is the Proposal or result text of a row.
+2. Run the forge file's "Report" command with a JSON description of your actions. It prints nothing
+   on success. The rows appear in the watch view. Then write one short line in the chat, or nothing.
+   If a row needs a decision or a conversation, add it to Needs you, and write to the user. The JSON
    fields:
    - `cells`: the text for each row, for example `{"2": "Review agent started"}`.
-   - `agent`: the rows of the events that an agent handles now. A pending item in it goes away.
-   - `dismiss`: the rows that need nothing more.
-   - `add`: a row with no event, as
+   - `agent`: the rows of the events that an agent is now handling. Pending items listed here are
+     removed.
+   - `dismiss`: the rows that need no further action.
+   - `add`: a row without an event, as
      `{"section": "agent", "number": <number or null>, "what": "<text>", "result": "<text>"}`. The
-     section `needs` opens an item that waits for the user.
+     section `needs` creates an item that waits for the user.
 
-The watch continues: do not start it again.
+The watch continues, so do not start it again.
 
-A result of an action that comes after the report, for example of a background task, is an `add` row
-of the section `agent`. Run the report command with it.
+If the result of an action arrives after the report, for example from a background task, report it
+with an `add` row in the `agent` section.
 
 ## Items of own worktrees
 
-The daemon checks the PRs of each own worktree, also when no agent runs in the worktree, and the
-open PRs of the user that have no worktree. If no agent waits for an event of these PRs, its pending
-item comes to the hub. The view shows it as one row, for example `!12: @anna commented`. The user
+The daemon checks the PRs of each of the user's worktrees, even if no agent is running there, and
+the user's open PRs that have no worktree. If no agent is waiting for events from a PR, its pending
+items go to the hub. The view shows each as one row, for example `!12: @anna commented`. The user
 starts work on it with `/work`.
 
 ## Review and bump agents
 
-The daemon starts the review and bump agents, and the view shows the result. A bump agent starts for
-each new PR or to-do item of a bot: a PR author whose username has `renovate` or `dependabot`. A
-review agent starts for each review request of a person, unless a file matches `pr_file` of a phase
-in `workflow.theirs` of the config. A PR that a custom `author` or `branch` route takes gets neither
-agent. The review agent starts at the next check after the review request. A draft PR waits until it
-is ready. Each agent works in its own herdr workspace. After a bump agent starts, the view shows
-`The bump agent of <old branch> is stale` for each older bump agent of the same dependency. Its
-workspace stays, because it can contain changes. The `opened` event of a PR of a person goes away
-with no row. If the start fails, the event comes to you with `ask` (see "Failed agent start"), and
-the row stays a pending item.
+The daemon starts the review and bump agents, and the view shows the result. It starts a bump agent
+for each new PR or to-do item from a bot, meaning a PR author whose username contains `renovate` or
+`dependabot`. It starts a review agent for each review request from a person, unless there is
+already a file that matches the `pr_file` of a phase in the config's `workflow.theirs`. If a custom
+`author` or `branch` route handles the PR, it starts neither. The review agent starts at the next
+check after the review request. For a draft PR, it waits until the PR is ready. Each agent works in
+its own herdr workspace. After a bump agent starts, the view shows
+`The bump agent of <old branch> is stale` for each older bump agent of the same dependency. The
+older workspace is kept, because it may contain changes. An `opened` event for a person's PR is
+dropped without a row. If an agent fails to start, you get the event with an `ask` (see "Failed
+agent start"), and the row stays a pending item.
 
 ## Failed agent start
 
-An event whose `ask` has `failed` is a failed agent start of the daemon, of any route. `failed` is
-the stderr text of the start, and `route` is the route. The row stays a pending item in Needs you
-until you answer the ask, and `failed` is its cell. Run the command "Answer an ask" of the forge
-file, in the repo, as in "Answer the ask":
+An event whose `ask` has `failed` means that the daemon could not start an agent. This can happen
+for any route. `failed` is the stderr text, and `route` is the route. The row stays a pending item
+in Needs you, with `failed` as its cell, until you answer the ask. Run the forge file's "Answer an
+ask" command in the repo, as described in "Answer the ask":
 
-- `failed` has `diverged`, and the event has a `number`: do "Stale branch".
-- Else, write the error to the user. The user fixes the cause. If the user asks for the start,
-  answer with `--action start`. If the user starts the work in another way, or does not want it,
+- If `failed` contains `diverged` and the event has a `number`, follow "Stale branch".
+- Otherwise, tell the user about the error so that they can fix the cause. If they ask you to start
+  the agent, answer with `--action start`. If they start the work some other way, or do not want it,
   answer with `--action skip`.
 
-After `start` with exit `0`, use the printed cell and put the row in `agent`. After exit `1`, the
-stderr text is the cell, and the ask stays.
+If `start` exits `0`, use the printed cell and put the row in `agent`. If it exits `1`, use the
+stderr text as the cell. The ask stays open.
 
 ### Stale branch
 
 The local branch `<branch>` (the `branch` of the event) and `origin/<branch>` diverged. A bot can
-use the branch name of an older PR again, and the local branch can be from that older PR.
+reuse the branch name of an older PR, and the local branch may be from that older PR.
 
-1. Run `git fetch origin <default>` in the repo. `<default>` is the trunk.
-2. Get the author email of each commit of the old branch that is not on the trunk:
+1. Run `git fetch origin <default>` in the repo. `<default>` is the trunk. 2. Get the author email
+   of each commit on the old branch that is not on the trunk:
    `git log --format=%ae origin/<default>..<branch>`. Get the user's email: `git config user.email`.
-3. Find the worktree of the branch: the `worktree` line before `branch refs/heads/<branch>` in
+2. Find the worktree of the branch: the `worktree` line before `branch refs/heads/<branch>` in
    `git worktree list --porcelain`. If it exists, `git -C <worktree> status --porcelain` shows its
    local changes.
-4. If no commit has the user's email, and the branch has no worktree or a worktree with no local
+3. If no commit has the user's email, and the branch has no worktree or a worktree with no local
    changes, the branch is stale:
    1. Keep the old commits: `git branch <branch>-stale-<YYYY-MM-DD> <branch>`, with today's date.
-   2. Answer with `--action start --reset-local`. The start moves `<branch>` and its worktree to
+   2. Answer with `--action start --reset-local`. This moves `<branch>` and its worktree to
       `origin/<branch>`.
    3. Add `, old commits in <branch>-stale-<YYYY-MM-DD>` to the cell.
-5. Else, ask the user, and tell what you found: the user's commits, or the local changes. Then
-   answer as the user decides.
+4. Otherwise, tell the user what you found (their commits, or the local changes) and ask what to do.
+   Then answer the ask accordingly.
 
 ## Manual mode
 
-In manual mode, the daemon starts no agent and retries no job.
+In manual mode, the daemon does not start agents or retry jobs.
 
-- A review request is a pending row with the cell `Review requested`, also for a bot PR. The user
+- A review request, even for a bot PR, is a pending row with the cell `Review requested`. The user
   starts the review with `/work <PR URL>`.
-- A bump PR with no review request gives no row.
-- The hub agent gets no `trunk-failed` event. Thus "Auto-debug" does not apply.
+- A bump PR without a review request has no row.
+- The hub agent does not get `trunk-failed` events, so "Auto-debug" does not apply.
 
 ## Auto-debug
 
-The daemon retries each failed job of a trunk CI run with a runner failure, 2 times at most, and the
-view shows the results. The `failure_class` of such a job is `runner`. A `trunk-failed` event has
-only the other jobs, in `jobs` and `failed`. A retried job that fails for another reason comes as a
-new `trunk-failed` event with only that job. The event has `ask`. The daemon starts the debug agent
-in its own herdr workspace when you answer with `kamaji route`. If `branch.format` of the config has
-`{ticket-id}`, but the config has no placeholder id (`ticket.placeholder`), the daemon gives the row
-the cell `No placeholder id in the kamaji config, no debug agent`, and the watch gives no event. Do
-these steps for each `trunk-failed` event. The CI id is `ci`. The row is the row of the event. Do
-not put it in `agent` before the answer, because the answer needs the pending item of the row. Each
-result below is its cell, or an `agent` row with `number` null if it comes after the report.
+When a job in a trunk CI run fails because of the runner (`failure_class` is `runner`), the daemon
+retries it at most 2 times and shows the results in the view. A `trunk-failed` event lists only the
+other jobs, in `jobs` and `failed`. If a retried job fails for another reason, you get a new
+`trunk-failed` event with only that job. The event has an `ask`. When you answer it with
+`kamaji route`, the daemon starts the debug agent in its own herdr workspace. If `branch.format` of
+the config has `{ticket-id}`, but the config has no placeholder id (`ticket.placeholder`), the
+daemon sets the row's cell to `No placeholder id in the kamaji config, no debug agent`, and you do
+not get an event. Do these steps for each `trunk-failed` event. The CI id is in `ci`. Do not put the
+event's row in `agent` before you have answered the ask, because answering needs the pending item.
+Use each result below as the row's cell, or as an `agent` row with `number` null if the report has
+already been sent.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
 open workspaces of the route: the slug in `branch.format` is `route-<name>-mr-*` or
-`route-<name>-ci-*`, or `debug-*` for `debug`). If the branch list failed, it has `error` in its
-place. Then treat the incident as new.
+`route-<name>-ci-*`, or `debug-*` for `debug`). If listing the branches failed, there is an `error`
+instead of `workspaces`. In that case, treat the incident as new.
 
-1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the host
-   command for the logs of the failed jobs, with its absolute path. `<jobs>` is the `jobs` list of
-   the event.
+1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the forge
+   file's command for the logs of the failed jobs, with its absolute path. `<jobs>` is the event's
+   `jobs` list.
 
    ```text
    Run `<logs command> <CI id>` in <main worktree>. Look only at the jobs <jobs>.
@@ -145,40 +147,40 @@ place. Then treat the incident as new.
    Join the error lines (3 at most) with " | ". Read only: retry no job and change no file.
    ```
 
-   Do not wait for the result. When it comes, do step 2.
+   Do not wait for the result. Do step 2 when it arrives.
 
-2. One debug workspace covers all jobs of one incident. `workspaces` of `ask` has the branches of
-   the open debug workspaces.
-   - No debug workspace is open: this is a new incident. Answer with "Answer the ask".
-   - A debug workspace is open, and the slug of its branch ends with `-ci-<CI id>` (for a commit SHA,
-     its first 8 characters), or `previous` of the event is not `passed`: this is the same incident.
-     Answer with `--action skip`. The result is `A debug agent has this incident`. The user tells
-     that agent about the new jobs.
-   - A debug workspace is open, and `previous` is `passed`: this is a new incident. Answer with
-     "Answer the ask". The result is also `The debug agent of <old branch> is stale`. Do not close
-     the old workspace, because it can contain changes.
+2. One debug workspace covers all jobs of an incident. `workspaces` in the `ask` lists the branches
+   of the open debug workspaces.
+   - No debug workspace is open: this is a new incident. Follow "Answer the ask".
+   - A debug workspace is open, and the slug of its branch ends with `-ci-<CI id>` (for a commit
+     SHA, its first 8 characters), or `previous` of the event is not `passed`: this is the same
+     incident. Answer with `--action skip`. The result is `A debug agent has this incident`. It is
+     up to the user to tell that agent about the new jobs.
+   - A debug workspace is open, and `previous` is `passed`: this is a new incident. Follow "Answer
+     the ask". Add `The debug agent of <old branch> is stale` to the result. Do not close the old
+     workspace, because it may contain changes.
 
 ### Ask of a custom route
 
-An event with `ask` of another route (a custom route) has no triage. A match while no hub session
-ran also comes as an ask, with the `text` `No hub session ran when route <name> matched. Start it?`
-if the route has no `ask`. Follow the `text` of the ask with its `workspaces`, then answer with
-"Answer the ask". A `--note` fills `{note}` in the `args` or `prompt` of the route. A custom route
-also asks if one of its workspaces is open, or if `error` is set (then `workspaces` is empty).
+An event with an `ask` from another route (a custom route) does not need triage. If a route matched
+while no hub session was running, you also get an ask. If the route itself has no `ask`, the `text`
+is `No hub session ran when route <name> matched. Start it?`. Do what the ask's `text` says, taking
+its `workspaces` into account, then follow "Answer the ask". A `--note` fills `{note}` in the `args`
+or `prompt` of the route. A custom route also asks if one of its workspaces is already open, or if
+`error` is set, in which case `workspaces` is empty.
 
 ### Answer the ask
 
-Run the command "Answer an ask" of the forge file, in the repo:
+Run the forge file's "Answer an ask" command in the repo:
 
-- A new incident: `kamaji route --row <row> --action start --note "<triage lines>"`. The note is the
-  triage lines of all jobs. The daemon starts the debug agent and gives it the note. Exit `0`: the
-  command prints the cell, for example `Route debug: agent started`. Use it as the cell. An error:
-  exit `1`, and the cell is the stderr text, word for word. The ask stays, and you can answer it
-  again.
-- The same incident: `kamaji route --row <row> --action skip`. It prints nothing. The cell is
+- A new incident: `kamaji route --row <row> --action start --note "<triage lines>"`. The note
+  contains the triage lines of all jobs. The daemon starts the debug agent and passes it the note.
+  On exit `0`, the command prints the cell to use, for example `Route debug: agent started`. On exit
+  `1`, use the stderr text as the cell, verbatim. The ask stays open, and you can answer it again.
+- The same incident: `kamaji route --row <row> --action skip`. It prints nothing. Set the cell to
   `A debug agent has this incident`.
 
 If `branch.format` has `{ticket-id}` and the config loses the placeholder id before the answer, the
-daemon starts no agent. The command exits `1` and prints
-`No placeholder id in the kamaji config, no debug agent` on stderr, with no `start-failed` line.
-That text is the cell. The ask stays.
+daemon does not start an agent. The command exits `1` and prints
+`No placeholder id in the kamaji config, no debug agent` on stderr, without a `start-failed` line.
+Use that text as the cell. The ask stays open.

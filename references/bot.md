@@ -1,17 +1,17 @@
 # Watch: bot
 
 The role file of the `bot` role: one PR of a bot, for example a dependency bump. You write the fixes
-and the verdict. To check the PR and to fix a failure, follow the skill that started the session,
+and the verdict. Check the PR and fix failures as described in the skill that started the session,
 for example `bump`.
 
 ## Start
 
-No steps. The daemon starts the watch when the work has an open PR. The watch has the review key of
-the PR and the role `bot` of the worktree.
+There is nothing to do. The daemon starts the watch when the work has an open PR. The watch uses the
+PR's review key and the worktree's `bot` role.
 
 ## Events
 
-Handle a `pushed` event first. Then the other events read the new code.
+Handle a `pushed` event first, so that you handle the other events against the new code.
 
 | `kind`       | Action                                      | Report section     |
 | ------------ | ------------------------------------------- | ------------------ |
@@ -25,45 +25,46 @@ Handle a `pushed` event first. Then the other events read the new code.
 | `assigned`   | Push the held fix commits, then `author.md` | Agent or Needs you |
 | `unassigned` | No action: the role stays `bot`             | Info               |
 
-Do not wait for CI during the watch. The next `ci` event gives the result.
+Do not wait for CI during the watch. The result arrives with the next `ci` event.
 
 If the verdict changes, put the new verdict under Info. If it is `needs you`, put it under Needs
 you.
 
 ## Pushes
 
-If `new_head` is a commit that you pushed, do nothing more.
+If you pushed `new_head` yourself, there is nothing to do.
 
 1. Run `git fetch <remote> <branch>`.
-2. Find your fix commits that are not in the new head: their subjects are not in
+2. Find your fix commits that are missing from the new head, meaning that their subjects are not in
    `git log --format=%s <new_base>..<new_head>`. Put each lost fix commit under Needs you, with its
-   subject and its URL from the command "URL of a commit" of the forge file. Do not push it again.
-3. If the working tree is clean, run `git reset --keep <remote>/<branch>`. Else, put "local branch
-   behind the PR, working tree not clean" under Needs you.
-4. Check the PR again: follow the session's skill for a bot push.
+   subject and its URL (use the forge file's "URL of a commit" command). Do not push it again.
+3. If the working tree is clean, run `git reset --keep <remote>/<branch>`. Otherwise, put "local
+   branch behind the PR, working tree not clean" under Needs you.
+4. Check the PR again, following what the session's skill says about a bot push.
 
 ## CI failures
 
-Repeat the test and fix steps of the session's skill for the new CI run, with no push. For when to
-push, see "Push":
+Repeat the test and fix steps of the session's skill for the new CI run, but do not push yet. See
+"Push" for when to push.
 
-- A job failed for a cause that the PR did not make: retry it once with the command "Retry a job" of
-  the forge file. If it fails again, put it under Needs you.
-- A failure that the PR caused: commit the fix, and follow "Push" to push it. Report it under Agent.
+- If a job failed for a reason unrelated to the PR, retry it once with the forge file's "Retry a
+  job" command. If it fails again, put it under Needs you.
+- If the PR caused the failure, commit the fix, and push it as described in "Push". Report it under
+  Agent.
 
 ## Missing CI
 
-- The `detail` shows that a CI run waits for approval: put the event under Needs you with its `url`.
-  Never approve a CI run: the approval runs code of another person.
-- Else run the command "Start the CI of a PR" of the forge file. If the forge has none, put the event
-  under Needs you with the URL of the PR.
+- If the `detail` shows that a CI run is waiting for approval, put the event under Needs you with
+  its `url`. Never approve a CI run, because that would run someone else's code.
+- Otherwise, run the forge file's "Start the CI of a PR" command. If there is none, put the event
+  under Needs you with the PR URL.
 
 ## Push
 
-Push only after the user says yes in the conversation. Else put the local fix commits under Needs
-you, with their subjects. A job retry and the start of the CI of a PR need no yes.
+Push only after the user agrees in the conversation. Until then, put the local fix commits under
+Needs you, with their subjects. You can retry a job or start the CI of a PR without asking.
 
-On `assigned`, push the held fix commits with no yes: the user is now an assignee.
+On `assigned`, push the held fix commits without asking, because the user is now an assignee.
 
 ## Comments
 

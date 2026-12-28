@@ -30,20 +30,20 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                         |
 
 - `<id>` is the session ID. To get it, see the harness file.
-- The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
-  `kamaji watch` again" error (see `common.md`). The daemon starts and ends the watches.
-- The daemon deletes the state of an earlier `theirs` watch of the MR at the first start, as
-  `--reset` does. A watch command of the user has no `--reset`.
-- The `mine` watch gets the events of all MRs of the worktree. With one `--pr <number>` for each MR,
-  it gets only the events of these MRs.
+- Use the watch and unwatch commands only when the user says "watch" or "stop watch", or on the "Run
+  `kamaji watch` again" error (see `common.md`). Otherwise, the daemon starts and ends the watches.
+- When a `theirs` watch starts for the first time, the daemon deletes the state of any earlier watch
+  of that MR, like `--reset` does. Do not use `--reset` for a watch command that the user asked for.
+- The `mine` watch gets events for all MRs of the worktree. To limit it to certain MRs, add
+  `--pr <number>` for each.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The
   command prints nothing on success. `--print` prints the Markdown report, for debugging.
 - A CI run is a pipeline, and its CI id is the pipeline id.
 - The id of an MR is `!<iid>`. `<number>` of the kamaji flags is the `iid` of the MR.
-- If the stderr text of a command names a token permission, tell the user to add that permission to
-  the fine-grained token of `glab`.
-- `--events` is optional. With no flag, the watch gets all kinds of its role. The flag can only
-  remove kinds: a kind outside the list of the role exits `1`, and the stderr text has the list.
-  `merged` and `closed` always come, because they end the watch. They wake you only if the role file
-  has them.
-- The events are in the doc comment of `../src/forge/mod.rs`.
+- If a command reports a missing token permission on stderr, tell the user to add it to the
+  fine-grained token used by `glab`.
+- `--events` is optional. Without it, the watch gets all kinds for its role. The flag can only
+  narrow this down: if you pass a kind that the role does not have, the command exits `1` and prints
+  the list on stderr. You always get `merged` and `closed`, because they end the watch, but they
+  wake you only if they are in the role file.
+- The events are described in the doc comment in `../src/forge/mod.rs`.

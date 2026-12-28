@@ -1,11 +1,10 @@
 ---
 name: kamaji
 description: >-
-  Gives the first commands and the doc map for kamaji, the daemon that watches git and the forge and
+  Lists the basic commands and the docs for kamaji, the daemon that watches git and the forge and
   wakes agent sessions. Use it whenever the user asks about kamaji itself: a missed or late wake-up,
   a watch that stopped or did not start, the daemon state or a restart, the event log, the band or
-  the sidebar, or a config value. Also use it for a "kamaji error:" text. The hub and work flows do
-  not need it: they get the kamaji context from their own skills.
+  the sidebar, or a config value. Also use it for a "kamaji error:" text. The hub and work flows do not need it, because their own skills cover kamaji.
 ---
 
 # kamaji
@@ -18,12 +17,12 @@ description: >-
 - `kamaji root`: the kamaji folder
 - `kamaji status`: the daemon, the last forge round of each repo, and the watches
 - `kamaji watches --session <id>`: the watches of one session
-- `kamaji debug state`: all state as JSON, also the parts in memory only
+- `kamaji debug state`: all state as JSON, including what is only in memory
 - `kamaji config get <key>`: one value of the merged config of the current repo
 
 ## Where to read
 
-Read only the file for the question.
+Read only the file that answers the question.
 
 | File                                 | Answers                                                                    |
 | ------------------------------------ | -------------------------------------------------------------------------- |
@@ -35,8 +34,8 @@ Read only the file for the question.
 | `integrations/herdr/README.md`       | The sidebar and the notifications of herdr                                 |
 | `integrations/rex/README.md`         | The notifications of Rex                                                   |
 
-For the terms, see `GLOSSARY.md`. The watch rules are in `references/common.md` and the role files
-in `references/`. During a watch, the `watch-started` event gives them.
+Terms are defined in `GLOSSARY.md`. The watch rules are in `references/common.md` and in the role
+files in `references/`. During a watch, the `watch-started` event points to them.
 
 To change the kamaji source, read `docs/development.md` and `REQUIREMENTS.md` first. Then run
 `build.sh`.

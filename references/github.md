@@ -30,52 +30,53 @@ of the daemon, on PATH. Paths that start with `../` are relative to the folder o
 | Retry a job and wait for the new job  | `kamaji job retry <job id>`                                                                |
 
 - `<id>` is the session ID. To get it, see the harness file.
-- The watch and unwatch commands are for the user's "watch" and "stop watch", and for the "Run
-  `kamaji watch` again" error (see `common.md`). The daemon starts and ends the watches.
-- The daemon deletes the state of an earlier `theirs` watch of the PR at the first start, as
-  `--reset` does. A watch command of the user has no `--reset`.
-- The `mine` watch gets the events of all PRs of the worktree. With one `--pr <number>` for each PR,
-  it gets only the events of these PRs.
+- Use the watch and unwatch commands only when the user says "watch" or "stop watch", or on the "Run
+  `kamaji watch` again" error (see `common.md`). Otherwise, the daemon starts and ends the watches.
+- When a `theirs` watch starts for the first time, the daemon deletes the state of any earlier watch
+  of that PR, like `--reset` does. Do not use `--reset` for a watch command that the user asked for.
+- The `mine` watch gets events for all PRs of the worktree. To limit it to certain PRs, add
+  `--pr <number>` for each.
 - Report: the JSON goes in single quotes. Replace each `'` in the JSON text with a space. The
   command prints nothing on success. `--print` prints the Markdown report, for debugging.
 - The id of a PR is `#<number>`.
-- `--events` is optional. With no flag, the watch gets all kinds of its role. The flag can only
-  remove kinds: a kind outside the list of the role exits `1`, and the stderr text has the list.
-  `merged` and `closed` always come, because they end the watch. They wake you only if the role file
-  has them.
-- The events are in the doc comment of `../src/forge/mod.rs`.
+- `--events` is optional. Without it, the watch gets all kinds for its role. The flag can only
+  narrow this down: if you pass a kind that the role does not have, the command exits `1` and prints
+  the list on stderr. You always get `merged` and `closed`, because they end the watch, but they
+  wake you only if they are in the role file.
+- The events are described in the doc comment in `../src/forge/mod.rs`.
 
 ## CI
 
-A commit has more than one CI run: one for each workflow, plus the checks of other apps and the
-commit statuses. An event has their combined result, and its CI id is the full commit SHA.
+A commit can have several CI runs: one for each workflow, plus checks from other apps and commit
+statuses. An event contains the combined result, and its CI id is the full commit SHA.
 
 - `failed-logs` prints the logs of the failed steps. For a check of another app, it prints the URL.
-- `failed` of a `ci` event has only the jobs of GitHub Actions. A check of another app has no retry.
-- GitHub refuses a retry while the CI run of the job is active. `kamaji job retry` waits for the end
-  of the run. `gh run rerun` fails.
-- A retry gives each job of the CI run a new id. `kamaji job retry` also accepts an old id.
-- A scheduled or manual run on the trunk gives its own `trunk-failed` event. Its CI id is the run
+- `failed` in a `ci` event lists only GitHub Actions jobs. Checks from other apps cannot be retried.
+- GitHub refuses to retry a job while its CI run is still active. `kamaji job retry` waits for the
+  run to end, while `gh run rerun` fails.
+- After a retry, every job in the CI run has a new id. `kamaji job retry` also accepts the old ones.
+- A scheduled or manual run on the trunk has its own `trunk-failed` event, with the run id as its CI
   id.
 
 ## To-dos
 
-GitHub has no list of to-dos, so kamaji makes them from the open PRs of other people. A to-do ends
-with the PR, or earlier:
+GitHub has no to-do list, so kamaji derives to-dos from other people's open PRs. A to-do ends when
+the PR does, or earlier:
 
 | `detail` of the `todo` event | Ends when                                                                         |
 | ---------------------------- | --------------------------------------------------------------------------------- |
-| `review_requested`           | The request, also of a team of the user, is gone, for example after a review      |
+| `review_requested`           | The request to the user or their team is gone, for example after a review         |
 | `assigned`                   | The user comments, reviews, or reacts later, or is not an assignee any more       |
 | `mentioned`                  | The user comments, reviews, or reacts later, or the mention is older than 14 days |
 
 ## Missing CI
 
-No call starts the CI of a PR. Do not close and reopen the PR, and do not push an empty commit.
+There is no API call that starts the CI of a PR. Do not close and reopen the PR or push an empty
+commit to trigger it.
 
-A CI run can wait for approval: the `detail` of the `no-ci` event shows it, and its `url` is the CI
-run. Never approve a run, because the approval runs code of another person. Put the event under
-Needs you with the URL.
+A CI run may be waiting for approval. In that case, the `detail` of the `no-ci` event says so, and
+its `url` points to the run. Never approve a run, because that would run someone else's code. Put
+the event under Needs you with the URL.
 
 ## Access
 
