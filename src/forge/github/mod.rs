@@ -19,8 +19,7 @@ pub use self::summary::Summary;
 use super::event::Event;
 use super::kind::{ForgeKind, project_of_repo};
 use super::{
-    CheckArgs, CheckFuture, EndedFuture, Forge, ForgeError, JobFuture, LookupFuture, PrCache, RetryFuture, SummaryArgs,
-    SummaryFuture, check_place, uri_encode,
+    CheckArgs, Forge, ForgeError, ForgeFuture, JobStatus, PrCache, Retry, SummaryArgs, check_place, uri_encode,
 };
 use crate::core::role::Role;
 use crate::gh::{ApiError, Gh, Throttle};
@@ -205,27 +204,27 @@ impl Forge for Github {
         self.gh.throttle(now_seconds())
     }
 
-    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> ForgeFuture<'_, Vec<Event>> {
         Box::pin(async move { self.run_check(args, cache).await.map_err(ForgeError::into_stderr_line) })
     }
 
-    fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_> {
+    fn lookup(&self, repo: PathBuf, branch: String) -> ForgeFuture<'_, Option<u64>> {
         Box::pin(async move { lookup_pr(&self.gh, &repo, &branch).await })
     }
 
-    fn retry_job(&self, repo: PathBuf, job_id: u64) -> RetryFuture<'_> {
+    fn retry_job(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, Retry> {
         Box::pin(async move { jobs::retry(&self.gh, &Project::of_repo(&repo)?, job_id).await })
     }
 
-    fn run_ended(&self, repo: PathBuf, job_id: u64) -> EndedFuture<'_> {
+    fn run_ended(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, bool> {
         Box::pin(async move { jobs::run_ended(&self.gh, &Project::of_repo(&repo)?, job_id).await })
     }
 
-    fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
+    fn job(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, JobStatus> {
         Box::pin(async move { jobs::job_status(&self.gh, &Project::of_repo(&repo)?, job_id).await })
     }
 
-    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
+    fn summary(&self, args: SummaryArgs) -> ForgeFuture<'_, super::Summary> {
         Box::pin(async move {
             let project = Project::of_repo(&args.repo)?;
             let summary = summary::fetch_summary(&self.gh, &project, &args.prs, args.hub).await?;

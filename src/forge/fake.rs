@@ -29,10 +29,7 @@ use std::sync::Arc;
 
 use super::event::Event;
 use super::kind::ForgeKind;
-use super::{
-    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobStatus, LookupFuture, PrCache, Retry, RetryFuture,
-    Summary, SummaryArgs, SummaryFuture,
-};
+use super::{CheckArgs, Forge, ForgeError, ForgeFuture, JobStatus, PrCache, Retry, Summary, SummaryArgs};
 use crate::key::watch_key;
 
 pub struct FakeForge {
@@ -147,7 +144,7 @@ impl Forge for FakeForge {
         ForgeKind::Gitlab
     }
 
-    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> ForgeFuture<'_, Vec<Event>> {
         Box::pin(async move {
             cache.summary()?;
             if let Some(text) = take_first_line(&self.dir.join("notice")) {
@@ -158,7 +155,7 @@ impl Forge for FakeForge {
     }
 
     /// The file `lookup-<branch>` gives the PR number. The call adds `lookup <branch>` to `args`.
-    fn lookup(&self, _repo: PathBuf, branch: String) -> LookupFuture<'_> {
+    fn lookup(&self, _repo: PathBuf, branch: String) -> ForgeFuture<'_, Option<u64>> {
         Box::pin(async move {
             self.log(&format!("lookup {branch}"));
             let file = self.dir.join(format!("lookup-{}", branch.replace('/', "%2F")));
@@ -167,18 +164,18 @@ impl Forge for FakeForge {
         })
     }
 
-    fn retry_job(&self, _repo: PathBuf, job_id: u64) -> RetryFuture<'_> {
+    fn retry_job(&self, _repo: PathBuf, job_id: u64) -> ForgeFuture<'_, Retry> {
         Box::pin(async move {
             self.log(&format!("retry {job_id}"));
             self.job_of(&format!("retry-{job_id}.json")).map(Retry::Started)
         })
     }
 
-    fn job(&self, _repo: PathBuf, job_id: u64) -> JobFuture<'_> {
+    fn job(&self, _repo: PathBuf, job_id: u64) -> ForgeFuture<'_, JobStatus> {
         Box::pin(async move { self.job_of(&format!("job-{job_id}.json")) })
     }
 
-    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
+    fn summary(&self, args: SummaryArgs) -> ForgeFuture<'_, Summary> {
         Box::pin(async move {
             let line = std::iter::once("summary".to_string())
                 .chain(args.prs.iter().map(u64::to_string))

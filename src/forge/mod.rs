@@ -298,11 +298,7 @@ fn prune_details(dir: &Path, prefix: &str, keep: &[u64]) {
     }
 }
 
-pub type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Vec<Event>, ForgeError>> + Send + 'a>>;
-
-pub type LookupFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Option<u64>, ForgeError>> + Send + 'a>>;
-
-pub type SummaryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Summary, ForgeError>> + Send + 'a>>;
+pub type ForgeFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T, ForgeError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Retry {
@@ -310,12 +306,6 @@ pub enum Retry {
     /// The forge refuses a retry until the CI run of the job ends.
     Busy,
 }
-
-pub type RetryFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Retry, ForgeError>> + Send + 'a>>;
-
-pub type EndedFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<bool, ForgeError>> + Send + 'a>>;
-
-pub type JobFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<JobStatus, ForgeError>> + Send + 'a>>;
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct JobStatus {
@@ -362,20 +352,20 @@ pub trait Forge: Send + Sync {
     }
 
     /// The text of an error is a line for stderr.
-    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_>;
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> ForgeFuture<'_, Vec<Event>>;
 
-    fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_>;
+    fn lookup(&self, repo: PathBuf, branch: String) -> ForgeFuture<'_, Option<u64>>;
 
-    fn retry_job(&self, repo: PathBuf, job_id: u64) -> RetryFuture<'_>;
+    fn retry_job(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, Retry>;
 
     /// The CI run of the job ended, so `retry_job` can start it. Only for a forge that gives `Busy`.
-    fn run_ended(&self, _repo: PathBuf, _job_id: u64) -> EndedFuture<'_> {
+    fn run_ended(&self, _repo: PathBuf, _job_id: u64) -> ForgeFuture<'_, bool> {
         Box::pin(async { Ok(true) })
     }
 
-    fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_>;
+    fn job(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, JobStatus>;
 
-    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_>;
+    fn summary(&self, args: SummaryArgs) -> ForgeFuture<'_, Summary>;
 }
 
 pub struct Forges {

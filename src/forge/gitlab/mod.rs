@@ -16,8 +16,8 @@ use super::ci::{CiStatus, FailureClass};
 use super::event::{Event, FailedJob};
 use super::kind::ForgeKind;
 use super::{
-    CheckArgs, CheckFuture, Forge, ForgeError, JobFuture, JobState, JobStatus, LookupFuture, PrCache, Retry,
-    RetryFuture, SummaryArgs, SummaryFuture, check_place, on_path, project_of_url, remote_url, uri_encode,
+    CheckArgs, Forge, ForgeError, ForgeFuture, JobState, JobStatus, PrCache, Retry, SummaryArgs, check_place, on_path,
+    project_of_url, remote_url, uri_encode,
 };
 use crate::glab;
 use crate::interval::is_network_error;
@@ -128,7 +128,7 @@ impl Forge for Gitlab {
         ForgeKind::Gitlab
     }
 
-    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> CheckFuture<'_> {
+    fn check(&self, args: CheckArgs, cache: Arc<PrCache>) -> ForgeFuture<'_, Vec<Event>> {
         Box::pin(async move {
             let result = match preflight(args, &self.dirs, cache).await {
                 Ok(ctx) => run_check(&ctx).await,
@@ -138,22 +138,22 @@ impl Forge for Gitlab {
         })
     }
 
-    fn lookup(&self, repo: PathBuf, branch: String) -> LookupFuture<'_> {
+    fn lookup(&self, repo: PathBuf, branch: String) -> ForgeFuture<'_, Option<u64>> {
         Box::pin(async move { lookup::lookup_pr(&repo, &branch).await })
     }
 
-    fn retry_job(&self, repo: PathBuf, job_id: u64) -> RetryFuture<'_> {
+    fn retry_job(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, Retry> {
         Box::pin(async move {
             let new = gitlab_job(repo, job_id, "/retry", &["--method", "POST"]).await?;
             Ok(Retry::Started(new))
         })
     }
 
-    fn job(&self, repo: PathBuf, job_id: u64) -> JobFuture<'_> {
+    fn job(&self, repo: PathBuf, job_id: u64) -> ForgeFuture<'_, JobStatus> {
         Box::pin(gitlab_job(repo, job_id, "", &[]))
     }
 
-    fn summary(&self, args: SummaryArgs) -> SummaryFuture<'_> {
+    fn summary(&self, args: SummaryArgs) -> ForgeFuture<'_, super::Summary> {
         Box::pin(async move { repo_summary(args).await.map(super::Summary::Gitlab) })
     }
 }
