@@ -184,7 +184,10 @@ while (($#)); do
 done
 
 [[ -z $role || $role == mine || $role == theirs || $role == bot ]] || die "--role needs mine, theirs, or bot"
-if [[ -n $existing ]]; then
+if [[ -n $existing ]]; then mode=existing
+elif [[ -n $split ]]; then mode=new
+else mode=$(mode_of); fi
+if [[ $mode == existing ]]; then
   [[ -z $base$split ]] \
     || die "usage: work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]\
  [--harness HARNESS] [--skill SKILL ARGS] [--role ROLE] [-- <agent flags>...]"
@@ -204,7 +207,7 @@ else
   if [[ -n $ticket && -z $text ]]; then text=$ticket; ticket=""; fi
   [[ -n $text && -z $reset_local$no_track ]] \
     || die "usage: work-start.sh [<ticket-id>] <slug-text> [--base REF] [-- <agent flags>...]"
-  [[ -z $harness$skill || ( -z $split && $(mode_of) == new ) ]] \
+  [[ -z $harness$skill || ( -z $split && $mode == new ) ]] \
     || die "--harness and --skill need the new mode with no --split"
   slug=$(short_slug "$text" 40)
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
@@ -224,10 +227,10 @@ if [[ -n ${NONO_CAP_FILE:-} ]] && ((${#agent_args[@]})); then
   start_effort=${agent_args[1]}
 fi
 
-if [[ -n $existing && -z $harness ]]; then harness=$(agent_default_harness) || exit 1; fi
+if [[ $mode == existing && -z $harness ]]; then harness=$(agent_default_harness) || exit 1; fi
 pane=""
 handoff_needed=""
-if [[ -z $existing && ( -n $split || $(mode_of) == stack ) ]]; then handoff_needed=1; fi
+if [[ -n $split || $mode == stack ]]; then handoff_needed=1; fi
 if [[ -z $harness || -n $handoff_needed ]]; then
   if ! pane=$("$bin/mux.sh" pane-current); then
     [[ -z $handoff_needed ]] || die "cannot find the multiplexer pane of this session"
@@ -244,7 +247,7 @@ if [[ -n $handoff_needed ]]; then
   summary=$(cat 2>/dev/null <&3) || true
   [[ -n $summary ]] || die "the handoff needs the summary on fd 3"
 fi
-if [[ -n $existing$split || $(mode_of) == new ]]; then
+if [[ $mode != stack ]]; then
   if [[ -n ${NONO_CAP_FILE:-} ]]; then
     starter=""
     for file in "$(dirname "$adapter")"/start-*; do
@@ -262,16 +265,13 @@ else
   prompt=$(cat)
   [[ -n $prompt ]] || die "no prompt text on stdin"
 fi
-if [[ -z $existing ]]; then
+if [[ $mode != existing ]]; then
   role=${role:-mine}
   add_role_lines
-fi
-
-if [[ -z $existing ]]; then
   if git show-ref --verify --quiet "refs/heads/$branch"; then die "branch exists: $branch"; fi
 fi
 
-if [[ -z $existing$split && $(mode_of) == stack ]]; then
+if [[ $mode == stack ]]; then
   [[ -z $base ]] || die "--base does not apply in a linked worktree"
   ((${#agent_args[@]} == 0)) || die "agent flags do not apply in a linked worktree"
   [[ -z $(git status --porcelain) ]] || die "the worktree has changes: the old work is not done"
@@ -369,7 +369,7 @@ merged_head() {
   (cd "$main" && "$watch_client" pr merged "$branch" "$tip" >/dev/null 2>&1)
 }
 
-if [[ -n $existing ]]; then
+if [[ $mode == existing ]]; then
   if git -C "$main" ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
     if [[ -n $reset_local ]]; then
       git -C "$main" fetch --quiet origin "$branch" || die "git fetch origin $branch failed"
@@ -401,7 +401,6 @@ if [[ -n $existing ]]; then
   role=${role:-$("$watch_client" pr role "$branch" 2>/dev/null || echo mine)}
   add_role_lines
   register_work "$worktree"
-  mode=existing base=""
 else
   git -C "$main" fetch --quiet origin || die "git fetch origin failed"
 
@@ -430,7 +429,6 @@ else
 
   made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
   IFS=$'\t' read -r worktree workspace pane <<<"$made"
-  mode=new
   register_work "$worktree"
 fi
 
