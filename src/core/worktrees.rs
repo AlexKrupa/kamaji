@@ -399,6 +399,14 @@ impl WorktreeState {
         self.active_work().filter(|_| self.role != Some(Role::Hub))
     }
 
+    /// The open work that a new work on `first` continues. Another ticket is another work.
+    pub fn continued_work(&self, first: &str, ticket: Option<&str>) -> Option<&Work> {
+        let has_other_ticket =
+            |work: &Work| ticket.is_some() && work.ticket.is_some() && work.ticket.as_deref() != ticket;
+        self.agent_work()
+            .filter(|work| work.end.is_none() && work.branches == [first] && !has_other_ticket(work))
+    }
+
     /// An older work with no open branch is not open, because nothing can end it.
     pub fn is_open_work(&self, work: &Work) -> bool {
         let is_newest = self.agent_work().is_some_and(|newest| newest.id == work.id);

@@ -202,11 +202,23 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                     update_work(&daemon, folder.as_deref(), |store, state, first| {
                         // A follow-up keeps the parent of the work that it replaces.
                         let replaced = || state.agent_work()?.work_id.as_ref()?.parent();
-                        let parent = split.unwrap_or_else(replaced);
-                        let id = store.next_work_id(&state.repo, parent.as_ref());
+                        let parent = split.clone().unwrap_or_else(replaced);
+                        let continued = first.as_deref().filter(|_| split.is_none());
+                        let continued = continued
+                            .and_then(|first| state.continued_work(first, ticket.as_deref()))
+                            .cloned();
+                        let id = match &continued {
+                            Some(old) => old.work_id.clone(),
+                            None => Some(store.next_work_id(&state.repo, parent.as_ref())),
+                        };
                         let work = state.start_work_with_ticket(first, ticket, title, now_seconds());
-                        work.work_id = Some(id);
+                        work.work_id = id;
                         work.title = name;
+                        if let Some(old) = continued {
+                            work.title = work.title.take().or(old.title);
+                            work.after = old.after;
+                            state.works.retain(|work| work.id != old.id);
+                        }
                     })
                     .await;
                     Response::Ok { work: None }

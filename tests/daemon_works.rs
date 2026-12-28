@@ -107,6 +107,21 @@ fn a_follow_up_keeps_the_parent_and_gets_its_own_id() {
 }
 
 #[test]
+fn a_work_that_starts_again_on_its_branch_keeps_its_id_and_ends_once() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    run_in(&w, &child, &["work", "--name", "Again"]);
+
+    assert_eq!(ids(&w), ["w1 parent", "w1.1 Again"]);
+
+    remove_worktree(&w, &child);
+    w.local_rounds(2);
+
+    assert_eq!(next_lines(&w, &parent), ended("w1.1", "Again", "removed"));
+}
+
+#[test]
 fn a_split_from_the_main_worktree_is_a_top_level_work() {
     let w = repo();
     run_in(&w, &w.env.repo, &["kind", "change"]);
@@ -477,7 +492,9 @@ fn after_a_work_that_ended_gives_the_end_at_once() {
 fn after_and_done_need_a_work_and_a_known_id() {
     let w = repo();
     let folder = work(&w, "first", None);
-    let replaced = work(&w, "replaced", None);
+    let replaced = add_worktree(&w, "replaced");
+    w.env.git(&replaced, &["checkout", "-q", "--detach"]);
+    run_in(&w, &replaced, &["work"]);
     run_in(&w, &replaced, &["work"]);
     let empty = add_worktree(&w, "empty");
     let cases = [

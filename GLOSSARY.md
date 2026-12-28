@@ -42,7 +42,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | work id              | The id of a work in its repo, for example `w12.1`. The part before the last dot is the id of the parent work (`WorkId`).                                             |
 | parent work          | The work whose agent started another work with a split                                                                                                               |
 | child work           | A work that has a parent work                                                                                                                                        |
-| follow-up            | A new work in a worktree that has a work. It keeps the parent work of the work that it replaces.                                                                     |
+| follow-up            | A new work in a worktree that has a work. It keeps the parent work of the work that it replaces, and on the same single branch also the work id.                                                                     |
 | ended work           | A work with an end state: `done`, `closed`, or `removed` (`WorkEnd`). `kamaji done` also ends a work.                                                                |
 | active work          | The newest work of a worktree                                                                                                                                        |
 | merged branch        | A local branch of a work with an own commit after the start of the work, whose head is on `origin/<trunk>`. It has no PR.                                            |
