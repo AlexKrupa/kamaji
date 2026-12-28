@@ -11,10 +11,12 @@ crate=$(cd "$(dirname "$0")" && pwd)
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
-mapfile -t binaries < <(
+# `set -e` stops the script after a failed build only in an assignment, not in `< <(...)`.
+built=$(
   cargo test -q --locked --no-run --message-format=json --manifest-path "$crate/Cargo.toml" |
     jq -r 'select(.profile.test == true and .executable != null) | .executable'
 )
+mapfile -t binaries <<<"$built"
 
 cd "$crate"
 pids=()
