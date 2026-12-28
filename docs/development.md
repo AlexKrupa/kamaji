@@ -20,6 +20,7 @@ path. To try a change with no effect on your real daemon, use the [sample](../sa
 | `claude plugin test integrations/claude-code` | The tests of the band                         |
 | `./standalone.test.sh`                        | All shell tests, in a copy with an empty home |
 | `skills/work/trigger-eval.sh`                 | When an agent calls the `work` skill itself   |
+| `skills/work/works-eval.sh`                   | What agents do with lines about other works   |
 
 The daemon tests in `tests/` start real daemons with a fake forge and real git repos. The tests of
 the forge code run the real binary with a fake `glab` or `gh`. The answers in
@@ -28,6 +29,10 @@ the forge code run the real binary with a fake `glab` or `gh`. The answers in
 `standalone.test.sh` also fails if a file depends on one personal setup. Outside the tests, do not
 write a path, a phase, a kind, or a skill of a setup: these come from the config. The script has the
 list of names.
+
+`works-eval.sh` runs real agents in temporary repos, each with its own daemon. It calls a model, so
+`make check` does not run it. Run it after a change to `references/works.md` or to the lines about other
+works. `--instructions FILE` adds the rules of your workflow to the agents.
 
 `trigger-eval.sh` calls a model, so `make check` does not run it. Run it after a change to the
 description of the `work` skill or to its rules for calls that the user did not type. The cases are

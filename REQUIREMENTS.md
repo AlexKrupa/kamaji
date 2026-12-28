@@ -1390,6 +1390,9 @@ design spec that the user approved.
   and the band tests. With no `claude` program, it fails.
 - W26.33 (spec) `skills/work/trigger-eval.sh` checks W25.13 with a real model and a fake start
   script. It is not part of `make check`.
+- W26.34 (spec) `skills/work/works-eval.sh` checks with real agents that they wait for another work,
+  follow a changed shared decision, do nothing at once after a conflict, and do the final check of the
+  child works. `make check` does not run it.
 
 ## W27 Artifacts
 
