@@ -200,21 +200,12 @@ pub fn compose(
     if let Some(name) = untracked.filter(|name| branches.iter().all(|branch| branch.name.as_ref() != Some(*name))) {
         branches.push(empty_branch(Some(name.clone()), None));
     }
+    let row_numbers = rows.iter().filter_map(|row| row.number);
+    let numbers: Vec<u64> = worktree.prs.iter().copied().chain(row_numbers).collect();
     if branches.is_empty() {
-        let number = worktree
-            .prs
-            .iter()
-            .copied()
-            .chain(rows.iter().filter_map(|row| row.number))
-            .next();
-        branches.push(empty_branch(worktree.branch.clone(), number));
+        branches.push(empty_branch(worktree.branch.clone(), numbers.first().copied()));
     }
-    let extra_numbers = worktree
-        .prs
-        .iter()
-        .copied()
-        .chain(rows.iter().filter_map(|row| row.number));
-    for number in extra_numbers {
+    for number in numbers {
         if branches.iter().all(|branch| branch.number != Some(number)) {
             branches.push(empty_branch(None, Some(number)));
         }
@@ -342,27 +333,16 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
             })
             .collect(),
     };
-    let index_of = |id: u64| works.iter().position(|work| work.id == id).unwrap_or(works.len() - 1);
-    let mut placed: Vec<(usize, Branch)> = Vec::new();
+    let ids: Vec<u64> = works.iter().map(|work| work.id).collect();
+    let index_of = |id: u64| ids.iter().position(|known| *known == id).unwrap_or(ids.len() - 1);
     for branch in branches {
-        let id = branch
-            .name
-            .as_deref()
-            .and_then(|name| worktree.work_of(name))
-            .map_or(active_id, |work| work.id);
-        placed.push((index_of(id), branch));
+        let work = branch.name.as_deref().and_then(|name| worktree.work_of(name));
+        let id = work.map_or(active_id, |work| work.id);
+        works[index_of(id)].branches.push(branch);
     }
-    let entries: Vec<(usize, &Dated)> = dated
-        .iter()
-        .map(|entry| {
-            let owner = entry.branch.as_deref().and_then(|branch| worktree.work_of(branch));
-            (index_of(owner.map_or(entry.work, |work| work.id)), entry)
-        })
-        .collect();
-    for (index, branch) in placed {
-        works[index].branches.push(branch);
-    }
-    for (index, entry) in entries {
+    for entry in dated {
+        let owner = entry.branch.as_deref().and_then(|branch| worktree.work_of(branch));
+        let index = index_of(owner.map_or(entry.work, |work| work.id));
         let work = &works[index];
         let stored = worktree.works.iter().find(|stored| stored.id == work.id);
         let waits_for_child = stored.is_some_and(|stored| stored.waits_for_child);
@@ -479,15 +459,10 @@ pub fn compose_hub(key: &str, path: &Path, forge: ForgeKind, rows: &[Row], own: 
                     .or_else(|| row.number.map(|number| format!("{}{number}", forge.pr_prefix())))
                     .unwrap_or_else(|| OTHER.to_string());
                 branches.push(Branch {
-                    name: trunk,
                     title,
-                    number: row.number,
-                    position: None,
-                    ended: None,
-                    ticket: None,
                     pr_status: pr.map(|pr| pr_status_parts(pr, false)).unwrap_or_default(),
-                    rows: Vec::new(),
                     artifacts,
+                    ..empty_branch(trunk, row.number)
                 });
                 branches.len() - 1
             }
