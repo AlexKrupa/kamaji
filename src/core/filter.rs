@@ -5,51 +5,31 @@ use crate::core::role::Role;
 use crate::forge::event::{Event, EventKind};
 use crate::forge::state::WorktreeStatus;
 
-const AUTHOR_KINDS: &[EventKind] = &[
-    EventKind::Reaction,
-    EventKind::Ci,
-    EventKind::Comment,
-    EventKind::OwnComment,
-    EventKind::Approved,
-    EventKind::Unapproved,
-    EventKind::Assigned,
-    EventKind::Unassigned,
-    EventKind::Draft,
-    EventKind::Ready,
-    EventKind::Title,
-    EventKind::Description,
-    EventKind::Labels,
-    EventKind::Conflict,
-    EventKind::Mergeable,
-    EventKind::Merged,
-    EventKind::Closed,
-    EventKind::Unaddressed,
-    EventKind::Pushed,
-    EventKind::NoCi,
-];
-
-const REVIEW_KINDS: &[EventKind] = &[
-    EventKind::Reaction,
-    EventKind::Ci,
-    EventKind::Comment,
-    EventKind::OwnComment,
-    EventKind::Approved,
-    EventKind::Unapproved,
-    EventKind::Assigned,
-    EventKind::Unassigned,
-    EventKind::Draft,
-    EventKind::Ready,
-    EventKind::Title,
-    EventKind::Description,
-    EventKind::Labels,
-    EventKind::Conflict,
-    EventKind::Mergeable,
-    EventKind::Merged,
-    EventKind::Closed,
-    EventKind::Unaddressed,
-    EventKind::Pushed,
-    EventKind::Resolved,
-];
+/// The event kinds of a PR. Only the last one is not the same for each role.
+const fn pr_kinds(last: EventKind) -> [EventKind; 20] {
+    [
+        EventKind::Reaction,
+        EventKind::Ci,
+        EventKind::Comment,
+        EventKind::OwnComment,
+        EventKind::Approved,
+        EventKind::Unapproved,
+        EventKind::Assigned,
+        EventKind::Unassigned,
+        EventKind::Draft,
+        EventKind::Ready,
+        EventKind::Title,
+        EventKind::Description,
+        EventKind::Labels,
+        EventKind::Conflict,
+        EventKind::Mergeable,
+        EventKind::Merged,
+        EventKind::Closed,
+        EventKind::Unaddressed,
+        EventKind::Pushed,
+        last,
+    ]
+}
 
 /// The priority of the status values over all roles: a person who waits comes before a machine.
 /// One worktree can have watches of several roles, and the sidebar sorts their values together.
@@ -147,8 +127,8 @@ pub fn handled_rows(role: Role, first_role: Role, events: &[RowEvent]) -> Vec<u6
 pub fn kinds(role: Role) -> &'static [EventKind] {
     match role {
         Role::Hub => &[],
-        Role::Mine | Role::Bot => AUTHOR_KINDS,
-        Role::Theirs => REVIEW_KINDS,
+        Role::Mine | Role::Bot => const { &pr_kinds(EventKind::NoCi) },
+        Role::Theirs => const { &pr_kinds(EventKind::Resolved) },
     }
 }
 
