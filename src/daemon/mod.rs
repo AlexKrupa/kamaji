@@ -8,10 +8,10 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{Mutex, MutexGuard, Notify, RwLock};
+use tokio::sync::{Mutex, MutexGuard, Notify, RwLock, watch};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::Store;
@@ -79,8 +79,8 @@ pub struct Daemon {
     /// A delivery holds it for read from the inbox removal to the end of its send: a restart or a
     /// stop that takes it for write loses no delivery.
     pub delivering: RwLock<()>,
-    stopping: AtomicBool,
-    stop: Notify,
+    /// True from the start of the stop.
+    stop: watch::Sender<bool>,
     /// The daemon does not exit while a `follow` client is connected.
     pub followers: AtomicUsize,
     /// A stop waits for the retry tasks, so that each retry gets its last row.
@@ -252,8 +252,7 @@ impl Daemon {
             memory: Mutex::new(Memory::new(store)),
             changed: Notify::new(),
             delivering: RwLock::new(()),
-            stopping: AtomicBool::new(false),
-            stop: Notify::new(),
+            stop: watch::Sender::new(false),
             followers: AtomicUsize::new(0),
             retries: std::sync::Mutex::new(JoinSet::new()),
             submits: std::sync::Mutex::new(JoinSet::new()),
@@ -295,7 +294,7 @@ impl Daemon {
     }
 
     pub fn stopping(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
+        *self.stop.borrow()
     }
 
     pub async fn lock(&self) -> MutexGuard<'_, Memory> {
@@ -476,20 +475,14 @@ impl Daemon {
     }
 
     fn begin_stop(&self) {
-        self.stopping.store(true, Ordering::SeqCst);
-        self.stop.notify_waiters();
+        self.stop.send_replace(true);
     }
 
     async fn sleep_or_stop(&self, seconds: u64) {
-        let stop = self.stop.notified();
-        tokio::pin!(stop);
-        stop.as_mut().enable();
-        if self.stopping() {
-            return;
-        }
+        let mut stop = self.stop.subscribe();
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(seconds)) => {}
-            _ = stop => {}
+            _ = stop.wait_for(|stopping| *stopping) => {}
         }
     }
 
@@ -873,9 +866,8 @@ impl Daemon {
     /// Returns true for a poke, a backoff reset, or a stop before the end of `step`.
     async fn interval_step(&self, wake: &Notify, slug: &str, step: Duration) -> bool {
         let woken = wake.notified();
-        let stop = self.stop.notified();
-        tokio::pin!(woken, stop);
-        stop.as_mut().enable();
+        tokio::pin!(woken);
+        let mut stop = self.stop.subscribe();
         // `woken` exists before the read of `pokes` and `resets`: a poke or a reset after the read
         // wakes it.
         let reset = self.lock().await.resets.contains(slug);
@@ -885,7 +877,7 @@ impl Daemon {
         tokio::select! {
             _ = tokio::time::sleep(step) => false,
             _ = woken => true,
-            _ = stop => true,
+            _ = stop.wait_for(|stopping| *stopping) => true,
         }
     }
 
