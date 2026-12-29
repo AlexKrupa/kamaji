@@ -57,7 +57,7 @@ pub struct SessionKey {
 
 /// A harness session, with its harness process. `ended` has the keys whose watch ended while
 /// the session had them: the next wait of the session takes their error or inbox. `delivered` has
-/// the ended keys of the last delivery: their results stay for the report until the next wait.
+/// the ended keys that went to the session: their results stay until the next wait after a report.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub harness_pid: Option<u32>,

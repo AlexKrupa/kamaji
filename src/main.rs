@@ -76,7 +76,7 @@ enum Commands {
     },
     /// The view of the watch as text, one row a line with its id: [--repo PATH] [--review] [--pr NUMBER]...
     Rows(Trailing),
-    /// Save the report of the last delivery, and print it with --print: [--repo PATH] [--review] [--pr NUMBER]... [--print] <JSON.
+    /// Save the report of the deliveries since the last report, and print it with --print: [--repo PATH] [--review] [--pr NUMBER]... [--print] <JSON.
     Report(Trailing),
 }
 

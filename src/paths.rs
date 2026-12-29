@@ -70,6 +70,12 @@ impl StateDirs {
         self.kamaji.join(format!("sessions/{id}.json"))
     }
 
+    /// The events that the agent got since its last report.
+    pub fn delivered(&self, key: &str) -> PathBuf {
+        self.kamaji.join(format!("inbox/{key}.delivered.jsonl"))
+    }
+
+    /// The events of the last report, for one more report with no delivery in between.
     pub fn last(&self, key: &str) -> PathBuf {
         self.kamaji.join(format!("inbox/{key}.last.jsonl"))
     }

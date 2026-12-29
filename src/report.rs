@@ -1,5 +1,5 @@
-//! The report of the last delivery of a watch and of its pending items, in the sections
-//! Needs you, Agent, and Info.
+//! The report of the deliveries of a watch since its last report and of its pending items, in the
+//! sections Needs you, Agent, and Info.
 
 use std::collections::BTreeMap;
 

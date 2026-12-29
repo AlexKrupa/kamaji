@@ -463,6 +463,7 @@ fn old_thread_since() -> &'static Checks {
             &[iev("comment", 5, "thread:d1"), iev("unaddressed", 5, "thread:d1")],
         );
         w.watch_wait(&["--pr", "5"]);
+        w.report("{}", &["--pr", "5"]);
         w.events(&author, &[ev("pushed", 5), iev("unaddressed", 5, "thread:d1")]);
         w.watch_wait(&["--pr", "5"]);
         let out = w.report("{}", &["--pr", "5", "--print"]).out;

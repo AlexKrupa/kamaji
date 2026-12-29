@@ -220,15 +220,19 @@ fn the_daemon_takes_no_key_from_a_session_that_a_resume_made_away() {
 }
 
 #[test]
-fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait() {
+fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait_after_a_report() {
     let w = Kamaji::new();
     let (wt, key) = started_mine(&w);
     w.events(&key, &[ev("merged", 12)]);
     let ended = wait_for(10, || !w.has_watch(&key));
 
     let delivery = w.run(wait_command_in(&w, &w.session_id(), w.session_pid(), &wt));
-    let last = w.kamaji.join(format!("inbox/{key}.last.jsonl"));
-    let kept = last.exists();
+    let rows = w.kamaji.join(format!("items/{key}.rows"));
+    let unreported = wait_in(&w, &wt);
+    wait_for(5, || w.waiting(&w.session_id()));
+    w.local_rounds(3);
+    let report = w.report("{}", &["--repo", wt.to_str().unwrap(), "--print"]);
+    let kept = rows.exists();
     let next = wait_in(&w, &wt);
     wait_for(5, || w.waiting(&w.session_id()));
     w.local_rounds(3);
@@ -240,9 +244,11 @@ fn the_watch_ends_after_its_prs_end_and_the_results_stay_until_the_next_wait() {
         "{}",
         delivery.err
     );
+    assert!(report.out.contains("Merged"), "{}", report.out);
     assert!(kept, "the report rows stay until the next wait");
-    assert!(!last.exists(), "the next wait removes the results");
+    assert!(!rows.exists(), "the next wait after the report removes the results");
     assert!(!w.has_watch(&key), "no new start for an ended PR");
+    assert!(unreported.wait(10).is_some(), "the newer waiter replaces the older one");
     assert!(next.running());
 }
 

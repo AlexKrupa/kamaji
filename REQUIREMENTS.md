@@ -769,7 +769,10 @@ design spec that the user approved.
 - W12.8 A report lists the pending items of earlier forge rounds, not only the events of this forge
   round.
 - W12.9 (spec) Agent and Info rows show only the events since the last report, and an empty section
-  is not shown.
+  is not shown. If several deliveries come before one report, it has the events of all of them. A
+  second report with no delivery in between has the same events. A delivery that did not reach the
+  session does not count. A line that comes while the agent writes a report is in that report as an
+  Info row, and the next report can miss the result text of an event that the agent handled.
 - W12.10 (spec) The agent can move an event to a different section, for example failed CI
   that it fixed goes to Agent.
 - W12.11 (spec) The first line of a report is the time as `HH:MM`.
@@ -1652,7 +1655,7 @@ design spec that the user approved.
   makes its session the hub session.
 - W30.6 (spec) When all PRs of a watch end, the daemon ends the watch, and the next wait of the
   session gets the `merged` or `closed` events in one delivery. Their report rows stay until the
-  wait after that delivery. The start rule gives no new watch for the ended PRs.
+  first wait after the report of the delivery. The start rule gives no new watch for the ended PRs.
 - W30.7 (spec) The daemon starts no watch in a worktree that has a watch of the session or of
   another live session. A hub session with a new mode gets its watch again.
 - W30.8 A watch that ends with an error that needs the user sets the stop mark: the start rule does

@@ -49,6 +49,104 @@ fn a_client_that_closes_during_the_send_leaves_the_events_for_the_next_wait() {
 }
 
 #[test]
+fn a_report_has_no_events_of_a_failed_send() {
+    let w = Kamaji::with_real_wait();
+    let author = w.author_key();
+    w.events(&author, &[ev("pushed", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    // The delivery is larger than the socket buffer: the send blocks until the client closes.
+    let large = "x".repeat(1_000_000);
+    let comment = ev("own-comment", 5).replace(r#""detail":"d""#, &format!(r#""detail":"{large}""#));
+    w.events(&author, &[comment]);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    assert!(wait_for(10, || !w.inbox_of(&author).is_empty()), "{}", w.log());
+
+    let request = json!({"type": "wait", "session": w.session_id(), "harness_pid": w.session_pid()});
+    let mut stream = std::os::unix::net::UnixStream::connect(w.kamaji.join("daemon.sock")).unwrap();
+    stream.write_all(format!("{request}\n").as_bytes()).unwrap();
+    let taken = wait_for(10, || w.inbox_of(&author).is_empty());
+    drop(stream);
+    let is_back = wait_for(10, || !w.inbox_of(&author).is_empty());
+    let report = reported(&w);
+
+    assert!(taken && is_back, "{}", w.log());
+    assert_eq!(report, ["New commits"]);
+}
+
+/// The text of the rows in the report of the author watch, with no row ids.
+fn reported(w: &Kamaji) -> Vec<String> {
+    let run = w.report("{}", &["--pr", "5", "--print"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+    run.out
+        .lines()
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| #") && !line.starts_with("| --"))
+        .map(|line| line.split('|').nth(3).unwrap().trim().to_string())
+        .collect()
+}
+
+#[test]
+fn a_report_has_the_events_of_all_deliveries_since_the_last_report() {
+    let w = Kamaji::new();
+    let author = w.author_key();
+    w.events(&author, &[ev("own-comment", 5)]);
+    let first = w.watch_wait(&["--pr", "5"]);
+    w.events(&author, &[ev("pushed", 5)]);
+    let second = w.watch_wait(&["--pr", "5"]);
+
+    let both = reported(&w);
+    let again = reported(&w);
+    w.events(&author, &[ev("merged", 5)]);
+    let third = w.watch_wait(&["--pr", "5"]);
+    let after = reported(&w);
+
+    assert_eq!(norow(&first.out), ev("own-comment", 5));
+    assert_eq!(norow(&second.out), ev("pushed", 5));
+    assert_eq!(norow(&third.out), ev("merged", 5));
+    assert_eq!(both, [r#"Your comment: "d""#, "New commits"]);
+    assert_eq!(again, both);
+    assert_eq!(after, ["Merged"]);
+}
+
+#[test]
+fn a_report_has_the_events_of_an_ended_watch_after_more_waits() {
+    let w = Kamaji::new();
+    let author = w.author_key();
+    w.events(&author, &[ev("merged", 5)]);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    assert!(wait_for(10, || !w.has_watch(&author)), "{}", w.log());
+    let merged = w.wait();
+    let empty = w.wait();
+    w.local_rounds(2);
+
+    let report = reported(&w);
+    w.wait();
+    let swept = wait_for(10, || w.log().contains("results of an ended watch removed"));
+
+    assert_eq!(norow(&merged.out), ev("merged", 5));
+    assert_eq!(empty.out, "");
+    assert_eq!(report, ["Merged"]);
+    assert!(swept, "{}", w.log());
+}
+
+#[test]
+fn a_report_has_the_events_of_an_ended_watch_and_of_the_next_watch_of_its_key() {
+    let w = Kamaji::new();
+    let author = w.author_key();
+    w.events(&author, &[ev("merged", 5)]);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    assert!(wait_for(10, || !w.has_watch(&author)), "{}", w.log());
+    let merged = w.wait();
+    w.events(&author, &[ev("pushed", 5)]);
+    let pushed = w.watch_wait(&["--pr", "5"]);
+
+    let report = reported(&w);
+
+    assert_eq!(norow(&merged.out), ev("merged", 5));
+    assert_eq!(norow(&pushed.out), ev("pushed", 5));
+    assert_eq!(report, ["Merged", "New commits"]);
+}
+
+#[test]
 fn watch_exits_0_at_once_and_writes_the_watch_with_the_session() {
     let w = Kamaji::with_real_wait();
     let started = Instant::now();

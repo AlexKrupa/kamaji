@@ -74,7 +74,7 @@ the hub, plus a hash of the worktree for other watches, plus `-review-<number>` 
 | `works/HASH.json`                          | One repo: the last work ids, gone works, and conflicts of works   |
 | `watches/KEY.json`                         | One watch                                                         |
 | `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches     |
-| `inbox/KEY.*`                              | The events that wait, the last delivery, and the error            |
+| `inbox/KEY.*`                              | The new, the unreported, and the last reported events, the error  |
 | `items/KEY.*`                              | The open points, the rows, and the retry counts                   |
 | `asks/KEY.json`                            | The asks with no answer                                           |
 | `routes/KEY.json`                          | The custom routes that started, with their PRs                    |

@@ -589,12 +589,16 @@ impl Store {
     }
 
     fn inbox(&self, key: &str) -> Vec<RowEvent> {
-        let text = std::fs::read_to_string(self.dirs.inbox(key)).unwrap_or_default();
+        self.events_in(&self.dirs.inbox(key), key)
+    }
+
+    fn events_in(&self, path: &Path, key: &str) -> Vec<RowEvent> {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
         let mut events = Vec::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             match serde_json::from_str(line) {
                 Ok(event) => events.push(event),
-                Err(error) => self.log("", key, &format!("inbox line dropped: {error}: {line}")),
+                Err(error) => self.log("", key, &format!("event line dropped: {error}: {line}")),
             }
         }
         events
@@ -613,9 +617,30 @@ impl Store {
         }
     }
 
-    /// The delivery that the next `report` shows.
-    pub fn write_last(&self, key: &str, events: &[RowEvent]) {
-        self.write_text(&self.dirs.last(key), &lines_of(events));
+    /// Adds the events to the next `report`.
+    pub fn add_delivered(&self, key: &str, events: &[RowEvent]) {
+        let path = self.dirs.delivered(key);
+        let older = std::fs::read_to_string(&path).unwrap_or_default();
+        self.write_text(&path, &(older + &lines_of(events)));
+    }
+
+    /// An equal event of an older delivery stays.
+    pub fn remove_delivered(&self, key: &str, events: &[RowEvent]) {
+        let path = self.dirs.delivered(key);
+        let mut delivered = self.events_in(&path, key);
+        for event in events {
+            if let Some(index) = delivered.iter().rposition(|known| known == event) {
+                delivered.remove(index);
+            }
+        }
+        match delivered.is_empty() {
+            true => remove(&path),
+            false => self.write_text(&path, &lines_of(&delivered)),
+        }
+    }
+
+    pub fn has_unreported(&self, key: &str) -> bool {
+        self.dirs.delivered(key).exists()
     }
 
     pub fn last_id(&self) -> u64 {
@@ -763,10 +788,10 @@ impl Store {
     }
 
     /// The hub keeps its items: the present rules remove them, and a new hub session gets them.
-    /// An ended key keeps its results until the next wait of its session.
+    /// An ended key keeps its results until its session waits again after a report.
     pub fn sweep(&self) {
         let mut keys = Vec::new();
-        let inbox = &[".last.jsonl", ".jsonl", ".error"][..];
+        let inbox = &[".last.jsonl", ".delivered.jsonl", ".jsonl", ".error"][..];
         for (dir, suffixes) in [("inbox", inbox), ("items", &[".json", ".rows"][..])] {
             let Ok(entries) = std::fs::read_dir(self.dirs.kamaji.join(dir)) else {
                 continue;
@@ -798,9 +823,7 @@ impl Store {
             if self.dirs.watch(&key).exists() || ended.contains(&key) {
                 continue;
             }
-            for path in [self.dirs.inbox(&key), self.dirs.error(&key), self.dirs.last(&key)] {
-                remove(&path);
-            }
+            self.remove_results(&key);
             if is_worktree_key(&key) {
                 remove(&self.dirs.items(&key));
                 remove(&self.dirs.rows(&key));
@@ -821,7 +844,10 @@ impl Store {
         let path = self.dirs.items(owner);
         match self.read_json::<Items>(&path) {
             Ok(items) => {
-                let mut items = items.unwrap_or_default();
+                let mut items = items.unwrap_or_else(|| Items {
+                    next: self.first_free_row(owner),
+                    ..Items::default()
+                });
                 let routed = assign_rows(&mut items, events, now);
                 self.save_items(&path, &items);
                 routed
@@ -832,6 +858,13 @@ impl Store {
                 assign_rows(&mut Items::default(), events, now)
             }
         }
+    }
+
+    /// The items file goes away with its watch, but the events of the watch can wait for a report.
+    fn first_free_row(&self, key: &str) -> u64 {
+        let delivered = self.events_in(&self.dirs.delivered(key), key);
+        let events = self.inbox(key).into_iter().chain(delivered);
+        events.map(|event| event.row + 1).max().unwrap_or(1)
     }
 
     pub fn log_events(&self, target: &Target, events: &[RowEvent], routes: &BTreeMap<u64, EventRoute>, now: i64) {
@@ -1484,28 +1517,30 @@ impl Store {
             Role::Mine | Role::Theirs | Role::Bot => self.move_items(key, slug, None),
             Role::Hub => {}
         }
-        for path in [
-            self.dirs.watch(key),
-            self.dirs.inbox(key),
-            self.dirs.error(key),
-            self.dirs.last(key),
-        ] {
-            remove(&path);
-        }
+        remove(&self.dirs.watch(key));
+        self.remove_results(key);
         if let Some(watch) = watch {
             self.update_worktree(&watch.repo, |state| state.stage = Some(Stage::Stopped));
         }
         self.log(slug, key, "unwatched");
     }
 
+    fn remove_results(&self, key: &str) {
+        for path in [
+            self.dirs.inbox(key),
+            self.dirs.error(key),
+            self.dirs.delivered(key),
+            self.dirs.last(key),
+        ] {
+            remove(&path);
+        }
+    }
+
     pub fn report(&self, key: &str, role: Role, prs: &[u64], input: &ReportInput) -> Result<String, String> {
-        let text = std::fs::read_to_string(self.dirs.last(key)).unwrap_or_default();
-        let delivery: Vec<RowEvent> = text
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(serde_json::from_str)
-            .collect::<Result<_, _>>()
-            .map_err(|_| unreadable())?;
+        let delivered = self.dirs.delivered(key);
+        let last = self.dirs.last(key);
+        let is_new = self.has_unreported(key);
+        let delivery = self.events_in(if is_new { &delivered } else { &last }, key);
         let rows: Vec<u64> = delivery.iter().map(|event| event.row).collect();
         let mut saved = self.routing(key);
         let routed = saved.take(&rows).input;
@@ -1518,6 +1553,10 @@ impl Store {
         input.add.extend(routed.add);
         let text = self.build(key, role, prs, &input, &delivery)?;
         self.write_routing(key, &saved);
+        if is_new {
+            let result = std::fs::rename(&delivered, &last);
+            self.written("", key, "last report", result);
+        }
         Ok(text)
     }
 
@@ -1701,7 +1740,10 @@ impl Store {
         let mut errors = BTreeMap::new();
         if let Ok(entries) = std::fs::read_dir(self.dirs.kamaji.join("inbox")) {
             for name in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
-                if let Some(key) = name.strip_suffix(".jsonl").filter(|key| !key.ends_with(".last")) {
+                if let Some(key) = name
+                    .strip_suffix(".jsonl")
+                    .filter(|key| ![".last", ".delivered"].iter().any(|suffix| key.ends_with(suffix)))
+                {
                     let text = std::fs::read_to_string(self.dirs.inbox(key)).unwrap_or_default();
                     let events: Vec<RowEvent> = text
                         .lines()
@@ -2005,7 +2047,7 @@ mod tests {
             ),
             row,
         };
-        store.write_last("app", &[todo(1), todo(2)]);
+        store.add_delivered("app", &[todo(1), todo(2)]);
         let mut routing = Routing::default();
         for row in [1, 3] {
             routing
@@ -2070,13 +2112,13 @@ mod tests {
     }
 
     #[test]
-    fn sweep_keeps_the_last_delivery_of_a_key_only_until_the_next_wait_of_its_session() {
+    fn sweep_keeps_the_delivered_events_of_an_ended_key_only_for_its_session() {
         let base = Scratch::new("store", "sweep-last");
         let store = Store::new(StateDirs::from_base(&base));
         store.ensure_dirs().unwrap();
         let (delivered, ended) = ("app-0123456789ab", "app-ba9876543210");
-        store.write_last(delivered, &[]);
-        store.write_last(ended, &[]);
+        store.add_delivered(delivered, &[]);
+        store.add_delivered(ended, &[]);
         let session = Session {
             delivered: vec![delivered.to_string()],
             ..Session::default()
@@ -2085,8 +2127,8 @@ mod tests {
 
         store.sweep();
 
-        assert!(store.dirs.last(delivered).exists());
-        assert!(!store.dirs.last(ended).exists());
+        assert!(store.has_unreported(delivered));
+        assert!(!store.has_unreported(ended));
     }
 
     #[test]

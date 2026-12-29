@@ -476,7 +476,7 @@ fn delivery(store: &Store, session: &str, takes_lines: bool) -> Option<(Response
         if taken.is_empty() {
             continue;
         }
-        store.write_last(key, &taken);
+        store.add_delivered(key, &taken);
         // The report shows all rows, and the agent gets the rows that the router did not handle.
         let handled = store.routing(key).handled;
         events.extend(
@@ -547,14 +547,14 @@ async fn wait(
         }
         let link = top.map(|top| top.filter(|top| memory.store.worktree(top).is_some()));
         // A session with no watch and no managed worktree gets no session file: its next wait does
-        // not start the daemon. The agent made the report of the last delivery before this wait.
+        // not start the daemon.
         let state = memory.store.session(&session);
         let mut worktree = None;
         if state.is_some() || link.clone().flatten().is_some() {
             let mut state = state.unwrap_or_default();
             state.harness_pid = Some(harness_pid);
             state.harness_gone_at = None;
-            state.delivered.clear();
+            state.delivered.retain(|key| memory.store.has_unreported(key));
             let relinked = link.is_some_and(|link| state.link(link, now_seconds()));
             memory.store.write_session(&session, &state);
             if let Some(worktree) = &state.worktree {
@@ -658,6 +658,7 @@ fn put_back(store: &Store, session: &str, events: &[KeyedEvent], replaced: &[Ses
             .map(|event| event.routed.clone())
             .collect();
         store.put_back_inbox(key, &routed);
+        store.remove_delivered(key, &routed);
         let ended = SessionKey {
             key: key.to_string(),
             role,
