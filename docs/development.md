@@ -9,6 +9,11 @@ Read [REQUIREMENTS.md](../REQUIREMENTS.md) for the behaviors, and use the terms 
 with it. The binary contains the path of the clone and `defaults.toml`. `KAMAJI_ROOT` overrides the
 path. To try a change with no effect on your real daemon, use the [sample](../sample/README.md).
 
+`build.sh` fails in a linked worktree, because the installed program would stop working when you
+delete the worktree. Use the sample there, and run `build.sh` in the main clone after the merge. The
+worktrees share one sample. To run several at the same time, set `SAMPLE_ROOT` and `SAMPLE_STATE` to
+different folders in each worktree.
+
 ## Tests
 
 | Command                                       | Runs                                          |

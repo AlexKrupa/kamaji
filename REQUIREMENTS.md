@@ -671,6 +671,7 @@ design spec that the user approved.
   resolved with `[skills]`. A phase with no skill is an error with the config key, exit code 1.
 - W11.14 (spec) `kamaji root` prints the kamaji folder, with no daemon and also outside a git repo.
   `build.sh` compiles the path into the program. `KAMAJI_ROOT`, if it is not empty, overrides it.
+  In a linked worktree, `build.sh` installs nothing and exits with code 1.
 - W11.15 (spec) `kamaji config get kinds` prints one line for each kind: its name, then its phases.
   `kamaji config get phases.<phase>.approval` prints `true` or `false`. kamaji does not enforce the
   approval.
