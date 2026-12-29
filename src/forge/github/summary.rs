@@ -13,7 +13,7 @@ use super::hub::{HubSummary, fetch_hub_summary};
 use super::{Login, Nodes, Page, Project};
 use crate::forge::ForgeError;
 use crate::gh::{ApiError, Gh};
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 
 pub(super) struct PrQuery {
     pub name: &'static str,
@@ -232,11 +232,10 @@ pub(super) async fn fetch_prs<T: DeserializeOwned + Send + 'static>(
 ) -> Result<PrAnswers<T>, ForgeError> {
     let tasks = prs
         .chunks(query.prs_per_call)
-        .map(|batch| Box::pin(fetch_batch::<T>(gh.clone(), project.clone(), query, batch.to_vec())) as Task<_>)
+        .map(|batch| fetch_batch::<T>(gh.clone(), project.clone(), query, batch.to_vec()))
         .collect();
     let mut all: PrAnswers<T> = Default::default();
-    for answers in parallel(tasks).await {
-        let (me, prs) = answers?;
+    for (me, prs) in try_parallel(tasks).await? {
         all.0 = me;
         all.1.extend(prs);
     }

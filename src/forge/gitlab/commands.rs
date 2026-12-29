@@ -16,7 +16,7 @@ use crate::forge::kind::ForgeKind;
 use crate::forge::{ForgeError, uri_encode};
 use crate::glab;
 use crate::key::digits;
-use crate::parallel::{Task, parallel};
+use crate::parallel::parallel;
 
 fn call(repo: &Path, path: &str) -> Call {
     Call {
@@ -219,7 +219,7 @@ pub(in crate::forge) async fn failed_logs(repo: &Path, pipeline: &str) -> Result
         .iter()
         .map(|job| {
             let (repo, project, id) = (repo.to_path_buf(), project.clone(), job.job.id);
-            Box::pin(async move { save_trace(&repo, &project, id).await }) as Task<SavedLog>
+            async move { save_trace(&repo, &project, id).await }
         })
         .collect();
     let mut text = serde_json::to_string_pretty(&jobs).expect("the jobs serialize");

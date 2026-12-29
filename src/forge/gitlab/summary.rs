@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use super::hub::{RestMr, iid_texts};
 use super::prs::{GqlMrBase, Nodes, Username, mr_base_fields};
-use super::{ForgeError, SummaryArgs, all_ok};
+use super::{ForgeError, SummaryArgs};
 use crate::glab;
 use crate::interval::is_network_error;
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 
 /// With an empty `iids` list, `mergeRequests` gives all MRs, thus `$watch` skips the field.
 /// Complexity score 199 of the limit 250, with `$hub` and 50 iids. GitLab counts each field of
@@ -147,7 +147,7 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
         true => vec![&[]],
         false => args.prs.chunks(PRS_PER_SUMMARY).collect(),
     };
-    let tasks: Vec<Task<Result<Data, ForgeError>>> = pages
+    let tasks = pages
         .iter()
         .enumerate()
         .map(|(index, page)| {
@@ -164,17 +164,17 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
                 "-F".to_string(),
                 format!("hub={}", args.hub && index == 0),
             ];
-            Box::pin(async move {
+            async move {
                 let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
                 graphql::<Data>(&repo, SUMMARY_QUERY, &variables).await
-            }) as Task<_>
+            }
         })
         .collect();
     let mut summary = Summary {
         project_ref: project_ref.to_string(),
         ..Summary::default()
     };
-    for (index, data) in all_ok(parallel(tasks).await)?.into_iter().enumerate() {
+    for (index, data) in try_parallel(tasks).await?.into_iter().enumerate() {
         let project = data.project.ok_or_else(|| permanent("no project data"))?;
         summary.prs.extend(watched_prs(project.watched, pages[index]));
         if index == 0 {

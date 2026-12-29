@@ -18,7 +18,7 @@ use crate::forge::prs::{
 };
 use crate::forge::state::{self, MergeStatus, PrStage, PrState, PrsState};
 use crate::gh::Gh;
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 use crate::platform::{now_seconds, utc_milliseconds};
 
 macro_rules! reactions {
@@ -682,16 +682,16 @@ pub(super) async fn check_prs(context: &Arc<CheckContext>) -> Result<Vec<Event>,
         true => None,
         false => state::load(&context.state)?,
     };
-    let fetches: Vec<Task<_>> = context
+    let fetches = context
         .args
         .prs
         .iter()
         .map(|number| {
             let (context, number) = (context.clone(), *number);
-            Box::pin(async move { fetch_pr(&context, context.summary()?, number).await }) as Task<_>
+            async move { fetch_pr(&context, context.summary()?, number).await }
         })
         .collect();
-    let details: Vec<PrDetail> = parallel(fetches).await.into_iter().collect::<Result<_, _>>()?;
+    let details = try_parallel(fetches).await?;
     let now: Vec<NormPr> = std::iter::zip(&context.args.prs, &details)
         .map(|(number, detail)| {
             let old = old.as_ref().and_then(|old| old.prs.get(&number.to_string()));

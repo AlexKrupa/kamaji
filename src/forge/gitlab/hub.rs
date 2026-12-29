@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::prs::{GqlEmoji, Nodes, Username, num, stage};
 use super::summary::{OpenedMr, graphql};
-use super::{CheckContext, add_jobs, all_ok, api_json, api_pages, ci_status, uri_encode};
+use super::{CheckContext, add_jobs, api_json, api_pages, ci_status, uri_encode};
 use crate::forge::ForgeError;
 use crate::forge::ci::CiId;
 use crate::forge::event::{Event, TodoReason};
@@ -13,7 +13,7 @@ use crate::forge::hub::{
     hub_compare,
 };
 use crate::forge::state::{self, HubPrState, HubState};
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 use crate::platform::{now_seconds, utc_date, utc_milliseconds, utc_seconds};
 
 /// Complexity score 54 of the limit 250. To measure it again, add `queryComplexity { score limit }`
@@ -178,7 +178,7 @@ async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Ve
         true => vec![&[]],
         false => iids.chunks(MRS_PER_QUERY).collect(),
     };
-    let tasks: Vec<Task<Result<MrsData, ForgeError>>> = pages
+    let tasks = pages
         .into_iter()
         .enumerate()
         .map(|(index, page)| {
@@ -195,15 +195,15 @@ async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Ve
                 "-F".to_string(),
                 format!("withOwn={}", index == 0),
             ];
-            Box::pin(async move {
+            async move {
                 let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
                 graphql::<MrsData>(&repo, MRS_QUERY, &variables).await
-            }) as Task<_>
+            }
         })
         .collect();
     let mut items = Vec::new();
     let mut own = Vec::new();
-    for (index, data) in all_ok(parallel(tasks).await)?.into_iter().enumerate() {
+    for (index, data) in try_parallel(tasks).await?.into_iter().enumerate() {
         let Some(project) = data.project else {
             continue;
         };
@@ -284,7 +284,7 @@ fn hub_comments(number: u64, notes: Vec<GqlNote>, pr_url: &str, me: &str) -> Hub
 }
 
 async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<GqlNote>)>, ForgeError> {
-    let tasks: Vec<Task<Result<NotesData, ForgeError>>> = iids
+    let tasks = iids
         .chunks(MRS_PER_QUERY)
         .map(|page| {
             let repo = ctx.repo.clone();
@@ -294,13 +294,14 @@ async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<G
                 "-F".to_string(),
                 format!("iids={}", iid_texts(page)),
             ];
-            Box::pin(async move {
+            async move {
                 let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
                 graphql::<NotesData>(&repo, NOTES_QUERY, &variables).await
-            }) as Task<_>
+            }
         })
         .collect();
-    let notes = all_ok(parallel(tasks).await)?
+    let notes = try_parallel(tasks)
+        .await?
         .into_iter()
         .filter_map(|data| data.project)
         .flat_map(|project| project.merge_requests.nodes)
@@ -362,16 +363,16 @@ async fn fetch_note_emoji(
     let mut ids: Vec<u64> = notes.iter().map(|(_, id)| *id).collect();
     ids.sort_unstable();
     ids.dedup();
-    let tasks: Vec<Task<Result<EmojiPage, ForgeError>>> = ids
+    let tasks = ids
         .chunks(NOTES_PER_EMOJI_QUERY)
         .map(|page| {
             let repo = ctx.repo.clone();
             let query = emoji_query(page);
-            Box::pin(async move { graphql(&repo, &query, &[]).await }) as Task<_>
+            async move { graphql::<EmojiPage>(&repo, &query, &[]).await }
         })
         .collect();
     let mut by_alias = BTreeMap::new();
-    for page in all_ok(parallel(tasks).await)? {
+    for page in try_parallel(tasks).await? {
         by_alias.extend(page);
     }
     Ok(notes

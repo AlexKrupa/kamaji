@@ -21,7 +21,7 @@ use super::{
 };
 use crate::glab;
 use crate::interval::is_network_error;
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 use crate::paths::StateDirs;
 
 #[derive(Clone)]
@@ -279,10 +279,6 @@ pub fn args(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| item.to_string()).collect()
 }
 
-pub fn all_ok<T>(results: Vec<Result<T, ForgeError>>) -> Result<Vec<T>, ForgeError> {
-    results.into_iter().collect()
-}
-
 #[derive(serde::Deserialize)]
 struct Job {
     id: u64,
@@ -305,12 +301,9 @@ async fn add_jobs(ctx: &CheckContext, project: &str, mut events: Vec<Event>) -> 
         .collect();
     let tasks = calls
         .iter()
-        .map(|(_, path)| {
-            let call = ctx.call(&[path]);
-            Box::pin(async move { api_pages::<Job>(call).await }) as Task<_>
-        })
+        .map(|(_, path)| api_pages::<Job>(ctx.call(&[path])))
         .collect();
-    let jobs: Vec<Vec<Job>> = all_ok(parallel(tasks).await)?;
+    let jobs = try_parallel(tasks).await?;
     for ((index, _), mut jobs) in calls.into_iter().zip(jobs) {
         jobs.sort_by(|left, right| (&left.name, left.id).cmp(&(&right.name, right.id)));
         let mut names: Vec<String> = jobs.iter().map(|job| job.name.clone()).collect();

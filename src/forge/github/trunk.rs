@@ -16,7 +16,7 @@ use crate::forge::event::{Event, EventKind};
 use crate::forge::hub::HubCi;
 use crate::forge::{ForgeError, uri_encode};
 use crate::gh::{ApiError, Gh};
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 use crate::platform::utc_milliseconds;
 
 /// CI that ends after this count of newer commits gives no event.
@@ -141,16 +141,16 @@ async fn commit_ci(gh: &Arc<Gh>, project: &Project, trunk: &str) -> Result<Vec<(
              }| {
                 let (gh, project) = (gh.clone(), project.clone());
                 let time = commit.keep_trunk_push(trunk).unwrap_or(committed_date);
-                Box::pin(async move {
+                async move {
                     if commit.needs_other_pages() {
                         fetch_other_pages(&gh, &project, &mut commit).await?;
                     }
-                    Ok((time, commit))
-                }) as Task<_>
+                    Ok::<_, ForgeError>((time, commit))
+                }
             },
         )
         .collect();
-    let commits: Vec<(String, Commit)> = parallel(fetches).await.into_iter().collect::<Result<_, ForgeError>>()?;
+    let commits: Vec<(String, Commit)> = try_parallel(fetches).await?;
     let canceled: Vec<String> = commits.iter().flat_map(|(_, commit)| commit.canceled_jobs()).collect();
     let failures = fetch_failures(gh, &canceled).await?;
     let Project { owner, name } = project;

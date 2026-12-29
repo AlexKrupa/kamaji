@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CheckContext, add_jobs, all_ok, api_json, api_pages, ci_status};
+use super::{CheckContext, add_jobs, api_json, api_pages, ci_status};
 use crate::forge::ForgeError;
 use crate::forge::ci::{CiId, CiStatus};
 use crate::forge::event::Event;
@@ -12,7 +12,7 @@ use crate::forge::prs::{
 };
 use crate::forge::state::{self, MergeStatus, PrStage, PrsState};
 use crate::glab::permission_for;
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 use crate::platform::now_seconds;
 
 macro_rules! mr_base_fields {
@@ -323,15 +323,11 @@ async fn rest_detail(ctx: &CheckContext, iid: u64, fetched: RestFetch) -> Result
         .filter(|note| note.system != Some(true))
         .map(|note| note.id)
         .collect();
-    let calls: Vec<Task<_>> = comment_ids
+    let calls = comment_ids
         .iter()
-        .map(|id| {
-            let call = ctx.call(&[&format!("{mr_path}/notes/{id}/award_emoji?per_page=100")]);
-            Box::pin(api_pages::<GqlEmoji>(call)) as Task<_>
-        })
+        .map(|id| api_pages::<GqlEmoji>(ctx.call(&[&format!("{mr_path}/notes/{id}/award_emoji?per_page=100")])))
         .collect();
-    let emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>> =
-        comment_ids.into_iter().zip(all_ok(parallel(calls).await)?).collect();
+    let emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>> = comment_ids.into_iter().zip(try_parallel(calls).await?).collect();
     Ok(RestDetail {
         mr,
         discussions,
@@ -655,16 +651,16 @@ pub fn normalize(data: &MrData, me: &str) -> NormPr {
 
 pub(super) async fn check_prs(ctx: &CheckContext) -> Result<Vec<Event>, ForgeError> {
     let old: Option<PrsState> = state::load(&ctx.state)?;
-    let fetches: Vec<Task<_>> = ctx
+    let fetches = ctx
         .args
         .prs
         .iter()
         .map(|number| {
             let (ctx, number) = (ctx.clone(), *number);
-            Box::pin(async move { fetch_pr(&ctx, number).await }) as Task<_>
+            async move { fetch_pr(&ctx, number).await }
         })
         .collect();
-    let data: Vec<MrData> = all_ok(parallel(fetches).await)?;
+    let data = try_parallel(fetches).await?;
     let me = data
         .first()
         .map(|data| data.current_user.username.clone())

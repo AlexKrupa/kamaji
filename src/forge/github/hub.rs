@@ -17,7 +17,7 @@ use crate::forge::hub::{
 };
 use crate::forge::state::{self, HubState, PrStage};
 use crate::gh::Gh;
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 use crate::platform::{now_seconds, utc_date, utc_seconds};
 
 /// The searches give only numbers: one call for all of them costs 1 point.
@@ -304,15 +304,15 @@ async fn fetch_hub_prs(
         .filter(|pr| with_detail.contains(&pr.number))
         .map(|pr| {
             let (context, pr) = (context.clone(), pr.clone());
-            Box::pin(async move {
+            async move {
                 // Only a reaction changes no activity. For a PR that ended, it is not worth the points.
                 let can_reuse = !context.cache.is_full() || pr.stage() != PrStage::Opened;
                 let detail = cached_detail(&context, pr.number, &pr.activity, can_reuse).await?;
-                Ok(HubDetail { pr, detail })
-            }) as Task<_>
+                Ok::<_, ForgeError>(HubDetail { pr, detail })
+            }
         })
         .collect();
-    let details = parallel(fetches).await.into_iter().collect::<Result<_, ForgeError>>()?;
+    let details = try_parallel(fetches).await?;
     Ok((prs.into_values().collect(), details))
 }
 

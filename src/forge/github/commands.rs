@@ -17,7 +17,7 @@ use crate::forge::kind::ForgeKind;
 use crate::forge::{ForgeError, uri_encode};
 use crate::gh::Gh;
 use crate::key::digits;
-use crate::parallel::{Task, parallel};
+use crate::parallel::parallel;
 use crate::platform::utc_milliseconds;
 
 static LINK: LazyLock<Regex> =
@@ -271,7 +271,7 @@ pub(in crate::forge) async fn failed_logs(repo: &Path, id: &str) -> Result<Strin
         .iter()
         .map(|log| {
             let (gh, path, name) = (gh.clone(), project.rest(&log.path), log.file_name.clone());
-            Box::pin(async move { fetch_log(&gh, &path, &name).await }) as Task<SavedLog>
+            async move { fetch_log(&gh, &path, &name).await }
         })
         .collect();
     for (log, saved) in logs.iter().zip(parallel(fetches).await) {

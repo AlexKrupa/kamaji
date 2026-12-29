@@ -10,7 +10,7 @@ use super::summary::fetch_failures;
 use super::{Login, Project};
 use crate::forge::{ForgeError, JobState, JobStatus, Retry};
 use crate::gh::{ApiError, Gh};
-use crate::parallel::{Task, parallel};
+use crate::parallel::try_parallel;
 
 const JOBS_PER_PAGE: usize = 100;
 
@@ -145,11 +145,10 @@ pub(super) async fn jobs_with_failures(
         .iter()
         .map(|id| {
             let (gh, project, id) = (gh.clone(), project.clone(), *id);
-            Box::pin(async move { fetch_job(&gh, &project, id).await }) as Task<_>
+            async move { fetch_job(&gh, &project, id).await }
         })
         .collect();
-    let jobs = parallel(fetches).await.into_iter().collect::<Result<_, _>>()?;
-    with_failures(gh, jobs).await
+    with_failures(gh, try_parallel(fetches).await?).await
 }
 
 pub(super) async fn failed_jobs(gh: &Gh, project: &Project, run_id: u64) -> Result<Vec<(Job, JobFailure)>, ForgeError> {
