@@ -577,6 +577,13 @@ fn remote_url(repo: &Path) -> Option<String> {
     git(repo, &["remote", "get-url", &remote_name(repo)?])
 }
 
+/// The project path of the remote, for example `group/app`.
+fn project_path(repo: &Path) -> Result<String, ForgeError> {
+    let remote = tokio::task::block_in_place(|| remote_url(repo))
+        .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
+    Ok(project_of_url(&remote))
+}
+
 /// `origin`, else the first remote.
 fn remote_name(repo: &Path) -> Option<String> {
     let remotes = git(repo, &["remote"])?;

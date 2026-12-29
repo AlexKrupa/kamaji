@@ -18,9 +18,10 @@ use serde_json::{Value, json};
 pub use self::summary::Summary;
 use super::commands::BranchPr;
 use super::event::Event;
-use super::kind::{ForgeKind, project_of_repo};
+use super::kind::ForgeKind;
 use super::{
-    CheckArgs, Forge, ForgeError, ForgeFuture, JobStatus, PrCache, Retry, SummaryArgs, check_place, uri_encode,
+    CheckArgs, Forge, ForgeError, ForgeFuture, JobStatus, PrCache, Retry, SummaryArgs, check_place, project_path,
+    uri_encode,
 };
 use crate::core::role::Role;
 use crate::gh::{ApiError, Gh, Throttle};
@@ -86,9 +87,9 @@ struct Project {
 
 impl Project {
     fn of_repo(repo: &Path) -> Result<Project, ForgeError> {
-        let path = tokio::task::block_in_place(|| project_of_repo(repo))
-            .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
-        Project::parse(&path).ok_or_else(|| ForgeError::Other(format!("not a GitHub project: {path}")))
+        let path = project_path(repo)?;
+        let path = path.trim_end_matches('/');
+        Project::parse(path).ok_or_else(|| ForgeError::Other(format!("not a GitHub project: {path}")))
     }
 
     fn parse(path: &str) -> Option<Project> {

@@ -17,7 +17,7 @@ use super::event::{Event, FailedJob};
 use super::kind::ForgeKind;
 use super::{
     CheckArgs, Forge, ForgeError, ForgeFuture, JobState, JobStatus, PrCache, Retry, SummaryArgs, check_place, on_path,
-    project_of_url, remote_url, uri_encode,
+    project_path, uri_encode,
 };
 use crate::glab;
 use crate::interval::is_network_error;
@@ -34,18 +34,8 @@ struct CheckContext {
     pub cache: Arc<PrCache>,
 }
 
-async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {
-    let Some(remote) = tokio::task::block_in_place(|| remote_url(&args.repo)) else {
-        return Err(ForgeError::Other(format!("no git remote in {}", args.repo.display())));
-    };
-    let project = project_of_url(&remote);
-    summary::fetch_summary(&project, &uri_encode(&project), &args).await
-}
-
 pub(super) fn project_ref_of(repo: &Path) -> Result<String, ForgeError> {
-    let remote = tokio::task::block_in_place(|| remote_url(repo))
-        .ok_or_else(|| ForgeError::Other(format!("no git remote in {}", repo.display())))?;
-    Ok(uri_encode(&project_of_url(&remote)))
+    Ok(uri_encode(&project_path(repo)?))
 }
 
 pub struct Gitlab {
@@ -144,28 +134,25 @@ impl Forge for Gitlab {
     }
 
     fn summary(&self, args: SummaryArgs) -> ForgeFuture<'_, super::Summary> {
-        Box::pin(async move { repo_summary(args).await.map(super::Summary::Gitlab) })
+        Box::pin(async move {
+            let project = project_path(&args.repo)?;
+            let summary = summary::fetch_summary(&project, &uri_encode(&project), &args).await?;
+            Ok(super::Summary::Gitlab(summary))
+        })
     }
 }
 
 /// The order of the checks selects the error of a setup with more than one problem.
 async fn preflight(args: CheckArgs, dirs: &StateDirs, cache: Arc<PrCache>) -> Result<CheckContext, ForgeError> {
-    let other = |message: String| ForgeError::Other(message);
     if !on_path("glab") {
-        return Err(other("glab is not installed".to_string()));
+        return Err(ForgeError::Other("glab is not installed".to_string()));
     }
     let (repo, state) = check_place(&args, dirs)?;
     authenticate(&repo, &cache).await?;
     if args.reset {
         let _ = std::fs::remove_file(&state);
     }
-    let remote = tokio::task::block_in_place(|| remote_url(&repo)).ok_or_else(|| {
-        other(format!(
-            "no git remote in {}",
-            args.repo.as_ref().unwrap_or(&repo).display()
-        ))
-    })?;
-    let project = project_of_url(&remote);
+    let project = project_path(&repo)?;
     let project_ref = uri_encode(&project);
     Ok(CheckContext {
         args,
