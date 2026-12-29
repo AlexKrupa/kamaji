@@ -734,15 +734,9 @@ impl Daemon {
             memory.store.mark_started(&target.slug, route, *number);
         }
         drop(memory);
-        let (mut routing, lines) = match (recipient, hub) {
-            (Some((_, events)), Some((decisions, config))) if queue_routes => {
-                let mut routing = router::execute::queue(&decisions, &config);
-                for row in handled_rows(target.role, first_role, &events) {
-                    if !routing.asks.contains_key(&row) {
-                        routing.handled.push(row);
-                    }
-                }
-                (routing, Vec::new())
+        let (mut routing, lines) = match (&recipient, hub) {
+            (Some(_), Some((decisions, config))) if queue_routes => {
+                (router::execute::queue(&decisions, &config), Vec::new())
             }
             (Some((_, events)), Some((decisions, config))) => {
                 let spawn_retry = |retry: Retry| {
@@ -758,27 +752,18 @@ impl Daemon {
                     dirs: &self.dirs,
                     spawn_retry: &spawn_retry,
                 };
-                let (mut routing, lines) = execute(decisions, &events, &ctx).await;
-                if watch_routes {
-                    // The events with no route reach the watch as with no hub.
-                    for row in handled_rows(target.role, first_role, &events) {
-                        if !routing.handled.contains(&row) {
-                            routing.handled.push(row);
-                        }
-                    }
-                }
-                (routing, lines)
+                execute(decisions, events, &ctx).await
             }
-            // An event that does not wake the agent is an Info row, which needs no cell.
-            (Some((_, events)), None) => {
-                let routing = Routing {
-                    handled: handled_rows(target.role, first_role, &events),
-                    ..Routing::default()
-                };
-                (routing, Vec::new())
-            }
-            (None, _) => (Routing::default(), Vec::new()),
+            (Some(_), None) | (None, _) => (Routing::default(), Vec::new()),
         };
+        // An event of a watch that does not wake its agent is an Info row, which needs no cell.
+        if let Some((_, events)) = recipient.filter(|_| watch_target) {
+            for row in handled_rows(target.role, first_role, &events) {
+                if !routing.handled.contains(&row) && !routing.asks.contains_key(&row) {
+                    routing.handled.push(row);
+                }
+            }
+        }
         routes.retain(|row, _| !routing.asks.contains_key(row));
         let memory = self.lock().await;
         memory.store.log_events(target, &routed, &routes, now);
