@@ -502,41 +502,29 @@ impl Daemon {
         skip: Vec<u64>,
         cache: Arc<PrCache>,
     ) -> CheckEnd {
-        let (item_prs, route_labels) = {
-            let memory = self.lock().await;
-            match target.role {
-                Role::Hub => {
-                    let config = block_in_place(|| memory.store.config.get(&target.repo));
-                    let labels = config
-                        .routes
-                        .custom()
-                        .filter_map(|(_, route)| match route.matcher() {
-                            Some(Matcher::Label(label)) => Some(label),
-                            Some(Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Pr { .. }) | None => None,
-                        })
-                        .collect();
-                    (memory.store.item_prs(&target.key), labels)
-                }
-                Role::Mine | Role::Theirs | Role::Bot => (Vec::new(), Vec::new()),
-            }
-        };
-        let args = CheckArgs {
+        let mut args = CheckArgs {
             repo: Some(target.repo.clone()),
-            reset: false,
             review: is_review_key(&target.key),
-            prs: match target.role {
-                Role::Hub => Vec::new(),
-                Role::Mine | Role::Theirs | Role::Bot => target.prs.clone(),
-            },
-            skip_prs: match target.role {
-                Role::Hub => skip,
-                Role::Mine | Role::Theirs | Role::Bot => Vec::new(),
-            },
-            item_prs,
-            route_labels,
             key: Some(target.key.clone()),
-            lookup: None,
+            ..CheckArgs::default()
         };
+        match target.role {
+            Role::Hub => {
+                let memory = self.lock().await;
+                let config = block_in_place(|| memory.store.config.get(&target.repo));
+                args.route_labels = config
+                    .routes
+                    .custom()
+                    .filter_map(|(_, route)| match route.matcher() {
+                        Some(Matcher::Label(label)) => Some(label),
+                        Some(Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Pr { .. }) | None => None,
+                    })
+                    .collect();
+                args.item_prs = memory.store.item_prs(&target.key);
+                args.skip_prs = skip;
+            }
+            Role::Mine | Role::Theirs | Role::Bot => args.prs = target.prs.clone(),
+        }
         let result = match forge.check(args, cache).await {
             Ok(events) => Ok(self.mark_pushes(forge.kind(), &target, events).await),
             Err(error @ (ForgeError::Network(_) | ForgeError::RateLimited { .. })) => Err(error),
@@ -559,6 +547,8 @@ impl Daemon {
         }
         let (slug, key) = (target.slug.as_str(), target.key.as_str());
         let mut end = CheckEnd::default();
+        // The reason and the error text.
+        let mut watch_end = None;
         match result {
             Ok(events) => {
                 end.active = !events.is_empty();
@@ -591,22 +581,20 @@ impl Daemon {
             }
             Err(ForgeError::Permanent(text)) => {
                 self.log(slug, key, &format!("error: {}", first_line(&text)));
-                if let Some(current) = memory.store.watch(key) {
-                    memory.store.remove_watch(&current, "permanent error", Some(&text));
-                }
-                memory.forget(key);
+                watch_end = Some(("permanent error", text));
             }
             Err(ForgeError::Other(text)) => {
                 let fails = memory.fails.get(key).copied().unwrap_or(0) + 1;
                 memory.fails.insert(key.to_string(), fails);
                 self.log(slug, key, &format!("error {fails} of 5: {}", first_line(&text)));
-                if fails >= 5 {
-                    if let Some(current) = memory.store.watch(key) {
-                        memory.store.remove_watch(&current, "5 errors in a row", Some(&text));
-                    }
-                    memory.forget(key);
-                }
+                watch_end = (fails >= 5).then_some(("5 errors in a row", text));
             }
+        }
+        if let Some((reason, text)) = watch_end {
+            if let Some(current) = memory.store.watch(key) {
+                memory.store.remove_watch(&current, reason, Some(&text));
+            }
+            memory.forget(key);
         }
         if memory.store.watch(key).is_some() {
             let rounds = memory.rounds.get(key).copied().unwrap_or(0) + 1;
