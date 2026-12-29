@@ -907,7 +907,8 @@ design spec that the user approved.
 - W15.14 The agent does auto-fixes only when the session is idle: a clean working tree, no rebase in
   progress, and no other task.
 - W15.15 When the session is not idle, an auto-fix shows under "Needs you" as "fix waits, session
-  not idle", and the agent does it at the first idle report or when the user asks.
+  not idle". The agent does it at the end of its task, before it ends the turn, or when the user
+  asks.
 - W15.16 For a new comment, the agent assesses if the suggestion is good or the reported bug is
   real, and it answers a question in the session output.
 - W15.17 For a valid suggestion, the agent only proposes a fix and does not make it.

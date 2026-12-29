@@ -23,7 +23,11 @@ The session is idle if all three are true:
 - no rebase or merge is in progress
 - you are not in the middle of a different task, for example a phase of the workflow
 
-Do not auto-fix anything if the session is not idle.
+Do not auto-fix anything if the session is not idle. Put it under Needs you as "fix waits, session
+not idle", with the proposed fix.
+
+Before you end a turn, look at these rows. If the session is idle now, do the fixes that wait, and
+report them under Agent. Do a fix earlier if the user asks.
 
 ## PRs of other people
 
@@ -86,8 +90,7 @@ Get the logs of the failed jobs with the forge file's command, and find the caus
   convention. 4. Push the branch with a normal `git push`. Do not restack. 5. Switch back to the
   branch that was current.
 
-  If the session is not idle, put the failure under Needs you as "fix waits, session not idle", with
-  the proposed fix. If the session is idle at the next report, or if the user asks, do the fix.
+  If the session is not idle, the fix waits (see "Idle session").
 
 ## Conflicts
 
