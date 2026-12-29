@@ -1066,17 +1066,11 @@ impl Daemon {
                 .collect();
             for worktree in worktrees {
                 seen.insert(worktree.path.clone());
-                let stack_branches = stack_branches(
-                    known.get(&worktree.path),
-                    worktree.branch.as_deref(),
-                    refs.trunk.as_deref(),
-                    &checkouts,
-                );
-                let merged_branches = known
-                    .get(&worktree.path)
-                    .map_or(&[][..], |state| &state.merged_branches);
+                let old = known.get(&worktree.path);
+                let stack_branches = stack_branches(old, worktree.branch.as_deref(), refs.trunk.as_deref(), &checkouts);
+                let merged_branches = old.map_or(&[][..], |state| &state.merged_branches);
                 let key = worktree_key(&worktree, &refs, &stack_branches, merged_branches);
-                if known.get(&worktree.path).is_some_and(|state| state.key == key) {
+                if old.is_some_and(|state| state.key == key) {
                     continue;
                 }
                 let kind = *kind.get_or_insert_with(|| self.forges.kind(&repo).ok());
@@ -1094,17 +1088,14 @@ impl Daemon {
                     }
                     (Some(_), true) | (None, _) => Vec::new(),
                 };
-                let ended_branches = known
-                    .get(&worktree.path)
-                    .map_or_else(Vec::new, |state| state.ended_branches.clone());
-                let works = known.get(&worktree.path).map_or(&[][..], |state| &state.works);
+                let works = old.map_or(&[][..], |state| &state.works);
                 let (local_branches, deleted_branches): (Vec<String>, Vec<String>) = works
                     .iter()
                     .flat_map(|work| work.branches.iter().cloned())
                     .partition(|branch| refs.heads.contains_key(branch));
                 let mut state = WorktreeState::new(worktree.path, repo.clone(), worktree.branch, key, &branches);
                 state.forge = kind.unwrap_or_default();
-                state.ended_branches = ended_branches;
+                state.ended_branches = old.map(|old| old.ended_branches.clone()).unwrap_or_default();
                 state.deleted_branches = deleted_branches;
                 // A new branch goes to a work only after this read.
                 let candidates: BTreeSet<String> = local_branches.into_iter().chain(state.own_branches()).collect();
