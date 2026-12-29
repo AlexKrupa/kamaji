@@ -73,8 +73,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             Request::Follow { .. } | Request::Wait(_) | Request::Subscribe(_)
         )
     });
-    if let Some(repo) = folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder))) {
-        daemon.lock().await.store.add_repo(&repo);
+    let folder_repo = folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder)));
+    if let Some(repo) = &folder_repo {
+        daemon.lock().await.store.add_repo(repo);
     }
     let response = match request {
         Request::Watch(request) => watch(&daemon, &request).await,
@@ -186,8 +187,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             name,
             parent,
         } => {
-            let repo = folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder)));
-            let split = match (repo, parent) {
+            let split = match (folder_repo, parent) {
                 (Some(repo), Some(parent)) => match block_in_place(|| worktree_in(&repo, &parent)) {
                     Some(top) => {
                         let memory = daemon.lock().await;
@@ -226,7 +226,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 Err(text) => Response::Error { text },
             }
         }
-        Request::Works => match folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder))) {
+        Request::Works => match folder_repo {
             Some(repo) => {
                 let memory = daemon.lock().await;
                 Response::Text {
