@@ -1056,7 +1056,8 @@ design spec that the user approved.
   glyph with no cause.
 - W19.11 The `done` phase shows when all PRs are merged or closed, or the branches with no PR are
   merged into the trunk of `origin`. It stays while the workspace is open, until a branch gets a new
-  commit or a new PR. A work with an open child work is not `done` (W32.21).
+  commit or a new PR. It also shows after `kamaji done`, until the work is open again (W32.9). A work
+  with an open child work is not `done` (W32.21).
 - W19.12 A stack in which only some branches are merged is not `done`, also when the open branches
   have no PR, are on another side of a fork, or are not in the stack of the checked-out branch.
 - W19.13 A merged worktree shows `done` and no conflict glyph.
@@ -1097,7 +1098,8 @@ design spec that the user approved.
   The agent never reports it. The facts of a work are its artifacts, the PRs of its branches, and a
   watch of the worktree whose PRs are of the work. A watch with no PR list is of each work with an
   open PR in the stack. If no work has one of its PRs, a watch is of the active work, and so is a
-  review link. The active work gets the phase of the first matching rule:
+  review link. A work that `kamaji done` ended has the phase `done` until it is open again (W32.9),
+  also with a new commit. Each other active work gets the phase of the first matching rule:
   1. The work has one or more branches, none of its branches has an open or ended PR or is a merged
      branch, and none of them exists as a local branch: no phase.
   2. The work has an ended PR or a merged branch, and no open PR: `done`. A local branch of the work

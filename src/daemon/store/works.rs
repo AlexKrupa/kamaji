@@ -84,14 +84,15 @@ impl Store {
         let mut changed = false;
         let open_parents = self.open_parents();
         for state in self.worktrees() {
-            let active_id = state.active_work().map(|work| work.id);
-            // The agent of a replaced work is gone: it cannot run `kamaji done` again.
-            let is_final = |work: &Work, end: &WorkEnd| end.result.is_some() && Some(work.id) != active_id;
+            let stays = |work: &Work| {
+                let has_open_child = open_parents.contains(&state.repo, work);
+                !has_open_child || state.is_finished(work, has_open_child)
+            };
             let ends: Vec<Option<WorkEnd>> = state
                 .ends()
                 .into_iter()
                 .zip(&state.works)
-                .map(|(end, work)| end.filter(|end| is_final(work, end) || !open_parents.contains(&state.repo, work)))
+                .map(|(end, work)| end.filter(|_| stays(work)))
                 .collect();
             if state.works.iter().map(|work| &work.end).eq(&ends) {
                 continue;

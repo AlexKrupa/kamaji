@@ -999,6 +999,10 @@ impl Daemon {
                 .works
                 .iter()
                 .map(|work| {
+                    let has_open_child = open_parents.contains(&state.repo, work);
+                    if state.is_finished(work, has_open_child) {
+                        return (Some(Phase::Done), false);
+                    }
                     let list = list_of(&config, &state, work);
                     let on_commit = list.on_commit.clone().map(Phase::Workflow);
                     let facts = phase_facts(&state, work, &dated, &watches, &reviews, list, tasks.is_some());
@@ -1010,7 +1014,7 @@ impl Daemon {
                             older_phase(&facts, waited.or(work.phase.clone()))
                         }
                     };
-                    let waits_for_child = phase == Some(Phase::Done) && open_parents.contains(&state.repo, work);
+                    let waits_for_child = phase == Some(Phase::Done) && has_open_child;
                     let phase = match waits_for_child {
                         true => phase_before_end(&state, work, &dated),
                         false => phase,

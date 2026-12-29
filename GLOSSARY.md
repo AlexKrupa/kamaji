@@ -157,7 +157,7 @@ here.
 | phase                         | Where the work is now: a workflow phase or a PR phase. The agent never reports it. A hub has no phase.                                                                                |
 | workflow phase                | A phase that the config defines, in `[phases.<name>]`                                                                                                                                 |
 | PR phase                      | `watching`, `stopped`, or `done`. kamaji defines it.                                                                                                                                  |
-| `watching`, `stopped`, `done` | A watch runs, the watch ended while PRs are open, and each branch of the work ended: its PR ended, or it is a merged branch                                                           |
+| `watching`, `stopped`, `done` | A watch runs, the watch ended while PRs are open, and each branch of the work ended (its PR ended, or it is a merged branch) or its agent ran `kamaji done`                           |
 | task counter                  | The patterns `task` and `done_task` of a phase. They count the tasks of its newest file.                                                                                              |
 | progress                      | The result of a task counter: the done and total tasks (`N/M`)                                                                                                                        |
 | method                        | How the agent does the work. It is not in this folder: `workflow.instructions` of the config has the path of its file. The agent reads it first, see `references/workflow.md`.        |

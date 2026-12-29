@@ -155,7 +155,8 @@ agent which phases come next. It does not enforce them. With no kinds, it shows 
 `watching`, `stopped`, and `done`.
 
 A work is `done` when its PRs ended or its branches are merged into the trunk of `origin`, and all
-its child works ended. Thus a work with no PR also ends. In a repo with no PRs, leave the phases for PRs out of the lists in its
+its child works ended. Thus a work with no PR also ends. A work with nothing to merge is `done` after
+`kamaji done`. In a repo with no PRs, leave the phases for PRs out of the lists in its
 `.kamaji.toml`:
 
 ```toml

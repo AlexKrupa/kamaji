@@ -402,6 +402,15 @@ impl WorktreeState {
         work.end.is_none() && self.role != Some(Role::Hub) && can_end
     }
 
+    /// An open child work opens only the active work again, because the agent of a replaced work is
+    /// gone and cannot run `kamaji done` again.
+    pub fn is_finished(&self, work: &Work, has_open_child: bool) -> bool {
+        let is_active = self.active_work().is_some_and(|active| active.id == work.id);
+        let has_no_phase = is_active && self.role == Some(Role::Hub);
+        let is_open_again = is_active && has_open_child;
+        work.end.as_ref().is_some_and(|end| end.result.is_some()) && !has_no_phase && !is_open_again
+    }
+
     /// The end of each work, from its phase. An end stays until the work has an open branch again,
     /// and the end of `kamaji done` stays until `kamaji kind`.
     pub fn ends(&self) -> Vec<Option<WorkEnd>> {
@@ -618,8 +627,10 @@ impl WorktreeState {
     pub fn set_kind(&mut self, kind: String, first: Option<String>, now: i64) {
         let work = self.active_work_mut(first, now);
         work.kind = Some(kind);
-        // After `kamaji done`, the work continues.
-        work.end.take_if(|end| end.result.is_some());
+        // After `kamaji done`, the work continues. With the old phase, a round would end it again.
+        if work.end.take_if(|end| end.result.is_some()).is_some() {
+            work.phase = None;
+        }
     }
 
     /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
@@ -1028,9 +1039,11 @@ mod tests {
         assert_eq!(ends_of(plan(), Some(marked.clone()), &[], &[]), Some(marked.clone()));
 
         let mut state = worktree("/w", &[], &[]);
-        state.start_work(None, None, 1).end = Some(marked);
+        let work = state.start_work(None, None, 1);
+        (work.end, work.phase) = (Some(marked), Some(Phase::Done));
         state.set_kind("change".into(), None, 2);
-        assert_eq!(state.works[0].end, None);
+        assert_eq!((&state.works[0].end, &state.works[0].phase), (&None, &None));
+        assert_eq!(state.ends(), [None], "the next round does not end it again");
         state.works[0].end = Some(closed.clone());
         state.set_kind("change".into(), None, 2);
         assert_eq!(state.works[0].end, Some(closed), "only the end of `kamaji done`");

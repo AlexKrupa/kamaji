@@ -435,19 +435,23 @@ fn a_new_child_does_not_open_a_replaced_work_after_done() {
     }
     w.local_rounds(2);
 
-    let end = &w.worktree_state(&parent)["works"][0]["end"];
-    assert_eq!(end, &json!({"state": "done", "result": "Report"}));
+    let old = &w.worktree_state(&parent)["works"][0];
+    assert_eq!(old["end"], json!({"state": "done", "result": "Report"}));
+    assert_eq!(old["phase"], "done");
 }
 
 #[test]
 fn a_split_opens_an_ended_work_again() {
     let w = repo();
     let parent = work(&w, "parent", None);
+    run_in(&w, &parent, &["kind", "change"]);
     run_in(&w, &parent, &["done", "Report"]);
+    w.local_rounds(2);
     let child = work(&w, "child", Some(&parent));
     w.local_rounds(2);
 
     assert_eq!(ids(&w), ["w1 parent", "w1.1 child"]);
+    assert_eq!(w.worktree_state(&parent)["works"][0]["phase"], "design");
     assert_eq!(
         run_in(&w, &child, &["message", "parent", "Hello"]),
         format!("w1: {WAITS}")
@@ -522,6 +526,44 @@ fn done_ends_a_work_with_nothing_to_merge_and_gives_the_result() {
     assert_waits(&w, &parent);
     let list = run_in(&w, &parent, &["works"]);
     assert_eq!(list.lines().last(), Some("w1.1\tdone\tchild\tchild\t-"));
+}
+
+#[test]
+fn done_gives_the_phase_done_until_kind_opens_the_work_again() {
+    let w = repo();
+    let folder = work(&w, "report", None);
+    let phase = || w.worktree_state(&folder)["works"][0]["phase"].clone();
+    w.env
+        .git(&w.env.repo, &["update-ref", "refs/remotes/origin/HEAD", "HEAD"]);
+    run_in(&w, &folder, &["kind", "change"]);
+    w.local_rounds(2);
+    assert_eq!(phase(), "design");
+
+    run_in(&w, &folder, &["done", "Report"]);
+    w.local_rounds(2);
+    let after_done = phase();
+    w.env.commit(&folder, "two");
+    w.local_rounds(2);
+    let after_commit = phase();
+    run_in(&w, &folder, &["kind", "change"]);
+    w.local_rounds(2);
+
+    assert_eq!((after_done, after_commit), (json!("done"), json!("done")));
+    assert_eq!(phase(), "implement");
+    assert!(w.worktree_state(&folder)["works"][0]["end"].is_null());
+}
+
+#[test]
+fn a_hub_has_no_phase_after_done() {
+    let w = repo();
+    let folder = work(&w, "report", None);
+    run_in(&w, &folder, &["done", "Report"]);
+    run_in(&w, &folder, &["role", "hub"]);
+    w.local_rounds(2);
+
+    let work = &w.worktree_state(&folder)["works"][0];
+    assert_eq!(work["phase"], json!(null));
+    assert_eq!(work["end"], json!({"state": "done", "result": "Report"}));
 }
 
 #[test]
