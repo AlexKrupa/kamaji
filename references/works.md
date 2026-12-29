@@ -4,6 +4,9 @@
 forge: they have no row and need no report. Tell the user about each line in one line in the chat,
 with the title of the other work and not only its id.
 
+A line can also arrive during your turn, between two tool calls. Finish and commit your current step
+first, unless the line makes that step wrong.
+
 `kamaji works` lists the open works and their ended children: id, phase or end state, title,
 branches, and files, for example the spec.
 

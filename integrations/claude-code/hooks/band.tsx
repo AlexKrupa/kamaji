@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
+import { deliverDuringTurns } from './delivery'
 
 const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-5' })
 
@@ -224,6 +225,8 @@ async function recordWrite(
 }
 
 export const register: Register = on => {
+  deliverDuringTurns(on)
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     folder = e.cwd

@@ -63,6 +63,11 @@ without asking.
 On exit `0`, the output has one JSON line for each event: `kind`, `number`, `title`, `url`, `actor`,
 `detail`, `branch`, `key`, and `role`. Any other fields are described in the role file.
 
+Results can also arrive during your turn, between two tool calls. Finish and commit your current step
+first, then handle them, so that a fix for an event does not get into unfinished changes. If a line
+makes the current step wrong, handle it at once. One report covers all results since your last
+report.
+
 A line with a `guide` field is not an event. It is about another work of the repo: read the file in
 `guide` and follow it.
 
@@ -150,8 +155,8 @@ The sections:
 - Needs you shows all pending items, including those from earlier reports. The watch removes an item
   once the forge shows that it is resolved, for example when the thread is no longer in
   `unaddressed` or a new CI run passed. The id of an item never changes.
-- Agent shows what you did about the events in this result.
-- Info shows the other events in this result, including those that did not wake you.
+- Agent shows what you did about the events since your last report.
+- Info shows the other events since your last report, including those that did not wake you.
 
 After the report, write one short line in the chat, or nothing. For example:
 `Fixed lint in !412, pushed.` If a row needs a decision or a conversation, add it to Needs you, and

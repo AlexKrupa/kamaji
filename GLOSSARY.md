@@ -111,7 +111,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | event           | One change on the forge that a check finds, or a notice of kamaji. Its kind is an event kind.                                                          |
 | notice          | An event with a free-text detail for the hub, from kamaji and not from the forge. It tells the user about an unusual case.                             |
 | inbox           | The events of a key that no waiter took yet                                                                                                            |
-| delivery        | The daemon gives the inbox and the work lines to the waiter. Then the harness wakes the agent.                                                         |
+| delivery        | The daemon gives the inbox and the work lines to the waiter. Then the harness gives them to the agent, during a turn or with a new turn.               |
 | work line       | A line of a delivery for the agent of a work, for example a message or the end of a child work. It is not an event: it has no row and needs no report. |
 | message         | A text that the agent of one work sends to another work                                                                                                |
 | wake set        | The event kinds that wake the agent of a role                                                                                                          |

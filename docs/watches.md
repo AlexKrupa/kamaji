@@ -48,15 +48,17 @@ sequenceDiagram
   participant Session
   participant Hook as Harness hook
   participant Daemon
-  Session->>Hook: the turn ends
+  Session->>Hook: a turn starts or ends
   Hook->>Daemon: kamaji wait
   Daemon->>Daemon: a forge round finds events
   Daemon-->>Hook: the events
-  Hook-->>Session: wakes it
+  Hook-->>Session: gives them, and wakes it if it is idle
 ```
 
 - Only events with an action for the role wake the agent. The others are Info rows in the view.
-- Events that come during a turn wait for its end.
+- Events that come during a turn reach the agent between two tool calls. The agent finishes its
+  current step first, unless an event makes that step wrong.
+- After you press Esc, new events wait for your next prompt.
 - Messages from other works, ended works, and conflicts between works come in the same way. They
   need no watch and no PR.
 - If you close the session, its events wait for its return. After 30 minutes, the watch ends, and

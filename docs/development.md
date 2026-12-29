@@ -22,7 +22,7 @@ different folders in each worktree.
 | `./test.sh <filter>`                          | The Rust tests with a matching name           |
 | `bash <script>.test.sh`                       | The test of one shell script                  |
 | `cd integrations/herdr && bash tests/test.sh` | The tests of the herdr plugin                 |
-| `claude plugin test integrations/claude-code` | The tests of the band                         |
+| `claude plugin test integrations/claude-code` | The tests of the Claude Code mod              |
 | `./standalone.test.sh`                        | All shell tests, in a copy with an empty home |
 | `skills/work/trigger-eval.sh`                 | When an agent calls the `work` skill itself   |
 | `skills/work/works-eval.sh`                   | What agents do with lines about other works   |

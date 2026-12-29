@@ -369,8 +369,10 @@ design spec that the user approved.
 - W7.4 When the daemon closes the socket, for example at a restart, a waiting client connects again
   to the new daemon.
 - W7.5 A forge round with no events gives no output and no message in the agent session.
-- W7.6 (spec) Events that come while the agent works wait in the inbox and come in one batch to the
-  next waiter.
+- W7.6 (spec) Events that come while no waiter is connected wait in the inbox and come in one batch
+  to the next waiter. A waiter can also connect while the agent works: the agent then gets the lines
+  between two tool calls. All lines come this way, with no priority between them. The guides tell the
+  agent to finish and commit its current step first, unless a line makes that step wrong.
 - W7.7 (spec) While the watch of a key exists, also during a restart, the events of the key go to
   its inbox, not to the hub.
 - W7.8 The hub gets the events of a worktree that has no live agent session, but only as pending
@@ -1228,7 +1230,9 @@ design spec that the user approved.
 - W23.6 (spec) The `SessionStart` hook for all sources, the `Stop` hook, and the `StopFailure` hook
   run `wait.sh` with `asyncRewake` and a one-week timeout. After a turn that ends with an API error,
   the `StopFailure` hook starts the next waiter.
-- W23.7 (spec) Only the `SessionStart` source `clear` adds `--inherit-watches`.
+- W23.7 (spec) `wait.sh` adds `--inherit-watches` only for the source `clear` in its input. The
+  `SessionStart` hook and the first wait of the hooks module after `/clear` have it, because either
+  one can connect first.
 - W23.8 (spec) After `/resume` in a running process, the old conversation is away and keeps its
   watches and inbox until it comes back or the grace period ends.
 - W23.9 The plugin wakes Claude one time for one error text of a session, and the same error text
@@ -1240,11 +1244,20 @@ design spec that the user approved.
 - W23.12 After a compaction, the plugin gives Claude the watches of the session, the path of the
   harness file, and the rule to not start a watch again after a `kamaji error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
-- W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13) and
-  records artifacts (W27).
+- W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13),
+  records artifacts (W27), and gives the lines during a turn (W23.16).
 - W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
   it adds no `--dir`.
-- W23.15 (spec) When `wait.sh` gets SIGTERM, its `kamaji wait` ends too and takes no more lines.
+- W23.15 (spec) When `wait.sh` gets SIGTERM, SIGINT, or SIGHUP, its `kamaji wait` ends too and takes
+  no more lines.
+- W23.16 (spec) At the start of each turn of the main agent, the hooks module runs `wait.sh` and
+  submits its text into the running turn, and then waits again. A wait with no text starts no new
+  wait until the next turn. The turn of a subagent starts no wait. If the module does not load, the
+  command hooks give the lines after the turn.
+- W23.17 (spec) After Esc, Claude Code drops each text of a mod until the next prompt of the user.
+  The module keeps a dropped text and submits it at the start of the next turn. Until then, it starts
+  no new wait, so that later lines stay in the daemon. A `/resume` deletes the kept text, because it
+  belongs to the old session.
 
 ## W24 Sample repo
 
@@ -1396,7 +1409,7 @@ design spec that the user approved.
   of the setup outside tests. For a skill, it also reads the role files and the skills of the
   folder.
 - W26.32 `make check` runs the format check, clippy, and all tests: the Rust tests, the shell tests,
-  and the band tests. With no `claude` program, it fails.
+  and the tests of the Claude Code mod. With no `claude` program, it fails.
 - W26.33 (spec) `skills/work/trigger-eval.sh` checks W25.13 with a real model and a fake start
   script. It is not part of `make check`.
 - W26.34 (spec) `skills/work/works-eval.sh` checks with real agents that they wait for another work,

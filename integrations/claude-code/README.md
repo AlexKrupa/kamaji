@@ -1,10 +1,11 @@
 # Claude Code integration
 
-A Claude Code plugin and the skills of kamaji. The plugin does two things:
+A Claude Code plugin and the skills of kamaji. The plugin has these parts:
 
 - Its hooks run `kamaji wait` after each turn, and wake the session when events come.
-- Its mod draws the band above the prompt: the ticket, the phase, the PRs, and the open points. It
-  also records the files that the agent writes in an artifact folder.
+- During a turn, its mod runs `wait.sh` and gives the agent the events between two tool calls.
+- The mod also draws the band above the prompt: the ticket, the phase, the PRs, and the open points.
+- The mod records the files that the agent writes in an artifact folder.
 
 ## Install
 
@@ -30,7 +31,11 @@ entry. These need your attention:
   outside the marketplace folder.
 - The hooks run `~/.local/bin/kamaji`. The band runs the `kamaji` on `PATH`.
 - `wait.sh` wakes Claude one time for the same error text.
+- After you press Esc, Claude Code takes no text from a mod until your next prompt. The mod keeps a
+  text that did not reach the agent and gives it with that prompt. If you close the session, run
+  `/resume`, or reload the plugin first, the text is lost.
+- If the mod does not load, the hooks still give the events after each turn.
 - `start-claude` is the only way to start an agent from a nono sandbox. It runs outside the sandbox,
   so it checks its arguments.
 - For the agent instructions about events, see [watch-harness.md](watch-harness.md).
-- Tests: `bash <script>.test.sh`, and `claude plugin test integrations/claude-code` for the band.
+- Tests: `bash <script>.test.sh`, and `claude plugin test integrations/claude-code` for the mod.
