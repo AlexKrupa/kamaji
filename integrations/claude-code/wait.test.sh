@@ -13,11 +13,12 @@ check() {
 }
 
 # Fake kamaji: logs its arguments, then answers from FAKE_OUT (stdout), FAKE_ERR (stderr),
-# and FAKE_CODE (exit code).
+# and FAKE_CODE (exit code). With FAKE_PID, it writes its PID to that file and blocks.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/kamaji" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_LOG"
+[ -z "${FAKE_PID:-}" ] || { echo "$$" >"$FAKE_PID"; exec sleep 60; }
 [ -z "${FAKE_OUT:-}" ] || printf '%s\n' "$FAKE_OUT"
 [ -z "${FAKE_ERR:-}" ] || printf '%s\n' "$FAKE_ERR" >&2
 exit "${FAKE_CODE:-0}"
@@ -147,5 +148,22 @@ env -u CLAUDE_PID "$script" >"$tmp/stdout" 2>"$tmp/stderr"; code=$?
 check "no CLAUDE_PID: exit 0" 0 "$code"
 check "no CLAUDE_PID: no stderr" "" "$(cat "$tmp/stderr")"
 check "no CLAUDE_PID: kamaji not started" "" "$(cat "$FAKE_LOG")"
+
+for signal in TERM HUP; do
+  fresh
+  rm -f "$tmp/pid"
+  FAKE_PID="$tmp/pid" "$script" <"$tmp/stdin" >"$tmp/stdout" 2>"$tmp/stderr" &
+  script_pid=$!
+  for _ in $(seq 50); do [ -s "$tmp/pid" ] && break; sleep 0.1; done
+  kamaji_pid=$(cat "$tmp/pid")
+  kill -s "$signal" "$script_pid"
+  wait "$script_pid" 2>/dev/null
+  code=$?
+  for _ in $(seq 20); do kill -0 "$kamaji_pid" 2>/dev/null || break; sleep 0.1; done
+  kill "$kamaji_pid" 2>/dev/null && state=running || state=ended
+  check "SIG$signal: kamaji ends" ended "$state"
+  check "SIG$signal: exit 143" 143 "$code"
+  check "SIG$signal: no stderr" "" "$(cat "$tmp/stderr")"
+done
 
 exit "$fail"

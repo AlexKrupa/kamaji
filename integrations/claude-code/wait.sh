@@ -16,7 +16,8 @@
 #   kamaji with the prefix `kamaji error: ` in place of `kamaji: `. Claude Code shows the stderr
 #   text to Claude.
 # Exit codes: 0 nothing to tell (no events, no watch, the session ID or the harness PID is not
-#   set, or the same error text again), 2 wake Claude (the asyncRewake code)
+#   set, or the same error text again), 2 wake Claude (the asyncRewake code), 143 after SIGTERM,
+#   SIGINT, or SIGHUP, which also end kamaji
 
 kamaji=${KAMAJI:-$HOME/.local/bin/kamaji}
 session=${CLAUDE_CODE_SESSION_ID:-}
@@ -32,11 +33,16 @@ flags=()
 cwd=$(jq -r '.cwd? // empty' <<<"$input" 2>/dev/null)
 [[ -n $cwd ]] && flags+=(--dir "$cwd")
 
-error_file=$(mktemp) || exit 0
-trap 'rm -f "$error_file"' EXIT
-output=$("$kamaji" wait --session "$session" --harness-pid "$harness_pid" "${flags[@]}" 2>"$error_file")
+result_dir=$(mktemp -d) || exit 0
+trap 'rm -rf "$result_dir"' EXIT
+# Bash runs a trap only after a foreground command ends, so kamaji runs in the background.
+trap 'kill $! 2>/dev/null; exit 143' TERM INT HUP
+"$kamaji" wait --session "$session" --harness-pid "$harness_pid" "${flags[@]}" \
+  >"$result_dir/output" 2>"$result_dir/error" &
+wait $!
 code=$?
-error=$(<"$error_file")
+output=$(<"$result_dir/output")
+error=$(<"$result_dir/error")
 
 if [[ $code -eq 0 ]]; then
   rm -f "$state_file"

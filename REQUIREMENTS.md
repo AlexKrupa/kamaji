@@ -1244,6 +1244,7 @@ design spec that the user approved.
   records artifacts (W27).
 - W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
   it adds no `--dir`.
+- W23.15 (spec) When `wait.sh` gets SIGTERM, its `kamaji wait` ends too and takes no more lines.
 
 ## W24 Sample repo
 
