@@ -145,17 +145,13 @@ pub(crate) fn open_prs(state: &WorktreeState, work: &Work) -> Vec<u64> {
     prs
 }
 
-/// The files of `work`, and the files of its branches that did not end. A file of a branch in no
-/// work is of the work of its record.
+/// The files of `work`, but not the files of its ended branches.
 pub(crate) fn work_artifacts<'a>(state: &WorktreeState, work: &Work, dated: &'a [Dated]) -> Vec<&'a Dated> {
     dated
         .iter()
-        .filter(|artifact| match &artifact.branch {
-            None => artifact.work == work.id,
-            Some(branch) => {
-                let owner = state.work_of(branch).map_or(artifact.work, |owner| owner.id);
-                owner == work.id && !state.ended_branches.contains(branch) && !state.is_merged(branch)
-            }
+        .filter(|artifact| {
+            let has_ended = |branch: &String| state.ended_branches.contains(branch) || state.is_merged(branch);
+            state.work_id_of(artifact) == work.id && !artifact.branch.as_ref().is_some_and(has_ended)
         })
         .collect()
 }
@@ -179,13 +175,9 @@ pub fn phase_before_end(state: &WorktreeState, work: &Work, dated: &[Dated]) -> 
     if let Some(Phase::Workflow(_)) = &work.phase {
         return work.phase.clone();
     }
-    let owner = |file: &Dated| {
-        let owner = file.branch.as_ref().and_then(|branch| state.work_of(branch));
-        owner.map_or(file.work, |owner| owner.id)
-    };
     let files = dated
         .iter()
-        .filter(|file| file.folder.is_phase && owner(file) == work.id);
+        .filter(|file| file.folder.is_phase && state.work_id_of(file) == work.id);
     let newest = files.max_by_key(|file| file.modified)?;
     Some(Phase::Workflow(newest.folder.name.clone()))
 }

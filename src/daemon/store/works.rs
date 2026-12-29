@@ -335,11 +335,7 @@ fn works_in(state: &WorktreeState, folders: &ArtifactFolders) -> Vec<RepoWork> {
     let active_id = state.active_work().map(|work| work.id);
     let works = state.works.iter().filter_map(|work| {
         let progress = state.progress.filter(|_| Some(work.id) == active_id);
-        let is_own = |branch: Option<&str>, recorded: u64| {
-            let owner = branch.and_then(|branch| state.work_of(branch));
-            owner.map_or(recorded, |owner| owner.id) == work.id
-        };
-        let own_files = files.iter().filter(|file| is_own(file.branch.as_deref(), file.work));
+        let own_files = files.iter().filter(|file| state.work_id_of(file) == work.id);
         Some(RepoWork {
             id: work.work_id.clone()?,
             title: work.shown_title(),

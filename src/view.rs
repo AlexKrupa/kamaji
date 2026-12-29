@@ -341,8 +341,7 @@ fn view_works(worktree: &WorktreeState, dated: &[Dated], branches: Vec<Branch>) 
         works[index_of(id)].branches.push(branch);
     }
     for entry in dated {
-        let owner = entry.branch.as_deref().and_then(|branch| worktree.work_of(branch));
-        let index = index_of(owner.map_or(entry.work, |work| work.id));
+        let index = index_of(worktree.work_id_of(entry));
         let work = &works[index];
         let stored = worktree.works.iter().find(|stored| stored.id == work.id);
         let waits_for_child = stored.is_some_and(|stored| stored.waits_for_child);

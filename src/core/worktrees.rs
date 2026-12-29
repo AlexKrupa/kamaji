@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::artifacts::Dated;
 use crate::core::conflicts::WorkTip;
 use crate::core::phase::{Phase, is_ended};
 use crate::core::role::Role;
@@ -457,6 +458,12 @@ impl WorktreeState {
         self.works
             .iter()
             .find(|work| work.branches.iter().any(|known| known == branch))
+    }
+
+    /// The id of the work that has `file`. A file of a branch in no work is of the work of its record.
+    pub fn work_id_of(&self, file: &Dated) -> u64 {
+        let owner = file.branch.as_ref().and_then(|branch| self.work_of(branch));
+        owner.map_or(file.work, |owner| owner.id)
     }
 
     /// The nearest first.
