@@ -24,6 +24,7 @@ function harness(on: On) {
   on('session.id', () => ({ value: 's1' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('session.state', (_, e) => ({ status: e.status }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '42' } }))
   // `kamaji follow` runs with no output.
   on('process.spawn', async function* () {
@@ -183,4 +184,44 @@ test('attaches_again_after_an_end', async ($, on) => {
   expect(openedBeforeWait).toBe(1)
   expect(opened.length).toBe(2)
   expect(sent).toEqual([{ type: 'submitted', id: '1', result: 'ok' }])
+})
+
+const WAITS = { type: 'waits', waits: true }
+const RUNS = { type: 'waits', waits: false }
+
+test('reports_that_a_dialog_blocks_the_agent_and_its_end', async ($, on) => {
+  const { sent } = harness(on)
+  await start($)
+
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
+  await $.session.state({ status: 'idle' })
+  await settle()
+
+  expect(sent).toEqual([RUNS, WAITS, WAITS, RUNS])
+})
+
+test('reports_no_waiting_after_the_end_of_a_session', async ($, on) => {
+  const { sent } = harness(on)
+  await start($)
+  await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
+
+  await $.session.end({ reason: 'resume', sessionId: 's1', resume: { id: 's1' } })
+  await settle()
+
+  expect(sent).toEqual([WAITS, RUNS])
+})
+
+test('reports_a_waiting_agent_again_after_a_new_connection', async ($, on) => {
+  const { sent, write, endSleep } = harness(on)
+  await start($)
+  await write({ exit: { code: 0, signal: null } })
+  await $.session.state({ status: 'waiting', waitingFor: 'input needed' })
+  const sentWithNoConnection = sent.length
+
+  await endSleep()
+
+  expect(sentWithNoConnection).toBe(0)
+  expect(sent).toEqual([WAITS])
 })

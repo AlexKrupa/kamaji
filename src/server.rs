@@ -116,6 +116,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 ),
                 followers: Some(daemon.followers.load(Ordering::SeqCst)),
                 attached: Some(daemon.integrations.harness_pids()),
+                waiting_agents: Some(daemon.integrations.waiting_pids()),
                 ..memory.store.debug_disk()
             }))
         }

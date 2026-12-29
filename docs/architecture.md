@@ -26,7 +26,8 @@ flowchart LR
 `kamaji wait`, `kamaji follow`, and `kamaji attach` stay connected. A waiter blocks until its session
 has events or work lines. A follower gets each event, sidebar change, and view. An attached
 integration gets the texts of `submit-after-turn` for its harness process, one at a time, and answers
-after each one ran. The daemon types a text only if no integration can run it. The daemon starts
+after each one ran. The daemon types a text only if no integration can run it. The integration also
+tells the daemon when a dialog blocks the agent, and the notifications show it. The daemon starts
 agents and calls the multiplexer only through scripts in `skills/`, `bin/`, and `integrations/`, so
 it knows no harness and no multiplexer.
 

@@ -22,6 +22,8 @@ pub struct Integrations {
 struct Connection {
     number: u64,
     texts: mpsc::UnboundedSender<Text>,
+    /// The agent waits for the user, for example in a dialog.
+    waits: bool,
 }
 
 struct Text {
@@ -55,6 +57,12 @@ impl Integrations {
         self.lock().keys().copied().collect()
     }
 
+    pub fn waiting_pids(&self) -> Vec<u32> {
+        let connections = self.lock();
+        let waiting = connections.iter().filter(|(_, connection)| connection.waits);
+        waiting.map(|(harness_pid, _)| *harness_pid).collect()
+    }
+
     fn lock(&self) -> MutexGuard<'_, BTreeMap<u32, Connection>> {
         self.connections.lock().expect("the attach lock is never poisoned")
     }
@@ -63,7 +71,14 @@ impl Integrations {
     fn attach(&self, harness_pid: u32) -> (Attachment<'_>, mpsc::UnboundedReceiver<Text>) {
         let (texts, receiver) = mpsc::unbounded_channel();
         let number = self.last_number.fetch_add(1, Ordering::Relaxed) + 1;
-        self.lock().insert(harness_pid, Connection { number, texts });
+        self.lock().insert(
+            harness_pid,
+            Connection {
+                number,
+                texts,
+                waits: false,
+            },
+        );
         let attachment = Attachment {
             integrations: self,
             harness_pid,
@@ -80,6 +95,16 @@ struct Attachment<'a> {
     number: u64,
 }
 
+impl Attachment<'_> {
+    fn set_waits(&self, waits: bool) {
+        if let Some(connection) = self.integrations.lock().get_mut(&self.harness_pid)
+            && connection.number == self.number
+        {
+            connection.waits = waits;
+        }
+    }
+}
+
 impl Drop for Attachment<'_> {
     fn drop(&mut self) {
         let mut connections = self.integrations.lock();
@@ -93,7 +118,7 @@ impl Drop for Attachment<'_> {
 }
 
 pub async fn serve(daemon: Arc<Daemon>, harness_pid: u32, reader: BufReader<OwnedReadHalf>, mut write: OwnedWriteHalf) {
-    let (_attachment, mut texts) = daemon.integrations.attach(harness_pid);
+    let (attachment, mut texts) = daemon.integrations.attach(harness_pid);
     let mut lines = reader.lines();
     let mut open: HashMap<String, oneshot::Sender<SubmitResult>> = HashMap::new();
     let mut last_id = 0;
@@ -117,6 +142,7 @@ pub async fn serve(daemon: Arc<Daemon>, harness_pid: u32, reader: BufReader<Owne
                             let _ = open.send(result);
                         }
                     }
+                    Ok(FromIntegration::Waits { waits }) => attachment.set_waits(waits),
                     Err(error) => {
                         daemon.log("", "", &format!("attach {harness_pid}: bad line: {error}"));
                         return;

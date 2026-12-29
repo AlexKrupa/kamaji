@@ -158,7 +158,10 @@ async fn ask_agent(daemon: &Daemon, target: &Target, job: FailedJob, branch: &st
     let memory = daemon.lock().await;
     let now = now_seconds();
     let routed = memory.store.assign(target, vec![event], now);
-    memory.store.log_events(target, &routed, &BTreeMap::new(), now);
+    let waiting_pids = daemon.integrations.waiting_pids();
+    memory
+        .store
+        .log_events(target, &routed, &BTreeMap::new(), &waiting_pids, now);
     memory.store.deliver(target, &routed, &Routing::default());
     drop(memory);
     daemon.changed.notify_waiters();

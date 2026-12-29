@@ -3,7 +3,8 @@
 #   in:  an array of log lines: the events of one PR in one round, one `stopped` line, one
 #        `start-failed` line, or one `submit-failed` line
 #   out: {title, body, sound}, or nothing. An event with `route.notify` gives one notification for
-#        the agent start of the hub, in place of the notification of the events.
+#        the agent start of the hub, in place of the notification of the events. If the agent that
+#        gets the events waits for the user, the body of the events says so.
 #
 # Pure: the followers of herdr and Rex do the reads and the notifications.
 
@@ -64,9 +65,11 @@ elif any(.[]; .route.notify == true) then
 else
   map(select((.event.kind | IN("unaddressed", "own-comment", "opened") | not) and (.event.own != true)))
   | select(length > 0)
+  | any(.[]; .agent_waits == true) as $waits
   | {title: (.[0].event.title // .[0].event.branch),
-     body: (if length == 1 then (.[0].event | texts[0])
-       else map(.event | texts[1]) | join(", ") end),
-     sound: group_sound}
+     body: ((if length == 1 then (.[0].event | texts[0])
+       else map(.event | texts[1]) | join(", ") end)
+       + (if $waits then " · agent waits for you" else "" end)),
+     sound: (if $waits then "request" else group_sound end)}
 end
 | .title |= clean | .body |= clean

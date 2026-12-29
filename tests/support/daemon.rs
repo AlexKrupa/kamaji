@@ -518,6 +518,7 @@ impl Drop for Kamaji {
 /// The `kamaji attach` client of an integration.
 pub struct Attached {
     pub child: Child,
+    harness_pid: u32,
     stdin: ChildStdin,
     pub lines: Receiver<Value>,
 }
@@ -549,6 +550,7 @@ impl Attached {
         assert!(wait_for(10, attached));
         Attached {
             stdin: child.stdin.take().unwrap(),
+            harness_pid,
             child,
             lines,
         }
@@ -566,6 +568,15 @@ impl Attached {
         result["type"] = json!("submitted");
         result["id"] = json!(id);
         writeln!(self.stdin, "{result}").unwrap();
+    }
+
+    pub fn send_waits(&mut self, w: &Kamaji, waits: bool) {
+        writeln!(self.stdin, "{}", json!({"type": "waits", "waits": waits})).unwrap();
+        let waiting = || {
+            let pids = w.state()["waiting_agents"].as_array().cloned();
+            pids.unwrap_or_default().contains(&json!(self.harness_pid))
+        };
+        assert!(wait_for(10, || waiting() == waits));
     }
 
     /// Answers the next text with `ok`, and returns it.

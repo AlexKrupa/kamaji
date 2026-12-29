@@ -763,7 +763,8 @@ impl Daemon {
         }
         routes.retain(|row, _| !routing.asks.contains_key(row));
         let memory = self.lock().await;
-        memory.store.log_events(target, &routed, &routes, now);
+        let waiting_pids = self.integrations.waiting_pids();
+        memory.store.log_events(target, &routed, &routes, &waiting_pids, now);
         router::narrow(&mut routed, &routing.handled);
         let hub_rows = match watch_routes {
             true => memory.store.ask_hub(&target.slug, &routed, &routing),

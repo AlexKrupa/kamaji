@@ -22,7 +22,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | harness         | The program that runs sessions, for example Claude Code                                                                                                     |
 | integration     | The folder that connects one harness to kamaji (`integrations/<harness>/`)                                                                                  |
 | harness process | One running harness in a pane                                                                                                                               |
-| attach          | An integration keeps a `kamaji attach` connection for its harness process. The daemon gives it the texts of `submit-after-turn`.                            |
+| attach          | An integration keeps a `kamaji attach` connection for its harness process. The daemon gives it the texts of `submit-after-turn`, and it tells the daemon when a dialog blocks the agent. |
 | session         | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
 | agent           | A session with a role: `hub`, `mine`, `theirs`, or `bot`                                                                                                    |
 | role            | What an agent does: `hub`, `mine`, `theirs`, or `bot`. A worktree keeps its role also with no agent.                                                        |
@@ -77,6 +77,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | key             | The ID of a target and of its watch                                                                                        |
 | watch           | A session that gets the events of one key. The daemon starts and ends it from the state of the work (`Watch`, `watches/`). |
 | waiter          | The `kamaji wait` client of a session. It blocks until the session has events.                                             |
+| agent waits     | A dialog blocks the agent until the user answers. A waiter is something else: it waits for events. |
 | follower        | A `kamaji follow` client: the herdr plugin, the band, the Rex pane                                                         |
 | replace         | A second session takes the watch of a key from the first session                                                           |
 | inherit         | After `/clear`, the new session gets the watches of the old session of the same harness process                            |

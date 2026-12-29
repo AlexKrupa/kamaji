@@ -74,7 +74,7 @@ enum Commands {
         #[arg(long)]
         after: Option<u64>,
     },
-    /// Connect an integration that runs texts itself to the daemon, until stdin or the daemon closes. stdout has the texts of `submit-after-turn`, and stdin takes the results, one JSON line each.
+    /// Connect an integration that runs texts itself to the daemon, until stdin or the daemon closes. stdout has the texts of `submit-after-turn`, and stdin takes the results and whether the agent waits for the user, one JSON line each.
     Attach {
         #[arg(long)]
         harness_pid: u32,

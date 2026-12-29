@@ -2,8 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
-import { attach } from './attach'
-import { deliverDuringTurns } from './delivery'
+import { attach, setWaiting } from './attach'
+import { deliverDuringTurns, endSession } from './delivery'
 
 const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-5' })
 
@@ -228,6 +228,18 @@ async function recordWrite(
 
 export const register: Register = on => {
   deliverDuringTurns(on)
+
+  on('session.state', ($, e, next) => {
+    setWaiting($, e.status === 'waiting')
+    return next(e)
+  })
+
+  // Claude Code allows only one hook without a matcher for each event of a plugin.
+  on('session.end', ($, e, next) => {
+    endSession($, e.reason)
+    setWaiting($, false)
+    return next(e)
+  })
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)

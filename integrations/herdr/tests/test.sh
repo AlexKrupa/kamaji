@@ -101,6 +101,17 @@ check "own-comment only: no notification" '' \
   "$(notify "$(line r1 own-comment me Done)" "$(line r1 unaddressed anna Nit)")"
 check "own merge: no notification" '' \
   "$(notify "$(line r1 merged me merged '.event.own = true')")"
+check "the agent waits: the addition, with sound" '["CI passed · agent waits for you","request"]' \
+  "$(notify "$(line r1 ci '' 'CI 9 passed' '.agent_waits = true')" | jq -c '[.body, .sound]')"
+check "the agent waits, several events: one addition" \
+  '["@anna commented, @bob approved · agent waits for you","request"]' \
+  "$(notify "$(line r1 comment anna Nit '.agent_waits = true')" \
+    "$(line r1 approved bob approved '.agent_waits = true')" | jq -c '[.body, .sound]')"
+check "the agent waits, an agent start: no addition" '["Bump agent started","none"]' \
+  "$(notify "$(line r1 opened bob opened '.agent_waits = true
+    | .route = {action: "bump", notify: true}')" | jq -c '[.body, .sound]')"
+check "the agent waits, own-comment only: no notification" '' \
+  "$(notify "$(line r1 own-comment me Done '.agent_waits = true')")"
 check "stopped" \
   '{"title":"Hub","body":"Watch stopped: kamaji: HTTP 403 on todos","sound":"request"}' \
   "$(notify '{"time": 1000, "type": "stopped", "slug": "app", "key": "app", "role": "hub",

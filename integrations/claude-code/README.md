@@ -7,6 +7,7 @@ A Claude Code plugin and the skills of kamaji. The plugin has these parts:
 - The mod also draws the band above the prompt: the ticket, the phase, the PRs, and the open points.
 - The mod records the files that the agent writes in an artifact folder.
 - The mod runs the commands and prompts of `kamaji submit-after-turn` in the session.
+- The mod tells kamaji when a dialog blocks the session, and the notifications of new events show it.
 
 ## Install
 

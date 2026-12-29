@@ -185,6 +185,8 @@ pub enum FromIntegration {
         #[serde(flatten)]
         result: SubmitResult,
     },
+    /// The agent waits for the user, for example in a dialog.
+    Waits { waits: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -267,6 +269,8 @@ pub struct DebugState {
     pub followers: Option<usize>,
     /// The PIDs of the harness processes with an attached integration.
     pub attached: Option<Vec<u32>>,
+    /// Those of `attached` whose agent waits for the user.
+    pub waiting_agents: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

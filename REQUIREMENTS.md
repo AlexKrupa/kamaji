@@ -638,6 +638,8 @@ design spec that the user approved.
 - W10.26 (spec) A failed agent start, or a start on a branch with an agent, writes a `start-failed`
   line with the title, the route name as the action, the error text, and the PR number. The number
   is null for a start with no PR, for example `debug`.
+- W10.27 (spec) An event line has `"agent_waits": true` if the agent that gets the event waits for the
+  user (W11.37). Else it has no such field.
 
 ## W11 Client commands
 
@@ -768,6 +770,9 @@ design spec that the user approved.
   `error`. The answer has no time limit.
 - W11.36 (spec) A new `attach` connection of a harness process replaces the old one. `attach` adds no
   repo, and in a repo with `kamaji.stateHome`, it starts no daemon.
+- W11.37 (spec) An attached integration sends `{"type":"waits","waits":true}` while a dialog blocks
+  the agent, and `false` after it. An agent that asks in plain text and ends its turn does not wait,
+  because new events wake it. The daemon forgets the value at the end of the connection.
 
 ## W12 Reports
 
@@ -880,8 +885,11 @@ design spec that the user approved.
 - W14.4 The title of a notification is the PR title, never the branch name.
 - W14.5 The title of a notification for a CI run of trunk is the branch name, for example `develop`.
 - W14.6 The body of a notification shows what happened with names, not ids, and a CI
-  notification shows the failed jobs.
-- W14.7 The sound is `request` for events that need the user and `none` for all other events.
+  notification shows the failed jobs. If the agent that gets the events waits for the user (W11.37),
+  the body ends with ` · agent waits for you`. This gives no additional notification, and the
+  notification of an agent start does not change.
+- W14.7 The sound is `request` for events that need the user and for events whose agent waits for the
+  user, and `none` for all other events.
 - W14.8 A stopped watch gets a notification with the PR title or `Hub` as the title and
   `Watch stopped: <error text>` as the body.
 - W14.9 The own events of the user give no notification, for example an assignment of the user to an
@@ -1260,8 +1268,8 @@ design spec that the user approved.
   harness file, and the rule to not start a watch again after a `kamaji error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
 - W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13),
-  records artifacts (W27), gives the lines during a turn (W23.16), and runs the texts of
-  `submit-after-turn` (W23.18).
+  records artifacts (W27), gives the lines during a turn (W23.16), runs the texts of
+  `submit-after-turn` (W23.18), and tells the daemon that the agent waits (W23.19).
 - W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
   it adds no `--dir`.
 - W23.15 (spec) When `wait.sh` gets SIGTERM, SIGINT, or SIGHUP, its `kamaji wait` ends too and takes
@@ -1280,6 +1288,9 @@ design spec that the user approved.
   after the first one, because Claude Code loads only the first one from a mod. A text that Claude
   Code drops, for example after Esc, is a failure with no retry. Claude Code does not expand `@file`
   mentions in a prompt of a mod.
+- W23.19 (spec) The hooks module tells the daemon that the agent waits (W11.37) while the state of
+  the session is `waiting`, also for a dialog that the user opened, for example `/resume`. The end of
+  a session resets it. After a new connection, the module sends the value again.
 
 ## W24 Sample repo
 

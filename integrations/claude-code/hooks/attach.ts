@@ -6,6 +6,10 @@ type Submit = { type: 'submit'; id: string; text: string }
 type Result = { result: 'ok' } | { result: 'unsupported' } | { result: 'failed'; error: string }
 type Child = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
 
+let child: Child | null = null
+/** A dialog blocks the agent. */
+let isWaiting = false
+
 function log($: EngineInterface, text: string) {
   $.ui.log(`kamaji attach: ${text}`, { to: 'debug' })
 }
@@ -35,20 +39,29 @@ async function run($: EngineInterface, text: string): Promise<Result> {
   return { result: 'ok' }
 }
 
+async function send($: EngineInterface, token: Child, line: object) {
+  await $.process.send({ token, text: JSON.stringify(line) + '\n' })
+}
+
 async function answer($: EngineInterface, token: Child, { id, text }: Submit) {
   const result = await run($, text).catch(
     (error): Result => ({ result: 'failed', error: error instanceof Error ? error.message : String(error) }),
   )
-  await $.process.send({ token, text: JSON.stringify({ type: 'submitted', id, ...result }) + '\n' })
+  await send($, token, { type: 'submitted', id, ...result })
 }
 
 async function serve($: EngineInterface) {
   const { CLAUDE_PID } = await $.process.hookEnv()
   const { token } = await $.process.open({ argv: ['kamaji', 'attach', '--harness-pid', String(CLAUDE_PID)] })
+  child = token
+  if (isWaiting) {
+    await send($, token, { type: 'waits', waits: true })
+  }
   let pending = ''
   for (;;) {
     const piece = await $.process.read({ token })
     if ('exit' in piece) {
+      child = null
       log($, `exit ${piece.exit.code}`)
       return
     }
@@ -75,5 +88,13 @@ export async function attach($: EngineInterface) {
   for (;;) {
     await serve($).catch(error => log($, String(error)))
     await $.clock.sleep(RESTART_MS)
+  }
+}
+
+/** Tells the daemon whether a dialog blocks the agent. A new connection gets the last value again. */
+export function setWaiting($: EngineInterface, value: boolean) {
+  isWaiting = value
+  if (child !== null) {
+    send($, child, { type: 'waits', waits: value }).catch(error => log($, String(error)))
   }
 }

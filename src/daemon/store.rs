@@ -873,7 +873,16 @@ impl Store {
         events.map(|event| event.row + 1).max().unwrap_or(1)
     }
 
-    pub fn log_events(&self, target: &Target, events: &[RowEvent], routes: &BTreeMap<u64, EventRoute>, now: i64) {
+    /// `waiting_pids` has the harness processes whose agent waits for the user.
+    pub fn log_events(
+        &self,
+        target: &Target,
+        events: &[RowEvent],
+        routes: &BTreeMap<u64, EventRoute>,
+        waiting_pids: &[u32],
+        now: i64,
+    ) {
+        let waiting_rows = self.waiting_rows(target, events, waiting_pids);
         let mut routed_rows = BTreeSet::new();
         let lines = events
             .iter()
@@ -882,10 +891,22 @@ impl Store {
                 if routed_rows.insert(event.row) {
                     line.route = routes.get(&event.row).cloned();
                 }
+                line.agent_waits = waiting_rows.contains(&event.row);
                 LogLine::Event(Box::new(line))
             })
             .collect();
         self.event_log(lines);
+    }
+
+    fn waiting_rows(&self, target: &Target, events: &[RowEvent], waiting_pids: &[u32]) -> Vec<u64> {
+        let Some((key, events)) = self.recipient(target, events) else {
+            return Vec::new();
+        };
+        let harness_pid = self.watch(&key).and_then(|watch| self.live_harness_pid(&watch.session));
+        match harness_pid {
+            Some(pid) if waiting_pids.contains(&pid) => events.iter().map(|event| event.row).collect(),
+            Some(_) | None => Vec::new(),
+        }
     }
 
     /// A live agent of the key gets all events, else a live hub gets the worktree events with an item.

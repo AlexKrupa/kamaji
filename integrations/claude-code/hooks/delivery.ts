@@ -1,4 +1,4 @@
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, SessionEndReason } from 'claude-code'
 
 /** As in `hooks.json`: the folder of this file can be a copy of the clone. */
 const WAIT = 'exec "$("$HOME/.local/bin/kamaji" root)/integrations/claude-code/wait.sh"'
@@ -98,13 +98,12 @@ export function deliverDuringTurns(on: On) {
     }
     return next(e)
   })
+}
 
-  // The process and the state of this module continue after `/clear` and `/resume`.
-  on('session.end', ($, e, next) => {
-    isCleared = e.reason === 'clear'
-    if (e.reason === 'resume' && dropped.length > 0) {
-      log($, `texts of the old session lost: ${dropped.splice(0).join('\n')}`)
-    }
-    return next(e)
-  })
+/** The state of this module continues after `/clear` and `/resume`. */
+export function endSession($: EngineInterface, reason: SessionEndReason) {
+  isCleared = reason === 'clear'
+  if (reason === 'resume' && dropped.length > 0) {
+    log($, `texts of the old session lost: ${dropped.splice(0).join('\n')}`)
+  }
 }

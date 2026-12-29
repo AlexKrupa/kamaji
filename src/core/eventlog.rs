@@ -51,6 +51,9 @@ pub struct EventLine {
     /// Only on the first event of a row with an agent start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<EventRoute>,
+    /// The agent that gets the event waits for the user, so it cannot act on the event.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agent_waits: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -204,6 +207,7 @@ pub fn event_line(slug: &str, key: &str, role: Role, now: i64, event: RowEvent) 
         sound: sound(&event),
         event,
         route: None,
+        agent_waits: false,
     }
 }
 
