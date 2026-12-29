@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::summary::PrSummary;
 use super::{CheckContext, add_jobs, api_json, api_pages, ci_status};
 use crate::forge::ForgeError;
 use crate::forge::ci::{CiId, CiStatus};
@@ -47,9 +48,7 @@ impl<T> Default for Nodes<T> {
 /// With a fine-grained token, GraphQL gives no discussions, diff refs, or reactions, and no error,
 /// thus they come from REST.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MrData {
-    pub current_user: Username,
     pub project: MrProject,
 }
 
@@ -113,7 +112,9 @@ pub struct GqlPipeline {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffRefs {
+    #[serde(alias = "base_sha")]
     pub base_sha: Option<String>,
+    #[serde(alias = "head_sha")]
     pub head_sha: Option<String>,
 }
 
@@ -153,7 +154,9 @@ pub struct GqlNote {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GqlPosition {
+    #[serde(alias = "new_path")]
     pub new_path: Option<String>,
+    #[serde(alias = "new_line")]
     pub new_line: Option<u64>,
 }
 
@@ -170,14 +173,8 @@ impl GqlPosition {
 struct RestMr {
     description: Option<String>,
     labels: Option<Vec<String>>,
-    diff_refs: Option<RestDiffRefs>,
+    diff_refs: Option<DiffRefs>,
     user_notes_count: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct RestDiffRefs {
-    base_sha: Option<String>,
-    head_sha: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -192,16 +189,10 @@ struct RestNote {
     body: String,
     system: Option<bool>,
     author: Username,
-    position: Option<RestPosition>,
+    position: Option<GqlPosition>,
     resolvable: Option<bool>,
     resolved: Option<bool>,
     resolved_by: Option<OptionalUser>,
-}
-
-#[derive(Deserialize)]
-struct RestPosition {
-    new_path: Option<String>,
-    new_line: Option<u64>,
 }
 
 /// The PR detail: the REST data of a PR. Also the format of a detail cache file, with the
@@ -217,54 +208,6 @@ struct PrDetail {
     discussions: Nodes<GqlDiscussion>,
 }
 
-/// The REST calls of the PR detail, before the note URLs are known.
-struct RestDetail {
-    mr: RestMr,
-    discussions: Vec<RestDiscussion>,
-    pr_emoji: Vec<GqlEmoji>,
-    emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>>,
-}
-
-impl RestDetail {
-    /// `updated_at` and `user_notes_count` are the summary values of a detail cache file.
-    fn into_detail(self, url: &str, updated_at: String, user_notes_count: u64) -> PrDetail {
-        PrDetail {
-            updated_at,
-            user_notes_count,
-            description: self.mr.description.unwrap_or_default(),
-            labels: self.mr.labels.unwrap_or_default(),
-            diff_refs: self.mr.diff_refs.map(|refs| DiffRefs {
-                base_sha: refs.base_sha,
-                head_sha: refs.head_sha,
-            }),
-            award_emoji: Nodes { nodes: self.pr_emoji },
-            discussions: Nodes {
-                nodes: self
-                    .discussions
-                    .into_iter()
-                    .map(|discussion| gql_discussion(discussion, url, &self.emoji_by_note))
-                    .collect(),
-            },
-        }
-    }
-}
-
-fn mr_data(me: String, base: GqlMrBase, detail: PrDetail) -> MrData {
-    MrData {
-        current_user: Username { username: me },
-        project: MrProject {
-            merge_request: GqlMr {
-                base,
-                description: detail.description,
-                labels: detail.labels,
-                diff_refs: detail.diff_refs,
-                award_emoji: detail.award_emoji,
-                discussions: detail.discussions,
-            },
-        },
-    }
-}
-
 /// The PR fields come from the summary.
 async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let summary = ctx.summary()?;
@@ -275,34 +218,30 @@ async fn fetch_pr(ctx: &CheckContext, iid: u64) -> Result<MrData, ForgeError> {
     let is_current = |detail: &PrDetail| {
         !ctx.cache.is_full() && detail.updated_at == pr.updated_at && detail.user_notes_count == pr.user_notes_count
     };
-    let fetch = async {
-        let rest = rest_detail(ctx, iid, rest_fetch(ctx, iid).await).await?;
-        Ok(rest.into_detail(&pr.base.web_url, pr.updated_at.clone(), pr.user_notes_count))
-    };
     let name = format!("{}-{iid}.json", ctx.project_ref);
-    let detail = ctx.cache.detail(&name, is_current, fetch).await?;
-    Ok(mr_data(summary.me.clone(), pr.base.clone(), detail))
+    let detail = ctx.cache.detail(&name, is_current, fetch_detail(ctx, iid, pr)).await?;
+    Ok(MrData {
+        project: MrProject {
+            merge_request: GqlMr {
+                base: pr.base.clone(),
+                description: detail.description,
+                labels: detail.labels,
+                diff_refs: detail.diff_refs,
+                award_emoji: detail.award_emoji,
+                discussions: detail.discussions,
+            },
+        },
+    })
 }
 
-type RestFetch = (
-    Result<RestMr, ForgeError>,
-    Result<Vec<RestDiscussion>, ForgeError>,
-    Result<Vec<GqlEmoji>, ForgeError>,
-);
-
-async fn rest_fetch(ctx: &CheckContext, iid: u64) -> RestFetch {
+/// The first error in the order of the calls wins. With no error, the note emoji calls follow.
+async fn fetch_detail(ctx: &CheckContext, iid: u64, pr: &PrSummary) -> Result<PrDetail, ForgeError> {
     let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
-    tokio::join!(
+    let (mr, discussions, pr_emoji) = tokio::join!(
         api_json::<RestMr>(ctx.call(&[&mr_path])),
         api_pages::<RestDiscussion>(ctx.call(&[&format!("{mr_path}/discussions?per_page=100"), "--paginate"])),
         api_pages::<GqlEmoji>(ctx.call(&[&format!("{mr_path}/award_emoji?per_page=100")])),
-    )
-}
-
-/// The first error of `fetched` in call order wins. With no error, the note emoji calls follow.
-async fn rest_detail(ctx: &CheckContext, iid: u64, fetched: RestFetch) -> Result<RestDetail, ForgeError> {
-    let mr_path = format!("projects/{}/merge_requests/{iid}", ctx.project_ref);
-    let (mr, discussions, pr_emoji) = fetched;
+    );
     let (mr, discussions) = (mr?, discussions?);
     let count = mr.user_notes_count.unwrap_or(0);
     let all_system = discussions
@@ -328,11 +267,18 @@ async fn rest_detail(ctx: &CheckContext, iid: u64, fetched: RestFetch) -> Result
         .map(|id| api_pages::<GqlEmoji>(ctx.call(&[&format!("{mr_path}/notes/{id}/award_emoji?per_page=100")])))
         .collect();
     let emoji_by_note: BTreeMap<u64, Vec<GqlEmoji>> = comment_ids.into_iter().zip(try_parallel(calls).await?).collect();
-    Ok(RestDetail {
-        mr,
-        discussions,
-        pr_emoji,
-        emoji_by_note,
+    let discussions = discussions
+        .into_iter()
+        .map(|discussion| gql_discussion(discussion, &pr.base.web_url, &emoji_by_note))
+        .collect();
+    Ok(PrDetail {
+        updated_at: pr.updated_at.clone(),
+        user_notes_count: pr.user_notes_count,
+        description: mr.description.unwrap_or_default(),
+        labels: mr.labels.unwrap_or_default(),
+        diff_refs: mr.diff_refs,
+        award_emoji: Nodes { nodes: pr_emoji },
+        discussions: Nodes { nodes: discussions },
     })
 }
 
@@ -356,19 +302,16 @@ fn gql_discussion(
         notes: Nodes {
             nodes: discussion
                 .notes
-                .iter()
+                .into_iter()
                 .map(|note| GqlNote {
                     id: note.id.to_string(),
-                    body: note.body.clone(),
+                    body: note.body,
                     system: note.system == Some(true),
                     url: format!("{url}#note_{}", note.id),
-                    author: note.author.clone(),
-                    position: note.position.as_ref().map(|position| GqlPosition {
-                        new_path: position.new_path.clone(),
-                        new_line: position.new_line,
-                    }),
+                    author: note.author,
+                    position: note.position,
                     award_emoji: Nodes {
-                        nodes: emoji_by_note.get(&note.id).into_iter().flatten().cloned().collect(),
+                        nodes: emoji_by_note.get(&note.id).cloned().unwrap_or_default(),
                     },
                 })
                 .collect(),
@@ -661,12 +604,9 @@ pub(super) async fn check_prs(ctx: &CheckContext) -> Result<Vec<Event>, ForgeErr
         })
         .collect();
     let data = try_parallel(fetches).await?;
-    let me = data
-        .first()
-        .map(|data| data.current_user.username.clone())
-        .unwrap_or_default();
-    let now: Vec<NormPr> = data.iter().map(|data| normalize(data, &me)).collect();
-    let (new_state, events) = prs_compare(&now, old.as_ref(), &me, !ctx.args.review, now_seconds());
+    let me = &ctx.summary()?.me;
+    let now: Vec<NormPr> = data.iter().map(|data| normalize(data, me)).collect();
+    let (new_state, events) = prs_compare(&now, old.as_ref(), me, !ctx.args.review, now_seconds());
     let events = add_jobs(ctx, &ctx.project_ref, events).await?;
     state::save(&ctx.state, &new_state)?;
     Ok(events)
