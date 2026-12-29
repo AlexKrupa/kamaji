@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::retry::Retry;
 use super::{Action, Decision, RouteStart, Routing, routing};
-use crate::config::{Config, Route, Vars, glob_matches, route_role};
+use crate::config::{Config, Vars, glob_matches, route_role};
 use crate::core::eventlog::{EventRoute, LogLine, RouteAction, StartFailedLine, route_line, start_failed_line};
 use crate::core::items::RowEvent;
 use crate::core::role::Role;
@@ -31,16 +31,8 @@ pub fn event_routes(decisions: &[Decision], config: &Config) -> BTreeMap<u64, Ev
     decisions
         .iter()
         .filter_map(|decision| {
-            let name = match &decision.action {
-                Action::StartReview { .. } => "review",
-                Action::StartBump { .. } => "bump",
-                Action::StartRoute(start) => start.route.as_str(),
-                Action::RetryJob { .. } | Action::ReportOnly { .. } | Action::Dismiss | Action::AskAgent => {
-                    return None;
-                }
-            };
-            let notify = config.routes.get(name)?.notify;
-            let action = name.to_string();
+            let action = decision.action.route_start()?.route;
+            let notify = config.routes.get(&action)?.notify;
             Some((decision.row, EventRoute { action, notify }))
         })
         .collect()
@@ -69,46 +61,24 @@ pub async fn execute(
     let mut open: Option<Result<Vec<String>, String>> = None;
     for decision in decisions {
         let row = decision.row;
+        let pr_start = || decision.action.route_start().expect("a review and a bump have a start");
         match decision.action {
-            Action::StartReview {
-                number,
-                title,
-                branch,
-                url,
-            } => {
+            Action::StartReview { number, .. } => {
                 lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::Review)));
-                let start = Start {
-                    route: "review",
-                    number,
-                    title,
-                    branch,
-                    url,
-                };
-                let (_, failed) = start_agent(ctx, &mut routing, row, &start, "Review agent started");
+                let failed = start_built_in(ctx, &mut routing, row, &pr_start(), "Review agent started");
                 lines.extend(failed.map(LogLine::StartFailed));
             }
-            Action::StartBump {
-                number,
-                title,
-                branch,
-                url,
-            } => {
+            Action::StartBump { number, .. } => {
                 lines.push(LogLine::Route(route_line(now, ctx.key, number, RouteAction::Bump)));
-                let start = Start {
-                    route: "bump",
-                    number,
-                    title,
-                    branch,
-                    url,
-                };
-                let (started, failed) = start_agent(ctx, &mut routing, row, &start, "Bump agent started");
-                lines.extend(failed.map(LogLine::StartFailed));
-                if started {
+                let start = pr_start();
+                let failed = start_built_in(ctx, &mut routing, row, &start, "Bump agent started");
+                if failed.is_none() {
                     let stale = tokio::task::block_in_place(|| {
                         stale_agents(ctx.workspaces, ctx.repo, ctx.dirs, ctx.key, &start.branch)
                     });
                     routing.input.add.extend(stale);
                 }
+                lines.extend(failed.map(LogLine::StartFailed));
             }
             Action::StartRoute(start) => {
                 let pair = start.number.map(|number| (start.route.clone(), number));
@@ -257,7 +227,7 @@ pub fn new_start(config: &Config, start: &RouteStart, note: &str, reset_local: b
         return Err(format!("No route {} in the kamaji config", start.route));
     };
     let role = route_role(&start.route, route);
-    // `start_agent` starts bump on the PR branch with each role.
+    // Bump works on the PR branch with each role.
     let on_pr_branch = start.number.is_some()
         && match role {
             Role::Bot | Role::Theirs => true,
@@ -318,7 +288,25 @@ pub fn error_cell(error: StartError) -> String {
     }
 }
 
-/// A failed start, not a busy branch, asks the hub agent.
+/// Starts the agent of a built-in route. A config error is a failed start, and a busy branch is also an
+/// agent row.
+fn start_built_in(
+    ctx: &ExecuteContext<'_>,
+    routing: &mut Routing,
+    row: u64,
+    start: &RouteStart,
+    started: &str,
+) -> Option<StartFailedLine> {
+    let result = new_start(ctx.config, start, "", false)
+        .map_err(StartError::Failed)
+        .and_then(|launch| run_start(ctx.workspaces, ctx.repo, &start.route, launch));
+    if matches!(result, Err(StartError::Busy)) {
+        agent_row(routing, row);
+    }
+    route_result(ctx, routing, row, start, result.map(|_| started.to_string()))
+}
+
+/// A failed start, not a busy branch, asks the hub agent. Only a new agent gives no line.
 fn route_result(
     ctx: &ExecuteContext<'_>,
     routing: &mut Routing,
@@ -328,9 +316,7 @@ fn route_result(
 ) -> Option<StartFailedLine> {
     let cell = match result {
         Ok(cell) => {
-            if !routing.input.agent.contains(&row.into()) {
-                routing.input.agent.push(row.into());
-            }
+            agent_row(routing, row);
             route_cell(routing, row, cell);
             return None;
         }
@@ -343,6 +329,12 @@ fn route_result(
     let line = start_failed_line(now_seconds(), ctx.key, start.number, &start.route, &start.title, &cell);
     route_cell(routing, row, cell);
     Some(line)
+}
+
+fn agent_row(routing: &mut Routing, row: u64) {
+    if !routing.input.agent.contains(&row.into()) {
+        routing.input.agent.push(row.into());
+    }
 }
 
 fn route_cell(routing: &mut Routing, row: u64, cell: String) {
@@ -393,75 +385,6 @@ pub fn stale_agents(workspaces: &dyn Workspaces, repo: &Path, dirs: &StateDirs, 
 }
 
 const BUSY_CELL: &str = "An agent works on the branch";
-
-struct Start {
-    route: &'static str,
-    number: u64,
-    title: String,
-    branch: String,
-    url: String,
-}
-
-/// A config file can change the fields of a built-in route, but not remove it.
-fn built_in<'a>(config: &'a Config, name: &str) -> &'a Route {
-    config.routes.get(name).expect("the defaults have each built-in route")
-}
-
-/// Only a new agent gives true. A failed start is an ask with the error text, which is also its
-/// cell, and gives a `start-failed` line.
-fn start_agent(
-    ctx: &ExecuteContext<'_>,
-    routing: &mut Routing,
-    row: u64,
-    start: &Start,
-    started: &str,
-) -> (bool, Option<StartFailedLine>) {
-    let vars = Vars {
-        url: &start.url,
-        number: &start.number.to_string(),
-        title: &start.title,
-        branch: &start.branch,
-        note: "",
-    };
-    let route = built_in(ctx.config, start.route);
-    let result = route.launch(&vars).map_err(StartError::Failed).and_then(|launch| {
-        let start = AgentStart {
-            title: start.title.clone(),
-            branch: start.branch.clone(),
-            role: route_role(start.route, route),
-            launch,
-            reset_local: false,
-        };
-        tokio::task::block_in_place(|| ctx.workspaces.start_agent(ctx.repo, &start))
-    });
-    let (cell, ok) = match result {
-        Ok(()) => {
-            routing.input.agent.push(row.into());
-            (started.to_string(), true)
-        }
-        Err(StartError::Busy) => {
-            routing.input.agent.push(row.into());
-            (BUSY_CELL.to_string(), false)
-        }
-        Err(StartError::Failed(text)) => {
-            routing.asks.insert(row, failed_ask(start.route, &text));
-            (text, false)
-        }
-    };
-    let failed = (!ok).then(|| {
-        start_failed_line(
-            now_seconds(),
-            ctx.key,
-            Some(start.number),
-            start.route,
-            &start.title,
-            &cell,
-        )
-    });
-    routing.input.cells.insert(row.to_string(), cell.into());
-    routing.handled.push(row);
-    (ok, failed)
-}
 
 #[cfg(test)]
 mod tests {
