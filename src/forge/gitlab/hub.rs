@@ -125,9 +125,11 @@ fn todo_reason(action: &str) -> TodoReason {
 }
 
 async fn fetch_todos(ctx: &CheckContext, project_id: u64, me: &str) -> Result<(Vec<Todo>, Vec<Todo>), ForgeError> {
-    let pid = format!("pid={project_id}");
-    let path = format!("path={}", ctx.project);
-    let data: TodosData = graphql(&ctx.repo, TODOS_QUERY, &["-f", &pid, "-f", &path]).await?;
+    let variables = [
+        ("-f", format!("pid={project_id}")),
+        ("-f", format!("path={}", ctx.project)),
+    ];
+    let data: TodosData = graphql(&ctx.repo, TODOS_QUERY, &variables).await?;
     let Some(user) = data.current_user else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -184,21 +186,13 @@ async fn fetch_hub_mrs(ctx: &CheckContext, me: &str, iids: &[u64]) -> Result<(Ve
         .map(|(index, page)| {
             let repo = ctx.repo.clone();
             let variables = [
-                "-f".to_string(),
-                format!("path={}", ctx.project),
-                "-f".to_string(),
-                format!("me={me}"),
-                "-F".to_string(),
-                format!("iids={}", iid_texts(page)),
-                "-F".to_string(),
-                format!("withItems={}", !page.is_empty()),
-                "-F".to_string(),
-                format!("withOwn={}", index == 0),
+                ("-f", format!("path={}", ctx.project)),
+                ("-f", format!("me={me}")),
+                ("-F", format!("iids={}", iid_texts(page))),
+                ("-F", format!("withItems={}", !page.is_empty())),
+                ("-F", format!("withOwn={}", index == 0)),
             ];
-            async move {
-                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
-                graphql::<MrsData>(&repo, MRS_QUERY, &variables).await
-            }
+            async move { graphql::<MrsData>(&repo, MRS_QUERY, &variables).await }
         })
         .collect();
     let mut items = Vec::new();
@@ -289,15 +283,10 @@ async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<G
         .map(|page| {
             let repo = ctx.repo.clone();
             let variables = [
-                "-f".to_string(),
-                format!("path={}", ctx.project),
-                "-F".to_string(),
-                format!("iids={}", iid_texts(page)),
+                ("-f", format!("path={}", ctx.project)),
+                ("-F", format!("iids={}", iid_texts(page))),
             ];
-            async move {
-                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
-                graphql::<NotesData>(&repo, NOTES_QUERY, &variables).await
-            }
+            async move { graphql::<NotesData>(&repo, NOTES_QUERY, &variables).await }
         })
         .collect();
     let notes = try_parallel(tasks)

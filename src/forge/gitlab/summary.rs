@@ -153,21 +153,13 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
         .map(|(index, page)| {
             let repo = args.repo.clone();
             let variables = [
-                "-f".to_string(),
-                format!("path={project}"),
-                "-F".to_string(),
-                format!("iids={}", iid_texts(page)),
-                "-F".to_string(),
-                format!("count={}", page.len()),
-                "-F".to_string(),
-                format!("watch={}", !page.is_empty()),
-                "-F".to_string(),
-                format!("hub={}", args.hub && index == 0),
+                ("-f", format!("path={project}")),
+                ("-F", format!("iids={}", iid_texts(page))),
+                ("-F", format!("count={}", page.len())),
+                ("-F", format!("watch={}", !page.is_empty())),
+                ("-F", format!("hub={}", args.hub && index == 0)),
             ];
-            async move {
-                let variables: Vec<&str> = variables.iter().map(String::as_str).collect();
-                graphql::<Data>(&repo, SUMMARY_QUERY, &variables).await
-            }
+            async move { graphql::<Data>(&repo, SUMMARY_QUERY, &variables).await }
         })
         .collect();
     let mut summary = Summary {
@@ -189,13 +181,15 @@ pub async fn fetch_summary(project: &str, project_ref: &str, args: &SummaryArgs)
     Ok(summary)
 }
 
-/// `variables` are `glab` fields, for example `["-f", "path=a/b"]`.
-pub async fn graphql<T: DeserializeOwned>(repo: &Path, query: &str, variables: &[&str]) -> Result<T, ForgeError> {
+/// `variables` are `glab` flags with their fields, for example `("-f", "path=a/b")`.
+pub async fn graphql<T: DeserializeOwned>(
+    repo: &Path,
+    query: &str,
+    variables: &[(&str, String)],
+) -> Result<T, ForgeError> {
     let query = format!("query={query}");
-    let args: Vec<&str> = ["api", "graphql", "-f", &query]
-        .into_iter()
-        .chain(variables.iter().copied())
-        .collect();
+    let variables = variables.iter().flat_map(|(flag, field)| [*flag, field]);
+    let args: Vec<&str> = ["api", "graphql", "-f", &query].into_iter().chain(variables).collect();
     response_data(glab::run(repo, &args).await)
 }
 
