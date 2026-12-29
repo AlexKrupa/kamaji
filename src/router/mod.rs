@@ -156,6 +156,13 @@ impl Routing {
         self.handled.extend(other.handled);
     }
 
+    /// A row with a question for the agent is not handled, also with a retry.
+    fn leave_to_agent(&mut self, asked: &[u64]) {
+        self.handled.retain(|row| !asked.contains(row));
+        let is_asked = |row: &serde_json::Value| row.as_u64().is_some_and(|row| asked.contains(&row));
+        self.input.agent.retain(|row| !is_asked(row));
+    }
+
     pub fn take(&mut self, rows: &[u64]) -> Routing {
         let of_rows = |value: &serde_json::Value| value.as_u64().is_some_and(|row| rows.contains(&row));
         let (cells, kept) = std::mem::take(&mut self.input.cells)
@@ -392,10 +399,12 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
         (EventKind::TrunkFailed, HubMode::Auto) => return trunk_failed_actions(&routed.event, &facts.routes),
         (EventKind::TrunkFailed, HubMode::Manual) => manual_trunk_failed_action(&routed.event, &facts.routes),
         (EventKind::Opened, HubMode::Manual) => Action::Dismiss,
-        (EventKind::PullBlocked, HubMode::Auto | HubMode::Manual) => pull_blocked_action(),
-        (EventKind::Notice, HubMode::Auto | HubMode::Manual) => notice_action(),
-        (EventKind::Comment, HubMode::Auto | HubMode::Manual) if routed.event.is_hub_comment() => comment_action(),
-        (EventKind::Reaction, HubMode::Auto | HubMode::Manual) => reaction_action(),
+        (EventKind::PullBlocked | EventKind::Notice | EventKind::Reaction, HubMode::Auto | HubMode::Manual) => {
+            Action::ReportOnly { cell: None }
+        }
+        (EventKind::Comment, HubMode::Auto | HubMode::Manual) if routed.event.is_hub_comment() => {
+            Action::ReportOnly { cell: None }
+        }
         (
             EventKind::Ci
             | EventKind::Comment
@@ -572,22 +581,6 @@ fn manual_trunk_failed_action(event: &Event, routes: &Routes) -> Action {
     }
 }
 
-fn pull_blocked_action() -> Action {
-    Action::ReportOnly { cell: None }
-}
-
-fn notice_action() -> Action {
-    Action::ReportOnly { cell: None }
-}
-
-fn comment_action() -> Action {
-    Action::ReportOnly { cell: None }
-}
-
-fn reaction_action() -> Action {
-    Action::ReportOnly { cell: None }
-}
-
 /// These kinds come to the hub only as items of an own worktree.
 fn worktree_item_action(facts: &Facts) -> Action {
     match facts.worktree {
@@ -639,12 +632,7 @@ pub fn routing(decisions: &[Decision]) -> Routing {
             Action::StartReview { .. } | Action::StartBump { .. } | Action::StartRoute(_) => {}
         }
     }
-    // A row with a question for the agent is not handled, also with a retry.
-    routing.handled.retain(|row| !asked.contains(row));
-    routing
-        .input
-        .agent
-        .retain(|row| row.as_u64().is_none_or(|row| !asked.contains(&row)));
+    routing.leave_to_agent(&asked);
     routing
 }
 

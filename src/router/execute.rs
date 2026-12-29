@@ -125,12 +125,8 @@ pub async fn execute(
             Action::ReportOnly { .. } | Action::AskAgent => {}
         }
     }
-    // A row with an ask is not handled, also with a retry.
-    routing.handled.retain(|row| !routing.asks.contains_key(row));
-    routing
-        .input
-        .agent
-        .retain(|row| row.as_u64().is_none_or(|row| !routing.asks.contains_key(&row)));
+    let asked: Vec<u64> = routing.asks.keys().copied().collect();
+    routing.leave_to_agent(&asked);
     (routing, lines)
 }
 
