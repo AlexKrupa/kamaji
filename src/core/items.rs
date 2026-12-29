@@ -56,27 +56,23 @@ pub struct RowEvent {
 pub fn assign_rows(items: &mut Items, events: Vec<Event>, now: i64) -> Vec<RowEvent> {
     let mut routed = Vec::new();
     for event in events {
-        let Some(key) = event.item.clone() else {
-            routed.push(RowEvent { event, row: items.next });
-            items.next += 1;
-            continue;
-        };
-        match items.items.iter_mut().find(|item| item.item == key) {
+        let key = event.item.as_ref();
+        let row = match items.items.iter_mut().find(|item| Some(&item.item) == key) {
             Some(item) => {
-                let row = item.n;
-                match event.kind {
-                    EventKind::Unaddressed => {}
-                    _ => item.event = Some(event.clone()),
+                if event.kind != EventKind::Unaddressed {
+                    item.event = Some(event.clone());
                 }
-                routed.push(RowEvent { event, row });
+                item.n
             }
             None => {
                 let row = items.next;
-                items.items.push(daemon_item(row, key, &event, now));
                 items.next += 1;
-                routed.push(RowEvent { event, row });
+                let item = key.map(|key| daemon_item(row, key.clone(), &event, now));
+                items.items.extend(item);
+                row
             }
-        }
+        };
+        routed.push(RowEvent { event, row });
     }
     routed
 }
