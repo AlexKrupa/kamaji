@@ -17,18 +17,18 @@ pub struct Start {
 }
 
 pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) -> Option<Start> {
-    let start = |role: Role, review: Option<u64>, reset: bool| Start {
+    let role = state.role?;
+    let start = |review: Option<u64>, reset: bool| Start {
         role,
         review,
         reset,
         hub_mode: HubMode::Auto,
     };
-    let role = state.role?;
     if role == Role::Hub {
         let hub = state.hub.as_ref().filter(|hub| hub.session == session)?;
         return Some(Start {
             hub_mode: hub.mode,
-            ..start(Role::Hub, None, false)
+            ..start(None, false)
         });
     }
     // A worktree that `kamaji work` did not start has its stack branches as its work.
@@ -53,10 +53,10 @@ pub fn start_rule(state: &WorktreeState, reviews: &[ReviewLink], session: &str) 
         Role::Hub => None,
         // This watch gets the events of the git-spice PRs of all works. A PR with only a review link
         // needs the review key, so an older work does not come before it.
-        Role::Mine if !open.is_empty() || (linked.is_none() && has_open_work()) => Some(start(Role::Mine, None, false)),
-        Role::Mine => linked.map(|number| start(Role::Mine, Some(number), false)),
-        Role::Bot => review.map(|number| start(Role::Bot, Some(number), false)),
-        Role::Theirs => review.map(|number| start(Role::Theirs, Some(number), !work.watched)),
+        Role::Mine if !open.is_empty() || (linked.is_none() && has_open_work()) => Some(start(None, false)),
+        Role::Mine => linked.map(|number| start(Some(number), false)),
+        Role::Bot => review.map(|number| start(Some(number), false)),
+        Role::Theirs => review.map(|number| start(Some(number), !work.watched)),
     }
 }
 
