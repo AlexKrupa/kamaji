@@ -118,13 +118,6 @@ pub struct HubInput {
     pub now: i64,
 }
 
-struct Reaction {
-    key: String,
-    name: String,
-    user: String,
-    url: String,
-}
-
 impl HubInput {
     fn requests(&self) -> Vec<&Todo> {
         let todos = self.todos.iter();
@@ -135,6 +128,19 @@ impl HubInput {
                 .any(|todo| todo.is_review_request() && todo.pr.number == review.pr.number)
         });
         todos.chain(reviews).filter(|todo| !todo.on_own_pr(&self.me)).collect()
+    }
+
+    /// The reactions of other people on the comments of the user on the PR `number`, with their keys in
+    /// the state.
+    fn reactions_on(&self, number: u64) -> impl Iterator<Item = (String, &CommentReactions, &HubReaction)> {
+        let comments = self.reactions.iter().filter(move |comment| comment.number == number);
+        let reactions = comments.flat_map(|comment| comment.reactions.iter().map(move |reaction| (comment, reaction)));
+        reactions
+            .filter(|(_, reaction)| reaction.user != self.me)
+            .map(|(comment, reaction)| {
+                let key = format!("{}:{}:{}", comment.id, reaction.name, reaction.user);
+                (key, comment, reaction)
+            })
     }
 }
 
@@ -150,31 +156,14 @@ impl Todo {
 
 pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -> (HubState, Vec<Event>) {
     let me = input.me.as_str();
-    let mut by: Vec<&HubPr> = Vec::new();
-    for pr in input.watched.iter().filter(|pr| pr.author != me) {
-        match by.iter_mut().find(|known| known.number == pr.number) {
-            Some(known) => *known = pr,
-            None => by.push(pr),
-        }
-    }
+    let watched: Vec<&HubPr> = input.watched.iter().filter(|pr| pr.author != me).collect();
     let comments_by: BTreeMap<u64, &HubComments> = input.comments.iter().map(|pr| (pr.number, pr)).collect();
-    let mut reactions_by: BTreeMap<u64, Vec<Reaction>> = BTreeMap::new();
-    for comment in &input.reactions {
-        for reaction in comment.reactions.iter().filter(|reaction| reaction.user != me) {
-            reactions_by.entry(comment.number).or_default().push(Reaction {
-                key: format!("{}:{}:{}", comment.id, reaction.name, reaction.user),
-                name: reaction.name.clone(),
-                user: reaction.user.clone(),
-                url: comment.url.clone(),
-            });
-        }
-    }
     let opened: Vec<&HubPr> = input.opened.iter().filter(|pr| pr.author != me).collect();
     let trunk_ci = newest_trunk_ci(input, old);
     let trunk_failed = trunk_ci.as_ref().is_some_and(|ci| ci.status == CiStatus::Failed);
 
     let mut prs = BTreeMap::new();
-    for pr in &by {
+    for pr in &watched {
         let old_pr = old.and_then(|old| old.prs.get(&pr.number.to_string()));
         if input.unread.contains(&pr.number) {
             if let Some(old_pr) = old_pr {
@@ -213,14 +202,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
             comments: saved.comments.with(window),
             last_own_order,
             open_comments,
-            reactions: Some(
-                reactions_by
-                    .get(&pr.number)
-                    .into_iter()
-                    .flatten()
-                    .map(|reaction| reaction.key.clone())
-                    .collect(),
-            ),
+            reactions: Some(input.reactions_on(pr.number).map(|(key, ..)| key).collect()),
             comments_key: Some(pr.comments_key.clone()),
         };
         prs.insert(pr.number.to_string(), state);
@@ -234,7 +216,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
     if trunk_failed {
         status.push(WorktreeStatus::CiFailed);
     }
-    let ended: BTreeMap<u64, i64> = by
+    let ended: BTreeMap<u64, i64> = watched
         .iter()
         .copied()
         .chain(&input.item_prs)
@@ -245,7 +227,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         Some(at) => input.now - at < ENDED_KEEP_SECONDS,
         None => pr.state == PrStage::Opened,
     };
-    for state in by
+    for state in watched
         .iter()
         .filter(|pr| kept(pr))
         .filter_map(|pr| prs.get(&pr.number.to_string()))
@@ -296,7 +278,7 @@ pub fn hub_compare(input: &HubInput, old: Option<&HubState>, reviewed: &[u64]) -
         route_labels: Some(input.route_labels.clone()),
     };
     let events = match old {
-        Some(old) => hub_events(input, old, &by, &comments_by, &reactions_by, &opened)
+        Some(old) => hub_events(input, old, &watched, &comments_by, &opened)
             .into_iter()
             .chain(label_events)
             .filter(|event| match event.kind {
@@ -375,9 +357,8 @@ fn new_comments<'a>(
 fn hub_events(
     input: &HubInput,
     old: &HubState,
-    by: &[&HubPr],
+    watched: &[&HubPr],
     comments_by: &BTreeMap<u64, &HubComments>,
-    reactions_by: &BTreeMap<u64, Vec<Reaction>>,
     opened: &[&HubPr],
 ) -> Vec<Event> {
     let me = input.me.as_str();
@@ -440,7 +421,7 @@ fn hub_events(
             });
         }
     }
-    for pr in by {
+    for pr in watched {
         let Some(fetched) = comments_by.get(&pr.number) else {
             continue;
         };
@@ -460,19 +441,19 @@ fn hub_events(
             });
         }
     }
-    for pr in by {
+    for pr in watched {
         let Some(old_reactions) = old.prs.get(&pr.number.to_string()).and_then(|o| o.reactions.as_ref()) else {
             continue;
         };
-        for reaction in reactions_by.get(&pr.number).into_iter().flatten() {
-            if old_reactions.contains(&reaction.key) {
+        for (key, comment, reaction) in input.reactions_on(pr.number) {
+            if old_reactions.contains(&key) {
                 continue;
             }
             events.push(Event::new(
                 EventKind::Reaction,
                 Some(pr.number),
                 Some(&pr.title),
-                &reaction.url,
+                &comment.url,
                 &reaction.user,
                 &format!(":{}: on your comment", reaction.name),
                 &pr.branch,
