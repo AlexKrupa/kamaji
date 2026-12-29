@@ -11,7 +11,7 @@ use super::jobs::{Job, failed_jobs, fetch_run, jobs_with_failures};
 use super::summary::{fetch_commit, fetch_failures};
 use super::{Login, Project, open_prs};
 use crate::forge::ci::FailureClass;
-use crate::forge::commands::{BranchPr, CommandMark, SavedLog, ShownPr, is_commit, only_pr, save_log, shown_log};
+use crate::forge::commands::{CommandMark, SavedLog, ShownPr, is_commit, only_pr, save_log, shown_log};
 use crate::forge::failure::Failure;
 use crate::forge::kind::ForgeKind;
 use crate::forge::{ForgeError, uri_encode};
@@ -157,14 +157,6 @@ async fn number_of_run(gh: &Gh, project: &Project, run_id: u64) -> Result<u64, F
 /// `owner` has the branch: with a fork, it is not the owner of the project.
 async fn number_of_branch(gh: &Gh, project: &Project, owner: &str, branch: &str) -> Result<u64, Failure> {
     let open = open_prs(gh, project, owner, branch).await?;
-    let open: Vec<BranchPr> = open
-        .into_iter()
-        .map(|pr| BranchPr {
-            number: pr.number,
-            title: pr.title,
-            url: pr.html_url,
-        })
-        .collect();
     only_pr(ForgeKind::Github, branch, &open)
 }
 

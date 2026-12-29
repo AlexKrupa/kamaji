@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use self::summary::Summary;
+use super::commands::BranchPr;
 use super::event::Event;
 use super::kind::{ForgeKind, project_of_repo};
 use super::{
@@ -174,15 +175,8 @@ impl Github {
     }
 }
 
-#[derive(Deserialize)]
-struct OpenPr {
-    number: u64,
-    title: String,
-    html_url: String,
-}
-
 /// The PRs of a fork can have the same branch name, so the call has the owner of the branch.
-async fn open_prs(gh: &Gh, project: &Project, owner: &str, branch: &str) -> Result<Vec<OpenPr>, ForgeError> {
+async fn open_prs(gh: &Gh, project: &Project, owner: &str, branch: &str) -> Result<Vec<BranchPr>, ForgeError> {
     let head = uri_encode(&format!("{owner}:{branch}"));
     let path = project.rest(&format!("pulls?state=open&head={head}&per_page=100"));
     Ok(gh.get_json(&path).await?)

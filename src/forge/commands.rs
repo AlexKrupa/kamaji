@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::failure::{Failure, NETWORK, finish};
 use super::kind::{ForgeKind, kind_of_repo, kind_of_url};
@@ -131,10 +131,15 @@ pub(super) struct ShownPr {
     pub description: String,
 }
 
+/// An open PR of a branch, with the field names of both forges. A GitHub answer also has `url`, which
+/// is the URL of the API.
+#[derive(Deserialize)]
 pub(super) struct BranchPr {
+    #[serde(alias = "iid")]
     pub number: u64,
     pub title: String,
-    pub url: String,
+    #[serde(alias = "html_url")]
+    pub web_url: String,
 }
 
 /// The number of the only open PR of `branch`.
@@ -150,7 +155,7 @@ pub(super) fn only_pr(kind: ForgeKind, branch: &str, open: &[BranchPr]) -> Resul
             let prefix = kind.pr_prefix();
             let lines: String = prs
                 .iter()
-                .map(|pr| format!("\n  {prefix}{}: {} ({})", pr.number, pr.title, pr.url))
+                .map(|pr| format!("\n  {prefix}{}: {} ({})", pr.number, pr.title, pr.web_url))
                 .collect();
             let text = format!("more than one open {noun} for branch '{branch}':{lines}");
             Err(Failure::new(SEVERAL_PRS, text))

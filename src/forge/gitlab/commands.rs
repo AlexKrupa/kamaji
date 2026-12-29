@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::lookup::open_prs;
 use super::{Call, api_json, api_pages, args, ci_status, failed_jobs_path, need_glab, project_ref_of};
-use crate::forge::commands::{BranchPr, CommandMark, SavedLog, ShownPr, only_pr, save_log, shown_log};
+use crate::forge::commands::{CommandMark, SavedLog, ShownPr, only_pr, save_log, shown_log};
 use crate::forge::failure::Failure;
 use crate::forge::kind::ForgeKind;
 use crate::forge::{ForgeError, uri_encode};
@@ -151,14 +151,7 @@ async fn iid_of_run(repo: &Path, project: &str, kind: &str, id: &str) -> Result<
 }
 
 async fn iid_of_branch(repo: &Path, project: &str, branch: &str) -> Result<String, Failure> {
-    let open = open_prs(repo, project, branch).await?.into_iter();
-    let open: Vec<BranchPr> = open
-        .map(|pr| BranchPr {
-            number: pr.iid,
-            title: pr.title,
-            url: pr.web_url,
-        })
-        .collect();
+    let open = open_prs(repo, project, branch).await?;
     Ok(only_pr(ForgeKind::Gitlab, branch, &open)?.to_string())
 }
 

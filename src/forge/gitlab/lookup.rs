@@ -3,23 +3,15 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
-
 use super::{Call, ForgeError, api_pages, args, project_ref_of, uri_encode};
-
-#[derive(Deserialize)]
-pub struct OpenPr {
-    pub iid: u64,
-    pub title: String,
-    pub web_url: String,
-}
+use crate::forge::commands::BranchPr;
 
 pub async fn lookup_pr(repo: &Path, branch: &str) -> Result<Option<u64>, ForgeError> {
     let prs = open_prs(repo, &project_ref_of(repo)?, branch).await?;
-    Ok(prs.first().map(|pr| pr.iid))
+    Ok(prs.first().map(|pr| pr.number))
 }
 
-pub async fn open_prs(repo: &Path, project: &str, branch: &str) -> Result<Vec<OpenPr>, ForgeError> {
+pub(in crate::forge) async fn open_prs(repo: &Path, project: &str, branch: &str) -> Result<Vec<BranchPr>, ForgeError> {
     let path = format!(
         "projects/{project}/merge_requests?source_branch={}&state=opened",
         uri_encode(branch)
