@@ -22,33 +22,32 @@ pub struct Retry {
     pub url: String,
 }
 
-/// A failure for another reason goes to the hub agent as a `trunk-failed` event with only that job.
 pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
-    let Retry {
-        mut job,
-        branch,
-        ci,
-        url,
-    } = retry;
+    if let Some(text) = last_row(&daemon, &target, &retry).await {
+        add_row(&daemon, &target, text, &retry.url).await;
+    }
+}
+
+/// Gives the text of the last row. A failure for another reason gives none: it goes to the hub agent as
+/// a `trunk-failed` event with only that job.
+async fn last_row(daemon: &Daemon, target: &Target, retry: &Retry) -> Option<String> {
+    let Retry { job, branch, ci, url } = retry;
+    let mut job = job.clone();
     let name = job.name.clone();
     // Two CI runs of a commit can have a job with the same name.
     let run = job.run_id.map_or(ci.clone(), |id| id.to_string());
     let count_key = format!("{run}:{name}");
     let forge = match daemon.forges.of(&target.repo) {
         Ok(forge) => forge,
-        Err(error) => {
-            let text = format!("{branch}: job {name}: {error}");
-            return add_row(&daemon, &target, text, &url).await;
-        }
+        Err(error) => return Some(format!("{branch}: job {name}: {error}")),
     };
     loop {
         let count = daemon.lock().await.store.retry_count(&target.slug, &count_key);
         if count >= 2 {
-            let text = format!("{branch}: job {name} failed 3 times (runner failure), stopped");
-            return add_row(&daemon, &target, text, &url).await;
+            return Some(format!("{branch}: job {name} failed 3 times (runner failure), stopped"));
         }
         let context = DaemonWait {
-            daemon: &daemon,
+            daemon,
             repo: &target.repo,
             host: remote_host(&target.repo),
         };
@@ -59,22 +58,10 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
         let new = match start(&*forge, &target.repo, job.id, &mut times, &context).await {
             PollEnd::Done(new) => new,
             PollEnd::Timeout => {
-                let text = format!("{branch}: the CI run of job {name} did not end in 1 hour");
-                return add_row(&daemon, &target, text, &url).await;
+                return Some(format!("{branch}: the CI run of job {name} did not end in 1 hour"));
             }
-            PollEnd::Stopped => {
-                let text = format!("{branch}: job {name}: kamaji stopped before the retry");
-                return add_row(&daemon, &target, text, &url).await;
-            }
-            PollEnd::Failed(error) => {
-                return add_row(
-                    &daemon,
-                    &target,
-                    format!("{branch}: job {name}: {}", error.message()),
-                    &url,
-                )
-                .await;
-            }
+            PollEnd::Stopped => return Some(format!("{branch}: job {name}: kamaji stopped before the retry")),
+            PollEnd::Failed(error) => return Some(format!("{branch}: job {name}: {}", error.message())),
         };
         daemon
             .lock()
@@ -82,25 +69,13 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             .store
             .set_retry_count(&target.slug, &count_key, count + 1);
         let text = format!("{branch}: job {name} retried (runner failure), {} of 2", count + 1);
-        add_row(&daemon, &target, text, &url).await;
+        add_row(daemon, target, text, url).await;
         let status = match wait(&*forge, &target.repo, &new, times, &context).await {
             WaitEnd::Finished(status) => status,
-            WaitEnd::Timeout(_) => {
-                return add_row(
-                    &daemon,
-                    &target,
-                    format!("{branch}: job {name} did not finish in 1 hour"),
-                    &url,
-                )
-                .await;
-            }
-            WaitEnd::Failed(error) => {
-                let text = error.message().trim_end();
-                return add_row(&daemon, &target, format!("{branch}: job {name}: {text}"), &url).await;
-            }
+            WaitEnd::Timeout(_) => return Some(format!("{branch}: job {name} did not finish in 1 hour")),
+            WaitEnd::Failed(error) => return Some(format!("{branch}: job {name}: {}", error.message().trim_end())),
             WaitEnd::Stopped => {
-                let text = format!("{branch}: job {name}: kamaji stopped before the job ended");
-                return add_row(&daemon, &target, text, &url).await;
+                return Some(format!("{branch}: job {name}: kamaji stopped before the job ended"));
             }
         };
         let failed = FailedJob {
@@ -111,25 +86,17 @@ pub async fn retry(daemon: Arc<Daemon>, target: Target, retry: Retry) {
             run_id: job.run_id,
         };
         match status.status {
-            JobState::Passed => {
-                return add_row(
-                    &daemon,
-                    &target,
-                    format!("{branch}: job {name} passed after retry"),
-                    &url,
-                )
-                .await;
-            }
             JobState::Failed if is_runner_failure(&failed) => job = failed,
-            JobState::Failed => return ask_agent(&daemon, &target, failed, &branch, &ci, &url).await,
-            state @ (JobState::Canceled | JobState::Skipped | JobState::Pending | JobState::Running) => {
-                return add_row(
-                    &daemon,
-                    &target,
-                    format!("{branch}: job {name} {} after retry", state.as_str()),
-                    &url,
-                )
-                .await;
+            JobState::Failed => {
+                ask_agent(daemon, target, failed, branch, ci, url).await;
+                return None;
+            }
+            state @ (JobState::Passed
+            | JobState::Canceled
+            | JobState::Skipped
+            | JobState::Pending
+            | JobState::Running) => {
+                return Some(format!("{branch}: job {name} {} after retry", state.as_str()));
             }
         }
     }
