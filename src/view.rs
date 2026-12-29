@@ -13,7 +13,7 @@ use crate::forge::ci::CiStatus;
 use crate::forge::event::EventKind;
 use crate::forge::kind::ForgeKind;
 use crate::forge::state::{MergeStatus, PrStage, PrState, PrsState};
-use crate::report::{Row, RowSection, sentence, without_anchor};
+use crate::report::{Row, RowSection, row_text, without_anchor};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct View {
@@ -567,11 +567,6 @@ fn pr_artifacts(pr: &PrState) -> Vec<Artifact> {
 }
 
 fn view_row(row: &Row) -> ViewRow {
-    let what = match (&row.what, &row.event) {
-        (Some(what), _) => what.clone(),
-        (None, Some(event)) => sentence(event),
-        (None, None) => String::new(),
-    };
     ViewRow {
         id: row.n,
         section: row.section,
@@ -580,7 +575,7 @@ fn view_row(row: &Row) -> ViewRow {
             .as_ref()
             .map_or("agent", |event| row_kind(event.kind))
             .to_string(),
-        what,
+        what: row_text(row),
         result: Some(row.result.clone()).filter(|result| !result.is_empty()),
         url: row.url.clone().filter(|url| !url.is_empty()),
     }

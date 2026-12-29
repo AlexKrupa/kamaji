@@ -125,14 +125,9 @@ pub fn build_report(
     let dismiss: Vec<u64> = input.dismiss.iter().filter_map(number_of).collect();
     let cell = |n: u64| input.cells.get(&n.to_string()).map(text_of);
     // Of the events of one row, a comment wins over its unaddressed line.
-    let mut events: Vec<&RowEvent> = Vec::new();
-    let mut by_row: Vec<&RowEvent> = delivery.iter().collect();
-    by_row.sort_by_key(|event| (event.row, event.event.kind == EventKind::Unaddressed));
-    for event in by_row {
-        if events.last().is_none_or(|last| last.row != event.row) {
-            events.push(event);
-        }
-    }
+    let mut events: Vec<&RowEvent> = delivery.iter().collect();
+    events.sort_by_key(|event| (event.row, event.event.kind == EventKind::Unaddressed));
+    events.dedup_by_key(|event| event.row);
     // Each forge round with events repeats the unaddressed line of each open thread.
     let delivered: Vec<u64> = delivery
         .iter()
@@ -170,19 +165,18 @@ pub fn build_report(
         });
     }
 
-    let mut updated = items.clone();
-    for item in &mut updated.items {
+    let mut state = items.clone();
+    for item in &mut state.items {
         if let Some(text) = cell(item.n) {
             item.result = Some(text);
         }
     }
-    let agent_items: Vec<Item> = updated
+    let agent_items: Vec<Item> = state
         .items
         .iter()
         .filter(|item| agent.contains(&item.n) && !is_pull_item(&item.item))
         .cloned()
         .collect();
-    let mut state = updated.clone();
     state
         .items
         .retain(|item| is_pull_item(&item.item) || (!agent.contains(&item.n) && !dismiss.contains(&item.n)));
@@ -258,9 +252,12 @@ pub fn build_report(
         result: cell(event.row).unwrap_or_default(),
         since: None,
     };
-    let mut sorted = state.items.clone();
+    let mut sorted: Vec<&Item> = state.items.iter().collect();
     sorted.sort_by_key(|item| item.n);
-    let mut rows: Vec<Row> = sorted.iter().map(|item| item_row(item, RowSection::NeedsYou)).collect();
+    let mut rows: Vec<Row> = sorted
+        .into_iter()
+        .map(|item| item_row(item, RowSection::NeedsYou))
+        .collect();
     for id in &agent {
         let from_item = agent_items.iter().find(|item| item.n == *id);
         let row = match from_item {
@@ -423,12 +420,15 @@ pub(crate) fn what(row: &Row) -> String {
         }
         None => String::new(),
     };
-    let text = match (&row.what, &row.event) {
+    since + &row_text(row)
+}
+
+pub(crate) fn row_text(row: &Row) -> String {
+    match (&row.what, &row.event) {
         (Some(what), _) => what.clone(),
         (None, Some(event)) => sentence(event),
         (None, None) => String::new(),
-    };
-    since + &text
+    }
 }
 
 fn pad(text: &str, width: usize) -> String {
