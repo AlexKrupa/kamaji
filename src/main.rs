@@ -74,6 +74,11 @@ enum Commands {
         #[arg(long)]
         after: Option<u64>,
     },
+    /// Connect an integration that runs texts itself to the daemon, until stdin or the daemon closes. stdout has the texts of `submit-after-turn`, and stdin takes the results, one JSON line each.
+    Attach {
+        #[arg(long)]
+        harness_pid: u32,
+    },
     /// The view of the watch as text, one row a line with its id: [--repo PATH] [--review] [--pr NUMBER]...
     Rows(Trailing),
     /// Save the report of the deliveries since the last report, and print it with --print: [--repo PATH] [--review] [--pr NUMBER]... [--print] <JSON.
@@ -127,6 +132,7 @@ async fn main() {
             command: DebugCommand::State,
         } => client::debug_state().await,
         Commands::Follow { after } => client::follow(after).await,
+        Commands::Attach { harness_pid } => client::attach(harness_pid).await,
     };
     let code = result.unwrap_or_else(|message| {
         eprintln!("kamaji: {message}");

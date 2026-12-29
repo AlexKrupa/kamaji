@@ -6,6 +6,7 @@ A Claude Code plugin and the skills of kamaji. The plugin has these parts:
 - During a turn, its mod runs `wait.sh` and gives the agent the events between two tool calls.
 - The mod also draws the band above the prompt: the ticket, the phase, the PRs, and the open points.
 - The mod records the files that the agent writes in an artifact folder.
+- The mod runs the commands and prompts of `kamaji submit-after-turn` in the session.
 
 ## Install
 
@@ -29,12 +30,17 @@ entry. These need your attention:
   `/reload-plugins`.
 - A symlink to this folder does not work as a plugin: Claude Code does not load a hooks module from
   outside the marketplace folder.
-- The hooks run `~/.local/bin/kamaji`. The band runs the `kamaji` on `PATH`.
+- The hooks and the `wait.sh` of the mod run `~/.local/bin/kamaji`. For its other commands, the mod
+  runs the `kamaji` on `PATH`.
 - `wait.sh` wakes Claude one time for the same error text.
 - After you press Esc, Claude Code takes no text from a mod until your next prompt. The mod keeps a
   text that did not reach the agent and gives it with that prompt. If you close the session, run
   `/resume`, or reload the plugin first, the text is lost.
-- If the mod does not load, the hooks still give the events after each turn.
+- After you press Esc, a text of `submit-after-turn` fails, and you get the notification
+  `Prompt not submitted` with the file of the prompt.
+- In a prompt that the mod submits, Claude Code does not expand `@file` mentions.
+- If the mod does not load, the hooks still give the events after each turn, and kamaji types the
+  texts of `submit-after-turn` into the pane.
 - `start-claude` is the only way to start an agent from a nono sandbox. It runs outside the sandbox,
   so it checks its arguments.
 - For the agent instructions about events, see [watch-harness.md](watch-harness.md).

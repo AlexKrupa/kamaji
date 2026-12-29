@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, MutexGuard, Notify, RwLock, watch};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
 use self::store::Store;
+use crate::attach::Integrations;
 use crate::cable::Cables;
 use crate::config::{Config, Matcher};
 use crate::core::artifacts::dated;
@@ -83,6 +84,8 @@ pub struct Daemon {
     stop: watch::Sender<bool>,
     /// The daemon does not exit while a `follow` client is connected.
     pub followers: AtomicUsize,
+    /// The daemon does not exit while an integration is attached.
+    pub integrations: Integrations,
     /// A stop waits for the retry tasks, so that each retry gets its last row.
     retries: std::sync::Mutex<JoinSet<()>>,
     submits: std::sync::Mutex<JoinSet<()>>,
@@ -254,6 +257,7 @@ impl Daemon {
             delivering: RwLock::new(()),
             stop: watch::Sender::new(false),
             followers: AtomicUsize::new(0),
+            integrations: Integrations::default(),
             retries: std::sync::Mutex::new(JoinSet::new()),
             submits: std::sync::Mutex::new(JoinSet::new()),
             submit_times: SubmitTimes {
@@ -1735,7 +1739,8 @@ async fn run(daemon: &Arc<Daemon>) -> End {
             .iter()
             .any(|(_, session)| session.worktree.is_some() && session.harness_gone_at.is_none());
         let submitting = !memory.store.submits().is_empty();
-        if linked || submitting || !memory.store.watches().is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
+        let connected = daemon.followers.load(Ordering::SeqCst) > 0 || !daemon.integrations.harness_pids().is_empty();
+        if linked || submitting || connected || !memory.store.watches().is_empty() {
             idle_since = now;
         } else if now - idle_since >= daemon.idle_seconds as i64 {
             daemon.log("", "", "idle stop");

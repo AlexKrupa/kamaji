@@ -13,24 +13,29 @@ kamaji is one binary with three parts:
 flowchart LR
   hooks["Harness hooks"] -->|"run"| wait["kamaji wait"]
   followers["Band, sidebar, notifications"] -->|"run"| follow["kamaji follow"]
+  mod["Harness mod"] -->|"runs"| attach["kamaji attach"]
   wait <-->|"socket"| daemon["kamaji daemon"]
   follow <-->|"socket"| daemon
+  attach <-->|"socket"| daemon
   daemon -->|"runs"| git["git, git-spice"]
   daemon -->|"runs"| cli["Forge CLI"]
   daemon -->|"writes"| files[("State files")]
   daemon -->|"runs"| scripts["work-start.sh, mux.sh"]
 ```
 
-`kamaji wait` and `kamaji follow` stay connected. A waiter blocks until its session has events or work lines. A
-follower gets each event, sidebar change, and view. The daemon starts agents and calls the
-multiplexer only through scripts in `skills/`, `bin/`, and `integrations/`, so it knows no harness
-and no multiplexer.
+`kamaji wait`, `kamaji follow`, and `kamaji attach` stay connected. A waiter blocks until its session
+has events or work lines. A follower gets each event, sidebar change, and view. An attached
+integration gets the texts of `submit-after-turn` for its harness process, one at a time, and answers
+after each one ran. The daemon types a text only if no integration can run it. The daemon starts
+agents and calls the multiplexer only through scripts in `skills/`, `bin/`, and `integrations/`, so
+it knows no harness and no multiplexer.
 
 ## Rounds
 
 - Main loop, every 5 seconds: ends the watches of gone sessions and worktrees, restarts on a new
   binary, and runs the local round. It stops the daemon after 10 minutes with no live session in a
-  managed worktree, no live watch, no follower, and no waiting `submit-after-turn` request.
+  managed worktree, no live watch, no follower, no attached integration, and no waiting
+  `submit-after-turn` request.
 - Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
   for conflicts with the trunk, computes the phases, finds the works that ended, tests the open works
   against each other for conflicts, and starts watches.
@@ -50,12 +55,13 @@ All tasks share one lock on the state. No task holds it during a network call or
 
 ## Managed repos
 
-The daemon watches each repo that a client command ran in. `wait` and `follow` add no repo. A repo
-goes away when its folder is gone.
+The daemon watches each repo that a client command ran in. `wait`, `follow`, and `attach` add no
+repo. A repo goes away when its folder is gone.
 
 If a repo sets the git config key `kamaji.stateHome`, its clients use the daemon with that state
 folder, and never start one. The [sample](../sample/README.md) uses it for its test daemon.
-`kamaji wait` selects the daemon from its working folder, not from the watched repo.
+`kamaji wait` and `kamaji attach` select the daemon from their working folder, not from the watched
+repo.
 
 ## State files
 

@@ -22,6 +22,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | harness         | The program that runs sessions, for example Claude Code                                                                                                     |
 | integration     | The folder that connects one harness to kamaji (`integrations/<harness>/`)                                                                                  |
 | harness process | One running harness in a pane                                                                                                                               |
+| attach          | An integration keeps a `kamaji attach` connection for its harness process. The daemon gives it the texts of `submit-after-turn`.                            |
 | session         | One conversation of a harness, with a session ID. `/clear` makes a new session in the same harness process. `/resume` continues a session in a new process. |
 | agent           | A session with a role: `hub`, `mine`, `theirs`, or `bot`                                                                                                    |
 | role            | What an agent does: `hub`, `mine`, `theirs`, or `bot`. A worktree keeps its role also with no agent.                                                        |

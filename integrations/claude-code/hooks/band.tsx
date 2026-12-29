@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
+import { attach } from './attach'
 import { deliverDuringTurns } from './delivery'
 
 const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-5' })
@@ -71,7 +72,7 @@ async function show($: EngineInterface) {
   return update($, shownView, () => ({ view }))
 }
 
-/** Shows the view of `folder`, and starts the follow loop once for the life of the module. */
+/** Shows the view of `folder`, and starts the loops once for the life of the module. */
 async function begin($: EngineInterface) {
   home = (await $.env.get('HOME')) ?? ''
   await show($)
@@ -79,8 +80,9 @@ async function begin($: EngineInterface) {
     return
   }
   following = true
-  // The loop ends only when the module unloads, and its last wait then rejects.
+  // Each loop ends only when the module unloads, and its last wait then rejects.
   follow($).catch(() => undefined)
+  attach($).catch(() => undefined)
 }
 
 /**

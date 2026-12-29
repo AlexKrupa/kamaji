@@ -999,6 +999,21 @@ pub async fn follow(after: Option<u64>) -> Result<i32, String> {
     }
 }
 
+pub async fn attach(harness_pid: u32) -> Result<i32, String> {
+    // The sessions of the harness process wait at the daemon of their folder.
+    let (mut read, mut write) = connect(&current_client(), true).await?.into_split();
+    send(&mut write, &envelope(Request::Attach { harness_pid }))
+        .await
+        .map_err(|error| error.to_string())?;
+    let (mut stdin, mut stdout) = (tokio::io::stdin(), tokio::io::stdout());
+    // An error is also the end of one side.
+    tokio::select! {
+        _ = tokio::io::copy(&mut stdin, &mut write) => {}
+        _ = tokio::io::copy(&mut read, &mut stdout) => {}
+    }
+    Ok(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

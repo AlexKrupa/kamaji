@@ -1,13 +1,15 @@
 //! A client of the test starts the daemon, and the end of the test stops it.
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Run, TestEnv};
 
@@ -510,5 +512,73 @@ impl Drop for Kamaji {
         self.stop_daemon();
         let _ = self.session.kill();
         let _ = self.session.wait();
+    }
+}
+
+/// The `kamaji attach` client of an integration.
+pub struct Attached {
+    pub child: Child,
+    stdin: ChildStdin,
+    pub lines: Receiver<Value>,
+}
+
+impl Attached {
+    pub fn new(w: &Kamaji, harness_pid: u32) -> Attached {
+        Attached::of(w, w.command(), harness_pid)
+    }
+
+    /// `command` runs the `kamaji` program, and starts the daemon if none runs.
+    pub fn of(w: &Kamaji, mut command: Command, harness_pid: u32) -> Attached {
+        let mut child = command
+            .args(["attach", "--harness-pid", &harness_pid.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (sender, lines) = channel();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                let _ = sender.send(serde_json::from_str(&line).unwrap());
+            }
+        });
+        let attached = || {
+            let pids = w.state()["attached"].as_array().cloned();
+            pids.unwrap_or_default().contains(&json!(harness_pid))
+        };
+        assert!(wait_for(10, attached));
+        Attached {
+            stdin: child.stdin.take().unwrap(),
+            child,
+            lines,
+        }
+    }
+
+    /// The id and the text of the next line.
+    pub fn next(&self) -> (String, String) {
+        let line = self.lines.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(line["type"], "submit");
+        let field = |name: &str| line[name].as_str().unwrap().to_string();
+        (field("id"), field("text"))
+    }
+
+    pub fn answer(&mut self, id: &str, mut result: Value) {
+        result["type"] = json!("submitted");
+        result["id"] = json!(id);
+        writeln!(self.stdin, "{result}").unwrap();
+    }
+
+    /// Answers the next text with `ok`, and returns it.
+    pub fn run_next(&mut self) -> String {
+        let (id, text) = self.next();
+        self.answer(&id, json!({"result": "ok"}));
+        text
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }

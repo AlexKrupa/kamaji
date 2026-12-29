@@ -38,9 +38,9 @@ design spec that the user approved.
   architecture.
 - W1.19 The macOS code is in a platform layer apart from the core logic.
 - W1.20 (spec) Only macOS on Apple Silicon must work.
-- W1.21 With no watch, no `follow` client, and no live session with a managed worktree (W30.1), and
-  no waiting `submit-after-turn` request (W11.21) for 10 minutes, the daemon stops, and the next
-  client starts it again.
+- W1.21 With no watch, no `follow` client, no attached integration (W11.35), no live session with a
+  managed worktree (W30.1), and no waiting `submit-after-turn` request (W11.21) for 10 minutes, the
+  daemon stops, and the next client starts it again.
 
 ## W2 Managed repos and worktrees
 
@@ -643,7 +643,7 @@ design spec that the user approved.
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
   `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
-  `submit-after-turn`, `config`, `branch-name`, and `follow`.
+  `submit-after-turn`, `config`, `branch-name`, `follow`, and `attach`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `kamaji status` and in the sidebar JSON means that the session is not away.
@@ -707,16 +707,22 @@ design spec that the user approved.
 - W11.21 (spec) `kamaji submit-after-turn <pane> [--clear <title>] [<action>...]` gives the actions
   and the prompt on stdin to the daemon, then exits. The daemon waits until the agent in the pane
   ends its turn, at most 10 minutes. Then it submits each action and the prompt, with all lines of
-  the prompt. `--clear <title>` is the action `clear <title>` before the others.
+  the prompt. `--clear <title>` is the action `clear <title>` before the others. The attached
+  integration of the harness process in the pane runs each text (W11.35). The daemon types a text
+  into the pane if no integration is attached, if the integration does not support the text, or if
+  the daemon has no state of the session, because it has no watch and no managed worktree.
 - W11.22 (spec) The integration of the agent translates each action. An unknown action, a pane with
   no agent, and a call with no prompt and no action other than the clear are errors of the call,
-  before anything is typed.
-- W11.23 (spec) After `clear`, the daemon waits for the new session that the multiplexer reports, at
-  most 30 s. If it reports no sessions, and after each other action, the daemon waits 2 s.
-- W11.24 (spec) An error or a timeout after the call writes a `submit-failed` line to the event log,
-  with the pane, the error, and the file of the prompt in the state folder. The file stays for 7
-  days.
-- W11.25 (spec) A request survives a restart of the daemon, and no text is submitted two times.
+  before anything is submitted.
+- W11.23 (spec) After a typed `clear`, the daemon waits for the new session that the multiplexer
+  reports, at most 30 s. If it reports no sessions, and after each other typed action, the daemon
+  waits 2 s. After a text that the integration ran, it does not wait.
+- W11.24 (spec) An error or a timeout after the call ends the request and writes a `submit-failed`
+  line to the event log, with the pane, the error, and the file of the prompt in the state folder.
+  The file stays for 7 days. An error of the integration, for example after Esc, and the end of its
+  connection before its answer are such errors.
+- W11.25 (spec) A request survives a restart of the daemon, and no text is submitted two times. A
+  restart while the integration has a text is an error (W11.24), because the text can have run.
 - W11.26 The requests for one pane run one after the other, in the order of the calls.
 - W11.27 (spec) `kamaji job retry <job id> [--interval SECONDS] [--timeout SECONDS]` retries a job of
   the repo and reads the status of the new job at each interval, by default 30 s, until it finishes.
@@ -754,6 +760,14 @@ design spec that the user approved.
   are the ones of `kamaji pr show`.
 - W11.34 (spec) `kamaji pr merged <branch> <commit>` prints the number of the merged PR of the branch
   with this head. The commit is a full SHA. With no such PR, the exit code is `2`.
+- W11.35 (spec) `kamaji attach --harness-pid <pid>` connects the integration of a harness process to
+  the daemon until its stdin or the daemon closes. It prints one JSON line for each text of
+  `submit-after-turn`: `{"type":"submit","id":"7","text":"/clear Old title"}`. The integration
+  answers on stdin with `{"type":"submitted","id":"7","result":"ok"}` after the command ran or the
+  turn of the prompt started, `unsupported` if it did nothing with the text, or `failed` with an
+  `error`. The answer has no time limit.
+- W11.36 (spec) A new `attach` connection of a harness process replaces the old one. `attach` adds no
+  repo, and in a repo with `kamaji.stateHome`, it starts no daemon.
 
 ## W12 Reports
 
@@ -1246,7 +1260,8 @@ design spec that the user approved.
   harness file, and the rule to not start a watch again after a `kamaji error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
 - W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13),
-  records artifacts (W27), and gives the lines during a turn (W23.16).
+  records artifacts (W27), gives the lines during a turn (W23.16), and runs the texts of
+  `submit-after-turn` (W23.18).
 - W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
   it adds no `--dir`.
 - W23.15 (spec) When `wait.sh` gets SIGTERM, SIGINT, or SIGHUP, its `kamaji wait` ends too and takes
@@ -1259,6 +1274,12 @@ design spec that the user approved.
   The module keeps a dropped text and submits it at the start of the next turn. Until then, it starts
   no new wait, so that later lines stay in the daemon. A `/resume` deletes the kept text, because it
   belongs to the old session.
+- W23.18 (spec) The hooks module runs `kamaji attach` (W11.35) for its whole life, and again 2 s
+  after each end. It runs a text that starts with `/` as a command, and submits another text as a
+  prompt of the user. It does not support a text with an unknown command or with a second command
+  after the first one, because Claude Code loads only the first one from a mod. A text that Claude
+  Code drops, for example after Esc, is a failure with no retry. Claude Code does not expand `@file`
+  mentions in a prompt of a mod.
 
 ## W24 Sample repo
 

@@ -453,6 +453,12 @@ impl Store {
         left
     }
 
+    /// After `/resume`, the process of an away session runs a different one.
+    pub fn live_harness_pid(&self, id: &str) -> Option<u32> {
+        let session = self.session(id)?;
+        session.harness_pid.filter(|_| session.harness_gone_at.is_none())
+    }
+
     /// Returns the keys of the ended watches.
     pub fn end_gone_worktrees(&self) -> Vec<String> {
         let mut keys = Vec::new();

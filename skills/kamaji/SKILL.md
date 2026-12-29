@@ -45,16 +45,16 @@ The daemon log is `kamaji.log` in the state folder, by default `~/.local/state/k
 
 Read only the file that answers the question.
 
-| File                                 | Answers                                                                    |
-| ------------------------------------ | -------------------------------------------------------------------------- |
-| `docs/config.md`                     | The config files, the keys and their defaults, the forge token             |
-| `docs/watches.md`                    | Why a watch started, ended, or did not start, and what the hub does itself |
-| `references/works.md`                | The messages, ends, and conflicts between works, and their commands        |
-| `docs/architecture.md`               | The rounds, the state files, the logs, and the restart of the daemon       |
-| `docs/development.md`                | The build, the tests, the exit codes, and a change of the state format     |
-| `integrations/claude-code/README.md` | The hooks that run `kamaji wait`, the band, and the install of the plugin  |
-| `integrations/herdr/README.md`       | The sidebar and the notifications of herdr                                 |
-| `integrations/rex/README.md`         | The notifications of Rex                                                   |
+| File                                 | Answers                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `docs/config.md`                     | The config files, the keys and their defaults, the forge token                                                |
+| `docs/watches.md`                    | Why a watch started, ended, or did not start, and what the hub does itself                                    |
+| `references/works.md`                | The messages, ends, and conflicts between works, and their commands                                           |
+| `docs/architecture.md`               | The rounds, the state files, the logs, and the restart of the daemon                                          |
+| `docs/development.md`                | The build, the tests, the exit codes, and a change of the state format                                        |
+| `integrations/claude-code/README.md` | The hooks that run `kamaji wait`, the prompts of `submit-after-turn`, the band, and the install of the plugin |
+| `integrations/herdr/README.md`       | The sidebar and the notifications of herdr                                                                    |
+| `integrations/rex/README.md`         | The notifications of Rex                                                                                      |
 
 Terms are defined in `GLOSSARY.md`. The watch rules are in `references/common.md` and in the role
 files in `references/`. During a watch, the `watch-started` event points to them.

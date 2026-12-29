@@ -1,3 +1,4 @@
+mod attach;
 mod cable;
 pub mod client;
 pub mod config;

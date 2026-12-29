@@ -1,6 +1,7 @@
 //! `kamaji submit-after-turn`: an agent cannot type a slash command in its own session during its
-//! turn, so the daemon types it after the turn. The scripts of the terminals and of the agents do the
-//! work: `bin/mux.sh` and `integrations/*/agent.sh`.
+//! turn, so the daemon submits it after the turn. An attached integration runs each text itself. The
+//! daemon types the texts that it cannot run, with the scripts of the terminals and of the agents:
+//! `bin/mux.sh` and `integrations/*/agent.sh`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -10,11 +11,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
+use crate::attach::Integration;
 use crate::core::eventlog::{LogLine, submit_failed_line};
 use crate::daemon::Daemon;
-use crate::paths::root;
+use crate::daemon::store::Store;
+use crate::paths::{root, session_id};
 use crate::platform::{now_seconds, output_of};
-use crate::protocol::SubmitRequest;
+use crate::protocol::{SubmitRequest, SubmitResult};
 use crate::workspaces::remove_multiplexer;
 
 /// Each submitted text goes away from the request, so that a restart of the daemon submits no text
@@ -47,6 +50,10 @@ enum WaitFor {
         since: i64,
     },
     Pause,
+    /// The integration has the first text. A new daemon does not know if the text ran.
+    Answer,
+    /// The integration ran the last text, so the next one needs no pause.
+    Nothing,
 }
 
 pub struct SubmitTimes {
@@ -60,7 +67,7 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
-/// The text of each action, before anything is typed.
+/// The text of each action, before anything is submitted.
 pub async fn prepare(request: SubmitRequest) -> Result<Submit, String> {
     let pane = request.pane;
     let harness = mux(&request.multiplexer, &["agent-harness", &pane], SCRIPT_TIMEOUT).await?;
@@ -145,18 +152,21 @@ async fn submit_texts(daemon: &Daemon, id: &str, submit: &mut Submit) -> Result<
     while has_earlier_request(daemon, id, submit).await {
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+    let mut harness_pid = None;
     loop {
         wait(daemon, submit).await?;
+        let action = submit.actions.first().cloned();
+        let text = action.as_ref().map_or(&submit.prompt, |action| &action.text).clone();
+        let ran = !text.is_empty() && run_attached(daemon, id, submit, &mut harness_pid, &text).await?;
         // A restart or a stop waits until the state file shows the submitted text.
         let _delivery = daemon.delivering.read().await;
-        let action = submit.actions.first().cloned();
-        let wait_for = match &action {
-            Some(Action { clears: true, .. }) => new_session_or_pause(submit).await,
-            Some(Action { clears: false, .. }) | None => WaitFor::Pause,
+        let wait_for = match (ran, &action) {
+            (true, _) => WaitFor::Nothing,
+            (false, Some(Action { clears: true, .. })) => new_session_or_pause(submit).await,
+            (false, Some(Action { clears: false, .. }) | None) => WaitFor::Pause,
         };
-        let text = action.as_ref().map_or(&submit.prompt, |action| &action.text);
-        if !text.is_empty() {
-            let args = ["agent-prompt", &submit.pane, text];
+        if !ran && !text.is_empty() {
+            let args = ["agent-prompt", &submit.pane, &text];
             mux(&submit.multiplexer, &args, SCRIPT_TIMEOUT).await?;
         }
         let memory = daemon.lock().await;
@@ -166,9 +176,53 @@ async fn submit_texts(daemon: &Daemon, id: &str, submit: &mut Submit) -> Result<
         }
         submit.actions.remove(0);
         submit.wait_for = wait_for;
-        if let Err(error) = memory.store.write_submit(id, submit) {
-            return Err(format!("the state is not saved: {error}"));
-        }
+        save(&memory.store, id, submit)?;
+    }
+}
+
+fn save(store: &Store, id: &str, submit: &Submit) -> Result<(), String> {
+    store
+        .write_submit(id, submit)
+        .map_err(|error| format!("the state is not saved: {error}"))
+}
+
+/// `harness_pid` keeps the process of the pane: after a clear, the daemon does not know the new
+/// session yet.
+async fn integration_of(daemon: &Daemon, submit: &Submit, harness_pid: &mut Option<u32>) -> Option<Integration> {
+    if let Some(integration) = harness_pid.and_then(|pid| daemon.integrations.of(pid)) {
+        return Some(integration);
+    }
+    if daemon.integrations.harness_pids().is_empty() {
+        return None;
+    }
+    let session = session_id(session_of(submit).await).ok()?;
+    *harness_pid = daemon.lock().await.store.live_harness_pid(&session);
+    daemon.integrations.of((*harness_pid)?)
+}
+
+/// Returns false if no attached integration can run the text. The wait for the answer does not hold
+/// up a restart.
+async fn run_attached(
+    daemon: &Daemon,
+    id: &str,
+    submit: &mut Submit,
+    harness_pid: &mut Option<u32>,
+    text: &str,
+) -> Result<bool, String> {
+    let Some(integration) = integration_of(daemon, submit, harness_pid).await else {
+        return Ok(false);
+    };
+    if daemon.stopping() {
+        // A stop would end the text before its answer. The next daemon continues the request.
+        std::future::pending::<()>().await;
+    }
+    submit.wait_for = WaitFor::Answer;
+    save(&daemon.lock().await.store, id, submit)?;
+    match integration.submit(text.to_string()).await {
+        Some(SubmitResult::Ok) => Ok(true),
+        Some(SubmitResult::Unsupported) => Ok(false),
+        Some(SubmitResult::Failed { error }) => Err(error),
+        None => Err("the integration closed its connection before its answer".to_string()),
     }
 }
 
@@ -218,6 +272,8 @@ async fn wait(daemon: &Daemon, submit: &Submit) -> Result<(), String> {
             tokio::time::sleep(daemon.submit_times.pause).await;
             Ok(())
         }
+        WaitFor::Answer => Err("the daemon restarted while the integration had the text".to_string()),
+        WaitFor::Nothing => Ok(()),
     }
 }
 

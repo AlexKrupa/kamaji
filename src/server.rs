@@ -15,6 +15,7 @@ use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::block_in_place;
 
+use crate::attach;
 use crate::core::eventlog::{LogLine, id_of, route_line};
 use crate::core::role::Role;
 use crate::core::watches::SessionKey;
@@ -66,11 +67,12 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
         let _ = send(&mut write, &Response::Error { text }).await;
         return;
     }
-    // A follower reads all state, and a waiter reads the state of its session: they use no repo.
+    // A follower reads all state, a waiter reads the state of its session, and an attached
+    // integration belongs to a harness process: they use no repo.
     let folder = folder.filter(|_| {
         !matches!(
             request,
-            Request::Follow { .. } | Request::Wait(_) | Request::Subscribe(_)
+            Request::Follow { .. } | Request::Attach { .. } | Request::Wait(_) | Request::Subscribe(_)
         )
     });
     let folder_repo = folder.as_deref().and_then(|folder| block_in_place(|| repo_of(folder)));
@@ -84,6 +86,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             text: OLD_CLIENT.to_string(),
         },
         Request::Follow { after } => return follow(daemon, after, reader, write).await,
+        Request::Attach { harness_pid } => return attach::serve(daemon, harness_pid, reader, write).await,
         Request::DebugState => {
             let memory = daemon.lock().await;
             let repos = memory
@@ -112,6 +115,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                         .collect(),
                 ),
                 followers: Some(daemon.followers.load(Ordering::SeqCst)),
+                attached: Some(daemon.integrations.harness_pids()),
                 ..memory.store.debug_disk()
             }))
         }
@@ -390,7 +394,8 @@ fn session_of(request: &Request) -> Option<&str> {
         | Request::View { .. }
         | Request::Report { .. }
         | Request::DebugState
-        | Request::Follow { .. } => None,
+        | Request::Follow { .. }
+        | Request::Attach { .. } => None,
     }
 }
 

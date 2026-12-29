@@ -1,4 +1,4 @@
-//! One JSON object per line, one request, and one response, except for `follow`.
+//! One JSON object per line, one request, and one response, except for `follow` and `attach`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -105,6 +105,9 @@ pub enum Request {
     Follow {
         after: Option<u64>,
     },
+    Attach {
+        harness_pid: u32,
+    },
     View {
         key: String,
     },
@@ -166,6 +169,34 @@ pub struct SubmitRequest {
     /// The name of an action of the integration, then optionally a space and one argument.
     pub actions: Vec<String>,
     pub prompt: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToIntegration {
+    Submit { id: String, text: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FromIntegration {
+    Submitted {
+        id: String,
+        #[serde(flatten)]
+        result: SubmitResult,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum SubmitResult {
+    /// The command ran, or the turn of the prompt started.
+    Ok,
+    /// The integration did nothing with the text.
+    Unsupported,
+    Failed {
+        error: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -234,6 +265,8 @@ pub struct DebugState {
     pub rounds: Option<BTreeMap<String, u64>>,
     pub waiters: Option<BTreeMap<String, u64>>,
     pub followers: Option<usize>,
+    /// The PIDs of the harness processes with an attached integration.
+    pub attached: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

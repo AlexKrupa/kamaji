@@ -28,9 +28,11 @@ fn client_with_state_home_and_no_daemon_fails_and_starts_none() {
     let other = w.env.dir.join("other");
     set_state_home(&w, &other);
 
-    let run = w.client(&["role", "mine"]);
+    for args in [&["role", "mine"][..], &["attach", "--harness-pid", "1"]] {
+        let run = w.client(args);
 
-    assert_fails_and_starts_none(&w, &other, &run);
+        assert_fails_and_starts_none(&w, &other, &run);
+    }
 }
 
 #[test]
