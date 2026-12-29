@@ -18,23 +18,28 @@ description: >-
 - `kamaji root`: the kamaji folder
 - `kamaji status`: the daemon, the last forge round of each repo, and the watches
 - `kamaji watches --session <id>`: the watches of one session
-- `kamaji rows`: what the watch of the current worktree shows
+- `kamaji rows`: what the watch of the current worktree shows. If the key of the watch ends with
+  `-review-<number>`, add `--review --pr <number>`.
 - `kamaji works`: the open works of the current repo and their ended children
 - `kamaji debug state`: all state as JSON, including what is only in memory
 - `kamaji config get <key>`: one value of the merged config of the current repo
 
-The daemon log is `~/.local/state/kamaji/kamaji.log`.
+The daemon log is `kamaji.log` in the state folder, by default `~/.local/state/kamaji`.
+`XDG_STATE_HOME` or the git config key `kamaji.stateHome` of the repo replaces `~/.local/state`.
 
 ## Where to start
 
-- A watch did not start or is gone: run `kamaji status`, then go through the causes in "Why did my
-  watch not start?" in `docs/watches.md`.
+- A watch did not start: run `kamaji status`, then go through the causes in "Why did my watch not
+  start?" in `docs/watches.md`.
+- A watch is gone: run `kamaji status`, then read "End" in `docs/watches.md`. The daemon log has a
+  `watch removed` line with the reason, or an `unwatched` line after "stop watch".
 - A wake-up is late or missing: run `kamaji status` and `kamaji rows`, then read "Delivery" in
-  `docs/watches.md` and the daemon log.
-- A message or the end of another work did not arrive: run `kamaji works`, then read
-  `references/works.md`.
-- A "kamaji error:" text: do not start the watch again, unless the text tells you to run
-  `kamaji watch` again. Find the cause in the daemon log.
+  `docs/watches.md` and the daemon log. For a GitHub repo, also read "GitHub" in `docs/watches.md`.
+- A message or the end of another work did not arrive: run `kamaji works` to see if the work ended.
+  In `kamaji debug state`, the `lines` of a worktree are those that still wait for its agent. The
+  delivery rules are in W32 of `REQUIREMENTS.md`.
+- A "kamaji error:" text: the text has the cause, and the daemon log has the errors before it. Do
+  not start the watch again, unless the text tells you to run `kamaji watch` again.
 
 ## Where to read
 
