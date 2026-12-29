@@ -344,5 +344,5 @@ this session. Only one work can run here, so if there are several, ask the user 
      not sent. Tell the user to send the message in that pane once the agent is no longer blocked.
 
 If the new prompt does not appear in stack mode, kamaji sends a notification with the error and the
-path of the prompt file. The error is also in its log (`~/.local/state/kamaji/kamaji.log`). The user
-can clear the session and send the message by hand.
+path of the prompt file. The error is also in `kamaji.log` in the state folder, by default
+`~/.local/state/kamaji`. The user can clear the session and send the message by hand.

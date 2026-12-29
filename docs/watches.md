@@ -38,7 +38,8 @@ waiting events. If your watch is not there, look for the cause:
 | The session is in a different folder                                   | Start the session in the worktree.                                    |
 | The integration of your harness is not installed                       | [Install it](../README.md#supported-tools), then start a new session. |
 
-The daemon log is `~/.local/state/kamaji/kamaji.log`.
+The daemon log is `kamaji.log` in the [state folder](architecture.md#state-files), by default
+`~/.local/state/kamaji`.
 
 ## Delivery
 
