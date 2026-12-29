@@ -57,7 +57,7 @@ impl ScriptWorkspaces {
     ) -> Result<String, StartError> {
         args.push("--role".as_ref());
         args.push(role.as_str().as_ref());
-        match launch {
+        let stdin = match launch {
             Launch::Skill {
                 skill,
                 args: skill_args,
@@ -65,19 +65,11 @@ impl ScriptWorkspaces {
                 args.push("--skill".as_ref());
                 args.push(skill.as_ref());
                 args.push(skill_args.as_ref());
-                self.run_work_start(&args, repo, None)
+                None
             }
-            Launch::Prompt(prompt) => self.run_work_start(&args, repo, Some(prompt)),
-        }
-    }
-
-    fn run_work_start(
-        &self,
-        args: &[&std::ffi::OsStr],
-        repo: &Path,
-        stdin: Option<&str>,
-    ) -> Result<String, StartError> {
-        self.run_skill_script("work/work-start.sh", args, repo, stdin)
+            Launch::Prompt(prompt) => Some(prompt.as_str()),
+        };
+        self.run_skill_script("work/work-start.sh", &args, repo, stdin)
             .map_err(|(code, text)| match code {
                 Some(BUSY_EXIT_CODE) => StartError::Busy,
                 _ => StartError::Failed(text),
