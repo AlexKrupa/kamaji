@@ -150,21 +150,32 @@ impl Store {
         })
     }
 
+    /// Logs a failed write. Returns false if the write failed.
+    fn written(&self, slug: &str, key: &str, name: &str, result: std::io::Result<()>) -> bool {
+        if let Err(error) = &result {
+            self.log(slug, key, &format!("{name} not written: {error}"));
+        }
+        result.is_ok()
+    }
+
     /// Returns false if the write failed.
     fn save_items(&self, path: &Path, items: &Items) -> bool {
-        match save(path, items) {
-            Ok(()) => true,
-            Err(error) => {
-                self.log("", "", &format!("{}: items not written: {error}", path.display()));
-                false
-            }
-        }
+        self.written("", "", &format!("{}: items", path.display()), save(path, items))
     }
 
     fn write_text(&self, path: &Path, text: &str) {
-        if let Err(error) = write_atomic(path, text) {
-            self.log("", "", &format!("{}: not written: {error}", path.display()));
-        }
+        self.written("", "", &format!("{}:", path.display()), write_atomic(path, text));
+    }
+
+    /// The file has no version. A file that is missing or broken gives the default.
+    fn read_plain<T: DeserializeOwned + Default>(&self, path: &Path) -> T {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn write_plain<T: Serialize>(&self, key: &str, name: &str, path: &Path, value: &T) {
+        let text = serde_json::to_string(value).expect("a record serializes");
+        self.written("", key, name, write_atomic(path, &text));
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
@@ -382,9 +393,7 @@ impl Store {
     }
 
     pub fn write_session(&self, id: &str, session: &Session) {
-        if let Err(error) = save(&self.dirs.session(id), session) {
-            self.log("", "", &format!("session {id} not written: {error}"));
-        }
+        self.written("", "", &format!("session {id}"), save(&self.dirs.session(id), session));
     }
 
     pub fn remove_session(&self, id: &str) {
@@ -486,9 +495,8 @@ impl Store {
     }
 
     pub fn write_watch(&self, watch: &Watch) {
-        if let Err(error) = save(&self.dirs.watch(&watch.key), watch) {
-            self.log(&watch.slug, &watch.key, &format!("watch not written: {error}"));
-        }
+        let result = save(&self.dirs.watch(&watch.key), watch);
+        self.written(&watch.slug, &watch.key, "watch", result);
     }
 
     pub fn repos(&self) -> Vec<PathBuf> {
@@ -497,9 +505,7 @@ impl Store {
     }
 
     fn write_repos(&self, repos: Vec<PathBuf>) {
-        if let Err(error) = save(&self.dirs.repos(), &Repos { repos }) {
-            self.log("", "", &format!("repos not written: {error}"));
-        }
+        self.written("", "", "repos", save(&self.dirs.repos(), &Repos { repos }));
     }
 
     pub fn add_repo(&self, repo: &Path) {
@@ -530,9 +536,7 @@ impl Store {
     }
 
     pub fn write_reviews(&self, reviews: Vec<ReviewLink>) {
-        if let Err(error) = save(&self.dirs.reviews(), &Reviews { reviews }) {
-            self.log("", "", &format!("reviews not written: {error}"));
-        }
+        self.written("", "", "reviews", save(&self.dirs.reviews(), &Reviews { reviews }));
     }
 
     pub fn add_review(&self, link: ReviewLink) {
@@ -563,9 +567,8 @@ impl Store {
         for work in state.works.iter_mut().filter(|work| work.work_id.is_none()) {
             work.work_id = Some(self.next_work_id(&state.repo, None));
         }
-        if let Err(error) = save(&self.dirs.worktree(&state.path), &state) {
-            self.log("", "", &format!("{}: state not written: {error}", state.path.display()));
-        }
+        let result = save(&self.dirs.worktree(&state.path), &state);
+        self.written("", "", &format!("{}: state", state.path.display()), result);
     }
 
     pub fn remove_worktree(&self, path: &Path) {
@@ -970,8 +973,7 @@ impl Store {
     }
 
     fn retry_counts(&self, key: &str) -> BTreeMap<String, u32> {
-        let text = std::fs::read_to_string(self.dirs.retries(key)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        self.read_plain(&self.dirs.retries(key))
     }
 
     /// `job` is `<ci field of the event>:<job name>`.
@@ -982,15 +984,11 @@ impl Store {
     pub fn set_retry_count(&self, key: &str, job: &str, count: u32) {
         let mut counts = self.retry_counts(key);
         counts.insert(job.to_string(), count);
-        let text = serde_json::to_string(&counts).expect("the counts serialize");
-        if let Err(error) = write_atomic(&self.dirs.retries(key), &text) {
-            self.log("", key, &format!("retry count not written: {error}"));
-        }
+        self.write_plain(key, "retry count", &self.dirs.retries(key), &counts);
     }
 
     fn asks(&self, key: &str) -> BTreeMap<u64, SavedAsk> {
-        let text = std::fs::read_to_string(self.dirs.asks(key)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        self.read_plain(&self.dirs.asks(key))
     }
 
     fn write_asks(&self, key: &str, asks: &BTreeMap<u64, SavedAsk>) {
@@ -999,10 +997,7 @@ impl Store {
             remove(&path);
             return;
         }
-        let text = serde_json::to_string(asks).expect("the asks serialize");
-        if let Err(error) = write_atomic(&path, &text) {
-            self.log("", key, &format!("asks not written: {error}"));
-        }
+        self.write_plain(key, "asks", &path, asks);
     }
 
     pub fn save_ask(&self, key: &str, row: u64, start: &RouteStart, ask: &Ask) {
@@ -1097,8 +1092,7 @@ impl Store {
     }
 
     pub fn started_routes(&self, key: &str) -> BTreeSet<(String, u64)> {
-        let text = std::fs::read_to_string(self.dirs.started_routes(key)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        self.read_plain(&self.dirs.started_routes(key))
     }
 
     pub fn mark_started(&self, key: &str, route: &str, number: u64) {
@@ -1114,10 +1108,7 @@ impl Store {
     }
 
     fn write_started(&self, key: &str, started: &BTreeSet<(String, u64)>) {
-        let text = serde_json::to_string(started).expect("the started routes serialize");
-        if let Err(error) = write_atomic(&self.dirs.started_routes(key), &text) {
-            self.log("", key, &format!("started routes not written: {error}"));
-        }
+        self.write_plain(key, "started routes", &self.dirs.started_routes(key), started);
     }
 
     pub fn has_row(&self, key: &str, row: u64) -> bool {
@@ -1126,8 +1117,7 @@ impl Store {
     }
 
     pub fn routing(&self, key: &str) -> Routing {
-        let text = std::fs::read_to_string(self.dirs.routing(key)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        self.read_plain(&self.dirs.routing(key))
     }
 
     fn write_routing(&self, key: &str, routing: &Routing) {
@@ -1136,10 +1126,7 @@ impl Store {
             remove(&path);
             return;
         }
-        let text = serde_json::to_string(routing).expect("a routing serializes");
-        if let Err(error) = write_atomic(&path, &text) {
-            self.log("", key, &format!("routing not written: {error}"));
-        }
+        self.write_plain(key, "routing", &path, routing);
     }
 
     pub fn pending_item(&self, key: &str, item: &str) -> Option<Item> {
@@ -1220,9 +1207,7 @@ impl Store {
         if rows.len() == count {
             return;
         }
-        if let Err(error) = write_json(&self.dirs.rows(key), &rows) {
-            self.log("", key, &format!("rows not written: {error}"));
-        }
+        self.written("", key, "rows", write_json(&self.dirs.rows(key), &rows));
     }
 
     fn ended(&self, key: &str) -> BTreeMap<u64, i64> {
@@ -1515,9 +1500,8 @@ impl Store {
     }
 
     pub fn put_back_error(&self, session: &str, ended: &SessionKey, text: &str) {
-        if let Err(error) = write_atomic(&self.dirs.error(&ended.key), text) {
-            self.log("", &ended.key, &format!("error file not written: {error}"));
-        }
+        let result = write_atomic(&self.dirs.error(&ended.key), text);
+        self.written("", &ended.key, "error file", result);
         let mut state = self.session(session).unwrap_or_default();
         if !state.ended.contains(ended) {
             state.ended.push(ended.clone());
@@ -1634,15 +1618,12 @@ impl Store {
         let link = data.links.iter().find(|link| link.number.is_some());
         let forge = kind_of_url(link.map_or(&known_url, |link| &link.url)).unwrap_or_default();
         let text = render(role, &time, prs, &data, forge);
-        if let Err(error) = write_json(&self.dirs.rows(key), &data.rows) {
-            self.log("", key, &format!("rows not written: {error}"));
-        }
+        self.written("", key, "rows", write_json(&self.dirs.rows(key), &data.rows));
         Ok(text)
     }
 
     fn rows(&self, key: &str) -> Vec<Row> {
-        let text = std::fs::read_to_string(self.dirs.rows(key)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        self.read_plain(&self.dirs.rows(key))
     }
 
     fn forge_state(&self, key: &str) -> PrsState {

@@ -22,9 +22,8 @@ impl Store {
     }
 
     fn write_repo_works(&self, repo: &Path, works: &RepoWorks) {
-        if let Err(error) = save(&self.dirs.works(repo), works) {
-            self.log("", "", &format!("{}: works not written: {error}", repo.display()));
-        }
+        let result = save(&self.dirs.works(repo), works);
+        self.written("", "", &format!("{}: works", repo.display()), result);
     }
 
     pub fn next_work_id(&self, repo: &Path, parent: Option<&WorkId>) -> WorkId {
