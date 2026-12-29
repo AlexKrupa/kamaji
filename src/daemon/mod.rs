@@ -1264,17 +1264,8 @@ impl Daemon {
     /// The targets of one forge round, and the review PRs that the hub check skips.
     async fn round_targets(&self, repo: &Path, slug: &str) -> (Vec<Target>, Vec<u64>) {
         let memory = self.lock().await;
-        let worktrees: Vec<WorktreeState> = memory
-            .store
-            .worktrees()
-            .into_iter()
-            .filter(|state| state.repo == repo)
-            .collect();
-        let own: Vec<OwnPr> = memory
-            .store
-            .forge_value(slug)
-            .and_then(|forge| serde_json::from_value(forge["own_prs"].clone()).ok())
-            .unwrap_or_default();
+        let worktrees: Vec<WorktreeState> = memory.store.worktrees_of(repo).collect();
+        let own: Vec<OwnPr> = memory.store.forge_field(slug, "own_prs").unwrap_or_default();
         let watches = memory.store.live_watches(slug);
         let all_reviews = memory.store.reviews();
         let (kept, gone): (Vec<ReviewLink>, Vec<ReviewLink>) =
@@ -1302,12 +1293,7 @@ impl Daemon {
     async fn lookups(&self, forge: &dyn Forge, repo: &Path, slug: &str, trunk: Option<&str>) {
         let (states, reviews) = {
             let memory = self.lock().await;
-            let states: Vec<WorktreeState> = memory
-                .store
-                .worktrees()
-                .into_iter()
-                .filter(|state| state.repo == repo)
-                .collect();
+            let states: Vec<WorktreeState> = memory.store.worktrees_of(repo).collect();
             (states, memory.store.reviews())
         };
         for state in &states {

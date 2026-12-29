@@ -671,11 +671,11 @@ impl Store {
         })
     }
 
-    pub fn forge_value(&self, key: &str) -> Option<serde_json::Value> {
+    fn forge_value(&self, key: &str) -> Option<serde_json::Value> {
         self.read(&self.dirs.forge_state(key))
     }
 
-    fn forge_field<T: DeserializeOwned>(&self, key: &str, name: &str) -> Option<T> {
+    pub fn forge_field<T: DeserializeOwned>(&self, key: &str, name: &str) -> Option<T> {
         serde_json::from_value(self.forge_value(key)?[name].take()).ok()
     }
 
