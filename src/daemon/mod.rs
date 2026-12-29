@@ -1188,7 +1188,7 @@ impl Daemon {
         let quiet_rounds = memory.quiet_rounds.get(slug).copied().unwrap_or(0);
         let cap = memory
             .store
-            .live_watches(Some(slug))
+            .live_watches(slug)
             .iter()
             .map(|watch| Duration::from_secs(watch.max_interval_seconds))
             .min();
@@ -1275,7 +1275,7 @@ impl Daemon {
             .forge_value(slug)
             .and_then(|forge| serde_json::from_value(forge["own_prs"].clone()).ok())
             .unwrap_or_default();
-        let watches = memory.store.live_watches(Some(slug));
+        let watches = memory.store.live_watches(slug);
         let all_reviews = memory.store.reviews();
         let (kept, gone): (Vec<ReviewLink>, Vec<ReviewLink>) =
             all_reviews.into_iter().partition(|link| link.worktree.is_dir());
@@ -1489,7 +1489,7 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
         }
         let trunk = block_in_place(|| shared_refs(&repo)).trunk;
         // A fetch can need an unlock of the SSH agent, which a repo with no agent must not ask for.
-        let has_agent = !daemon.lock().await.store.live_watches(Some(&slug)).is_empty();
+        let has_agent = !daemon.lock().await.store.live_watches(&slug).is_empty();
         let mut moved = false;
         match trunk.clone() {
             None if no_trunk_logged => {}
@@ -1796,11 +1796,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
             .iter()
             .any(|(_, session)| session.worktree.is_some() && session.harness_gone_at.is_none());
         let submitting = !memory.store.submits().is_empty();
-        if linked
-            || submitting
-            || !memory.store.live_watches(None).is_empty()
-            || daemon.followers.load(Ordering::SeqCst) > 0
-        {
+        if linked || submitting || !memory.store.watches().is_empty() || daemon.followers.load(Ordering::SeqCst) > 0 {
             idle_since = now;
         } else if now - idle_since >= daemon.idle_seconds as i64 {
             daemon.log("", "", "idle stop");

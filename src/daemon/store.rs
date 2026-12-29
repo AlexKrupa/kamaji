@@ -95,6 +95,14 @@ fn lines_of<T: Serialize>(values: &[T]) -> String {
         .collect()
 }
 
+/// Creates the file also for an empty text.
+fn append(path: &Path, text: &str) {
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut file) = file {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
 /// The log needs no state lock: each line is one append.
 pub fn log(dirs: &StateDirs, slug: &str, key: &str, message: &str) {
     let dash = |text: &str| {
@@ -110,10 +118,7 @@ pub fn log(dirs: &StateDirs, slug: &str, key: &str, message: &str) {
         dash(slug),
         dash(key)
     );
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(dirs.log());
-    if let Ok(mut file) = file {
-        let _ = file.write_all(line.as_bytes());
-    }
+    append(&dirs.log(), &line);
 }
 
 impl Store {
@@ -334,23 +339,13 @@ impl Store {
     }
 
     pub fn watches(&self) -> Vec<Watch> {
-        let Ok(entries) = std::fs::read_dir(self.dirs.kamaji.join("watches")) else {
-            return Vec::new();
-        };
-        let mut keys: Vec<String> = entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
-            .collect();
-        keys.sort();
-        keys.iter().filter_map(|key| self.watch(key)).collect()
+        let watches: BTreeMap<String, Watch> = self.json_files(&self.dirs.kamaji.join("watches"));
+        watches.into_values().collect()
     }
 
     /// A watch stays while its session is away: the events of the key wait in its inbox.
-    pub fn live_watches(&self, slug: Option<&str>) -> Vec<Watch> {
-        self.watches()
-            .into_iter()
-            .filter(|watch| slug.is_none_or(|slug| watch.slug == slug))
-            .collect()
+    pub fn live_watches(&self, slug: &str) -> Vec<Watch> {
+        self.watches().into_iter().filter(|watch| watch.slug == slug).collect()
     }
 
     pub fn session_watches(&self, id: &str) -> Vec<Watch> {
@@ -362,7 +357,7 @@ impl Store {
     }
 
     pub fn sessions(&self) -> Vec<(String, Session)> {
-        self.json_files(&self.dirs.kamaji.join("sessions"), ".json")
+        self.json_files(&self.dirs.kamaji.join("sessions"))
             .into_iter()
             .collect()
     }
@@ -528,7 +523,7 @@ impl Store {
     }
 
     pub fn worktrees(&self) -> Vec<WorktreeState> {
-        let states: BTreeMap<String, WorktreeState> = self.json_files(&self.dirs.kamaji.join("worktrees"), ".json");
+        let states: BTreeMap<String, WorktreeState> = self.json_files(&self.dirs.kamaji.join("worktrees"));
         states.into_values().collect()
     }
 
@@ -613,13 +608,8 @@ impl Store {
 
     /// No values create no file: the sweep removes an inbox file of a key with no watch.
     fn append_lines<T: Serialize>(&self, path: &Path, values: &[T]) {
-        if values.is_empty() {
-            return;
-        }
-        let text = lines_of(values);
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
-        if let Ok(mut file) = file {
-            let _ = file.write_all(text.as_bytes());
+        if !values.is_empty() {
+            append(path, &lines_of(values));
         }
     }
 
@@ -636,27 +626,18 @@ impl Store {
         })
     }
 
-    pub fn event_log(&self, lines: Vec<LogLine>) {
+    pub fn event_log(&self, mut lines: Vec<LogLine>) {
         let mut last = self.last_id();
         let mut last_id = self.last_id.lock().expect("the id lock is never poisoned");
         let millis = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |duration| duration.as_millis() as u64);
-        let mut texts = Vec::new();
-        for mut line in lines {
+        for line in &mut lines {
             last = next_id(last, millis);
             line.set_id(last);
-            texts.push(serde_json::to_string(&line).expect("a log line serializes"));
         }
         *last_id = Some(last);
-        let text: String = texts.iter().map(|line| format!("{line}\n")).collect();
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.dirs.events());
-        if let Ok(mut file) = file {
-            let _ = file.write_all(text.as_bytes());
-        }
+        append(&self.dirs.events(), &lines_of(&lines));
     }
 
     /// A worktree with no state gets a state with no git key: the next local round fills it.
@@ -692,6 +673,10 @@ impl Store {
 
     pub fn forge_value(&self, key: &str) -> Option<serde_json::Value> {
         self.read(&self.dirs.forge_state(key))
+    }
+
+    fn forge_field<T: DeserializeOwned>(&self, key: &str, name: &str) -> Option<T> {
+        serde_json::from_value(self.forge_value(key)?[name].take()).ok()
     }
 
     /// Writes the error before it removes the watch: the next wait of the session must see the
@@ -748,10 +733,7 @@ impl Store {
     }
 
     fn status_of(&self, key: &str, role: Role) -> Vec<WorktreeStatus> {
-        let present: Vec<WorktreeStatus> = self
-            .forge_value(key)
-            .and_then(|forge| serde_json::from_value(forge["status"].clone()).ok())
-            .unwrap_or_default();
+        let present: Vec<WorktreeStatus> = self.forge_field(key, "status").unwrap_or_default();
         status(role, &present)
     }
 
@@ -769,7 +751,7 @@ impl Store {
 
     /// No check clears the status of a key that is no longer a target.
     pub fn prune_status(&self, repo: &Path, targets: &[Target]) {
-        for mut state in self.worktrees().into_iter().filter(|state| state.repo == repo) {
+        for mut state in self.worktrees_of(repo) {
             let count = state.status.len();
             state
                 .status
@@ -1110,9 +1092,7 @@ impl Store {
     }
 
     fn live_hub(&self, slug: &str) -> bool {
-        self.live_watches(Some(slug))
-            .iter()
-            .any(|watch| watch.role == Role::Hub)
+        self.live_watches(slug).iter().any(|watch| watch.role == Role::Hub)
     }
 
     pub fn remove_item(&self, key: &str, item: &str) {
@@ -1128,24 +1108,14 @@ impl Store {
     }
 
     pub fn prune_items(&self, target: &Target) {
-        let strings = |value: &serde_json::Value| -> Option<Vec<String>> {
-            value
-                .as_array()
-                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-        };
-        let Some(present) = self
-            .forge_value(&target.key)
-            .and_then(|forge| strings(&forge["present"]))
-        else {
+        let Some(present) = self.forge_field::<Vec<String>>(&target.key, "present") else {
             return;
         };
         let path = self.dirs.items(&target.key);
         if let Ok(Some(mut items)) = self.read_json::<Items>(&path) {
-            let hub = match target.role {
+            let hub: Option<Vec<String>> = match target.role {
                 Role::Hub => None,
-                Role::Mine | Role::Theirs | Role::Bot => self
-                    .forge_value(&target.slug)
-                    .and_then(|forge| strings(&forge["present"])),
+                Role::Mine | Role::Theirs | Role::Bot => self.forge_field(&target.slug, "present"),
             };
             prune_items(&mut items, &present, hub.as_deref(), target.role);
             if target.role == Role::Hub {
@@ -1186,9 +1156,7 @@ impl Store {
     }
 
     fn ended(&self, key: &str) -> BTreeMap<u64, i64> {
-        self.forge_value(key)
-            .and_then(|forge| serde_json::from_value(forge["ended"].clone()).ok())
-            .unwrap_or_default()
+        self.forge_field(key, "ended").unwrap_or_default()
     }
 
     pub fn item_prs(&self, key: &str) -> Vec<u64> {
@@ -1293,7 +1261,7 @@ impl Store {
     }
 
     pub fn submits(&self) -> BTreeMap<String, Submit> {
-        self.json_files(&self.dirs.submits(), ".json")
+        self.json_files(&self.dirs.submits())
     }
 
     pub fn add_submit(&self, submit: &Submit) -> std::io::Result<String> {
@@ -1358,11 +1326,8 @@ impl Store {
             let Some(key) = name.strip_suffix(".json") else {
                 continue;
             };
-            let modified = entry.metadata().ok().and_then(|meta| meta.modified().ok());
-            let seconds = modified
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(now, |duration| duration.as_secs() as i64);
-            if !self.dirs.watch(key).exists() && seconds < cut {
+            let is_old = file_time(&entry.path().to_string_lossy()).is_some_and(|time| time < cut);
+            if !self.dirs.watch(key).exists() && is_old {
                 remove(&entry.path());
                 self.log("", key, "old forge state removed");
             }
@@ -1681,7 +1646,7 @@ impl Store {
         views
     }
 
-    fn json_files<T: DeserializeOwned>(&self, dir: &Path, suffix: &str) -> BTreeMap<String, T> {
+    fn json_files<T: DeserializeOwned>(&self, dir: &Path) -> BTreeMap<String, T> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return BTreeMap::new();
         };
@@ -1689,7 +1654,7 @@ impl Store {
             .filter_map(|entry| {
                 let entry = entry.ok()?;
                 let name = entry.file_name().into_string().ok()?;
-                let key = name.strip_suffix(suffix)?.to_string();
+                let key = name.strip_suffix(".json")?.to_string();
                 let value = self.read(&entry.path())?;
                 Some((key, value))
             })
@@ -1755,18 +1720,18 @@ impl Store {
             }
         }
         DebugState {
-            watches: self.json_files(&self.dirs.kamaji.join("watches"), ".json"),
+            watches: self.json_files(&self.dirs.kamaji.join("watches")),
             inbox,
             errors,
-            items: self.json_files(&self.dirs.kamaji.join("items"), ".json"),
-            forge: self.json_files(&self.dirs.forge, ".json"),
+            items: self.json_files(&self.dirs.kamaji.join("items")),
+            forge: self.json_files(&self.dirs.forge),
             worktrees: self
                 .worktrees()
                 .into_iter()
                 .map(|state| (state.path.display().to_string(), state))
                 .collect(),
-            sessions: self.json_files(&self.dirs.kamaji.join("sessions"), ".json"),
-            works: self.json_files(&self.dirs.kamaji.join("works"), ".json"),
+            sessions: self.json_files(&self.dirs.kamaji.join("sessions")),
+            works: self.json_files(&self.dirs.kamaji.join("works")),
             ..DebugState::default()
         }
     }

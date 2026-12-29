@@ -42,7 +42,7 @@ impl Store {
         }
     }
 
-    fn worktrees_of(&self, repo: &Path) -> impl Iterator<Item = WorktreeState> {
+    pub fn worktrees_of(&self, repo: &Path) -> impl Iterator<Item = WorktreeState> {
         self.worktrees().into_iter().filter(move |state| state.repo == repo)
     }
 

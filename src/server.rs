@@ -154,7 +154,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 let mut memory = daemon.lock().await;
                 let live = memory
                     .store
-                    .live_watches(None)
+                    .watches()
                     .iter()
                     .any(|watch| watch.repo.canonicalize().is_ok_and(|repo| repo == top));
                 let hub_session = session.as_deref().filter(|_| role == Role::Hub);
