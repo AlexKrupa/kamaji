@@ -277,7 +277,8 @@ fn hub_comments(number: u64, notes: Vec<GqlNote>, pr_url: &str, me: &str) -> Hub
     }
 }
 
-async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<Vec<(u64, Vec<GqlNote>)>, ForgeError> {
+/// By the number of the MR.
+async fn fetch_notes(ctx: &CheckContext, iids: &[u64]) -> Result<BTreeMap<u64, Vec<GqlNote>>, ForgeError> {
     let tasks = iids
         .chunks(MRS_PER_QUERY)
         .map(|page| {
@@ -313,10 +314,7 @@ async fn changed_notes(
     let mut notes = Vec::new();
     let mut unread = Vec::new();
     for pr in changed {
-        let position = fetched.iter().position(|(iid, _)| *iid == pr.iid);
-        let found = position
-            .map(|position| fetched.swap_remove(position).1)
-            .unwrap_or_default();
+        let found = fetched.remove(&pr.iid).unwrap_or_default();
         match found.is_empty() && pr.user_notes_count > Some(0) {
             true => {
                 ctx.notice(format!(
@@ -411,7 +409,6 @@ pub struct RestMr {
     pub iid: u64,
     pub title: String,
     pub state: String,
-    pub updated_at: Option<String>,
     pub source_branch: String,
     pub web_url: String,
     pub author: Username,
@@ -556,31 +553,27 @@ pub(super) async fn check_hub(ctx: &CheckContext) -> Result<Vec<Event>, ForgeErr
     numbers.sort_unstable();
     numbers.dedup();
     let (fetched, own) = fetch_hub_mrs(ctx, &me, &numbers).await?;
-    let of =
-        |numbers: &[u64]| -> Vec<RestMr> { fetched.iter().filter(|pr| numbers.contains(&pr.iid)).cloned().collect() };
-    let (watched, item_prs) = (of(&commented), of(&ctx.args.item_prs));
+    let others = fetched.iter().filter(|pr| pr.author.username != me);
+    let watched: Vec<RestMr> = others.filter(|pr| commented.contains(&pr.iid)).cloned().collect();
+    let is_item = |pr: &RestMr| ctx.args.item_prs.contains(&pr.iid);
+    let item_prs: Vec<RestMr> = fetched.into_iter().filter(is_item).collect();
 
     let changed: Vec<&RestMr> = watched
         .iter()
-        .filter(|pr| pr.author.username != me)
         .filter(|pr| notes_changed(pr, old.as_ref().and_then(|old| old.prs.get(&pr.iid.to_string()))))
         .collect();
-    let others: Vec<u64> = watched
-        .iter()
-        .filter(|pr| pr.author.username != me)
-        .map(|pr| pr.iid)
-        .collect();
+    let is_watched = |number: u64| watched.iter().any(|pr| pr.iid == number);
     let own_notes: Vec<(u64, u64)> = events
         .iter()
         .filter_map(|event| event.pr_note(pid))
-        .filter(|(number, _)| others.contains(number))
+        .filter(|(number, _)| is_watched(*number))
         .filter_map(|(number, id)| Some((number, id?)))
         .collect();
     let open_notes: Vec<(u64, u64)> = old
         .iter()
         .flat_map(|old| &old.prs)
         .filter_map(|(number, pr)| Some((number.parse().ok()?, pr)))
-        .filter(|(number, _)| others.contains(number))
+        .filter(|(number, _)| is_watched(*number))
         .flat_map(|(number, pr)| pr.open_comments.keys().map(move |id| (number, num(id))))
         .collect();
     let (notes, own_reactions, open_reactions) = tokio::join!(
