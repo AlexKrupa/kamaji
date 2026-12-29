@@ -232,50 +232,37 @@ impl Store {
             let text = std::fs::read_to_string(path).ok()?;
             serde_json::from_str::<serde_json::Value>(&text).ok()
         };
-        let (kept, unreadable): (Vec<_>, Vec<_>) = std::fs::read_dir(self.dirs.kamaji.join("watches"))
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| raw(entry.ok()?.path()))
-            .map(|raw_watch| (serde_json::from_value::<Watch>(raw_watch.clone()).ok(), raw_watch))
-            .partition(|(watch, _)| watch.is_some());
-        let kept: Vec<Watch> = kept.into_iter().filter_map(|(watch, _)| watch).collect();
-        let watched = unreadable
-            .into_iter()
-            .map(|(_, raw_watch)| raw_watch)
-            .filter_map(|raw_watch| raw_watch["session"].as_str().map(str::to_string));
-        let harness_pid = |id: &str| {
-            raw(self.dirs.session(id))
-                .and_then(|session| session["harness_pid"].as_u64())
-                .and_then(|pid| u32::try_from(pid).ok())
+        let paths_in = |folder: &str| {
+            let entries = std::fs::read_dir(self.dirs.kamaji.join(folder));
+            entries.into_iter().flatten().flatten().map(|entry| entry.path())
         };
-        let kept_sessions: BTreeMap<String, Option<u32>> = kept
-            .iter()
-            .filter_map(|watch| session_id(Some(watch.session.clone())).ok())
-            .map(|id| {
-                let pid = harness_pid(&id);
-                (id, pid)
-            })
-            .collect();
-        let upgraded = std::fs::read_dir(self.dirs.kamaji.join("sessions"))
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
-                let id = path.file_stem()?.to_str()?.to_string();
-                (raw(path)?["upgraded"] == true).then_some(id)
-            });
-        let sessions: BTreeMap<String, Option<u32>> = watched
-            .chain(upgraded)
-            .filter_map(|id| session_id(Some(id)).ok())
-            .map(|id| {
-                let pid = harness_pid(&id);
-                (id, pid)
-            })
-            .collect();
-        let worktrees: Vec<WorktreeState> = std::fs::read_dir(self.dirs.kamaji.join("worktrees"))
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| WorktreeState::from_facts(raw(entry.ok()?.path())?))
+        let mut sessions: BTreeMap<String, Session> = BTreeMap::new();
+        let mut keep_session = |id: &str, upgraded: bool| {
+            let Ok(id) = session_id(Some(id.to_string())) else {
+                return;
+            };
+            let harness_pid = raw(self.dirs.session(&id)).and_then(|session| session["harness_pid"].as_u64());
+            let session = sessions.entry(id).or_default();
+            session.harness_pid = harness_pid.and_then(|pid| u32::try_from(pid).ok());
+            session.upgraded |= upgraded;
+        };
+        let mut watches: Vec<Watch> = Vec::new();
+        for raw_watch in paths_in("watches").filter_map(raw) {
+            let watch = serde_json::from_value::<Watch>(raw_watch.clone());
+            if let Some(id) = raw_watch["session"].as_str() {
+                keep_session(id, watch.is_err());
+            }
+            watches.extend(watch);
+        }
+        for path in paths_in("sessions") {
+            if let Some(id) = path.file_stem().and_then(|stem| stem.to_str())
+                && raw(path.clone()).is_some_and(|session| session["upgraded"] == true)
+            {
+                keep_session(id, true);
+            }
+        }
+        let worktrees: Vec<WorktreeState> = paths_in("worktrees")
+            .filter_map(|path| WorktreeState::from_facts(raw(path)?))
             .collect();
         let reviews: Option<Reviews> = raw(self.dirs.reviews()).and_then(|value| serde_json::from_value(value).ok());
         let mut failed = false;
@@ -292,19 +279,7 @@ impl Store {
         for folder in ["sessions", "watches", "worktrees"] {
             let _ = std::fs::create_dir_all(self.dirs.kamaji.join(folder));
         }
-        for (id, harness_pid) in kept_sessions {
-            let session = Session {
-                harness_pid,
-                ..Session::default()
-            };
-            self.write_session(&id, &session);
-        }
-        for (id, harness_pid) in sessions {
-            let session = Session {
-                harness_pid,
-                upgraded: true,
-                ..Session::default()
-            };
+        for (id, session) in sessions {
             self.write_session(&id, &session);
         }
         for worktree in worktrees {
@@ -315,7 +290,7 @@ impl Store {
         if let Some(Reviews { reviews }) = reviews {
             self.write_reviews(reviews);
         }
-        for watch in kept {
+        for watch in watches {
             self.write_watch(&watch);
             self.update_worktree(&watch.repo, |state| {
                 state.role.get_or_insert(watch.role);
