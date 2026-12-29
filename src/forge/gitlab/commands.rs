@@ -249,7 +249,7 @@ async fn failed_jobs(repo: &Path, project: &str, pipeline: &str) -> Result<Vec<J
 async fn save_trace(repo: &Path, project: &str, job: u64) -> SavedLog {
     let output = glab::api(repo, &args(&[&format!("projects/{project}/jobs/{job}/trace")]))
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.message().to_string())?;
     let trace = String::from_utf8_lossy(&output).trim_end_matches('\n').to_string();
     let is_error = serde_json::from_str::<Value>(&trace).is_ok_and(|json| json.get("message").is_some());
     if is_error || (trace.len() == 3 && digits(&trace)) {

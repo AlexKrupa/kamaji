@@ -1,4 +1,3 @@
-use std::fmt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
@@ -6,29 +5,10 @@ use tokio::process::Command;
 use tokio::sync::Semaphore;
 
 use crate::config::glob_matches;
+use crate::forge::ForgeError;
 use crate::interval::is_network_error;
 
 static LIMIT: Semaphore = Semaphore::const_new(8);
-
-#[derive(Debug)]
-pub enum ApiError {
-    Auth { status: u16, path: String },
-    Network(String),
-    Other(String),
-}
-
-impl fmt::Display for ApiError {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            ApiError::Auth { status, path } => write!(
-                formatter,
-                "HTTP {status} on {path}. The token needs the Read permission for {}.",
-                permission_for(path)
-            ),
-            ApiError::Network(message) | ApiError::Other(message) => formatter.write_str(message),
-        }
-    }
-}
 
 pub async fn run(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
     let _permit = LIMIT.acquire().await.expect("the semaphore is never closed");
@@ -41,39 +21,39 @@ pub async fn run(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
         .await
 }
 
-pub async fn api(dir: &Path, args: &[String]) -> Result<Vec<u8>, ApiError> {
+pub async fn api(dir: &Path, args: &[String]) -> Result<Vec<u8>, ForgeError> {
     let path = args.first().map(String::as_str).unwrap_or_default();
     let argv: Vec<&str> = std::iter::once("api").chain(args.iter().map(String::as_str)).collect();
     let output = run(dir, &argv)
         .await
-        .map_err(|error| ApiError::Other(format!("{path}: {error}")))?;
+        .map_err(|error| ForgeError::Other(format!("{path}: {error}")))?;
     match output.status.success() {
         true => Ok(output.stdout),
         false => Err(classify(path, &output.stderr)),
     }
 }
 
-pub fn classify(path: &str, stderr: &[u8]) -> ApiError {
+pub fn classify(path: &str, stderr: &[u8]) -> ForgeError {
     let text = String::from_utf8_lossy(stderr);
     let joined = text.strip_suffix('\n').unwrap_or(&text).replace('\n', " ");
     if let Some(status) = auth_status(&joined) {
-        return ApiError::Auth {
-            status,
-            path: path.to_string(),
-        };
+        return ForgeError::Permanent(format!(
+            "{status} on {path}. The token needs the Read permission for {}.",
+            permission_for(path)
+        ));
     }
     match is_network_error(&joined) {
-        true => ApiError::Network(format!("{path}: {joined}")),
-        false => ApiError::Other(format!("{path}: {joined}")),
+        true => ForgeError::Network(format!("{path}: {joined}")),
+        false => ForgeError::Other(format!("{path}: {joined}")),
     }
 }
 
-fn auth_status(text: &str) -> Option<u16> {
+fn auth_status(text: &str) -> Option<&'static str> {
     ["HTTP 401", "HTTP 403"]
-        .iter()
-        .filter_map(|pattern| text.find(pattern).map(|index| (index, pattern)))
+        .into_iter()
+        .filter_map(|status| Some((text.find(status)?, status)))
         .min()
-        .map(|(_, pattern)| pattern[5..].parse().expect("a status number"))
+        .map(|(_, status)| status)
 }
 
 pub fn permission_for(path: &str) -> &'static str {

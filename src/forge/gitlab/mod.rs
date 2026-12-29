@@ -34,16 +34,6 @@ struct CheckContext {
     pub cache: Arc<PrCache>,
 }
 
-impl From<glab::ApiError> for ForgeError {
-    fn from(error: glab::ApiError) -> ForgeError {
-        match error {
-            glab::ApiError::Auth { .. } => ForgeError::Permanent(error.to_string()),
-            glab::ApiError::Network(message) => ForgeError::Network(message),
-            glab::ApiError::Other(message) => ForgeError::Other(message),
-        }
-    }
-}
-
 async fn repo_summary(args: SummaryArgs) -> Result<Summary, ForgeError> {
     let Some(remote) = tokio::task::block_in_place(|| remote_url(&args.repo)) else {
         return Err(ForgeError::Other(format!("no git remote in {}", args.repo.display())));

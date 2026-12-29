@@ -223,7 +223,7 @@ fn response_data<T: DeserializeOwned>(output: std::io::Result<std::process::Outp
         });
     }
     if !output.status.success() {
-        return Err(glab::classify("graphql", &output.stderr).into());
+        return Err(glab::classify("graphql", &output.stderr));
     }
     let response = response.map_err(|error| ForgeError::Other(format!("graphql: unexpected JSON: {error}")))?;
     response.data.ok_or_else(|| permanent("no data"))
