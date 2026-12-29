@@ -1351,19 +1351,24 @@ impl Store {
                 self.write_session(&old.session, &first);
             }
         }
-        // A session that takes its key back has the watch again.
-        if let Some(mut own) = self.session(&request.session)
-            && own.replaced.iter().any(|taken| taken.key == request.key)
-        {
-            own.replaced.retain(|taken| taken.key != request.key);
-            self.write_session(&request.session, &own);
-        }
-        // The session ran the watch command again, as the upgrade error tells.
-        if let Some(mut own) = self.session(&request.session)
-            && own.upgraded
-        {
-            own.upgraded = false;
-            self.write_session(&request.session, &own);
+        match self.session(&request.session) {
+            // A session that takes its key back has the watch again, and an upgraded session ran the
+            // watch command again, as the upgrade error tells.
+            Some(mut own) => {
+                let count = own.replaced.len();
+                own.replaced.retain(|taken| taken.key != request.key);
+                if own.replaced.len() < count || own.upgraded {
+                    own.upgraded = false;
+                    self.write_session(&request.session, &own);
+                }
+            }
+            None => {
+                let session = Session {
+                    harness_gone_at: Some(now),
+                    ..Session::default()
+                };
+                self.write_session(&request.session, &session);
+            }
         }
         if old.is_none() && request.role == Role::Hub && !self.inbox_has_events(&request.key) {
             self.append_lines(&self.dirs.inbox(&request.key), &self.pending_events(&request.key));
@@ -1400,13 +1405,6 @@ impl Store {
             hub_mode: request.hub_mode,
         };
         self.write_watch(&watch);
-        if self.session(&watch.session).is_none() {
-            let session = Session {
-                harness_gone_at: Some(now),
-                ..Session::default()
-            };
-            self.write_session(&watch.session, &session);
-        }
         self.update_worktree(&watch.repo, |state| {
             state.role.get_or_insert(watch.role);
         });
