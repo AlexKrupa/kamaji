@@ -18,9 +18,23 @@ description: >-
 - `kamaji root`: the kamaji folder
 - `kamaji status`: the daemon, the last forge round of each repo, and the watches
 - `kamaji watches --session <id>`: the watches of one session
+- `kamaji rows`: what the watch of the current worktree shows
 - `kamaji works`: the open works of the current repo and their ended children
 - `kamaji debug state`: all state as JSON, including what is only in memory
 - `kamaji config get <key>`: one value of the merged config of the current repo
+
+The daemon log is `~/.local/state/kamaji/kamaji.log`.
+
+## Where to start
+
+- A watch did not start or is gone: run `kamaji status`, then go through the causes in "Why did my
+  watch not start?" in `docs/watches.md`.
+- A wake-up is late or missing: run `kamaji status` and `kamaji rows`, then read "Delivery" in
+  `docs/watches.md` and the daemon log.
+- A message or the end of another work did not arrive: run `kamaji works`, then read
+  `references/works.md`.
+- A "kamaji error:" text: do not start the watch again, unless the text tells you to run
+  `kamaji watch` again. Find the cause in the daemon log.
 
 ## Where to read
 
