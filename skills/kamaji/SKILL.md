@@ -3,8 +3,9 @@ name: kamaji
 description: >-
   Lists the basic commands and the docs for kamaji, the daemon that watches git and the forge and
   wakes agent sessions. Use it whenever the user asks about kamaji itself: a missed or late wake-up,
-  a watch that stopped or did not start, the daemon state or a restart, the event log, the band or
-  the sidebar, or a config value. Also use it for a "kamaji error:" text. The hub and work flows do not need it, because their own skills cover kamaji.
+  a watch that stopped or did not start, a missed message or end of another work, the daemon state
+  or a restart, the event log, the band or the sidebar, or a config value. Also use it for a "kamaji
+  error:" text. The hub and work flows do not need it, because their own skills cover kamaji.
 ---
 
 # kamaji
@@ -17,6 +18,7 @@ description: >-
 - `kamaji root`: the kamaji folder
 - `kamaji status`: the daemon, the last forge round of each repo, and the watches
 - `kamaji watches --session <id>`: the watches of one session
+- `kamaji works`: the open works of the current repo and their ended children
 - `kamaji debug state`: all state as JSON, including what is only in memory
 - `kamaji config get <key>`: one value of the merged config of the current repo
 
@@ -28,6 +30,7 @@ Read only the file that answers the question.
 | ------------------------------------ | -------------------------------------------------------------------------- |
 | `docs/config.md`                     | The config files, the keys and their defaults, the forge token             |
 | `docs/watches.md`                    | Why a watch started, ended, or did not start, and what the hub does itself |
+| `references/works.md`                | The messages, ends, and conflicts between works, and their commands        |
 | `docs/architecture.md`               | The rounds, the state files, the logs, and the restart of the daemon       |
 | `docs/development.md`                | The build, the tests, the exit codes, and a change of the state format     |
 | `integrations/claude-code/README.md` | The hooks that run `kamaji wait`, the band, and the install of the plugin  |
