@@ -1165,10 +1165,7 @@ impl Daemon {
         true
     }
 
-    /// One event for the hub, with no item: nothing closes it. The caller logs.
-    async fn notice(self: &Arc<Self>, slug: &str, repo: &Path, text: &str) {
-        let event = Event::new(EventKind::Notice, None, None, "", "", text, "");
-        let memory = self.lock().await;
+    async fn send_to_hub(self: &Arc<Self>, memory: MutexGuard<'_, Memory>, slug: &str, repo: &Path, event: Event) {
         let (memory, _) = self.route(memory, &hub_target(slug, repo), vec![event]).await;
         drop(memory);
         self.changed.notify_waiters();
@@ -1206,9 +1203,7 @@ impl Daemon {
                     item: Some(item),
                     ..Event::new(EventKind::PullBlocked, None, None, "", "", &text, trunk)
                 };
-                let (memory, _) = self.route(memory, &hub_target(slug, repo), vec![event]).await;
-                drop(memory);
-                self.changed.notify_waiters();
+                self.send_to_hub(memory, slug, repo, event).await;
                 return false;
             }
         };
@@ -1316,7 +1311,9 @@ impl Daemon {
             return;
         }
         self.log(slug, "", &format!("notice: {text}"));
-        self.notice(slug, repo, text).await;
+        // With no item: nothing closes it.
+        let event = Event::new(EventKind::Notice, None, None, "", "", text, "");
+        self.send_to_hub(self.lock().await, slug, repo, event).await;
     }
 
     /// `work` is None for a repo with no supported forge.
