@@ -63,7 +63,9 @@ impl Store {
         if top == repo {
             return None;
         }
-        self.update_worktree(top, |state| state.ensure_work(now_seconds()));
+        self.update_worktree(top, |state| {
+            state.ensure_work(now_seconds());
+        });
         self.worktree(top)?.agent_work()?.work_id.clone()
     }
 

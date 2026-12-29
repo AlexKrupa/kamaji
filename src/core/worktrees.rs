@@ -27,7 +27,7 @@ pub struct Repos {
 /// `key` is the git state at the last read of git-spice. `stack` has the branches above the trunk,
 /// each branch after the branch below it.
 /// `ended` has the merged or closed PRs, and `ended_branches` has their source branches.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorktreeState {
     pub path: PathBuf,
     pub repo: PathBuf,
@@ -332,28 +332,10 @@ impl WorktreeState {
                 .filter_map(|branch| Some((branch.name.clone(), branch.down.clone().filter(in_stack)?)))
                 .collect(),
             prs: stack.clone().filter_map(|branch| branch.pr).collect(),
-            forge: ForgeKind::default(),
             branch_prs: stack
                 .filter_map(|branch| Some((branch.name.clone(), branch.pr?)))
                 .collect(),
-            conflict: Vec::new(),
-            conflict_tips: Vec::new(),
-            ended: Vec::new(),
-            ended_branches: Vec::new(),
-            deleted_branches: Vec::new(),
-            merged_branches: Vec::new(),
-            closed_branches: Vec::new(),
-            lookup_branch: None,
-            role: None,
-            first_role: None,
-            works: Vec::new(),
-            stage: None,
-            progress: None,
-            status: BTreeMap::new(),
-            artifacts: Vec::new(),
-            ended_watches: Vec::new(),
-            hub: None,
-            lines: Vec::new(),
+            ..WorktreeState::default()
         }
     }
 
@@ -635,12 +617,13 @@ impl WorktreeState {
 
     /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
     /// a worktree that `kamaji work` did not start.
-    pub fn ensure_work(&mut self, now: i64) {
+    pub fn ensure_work(&mut self, now: i64) -> &mut Work {
         if self.works.is_empty() {
             self.start_work(None, None, now);
             let stack = self.stack.clone();
             self.assign_branches(&stack);
         }
+        self.works.last_mut().expect("a work was started")
     }
 
     pub fn phase_source(&self) -> Option<PhaseSource> {
@@ -759,20 +742,12 @@ impl WorktreeState {
     pub fn set_stop_mark(&mut self, role: Role, now: i64) {
         match role {
             Role::Hub => self.hub = None,
-            Role::Mine | Role::Theirs | Role::Bot => {
-                self.ensure_work(now);
-                if let Some(work) = self.works.last_mut() {
-                    work.stop_mark = true;
-                }
-            }
+            Role::Mine | Role::Theirs | Role::Bot => self.ensure_work(now).stop_mark = true,
         }
     }
 
     pub fn set_watched(&mut self, now: i64) {
-        self.ensure_work(now);
-        if let Some(work) = self.works.last_mut() {
-            work.watched = true;
-        }
+        self.ensure_work(now).watched = true;
     }
 
     /// A hub watch makes `session` the hub session.
