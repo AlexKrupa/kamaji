@@ -76,13 +76,10 @@ fn works(w: &Kamaji) -> String {
     norm(&serde_json::Value::Array(works).to_string())
 }
 
-fn log_and_worktrees() -> &'static Checks {
+fn event_lines_of_a_hub() -> &'static Checks {
     static CHECKS: OnceLock<Checks> = OnceLock::new();
     CHECKS.get_or_init(|| {
         let mut c = Checks::default();
-        let mut herdr = false;
-        let repo_of = |w: &Kamaji| w.env.repo.to_str().unwrap().to_string();
-
         let w = Kamaji::new();
         w.events("app", &[ev("todo", 5)]);
         w.watch_wait(&[]);
@@ -94,87 +91,16 @@ fn log_and_worktrees() -> &'static Checks {
         w.events("app", &[ev("reaction", 5)]);
         w.watch_wait(&[]);
         c.check("reaction: sound none", "none", support::raw(&w.log_last()["sound"]));
-        w.unwatch(&["--repo", &repo_of(&w)]);
-        herdr |= w.herdr_called();
-        drop(w);
+        w.unwatch(&["--repo", w.env.repo.to_str().unwrap()]);
+        assert!(!w.herdr_called());
+        c
+    })
+}
 
-        let w = Kamaji::with_real_wait();
-        let author = w.author_key();
-        w.events(&author, &[ev("ci", 5)]);
-        w.watch_wait(&["--pr", "5"]);
-        w.events(&author, &[ev("merged", 5)]);
-        w.watch(&["--pr", "5"]);
-        wait_for(5, || !w.has_watch(&author));
-        c.check(
-            "all PRs merged: worktree stage done",
-            "done",
-            support::raw(&work_of(&w)["stage"]),
-        );
-        herdr |= w.herdr_called();
-        drop(w);
-
-        let w = Kamaji::with_real_wait();
-        let author = w.author_key();
-        w.env.commit(&w.env.repo, "one");
-        w.env.git(&w.env.repo, &["switch", "-q", "-c", "c"]);
-        w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
-        w.env.fake_spice(&w.env.repo, STACK);
-        w.events(&author, &[ev("ci", 5)]);
-        w.watch_wait(&["--pr", "5"]);
-        assert!(wait_for(5, || w.worktree_state(&w.env.repo)["stack"] == json!(["b", "c"])));
-        w.events(&author, &[ev("merged", 5)]);
-        w.watch(&["--pr", "5"]);
-        wait_for(5, || !w.has_watch(&author));
-        c.check(
-            "all PRs merged with an open branch above: no stage",
-            "null",
-            support::raw(&work_of(&w)["stage"]),
-        );
-        herdr |= w.herdr_called();
-        drop(w);
-
-        let w = Kamaji::with_real_wait();
-        w.events(&w.author_key(), &[ev("ci", 5)]);
-        w.watch_wait(&["--pr", "5"]);
-        w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
-        c.check(
-            "unwatch: worktree stage stopped",
-            "stopped",
-            support::raw(&work_of(&w)["stage"]),
-        );
-        herdr |= w.herdr_called();
-        drop(w);
-
-        let w = Kamaji::new();
-        w.fake("app", "exit", "5\n");
-        w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
-        w.watch_wait(&[]);
-        c.check(
-            "permanent error: stopped line",
-            r#"["stopped","kamaji: HTTP 403 on todos",null]"#,
-            fields(&w.log_last(), &["/type", "/error", "/title"]),
-        );
-        herdr |= w.herdr_called();
-        drop(w);
-
-        let w = Kamaji::new();
-        let author = w.author_key();
-        w.fake(
-            &author,
-            "state",
-            r#"{"version": 6, "prs": {"5": {"title": "Add foo"}}, "status": []}"#,
-        );
-        w.fake(&author, "exit", "5\n");
-        w.fake(&author, "err", "kamaji: HTTP 403 on graphql\n");
-        w.watch_wait(&["--pr", "5"]);
-        c.check(
-            "permanent error of a mine watch: stopped line has the PR title",
-            r#"["stopped","Add foo"]"#,
-            fields(&w.log_last(), &["/type", "/title"]),
-        );
-        herdr |= w.herdr_called();
-        drop(w);
-
+fn role_and_kind() -> &'static Checks {
+    static CHECKS: OnceLock<Checks> = OnceLock::new();
+    CHECKS.get_or_init(|| {
+        let mut c = Checks::default();
         let w = Kamaji::new();
         let run = role(&w, &w.env.dir, &["mine"]);
         let worktrees = w.state()["worktrees"]
@@ -241,63 +167,28 @@ fn log_and_worktrees() -> &'static Checks {
             "1 kamaji: unknown kind: foo. Kinds: change, problem, question",
             format!("{} {}", run.code, run.out),
         );
-        herdr |= w.herdr_called();
-        drop(w);
+        assert!(!w.herdr_called());
+        c
+    })
+}
 
-        let w = Kamaji::with_real_wait();
-        write_work(&w, json!({"role": "mine", "stage": "done"}));
-        w.events(&w.author_key(), &[ev("ci", 5)]);
-        w.watch_wait(&["--pr", "5"]);
-        let run = role(&w, &w.env.repo, &["theirs"]);
-        c.check(
-            "role during a live watch keeps the stage",
-            format!("0 {}", norm(r#"{"role":"theirs","stage":"done"}"#)),
-            format!("{} {}", run.code, work_of(&w)),
-        );
-        w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
-        herdr |= w.herdr_called();
-        drop(w);
+fn watch_sets_the_role(role: &str, key: fn(&Kamaji) -> String, args: &[&str]) {
+    let w = Kamaji::with_real_wait();
+    let key = key(&w);
+    w.events(&key, &[ev("comment", 5)]);
+    w.watch_wait(args);
+    assert_eq!(support::raw(&work_of(&w)["role"]), role);
+    let repo = w.env.repo.to_str().unwrap();
+    let mut unwatch = vec!["--repo", repo];
+    unwatch.extend(args);
+    w.unwatch(&unwatch);
+    assert!(!w.herdr_called());
+}
 
-        for (name, expected, review, args) in [
-            ("mine", "mine", false, &["--pr", "5"][..]),
-            ("theirs", "theirs", true, &["--review", "--pr", "5"][..]),
-            ("hub", "hub", false, &[][..]),
-        ] {
-            let w = Kamaji::with_real_wait();
-            let key = match (review, args.is_empty()) {
-                (true, _) => format!("{}-review-5", w.author_key()),
-                (false, true) => "app".to_string(),
-                (false, false) => w.author_key(),
-            };
-            w.events(&key, &[ev("comment", 5)]);
-            let mut watch_args = Vec::new();
-            watch_args.extend(args);
-            w.watch_wait(&watch_args);
-            c.check(
-                &format!("watch with no role sets the role of the watch: {name}"),
-                expected,
-                support::raw(&work_of(&w)["role"]),
-            );
-            let repo = repo_of(&w);
-            let mut unwatch = vec!["--repo", repo.as_str()];
-            unwatch.extend(args);
-            w.unwatch(&unwatch);
-            herdr |= w.herdr_called();
-        }
-
-        let w = Kamaji::with_real_wait();
-        write_work(&w, json!({"role": "bot"}));
-        w.events(&w.author_key(), &[ev("ci", 5)]);
-        w.watch_wait(&["--pr", "5"]);
-        c.check(
-            "watch keeps an existing role",
-            "bot",
-            support::raw(&work_of(&w)["role"]),
-        );
-        w.unwatch(&["--repo", &repo_of(&w), "--pr", "5"]);
-        herdr |= w.herdr_called();
-        drop(w);
-
+fn route() -> &'static Checks {
+    static CHECKS: OnceLock<Checks> = OnceLock::new();
+    CHECKS.get_or_init(|| {
+        let mut c = Checks::default();
         let w = Kamaji::new();
         let run = w.client(&["route", "--pr", "61", "--action", "bump"]);
         c.check(
@@ -315,9 +206,7 @@ fn log_and_worktrees() -> &'static Checks {
             "1 kamaji: unknown action: merge",
             format!("{} {}{}", run.code, run.out, run.err),
         );
-        herdr |= w.herdr_called();
-
-        c.check("no herdr call", "yes", if herdr { "no" } else { "yes" });
+        assert!(!w.herdr_called());
         c
     })
 }
@@ -474,123 +363,183 @@ fn follow_idle() -> &'static Checks {
 }
 
 #[test]
-fn routed_event_log_line() {
-    log_and_worktrees().assert("routed event: log line");
-}
-
-#[test]
-fn reaction_sound_none() {
-    log_and_worktrees().assert("reaction: sound none");
-}
-
-#[test]
 fn all_prs_merged_worktree_stage_done() {
-    log_and_worktrees().assert("all PRs merged: worktree stage done");
+    let w = Kamaji::with_real_wait();
+    let author = w.author_key();
+    w.events(&author, &[ev("ci", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    w.events(&author, &[ev("merged", 5)]);
+    w.watch(&["--pr", "5"]);
+    wait_for(5, || !w.has_watch(&author));
+    assert_eq!(support::raw(&work_of(&w)["stage"]), "done");
+    assert!(!w.herdr_called());
 }
 
 #[test]
 fn all_prs_merged_with_an_open_branch_above_no_stage() {
-    log_and_worktrees().assert("all PRs merged with an open branch above: no stage");
+    let w = Kamaji::with_real_wait();
+    let author = w.author_key();
+    w.env.commit(&w.env.repo, "one");
+    w.env.git(&w.env.repo, &["switch", "-q", "-c", "c"]);
+    w.env.git(&w.env.repo, &["update-ref", "refs/spice/data", "HEAD"]);
+    w.env.fake_spice(&w.env.repo, STACK);
+    w.events(&author, &[ev("ci", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    assert!(wait_for(5, || w.worktree_state(&w.env.repo)["stack"] == json!(["b", "c"])));
+    w.events(&author, &[ev("merged", 5)]);
+    w.watch(&["--pr", "5"]);
+    wait_for(5, || !w.has_watch(&author));
+    assert_eq!(support::raw(&work_of(&w)["stage"]), "null");
+    assert!(!w.herdr_called());
 }
 
 #[test]
 fn unwatch_worktree_stage_stopped() {
-    log_and_worktrees().assert("unwatch: worktree stage stopped");
+    let w = Kamaji::with_real_wait();
+    w.events(&w.author_key(), &[ev("ci", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
+    assert_eq!(support::raw(&work_of(&w)["stage"]), "stopped");
+    assert!(!w.herdr_called());
 }
 
 #[test]
 fn permanent_error_stopped_line() {
-    log_and_worktrees().assert("permanent error: stopped line");
+    let w = Kamaji::new();
+    w.fake("app", "exit", "5\n");
+    w.fake("app", "err", "kamaji: HTTP 403 on todos\n");
+    w.watch_wait(&[]);
+    assert_eq!(
+        fields(&w.log_last(), &["/type", "/error", "/title"]),
+        r#"["stopped","kamaji: HTTP 403 on todos",null]"#
+    );
+    assert!(!w.herdr_called());
 }
 
 #[test]
 fn permanent_error_of_an_author_watch_stopped_line_has_the_pr_title() {
-    log_and_worktrees().assert("permanent error of a mine watch: stopped line has the PR title");
-}
-
-#[test]
-fn role_outside_a_git_repo_does_nothing() {
-    log_and_worktrees().assert("role outside a git repo does nothing");
-}
-
-#[test]
-fn role_writes_the_worktree_state() {
-    log_and_worktrees().assert("role: writes the worktree state");
-}
-
-#[test]
-fn unknown_role() {
-    log_and_worktrees().assert("unknown role");
-}
-
-#[test]
-fn role_help_prints_the_usage_and_keeps_the_role() {
-    log_and_worktrees().assert("role --help: prints the usage and keeps the role");
-}
-
-#[test]
-fn kind_outside_a_git_repo_does_nothing() {
-    log_and_worktrees().assert("kind outside a git repo does nothing");
-}
-
-#[test]
-fn kind_with_no_work_starts_a_work_with_the_kind() {
-    log_and_worktrees().assert("kind with no work starts a work with the kind");
-}
-
-#[test]
-fn work_starts_a_new_work_and_kind_sets_the_kind_of_the_active_work() {
-    log_and_worktrees().assert("work starts a new work, and kind sets the kind of the active work");
-}
-
-#[test]
-fn work_outside_a_git_repo_does_nothing() {
-    log_and_worktrees().assert("work outside a git repo does nothing");
-}
-
-#[test]
-fn kind_rejects_an_unknown_value() {
-    log_and_worktrees().assert("kind rejects an unknown value");
+    let w = Kamaji::new();
+    let author = w.author_key();
+    w.fake(
+        &author,
+        "state",
+        r#"{"version": 6, "prs": {"5": {"title": "Add foo"}}, "status": []}"#,
+    );
+    w.fake(&author, "exit", "5\n");
+    w.fake(&author, "err", "kamaji: HTTP 403 on graphql\n");
+    w.watch_wait(&["--pr", "5"]);
+    assert_eq!(fields(&w.log_last(), &["/type", "/title"]), r#"["stopped","Add foo"]"#);
+    assert!(!w.herdr_called());
 }
 
 #[test]
 fn role_during_a_live_watch_keeps_the_stage() {
-    log_and_worktrees().assert("role during a live watch keeps the stage");
+    let w = Kamaji::with_real_wait();
+    write_work(&w, json!({"role": "mine", "stage": "done"}));
+    w.events(&w.author_key(), &[ev("ci", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    let run = role(&w, &w.env.repo, &["theirs"]);
+    assert_eq!(
+        format!("{} {}", run.code, work_of(&w)),
+        format!("0 {}", norm(r#"{"role":"theirs","stage":"done"}"#))
+    );
+    w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
+    assert!(!w.herdr_called());
 }
 
 #[test]
 fn watch_with_no_role_sets_the_role_of_the_watch_mine() {
-    log_and_worktrees().assert("watch with no role sets the role of the watch: mine");
+    watch_sets_the_role("mine", Kamaji::author_key, &["--pr", "5"]);
 }
 
 #[test]
 fn watch_with_no_role_sets_the_role_of_the_watch_theirs() {
-    log_and_worktrees().assert("watch with no role sets the role of the watch: theirs");
+    watch_sets_the_role(
+        "theirs",
+        |w| format!("{}-review-5", w.author_key()),
+        &["--review", "--pr", "5"],
+    );
 }
 
 #[test]
 fn watch_with_no_role_sets_the_role_of_the_watch_hub() {
-    log_and_worktrees().assert("watch with no role sets the role of the watch: hub");
+    watch_sets_the_role("hub", |_| "app".to_string(), &[]);
 }
 
 #[test]
 fn watch_keeps_an_existing_role() {
-    log_and_worktrees().assert("watch keeps an existing role");
+    let w = Kamaji::with_real_wait();
+    write_work(&w, json!({"role": "bot"}));
+    w.events(&w.author_key(), &[ev("ci", 5)]);
+    w.watch_wait(&["--pr", "5"]);
+    assert_eq!(support::raw(&work_of(&w)["role"]), "bot");
+    w.unwatch(&["--repo", w.env.repo.to_str().unwrap(), "--pr", "5"]);
+    assert!(!w.herdr_called());
+}
+
+#[test]
+fn routed_event_log_line() {
+    event_lines_of_a_hub().assert("routed event: log line");
+}
+
+#[test]
+fn reaction_sound_none() {
+    event_lines_of_a_hub().assert("reaction: sound none");
+}
+
+#[test]
+fn role_outside_a_git_repo_does_nothing() {
+    role_and_kind().assert("role outside a git repo does nothing");
+}
+
+#[test]
+fn role_writes_the_worktree_state() {
+    role_and_kind().assert("role: writes the worktree state");
+}
+
+#[test]
+fn unknown_role() {
+    role_and_kind().assert("unknown role");
+}
+
+#[test]
+fn role_help_prints_the_usage_and_keeps_the_role() {
+    role_and_kind().assert("role --help: prints the usage and keeps the role");
+}
+
+#[test]
+fn kind_outside_a_git_repo_does_nothing() {
+    role_and_kind().assert("kind outside a git repo does nothing");
+}
+
+#[test]
+fn kind_with_no_work_starts_a_work_with_the_kind() {
+    role_and_kind().assert("kind with no work starts a work with the kind");
+}
+
+#[test]
+fn work_starts_a_new_work_and_kind_sets_the_kind_of_the_active_work() {
+    role_and_kind().assert("work starts a new work, and kind sets the kind of the active work");
+}
+
+#[test]
+fn work_outside_a_git_repo_does_nothing() {
+    role_and_kind().assert("work outside a git repo does nothing");
+}
+
+#[test]
+fn kind_rejects_an_unknown_value() {
+    role_and_kind().assert("kind rejects an unknown value");
 }
 
 #[test]
 fn route_log_line() {
-    log_and_worktrees().assert("route: log line");
+    route().assert("route: log line");
 }
 
 #[test]
 fn route_unknown_action() {
-    log_and_worktrees().assert("route: unknown action");
-}
-
-#[test]
-fn no_herdr_call() {
-    log_and_worktrees().assert("no herdr call");
+    route().assert("route: unknown action");
 }
 
 #[test]
