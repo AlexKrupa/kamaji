@@ -131,9 +131,12 @@ pub(crate) trait WaitContext {
         now_seconds()
     }
 
-    /// False for no full wake after the step.
-    async fn sleep(&self, step: Duration) -> bool {
+    async fn sleep(&self, step: Duration) {
         tokio::time::sleep(step).await;
+    }
+
+    /// False for no full wake.
+    async fn awake(&self) -> bool {
         full_wake().await
     }
 
@@ -181,9 +184,10 @@ impl Wait {
                 INTERVAL_STEP,
                 || context.now(),
                 |step| async move {
-                    let awake = context.sleep(step).await;
-                    (context.stopping(), awake)
+                    context.sleep(step).await;
+                    context.stopping()
                 },
+                context.awake(),
             )
             .await;
             if context.stopping() {
@@ -295,6 +299,8 @@ mod tests {
         /// The next network tests that fail.
         offline_tests: Cell<u32>,
         network_waits: Cell<u32>,
+        /// The next waits that end in a maintenance wake.
+        maintenance_wakes: Cell<u32>,
     }
 
     impl WaitContext for FakeContext {
@@ -302,11 +308,16 @@ mod tests {
             self.clock.get()
         }
 
-        async fn sleep(&self, step: Duration) -> bool {
+        async fn sleep(&self, step: Duration) {
             let asleep = self.first_sleep_seconds.take();
             self.clock.set(self.clock.get() + step.as_secs() as i64 + asleep);
             self.awake.set(self.awake.get() + step);
-            true
+        }
+
+        async fn awake(&self) -> bool {
+            let left = self.maintenance_wakes.get();
+            self.maintenance_wakes.set(left.saturating_sub(1));
+            left == 0
         }
 
         fn stopping(&self) -> bool {
@@ -387,6 +398,17 @@ mod tests {
 
         assert!(matches!(end, WaitEnd::Finished(_)), "{end:?}");
         assert_eq!(context.awake.get(), INTERVAL_STEP);
+    }
+
+    #[tokio::test]
+    async fn waits_for_the_network_before_a_poll_in_a_maintenance_wake() {
+        let context = FakeContext::default();
+        context.maintenance_wakes.set(1);
+
+        let end = run("maintenance-wake", &[RUNNING, PASSED], &context).await;
+
+        assert!(matches!(end, WaitEnd::Finished(_)), "{end:?}");
+        assert_eq!(context.network_waits.get(), 1);
     }
 
     #[tokio::test]

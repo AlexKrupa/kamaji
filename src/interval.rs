@@ -43,90 +43,142 @@ pub enum IntervalEnd {
     Asleep,
 }
 
-/// `sleep` gives `(woken, awake)`: true for a wake-up, and false for no full wake after the step.
-pub async fn elapse<Now, Sleep, SleepFuture>(
+/// `sleep` gives true for a wake-up. `awake` gives false for no full wake. It can start a process, so it
+/// runs only at the end of the wait: a clock jump shows a system sleep before that.
+pub async fn elapse<Now, Sleep, SleepFuture, Awake>(
     interval: Duration,
     max_step: Duration,
     now: Now,
     mut sleep: Sleep,
+    awake: Awake,
 ) -> IntervalEnd
 where
     Now: Fn() -> i64,
     Sleep: FnMut(Duration) -> SleepFuture,
-    SleepFuture: std::future::Future<Output = (bool, bool)>,
+    SleepFuture: Future<Output = bool>,
+    Awake: Future<Output = bool>,
 {
     let mut left = interval;
-    while !left.is_zero() {
+    let mut woken = false;
+    while !woken && !left.is_zero() {
         let step = left.min(max_step);
         let start = now();
-        let (woken, awake) = sleep(step).await;
-        if now() - start > step.as_secs() as i64 + 30 || !awake {
+        woken = sleep(step).await;
+        if now() - start > step.as_secs() as i64 + 30 {
             return IntervalEnd::Asleep;
         }
         left -= step;
-        if woken {
-            return IntervalEnd::Interrupted;
-        }
     }
-    IntervalEnd::Done
+    match (awake.await, woken) {
+        (false, _) => IntervalEnd::Asleep,
+        (true, true) => IntervalEnd::Interrupted,
+        (true, false) => IntervalEnd::Done,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
-    fn run(future: impl std::future::Future<Output = IntervalEnd>) -> IntervalEnd {
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        runtime.block_on(future)
+    /// The Mac sleeps `asleep_seconds` during each step. Step `woken_step` has a wake-up. The
+    /// steps count from 1.
+    #[derive(Default)]
+    struct Wait {
+        asleep_seconds: i64,
+        woken_step: Option<usize>,
+        is_maintenance_wake: bool,
     }
 
-    #[test]
-    fn clock_jump_longer_than_step_plus_30_seconds_is_a_sleep() {
-        let clock = Cell::new(0_i64);
-        let end = run(elapse(
-            Duration::from_secs(60),
-            Duration::from_secs(10),
-            || clock.get(),
-            |step| {
-                clock.set(clock.get() + step.as_secs() as i64 + 31);
-                async { (false, true) }
-            },
-        ));
-        assert_eq!(end, IntervalEnd::Asleep);
-        assert_eq!(clock.get(), 41);
+    #[derive(Debug, PartialEq)]
+    struct Elapsed {
+        end: IntervalEnd,
+        clock_seconds: i64,
+        step_count: usize,
+        /// The step count at each test for a full wake.
+        awake_tests: Vec<usize>,
     }
 
-    #[test]
-    fn elapse_waits_in_steps_and_ends_early_on_a_wake_up() {
+    /// Waits 25 seconds in steps of 10 seconds.
+    fn run(wait: Wait) -> Elapsed {
         let clock = Cell::new(0_i64);
         let steps = Cell::new(0);
-        let end = run(elapse(
+        let awake_tests = RefCell::new(Vec::new());
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let end = runtime.block_on(elapse(
             Duration::from_secs(25),
             Duration::from_secs(10),
             || clock.get(),
             |step| {
-                clock.set(clock.get() + step.as_secs() as i64);
+                clock.set(clock.get() + step.as_secs() as i64 + wait.asleep_seconds);
                 steps.set(steps.get() + 1);
-                async { (false, true) }
+                let woken = wait.woken_step == Some(steps.get());
+                async move { woken }
+            },
+            async {
+                awake_tests.borrow_mut().push(steps.get());
+                !wait.is_maintenance_wake
             },
         ));
-        assert_eq!((end, clock.get(), steps.get()), (IntervalEnd::Done, 25, 3));
-        let woken = run(elapse(
-            Duration::from_secs(25),
-            Duration::from_secs(10),
-            || 0,
-            |_| async { (true, true) },
-        ));
-        assert_eq!(woken, IntervalEnd::Interrupted);
-        let dark = run(elapse(
-            Duration::from_secs(25),
-            Duration::from_secs(10),
-            || 0,
-            |_| async { (false, false) },
-        ));
-        assert_eq!(dark, IntervalEnd::Asleep);
+        Elapsed {
+            end,
+            clock_seconds: clock.get(),
+            step_count: steps.get(),
+            awake_tests: awake_tests.into_inner(),
+        }
+    }
+
+    #[test]
+    fn elapse_waits_in_steps_and_tests_for_a_full_wake_once_at_the_end() {
+        let expected = Elapsed {
+            end: IntervalEnd::Done,
+            clock_seconds: 25,
+            step_count: 3,
+            awake_tests: vec![3],
+        };
+
+        assert_eq!(run(Wait::default()), expected);
+    }
+
+    #[test]
+    fn wake_up_ends_the_wait_after_a_test_for_a_full_wake() {
+        let elapsed = run(Wait {
+            woken_step: Some(2),
+            ..Wait::default()
+        });
+
+        assert_eq!(elapsed.end, IntervalEnd::Interrupted);
+        assert_eq!((elapsed.step_count, elapsed.awake_tests), (2, vec![2]));
+    }
+
+    #[test]
+    fn no_full_wake_at_the_end_is_a_sleep() {
+        for woken_step in [None, Some(1)] {
+            let elapsed = run(Wait {
+                woken_step,
+                is_maintenance_wake: true,
+                ..Wait::default()
+            });
+
+            assert_eq!(elapsed.end, IntervalEnd::Asleep, "wake-up in step {woken_step:?}");
+        }
+    }
+
+    #[test]
+    fn clock_jump_longer_than_step_plus_30_seconds_is_a_sleep_with_no_test_for_a_full_wake() {
+        let short = run(Wait {
+            asleep_seconds: 30,
+            ..Wait::default()
+        });
+        let long = run(Wait {
+            asleep_seconds: 31,
+            ..Wait::default()
+        });
+
+        assert_eq!(short.end, IntervalEnd::Done);
+        assert_eq!(long.end, IntervalEnd::Asleep);
+        assert_eq!((long.step_count, long.awake_tests), (1, vec![]));
     }
 
     #[test]

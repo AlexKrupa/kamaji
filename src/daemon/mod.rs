@@ -1508,11 +1508,11 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
                 .await
                 .next_round
                 .insert(slug.clone(), now_seconds() + left.as_secs() as i64);
-            let end = elapse(left, INTERVAL_STEP, now_seconds, |step| {
+            let sleep = |step| {
                 let (daemon, wake, slug) = (daemon.clone(), wake.clone(), slug.clone());
-                async move { (daemon.interval_step(&wake, &slug, step).await, full_wake().await) }
-            })
-            .await;
+                async move { daemon.interval_step(&wake, &slug, step).await }
+            };
+            let end = elapse(left, INTERVAL_STEP, now_seconds, sleep, full_wake()).await;
             if end == IntervalEnd::Interrupted && !daemon.interrupted(&slug).await {
                 continue;
             }
