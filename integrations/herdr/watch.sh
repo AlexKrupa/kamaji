@@ -90,10 +90,13 @@ GROUP_KEYS_PROGRAM='
 
 # Writes the tokens that changed since the last write, for the workspaces that herdr has. A follower
 # of another daemon writes the other workspaces, so this one writes only the workspaces of its
-# daemon and of its own cache.
+# daemon and of its own cache. A pass with the input of the last settled pass does nothing.
 sidebar() { # sidebar <sidebar line>
-  local snapshot ids folders groups id desired changes value written=''
+  local snapshot ids folders groups id desired changes value moves params input written=''
   snapshot=$(herdr api snapshot 2>/dev/null)
+  # With the tokens and the rules, because they can change while a follower runs.
+  input=$snapshot$1$(<"$state_dir/tokens.json")$(<"$root/sidebar.jq")$(<"$root/order.jq")
+  [[ $input != "$settled_input" ]] || return 0
   ids=$(jq -c '[.result.snapshot.workspaces[].workspace_id]' <<<"$snapshot" 2>/dev/null)
   [ -n "$ids" ] || return 0
   folders=$(jq -c "$FOLDERS_PROGRAM" <<<"$snapshot" 2>/dev/null) || folders='{}'
@@ -119,10 +122,14 @@ sidebar() { # sidebar <sidebar line>
   printf '%s' "$written" | jq -sc --argjson ids "$ids" --slurpfile cache "$state_dir/tokens.json" \
     '($cache[0] | with_entries(select(.key | IN($ids[])))) + (add // {})' \
     >"$state_dir/tokens.tmp" && mv "$state_dir/tokens.tmp" "$state_dir/tokens.json"
-  jq -c --argjson tokens "$desired" '{workspaces: .result.snapshot.workspaces, tokens: $tokens}' \
-    <<<"$snapshot" | jq -c -f "$root/order.jq" | jq -c '.[]' | while IFS= read -r params; do
+  moves=$(jq -c --argjson tokens "$desired" \
+    '{workspaces: .result.snapshot.workspaces, tokens: $tokens}' <<<"$snapshot" \
+    | jq -c -f "$root/order.jq" | jq -c '.[]')
+  while IFS= read -r params; do
+    [ -n "$params" ] || continue
     move_block "$params"
-  done
+  done <<<"$moves"
+  if [ -z "$changes$moves" ]; then settled_input=$input; fi
 }
 
 # The first run starts at the end of the log, at the id of the first sidebar line. The id is saved
@@ -155,6 +162,8 @@ handle() { # handle <line>...
 # The daemon sends no line for a new workspace or a `cd`: `pass` writes the last line again.
 last_sidebar=''
 sidebar_at=0
+# The input of the last pass that had no token to write and no block to move.
+settled_input=''
 
 # With --once, the pass ends at the first pause after the first line, else when the daemon closes
 # the socket or watch.sh changes. Not a coproc: bash unsets the coproc variables when the process

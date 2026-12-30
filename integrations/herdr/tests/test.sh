@@ -498,4 +498,70 @@ check "a new watch.sh while the daemon runs: the follower starts it" 2-alive \
   "$(wc -l <"$tmp/starts" | tr -d ' ')-$(kill -0 "$follower" 2>/dev/null && echo alive)"
 kill "$follower" 2>/dev/null
 
+# A follower that gets its lines from a pipe. The jq on its PATH logs each call.
+mkdir -p "$tmp/count" "$tmp/state7/kamaji"
+cat >"$tmp/count/jq" <<EOF
+#!/bin/sh
+case "\$*" in "-r .type") echo line ;; *) echo pass ;; esac >>"$tmp/jq.log"
+exec "$(command -v jq)" "\$@"
+EOF
+printf '#!/bin/sh\nexec cat "%s/lines"\n' "$tmp" >"$tmp/bin/pipe-kamaji"
+chmod +x "$tmp/count/jq" "$tmp/bin/pipe-kamaji"
+mkfifo "$tmp/lines"
+exec 9<>"$tmp/lines"
+# run_pass: one sidebar pass. The follower reads the type of the second line after the pass.
+run_pass() {
+  : >"$tmp/jq.log"
+  : >"$tmp/herdr.log"
+  : >"$tmp/nc.log"
+  "$tmp/bin/fake-line" >&9
+  for _ in $(seq 100); do grep -q '^api snapshot' "$tmp/herdr.log" && break; sleep 0.1; done
+  echo '{"type": ""}' >&9
+  for _ in $(seq 100); do [ "$(grep -c line "$tmp/jq.log")" -ge 2 ] && break; sleep 0.1; done
+}
+sed '/^exec sleep/d' "$tmp/bin/fake-kamaji" >"$tmp/bin/fake-line"
+chmod +x "$tmp/bin/fake-line"
+pass_jq_count() { grep -c pass "$tmp/jq.log"; }
+folder /r/.wt/x
+PATH="$tmp/count:$PATH" XDG_STATE_HOME=$tmp/state7 KAMAJI=$tmp/bin/pipe-kamaji \
+  HERDR_PLUGIN_ROOT=$tmp/plugin ../watch.sh watch 9>&- &
+follower=$!
+run_pass
+check "follower: the first pass writes the tokens" 1 "$(metadata | grep -c 'wF.*watch_stack=1')"
+run_pass
+check "follower: the pass after a write writes nothing" '' "$(metadata)"
+run_pass
+check "follower: a pass with the same input starts no jq" 0 "$(pass_jq_count)"
+
+echo '| map_values(.watch_stack = "9")' >>"$tmp/plugin/sidebar.jq"
+run_pass
+check "follower: a changed rule applies with no new input" 1 "$(metadata | grep -c 'wF.*watch_stack=9')"
+cp ../sidebar.jq "$tmp/plugin/"
+
+XDG_STATE_HOME=$tmp/state7 ../watch.sh startup
+run_pass
+check "follower: startup makes it write the tokens again" 1 \
+  "$(metadata | grep -c 'wF.*watch_stack=1')"
+
+jq '.result.snapshot |= (.workspaces[0].workspace_id = "wBad")' "$tmp/snapshot.json" \
+  >"$tmp/snapshot.tmp" && mv "$tmp/snapshot.tmp" "$tmp/snapshot.json"
+run_pass
+run_pass
+run_pass
+check "follower: each pass tries a failed write again" 1 "$(metadata | grep -c wBad)"
+
+jq -nc '{result: {snapshot: {workspaces: [
+    {workspace_id: "wP", label: "app", worktree: {repo_key: "k", is_linked_worktree: false}},
+    {workspace_id: "wF", label: "zeta",
+     worktree: {repo_key: "k", is_linked_worktree: true, checkout_path: "/r/.wt/x"}},
+    {workspace_id: "wA", label: "alpha", worktree: {repo_key: "k", is_linked_worktree: true}}]}}}' \
+  >"$tmp/snapshot.json"
+run_pass
+run_pass
+run_pass
+check "follower: each pass tries a move again while the order is wrong" '["wA","wF"]' \
+  "$(jq -c .params.workspace_ids "$tmp/nc.log")"
+kill "$follower"
+exec 9>&-
+
 exit "$fail"
