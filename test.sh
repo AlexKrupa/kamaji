@@ -19,17 +19,18 @@ built=$(
 mapfile -t binaries <<<"$built"
 
 cd "$crate"
-pids=()
 for binary in "${binaries[@]}"; do
-  "$binary" -q "$@" >"$logs/$(basename "$binary")" 2>&1 &
-  pids+=("$!")
+  log="$logs/$(basename "$binary")"
+  # A file for each result: bash can lose the exit status of a job that ended long before its `wait`.
+  { "$binary" -q "$@" >"$log" 2>&1 && touch "$log.passed"; } &
 done
+wait
 
 failed=0
-for index in "${!binaries[@]}"; do
-  log="$logs/$(basename "${binaries[$index]}")"
-  if wait "${pids[$index]}"; then
-    echo "$(basename "${binaries[$index]}"): $(grep 'test result' "$log")"
+for binary in "${binaries[@]}"; do
+  log="$logs/$(basename "$binary")"
+  if [ -e "$log.passed" ]; then
+    echo "$(basename "$binary"): $(grep 'test result' "$log")"
   else
     failed=1
     cat "$log"
