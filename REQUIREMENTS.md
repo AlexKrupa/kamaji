@@ -1386,8 +1386,8 @@ design spec that the user approved.
   run on macOS `/bin/bash` 3.2.
 - W26.4 The daemon tests are in separate test files by topic, and each file has its own temp folder
   and daemon.
-- W26.5 `kamaji/test.sh` runs all test binaries in parallel, and the tests of one binary run one at
-  a time.
+- W26.5 `kamaji/test.sh` runs all test binaries in parallel, and each binary runs two tests at a
+  time.
 - W26.6 A test that checks for no change waits for daemon rounds that start after the action, not
   for a fixed sleep, except a wait that tests a wall-clock limit.
 - W26.7 `KAMAJI_TICK` and `KAMAJI_MANAGED_SECONDS` accept fractions of a second, and the tests run
