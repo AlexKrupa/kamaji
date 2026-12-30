@@ -200,7 +200,7 @@ impl TestEnv {
         executable(&dir.join("bin/git-spice"), FAKE_SPICE);
         std::fs::write(
             dir.join("gitconfig"),
-            "[init]\n\tdefaultBranch = main\n[user]\n\tname = T\n\temail = t@example.com\n",
+            "[init]\n\tdefaultBranch = main\n[user]\n\tname = T\n\temail = t@example.com\n[maintenance]\n\tauto = false\n",
         )
         .unwrap();
         let env = TestEnv {

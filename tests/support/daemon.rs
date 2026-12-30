@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -18,17 +17,12 @@ pub const CLIENT_SECONDS: u64 = 15;
 
 static NEXT_OUTPUT: AtomicUsize = AtomicUsize::new(0);
 
-/// One test daemon at a time, because parallel daemons slow the 1-second forge rounds that the
-/// checks wait for.
-static SERIAL: Mutex<()> = Mutex::new(());
-
 pub struct Kamaji {
     pub env: TestEnv,
     pub session: Child,
     pub events: PathBuf,
     pub kamaji: PathBuf,
     fake_forge: bool,
-    _serial: MutexGuard<'static, ()>,
 }
 
 pub fn ev(kind: &str, number: u64) -> String {
@@ -155,8 +149,6 @@ impl Background {
 
 impl Kamaji {
     pub fn new() -> Kamaji {
-        // A failed test leaves the lock poisoned: the next test can still run.
-        let serial = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut env = TestEnv::new();
         // A short wait after each forge round, with no backoff.
         env.set_env("KAMAJI_MANAGED_SECONDS", "1");
@@ -175,7 +167,6 @@ impl Kamaji {
             kamaji,
             env,
             fake_forge: true,
-            _serial: serial,
         }
     }
 
@@ -408,7 +399,7 @@ impl Kamaji {
 
     fn rounds(&self, line: &str, count: usize) {
         let target = self.log_count(line) + count;
-        let done = wait_for(5 + 2 * count as u64, || self.log_count(line) >= target);
+        let done = wait_for(10 + 5 * count as u64, || self.log_count(line) >= target);
         assert!(done, "no {count} more lines `{line}`: {}", self.log());
     }
 
@@ -494,6 +485,13 @@ impl Kamaji {
         let file = std::fs::File::create(&path).unwrap();
         let child = command.stdout(file.try_clone().unwrap()).stderr(file).spawn().unwrap();
         (child, path)
+    }
+
+    /// Until the process is gone, it can still take and deliver events.
+    pub fn kill_daemon(&self) {
+        let pid = self.daemon_pid();
+        unsafe { libc::kill(pid.unwrap() as i32, libc::SIGKILL) };
+        assert!(wait_for(10, || !is_daemon(pid)));
     }
 
     pub fn stop_daemon(&self) {

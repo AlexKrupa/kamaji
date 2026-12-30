@@ -6,6 +6,9 @@ set -euo pipefail
 # `cargo test` sets these variables from `.cargo/config.toml`, but this script starts the test
 # binaries with no cargo.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# Per binary: with too many daemons at the same time, forge rounds are slow
+# and checks reach their time limits.
+export RUST_TEST_THREADS=${RUST_TEST_THREADS:-2}
 
 crate=$(cd "$(dirname "$0")" && pwd)
 logs=$(mktemp -d)

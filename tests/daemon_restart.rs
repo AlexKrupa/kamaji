@@ -45,10 +45,6 @@ fn starts_of(w: &Kamaji, pid: Option<u32>) -> usize {
     w.log().lines().filter(|text| text.ends_with(&line)).count()
 }
 
-fn kill(pid: Option<u32>, signal: i32) {
-    unsafe { libc::kill(pid.unwrap_or(0) as i32, signal) };
-}
-
 /// The fake forge writes `args` before it takes the events.
 fn events_taken(w: &Kamaji) -> bool {
     std::fs::read_to_string(w.events.join("app.jsonl")).is_ok_and(|text| text.is_empty())
@@ -125,7 +121,7 @@ fn daemon_killed() -> &'static Checks {
         let client = w.start(w.wait_command());
         wait_for(10, || w.waiting(&w.session_id()));
         let old = w.daemon_pid();
-        kill(old, libc::SIGKILL);
+        w.kill_daemon();
         w.events("app", &[ev("todo", 7)]);
         let run = client.wait(10).unwrap();
         c.check(
@@ -159,7 +155,7 @@ fn killed_during_check() -> &'static Checks {
         let w = Kamaji::with_real_wait();
         let mut c = Checks::default();
         let client = slow_check(&w);
-        kill(w.daemon_pid(), libc::SIGKILL);
+        w.kill_daemon();
         w.events("app", &[ev("todo", 8)]);
         let run = client.wait(10).unwrap();
         c.check(
@@ -215,7 +211,7 @@ fn sigterm_during_check() -> &'static Checks {
         let mut c = Checks::default();
         let client = slow_check(&w);
         let pid = w.daemon_pid();
-        kill(pid, libc::SIGTERM);
+        unsafe { libc::kill(pid.unwrap() as i32, libc::SIGTERM) };
         let run = client.wait(10).unwrap();
         c.check(
             "the daemon gets SIGTERM during a check: event not lost",

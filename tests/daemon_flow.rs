@@ -634,7 +634,7 @@ fn answer_after_a_daemon_restart_starts() {
     let w = hub_with_config("");
     w.events("app", &[TRUNK_TEST_FAILED.to_string()]);
     let row = asked_row(&w);
-    unsafe { libc::kill(w.daemon_pid().unwrap_or(0) as i32, libc::SIGKILL) };
+    w.kill_daemon();
 
     let run = w.client(&["route", "--row", &row, "--action", "start"]);
 
@@ -872,7 +872,7 @@ fn started_pair_holds_after_a_restart() {
     w.events("app", &[flaky_label(12)]);
     assert!(wait_for(10, || new_starts(&w).len() == 1), "{}", w.log());
     let old = w.daemon_pid();
-    unsafe { libc::kill(old.unwrap_or(0) as i32, libc::SIGKILL) };
+    w.kill_daemon();
 
     assert_eq!(w.watch(&[]).code, 0);
     assert_ne!(w.daemon_pid(), old);
