@@ -1,8 +1,10 @@
 //! Thin `git` and `git-spice` calls, and pure parsers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::core::conflicts::WorkTip;
@@ -66,14 +68,112 @@ pub fn parse_worktree_list(text: &str) -> Vec<Worktree> {
 }
 
 pub fn list_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
+    Ok(present(registered_worktrees(repo)?))
+}
+
+/// Also the worktrees whose folder is gone, until `git worktree prune`.
+fn registered_worktrees(repo: &Path) -> Result<Vec<Worktree>, String> {
     let text = git(repo, &["worktree", "list", "--porcelain"])?;
-    Ok(parse_worktree_list(&text)
+    Ok(parse_worktree_list(&text))
+}
+
+fn present(registered: Vec<Worktree>) -> Vec<Worktree> {
+    registered
         .into_iter()
         .filter_map(|worktree| {
             let path = std::fs::canonicalize(&worktree.path).ok()?;
             Some(Worktree { path, ..worktree })
         })
-        .collect())
+        .collect()
+}
+
+/// The inode, size, and modification time in seconds and nanoseconds.
+type FileStamp = (u64, u64, i64, i64);
+
+/// Git writes a ref to a new file and renames it, so each write changes the inode or the time.
+type RefFiles = BTreeMap<PathBuf, FileStamp>;
+
+fn ref_files(repo: &Path) -> RefFiles {
+    let mut files = RefFiles::new();
+    let Some(git_dir) = git_dir(repo) else {
+        return files;
+    };
+    for name in [
+        "HEAD",
+        "packed-refs",
+        "refs/heads",
+        "refs/spice",
+        "refs/remotes/origin",
+        "reftable",
+    ] {
+        add_files(&git_dir.join(name), &mut files);
+    }
+    let worktrees = std::fs::read_dir(git_dir.join("worktrees"));
+    for worktree in worktrees.into_iter().flatten().flatten() {
+        for name in ["HEAD", "gitdir", "reftable"] {
+            add_files(&worktree.path().join(name), &mut files);
+        }
+    }
+    files
+}
+
+/// None for a `.git` file: the git folder is in a different place.
+fn git_dir(repo: &Path) -> Option<PathBuf> {
+    let dot_git = repo.join(".git");
+    match std::fs::metadata(&dot_git) {
+        Ok(meta) => meta.is_dir().then_some(dot_git),
+        Err(_) => Some(repo.to_path_buf()),
+    }
+}
+
+fn add_files(path: &Path, files: &mut RefFiles) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            add_files(&entry.path(), files);
+        }
+    } else {
+        let stamp = (meta.ino(), meta.size(), meta.mtime(), meta.mtime_nsec());
+        files.insert(path.to_path_buf(), stamp);
+    }
+}
+
+struct RepoRead {
+    files: RefFiles,
+    registered: Vec<Worktree>,
+    refs: SharedRefs,
+}
+
+/// Runs git again for a repo only after a change of the files of its worktrees and refs.
+#[derive(Default)]
+pub struct RepoReads(Mutex<HashMap<PathBuf, RepoRead>>);
+
+impl RepoReads {
+    pub fn read(&self, repo: &Path) -> Result<(Vec<Worktree>, SharedRefs), String> {
+        // Before the git calls: a write during them gives a new read at the next call.
+        let files = ref_files(repo);
+        if let Some(last) = self.reads().get(repo)
+            && !files.is_empty()
+            && last.files == files
+        {
+            return Ok((present(last.registered.clone()), last.refs.clone()));
+        }
+        let registered = registered_worktrees(repo)?;
+        let refs = read_refs(repo)?;
+        let read = RepoRead {
+            files,
+            registered: registered.clone(),
+            refs: refs.clone(),
+        };
+        self.reads().insert(repo.to_path_buf(), read);
+        Ok((present(registered), refs))
+    }
+
+    fn reads(&self) -> MutexGuard<'_, HashMap<PathBuf, RepoRead>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The main worktree is the first entry of the list, also when the folder is in a linked worktree.
@@ -130,7 +230,7 @@ pub fn shared_refs(repo: &Path) -> SharedRefs {
     read_refs(repo).unwrap_or_default()
 }
 
-pub fn read_refs(repo: &Path) -> Result<SharedRefs, String> {
+fn read_refs(repo: &Path) -> Result<SharedRefs, String> {
     let format = "--format=%(refname) %(objectname) %(symref)";
     let text = git(
         repo,
@@ -367,17 +467,51 @@ pub fn spice_log(worktree: &Path, pr_of_url: &dyn Fn(&str) -> Option<u64>) -> Re
     }
 }
 
+struct CommitRead {
+    key: String,
+    time: i64,
+    has_commits: bool,
+}
+
+#[derive(Default)]
+pub struct CommitReads(Mutex<HashMap<PathBuf, CommitRead>>);
+
+impl CommitReads {
+    /// `key` is the `worktree_key`: it changes with HEAD and `origin/HEAD`. The answer for an empty
+    /// key is not saved. A failed `git log` counts as no commits.
+    pub fn has_commits_since(&self, worktree: &Path, key: &str, time: i64) -> bool {
+        if let Some(last) = self.reads().get(worktree)
+            && (last.key.as_str(), last.time) == (key, time)
+        {
+            return last.has_commits;
+        }
+        let Ok(has_commits) = has_commits_since(worktree, time) else {
+            return false;
+        };
+        if !key.is_empty() {
+            let read = CommitRead {
+                key: key.to_string(),
+                time,
+                has_commits,
+            };
+            self.reads().insert(worktree.to_path_buf(), read);
+        }
+        has_commits
+    }
+
+    fn reads(&self) -> MutexGuard<'_, HashMap<PathBuf, CommitRead>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// Uses the author time because a rebase keeps it.
-pub fn has_commits_since(worktree: &Path, time: i64) -> bool {
-    git(
-        worktree,
-        &["log", "--format=%at", "HEAD", "--not", "refs/remotes/origin/HEAD"],
-    )
-    .is_ok_and(|text| {
-        text.lines()
-            .filter_map(|line| line.trim().parse::<i64>().ok())
-            .any(|author_time| author_time >= time)
-    })
+fn has_commits_since(worktree: &Path, time: i64) -> Result<bool, String> {
+    let args = ["log", "--format=%at", "HEAD", "--not", "refs/remotes/origin/HEAD"];
+    let text = git(worktree, &args)?;
+    Ok(text
+        .lines()
+        .filter_map(|line| line.trim().parse::<i64>().ok())
+        .any(|author_time| author_time >= time))
 }
 
 /// The time of the newest own commit of a branch whose head is on the trunk of `origin`. A new
@@ -969,10 +1103,227 @@ mod tests {
         git(&clone, &["commit", "-q", "-m", "two"]);
         let time: i64 = git(&clone, &["log", "-1", "--format=%at"]).parse().unwrap();
 
-        assert!(!no_own_commit, "a trunk commit at {trunk_time} counts");
-        assert!(has_commits_since(&clone, time));
-        assert!(!has_commits_since(&clone, time + 1));
-        assert!(!has_commits_since(&repo_with_commit(&scratch("commits-no-origin")), 0));
+        assert_eq!(no_own_commit, Ok(false), "a trunk commit at {trunk_time} counts");
+        assert_eq!(has_commits_since(&clone, time), Ok(true));
+        assert_eq!(has_commits_since(&clone, time + 1), Ok(false));
+        assert!(has_commits_since(&repo_with_commit(&scratch("commits-no-origin")), 0).is_err());
+    }
+
+    /// Each git call in the repo fails until the drop.
+    struct BrokenConfig {
+        config: PathBuf,
+        text: String,
+    }
+
+    impl BrokenConfig {
+        fn new(git_dir: &Path) -> Self {
+            let config = git_dir.join("config");
+            let text = std::fs::read_to_string(&config).unwrap();
+            std::fs::write(&config, "[broken\n").unwrap();
+            Self { config, text }
+        }
+    }
+
+    impl Drop for BrokenConfig {
+        fn drop(&mut self) {
+            std::fs::write(&self.config, &self.text).unwrap();
+        }
+    }
+
+    #[test]
+    fn commit_reads_run_git_again_only_after_a_new_key_or_time() {
+        let (_scratch, _, clone) = origin_and_clones("commit-reads");
+        commit_f(&clone, "own\n");
+        let reads = CommitReads::default();
+        let has_commits = |key: &str, time: i64| reads.has_commits_since(&clone, key, time);
+        assert!(has_commits("k1", 0));
+
+        let broken = BrokenConfig::new(&clone.join(".git"));
+        assert!(has_commits("k1", 0));
+        assert!(!has_commits("k2", 0));
+        assert!(!has_commits("k1", 1));
+        drop(broken);
+
+        assert!(has_commits("k2", 0), "the failed call is not saved");
+        assert!(!has_commits("k2", i64::MAX));
+    }
+
+    #[test]
+    fn commit_reads_do_not_save_the_answer_of_an_empty_key() {
+        let (_scratch, _, clone) = origin_and_clones("commit-reads-empty");
+        let reads = CommitReads::default();
+        assert!(!reads.has_commits_since(&clone, "", 0));
+
+        commit_f(&clone, "own\n");
+
+        assert!(reads.has_commits_since(&clone, "", 0));
+    }
+
+    type FreshRead = (Vec<Worktree>, SharedRefs);
+
+    fn fresh_read(repo: &Path) -> FreshRead {
+        (list_worktrees(repo).unwrap(), read_refs(repo).unwrap())
+    }
+
+    /// Makes each change, and compares the next read with git.
+    fn check_changes(repo: &Path, git_dir: &Path, changes: &[(&str, &dyn Fn())]) {
+        let reads = RepoReads::default();
+        let mut last = reads.read(repo).unwrap();
+        assert_eq!(last, fresh_read(repo));
+        for (name, change) in changes {
+            change();
+
+            let read = reads.read(repo).unwrap();
+            assert_eq!(read, fresh_read(repo), "{name}");
+            if *name != "pack" {
+                assert_ne!(read, last, "{name} changes nothing");
+            }
+            let broken = BrokenConfig::new(git_dir);
+            assert_eq!(
+                reads.read(repo).as_ref(),
+                Ok(&read),
+                "git runs with no change after: {name}"
+            );
+            drop(broken);
+            last = read;
+        }
+    }
+
+    fn commit_empty(folder: &Path, message: &str) {
+        git(folder, &["commit", "-q", "--allow-empty", "-m", message]);
+    }
+
+    /// All changes in a repo whose first worktree is in `folder`.
+    fn check_all_changes(repo: &Path, git_dir: &Path, folder: &Path) {
+        let run = |args: &[&str]| drop(git(folder, args));
+        let base = folder.parent().unwrap();
+        let away = base.join("away");
+        run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        run(&["update-ref", "refs/remotes/origin/next", "HEAD"]);
+        run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+
+        check_changes(
+            repo,
+            git_dir,
+            &[
+                ("commit", &|| commit_empty(folder, "two")),
+                ("amend", &|| {
+                    run(&["commit", "-q", "--amend", "--allow-empty", "-m", "amended"])
+                }),
+                ("new branch", &|| run(&["branch", "a"])),
+                ("new branch with a slash", &|| run(&["branch", "dev/a"])),
+                ("renamed branch", &|| run(&["branch", "-m", "dev/a", "dev/b/c"])),
+                ("deleted branch", &|| run(&["branch", "-D", "dev/b/c"])),
+                ("checkout", &|| run(&["switch", "-q", "a"])),
+                ("detached HEAD", &|| run(&["switch", "-q", "--detach"])),
+                ("checkout after a detached HEAD", &|| run(&["switch", "-q", "a"])),
+                ("pack", &|| run(&["pack-refs", "--all"])),
+                ("commit after the pack", &|| commit_empty(folder, "three")),
+                ("deleted packed branch", &|| run(&["branch", "-D", "main"])),
+                ("new spice data", &|| run(&["update-ref", "refs/spice/data", "HEAD"])),
+                ("next spice data", &|| run(&["update-ref", "refs/spice/data", "HEAD~1"])),
+                ("fetched trunk", &|| {
+                    run(&["update-ref", "refs/remotes/origin/main", "HEAD"])
+                }),
+                ("other trunk", &|| {
+                    run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/next"]);
+                }),
+                ("added worktree", &|| {
+                    run(&["worktree", "add", "-q", "../wt", "-b", "wt"])
+                }),
+                ("commit in the worktree", &|| commit_empty(&base.join("wt"), "four")),
+                ("checkout in the worktree", &|| {
+                    drop(git(&base.join("wt"), &["switch", "-q", "-c", "wt2"]))
+                }),
+                ("moved worktree", &|| run(&["worktree", "move", "../wt", "../moved"])),
+                ("deleted folder", &|| {
+                    std::fs::rename(base.join("moved"), &away).unwrap()
+                }),
+                ("folder comes back", &|| {
+                    std::fs::rename(&away, base.join("moved")).unwrap()
+                }),
+                ("removed worktree", &|| run(&["worktree", "remove", "../moved"])),
+            ],
+        );
+    }
+
+    fn repo_of_format(name: &str, format: &str) -> (Scratch, PathBuf) {
+        let dir = scratch(name);
+        let repo = dir.join("repo");
+        git(
+            &dir,
+            &["init", "-q", "-b", "main", &format!("--ref-format={format}"), "repo"],
+        );
+        commit_empty(&repo, "one");
+        (dir, repo)
+    }
+
+    #[test]
+    fn repo_reads_follow_each_change_of_the_files_format() {
+        let (_scratch, repo) = repo_of_format("reads-files", "files");
+
+        check_all_changes(&repo, &repo.join(".git"), &repo);
+    }
+
+    #[test]
+    fn repo_reads_follow_each_change_of_the_reftable_format() {
+        let (_scratch, repo) = repo_of_format("reads-reftable", "reftable");
+
+        check_all_changes(&repo, &repo.join(".git"), &repo);
+    }
+
+    #[test]
+    fn repo_reads_follow_each_change_of_a_bare_repo() {
+        for format in ["files", "reftable"] {
+            let (dir, _) = repo_of_format(&format!("reads-bare-{format}"), format);
+            let bare = dir.join("bare.git");
+            let clone = [
+                "clone",
+                "-q",
+                "--bare",
+                &format!("--ref-format={format}"),
+                "repo",
+                "bare.git",
+            ];
+            git(&dir, &clone);
+            git(&bare, &["worktree", "add", "-q", "../first", "-b", "first"]);
+            let first = dir.join("first");
+            assert_eq!(repo_of(&first), Some(bare.clone()));
+
+            check_all_changes(&bare, &bare, &first);
+        }
+    }
+
+    #[test]
+    fn repo_reads_do_not_save_a_failed_read() {
+        let (_scratch, repo) = repo_of_format("reads-failed", "files");
+        let reads = RepoReads::default();
+
+        let broken = BrokenConfig::new(&repo.join(".git"));
+        assert!(reads.read(&repo).is_err());
+        drop(broken);
+        assert_eq!(reads.read(&repo), Ok(fresh_read(&repo)));
+
+        commit_empty(&repo, "two");
+        let broken = BrokenConfig::new(&repo.join(".git"));
+        assert!(reads.read(&repo).is_err());
+        drop(broken);
+        assert_eq!(reads.read(&repo), Ok(fresh_read(&repo)));
+    }
+
+    #[test]
+    fn repo_reads_run_git_each_time_for_a_git_file_in_the_main_worktree() {
+        let dir = scratch("reads-git-file");
+        git(&dir, &["init", "-q", "-b", "main", "--separate-git-dir=data", "repo"]);
+        let repo = dir.join("repo");
+        std::fs::write(repo.join("HEAD"), "a file of the project\n").unwrap();
+        let reads = RepoReads::default();
+        commit_empty(&repo, "one");
+        assert_eq!(reads.read(&repo), Ok(fresh_read(&repo)));
+
+        commit_empty(&repo, "two");
+
+        assert_eq!(reads.read(&repo), Ok(fresh_read(&repo)));
     }
 
     fn newest_entry_time(repo: &Path, branch: &str) -> i64 {

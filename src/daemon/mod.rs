@@ -39,8 +39,8 @@ use crate::forge::{CheckArgs, Forge, ForgeError, Forges, PrCache, Summary, Summa
 use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
-    FETCH_TIMEOUT, FetchError, conflict, contains_head, fast_forward, fetch, fetch_head, file_time, follow_head,
-    has_commits_since, list_worktrees, merged_commit_time, read_refs, repo_of, shared_refs, spice_log, worktree_key,
+    CommitReads, FETCH_TIMEOUT, FetchError, RepoReads, conflict, contains_head, fast_forward, fetch, fetch_head,
+    file_time, follow_head, merged_commit_time, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::StateDirs;
 use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
@@ -105,6 +105,8 @@ pub struct Daemon {
     views: Mutex<Option<(Instant, Views)>>,
     cables: Cables,
     streams: Streams,
+    repo_reads: RepoReads,
+    commit_reads: CommitReads,
 }
 
 #[derive(Default)]
@@ -276,6 +278,8 @@ impl Daemon {
             views: Mutex::new(None),
             cables,
             streams,
+            repo_reads: RepoReads::default(),
+            commit_reads: CommitReads::default(),
         }
     }
 
@@ -971,8 +975,10 @@ impl Daemon {
                     .and_then(|(path, counter)| counter.count(&std::fs::read_to_string(path).ok()?));
                 let list = list_of(&config, &state, work);
                 let facts = phase_facts(&state, work, &dated, &watches, &reviews, list, tasks.is_some());
-                let has_commits =
-                    needs_commits(&facts) && has_commits_since(&state.path, commit_time(&state, work, &dated));
+                let has_commits = needs_commits(&facts) && {
+                    let time = commit_time(&state, work, &dated);
+                    self.commit_reads.has_commits_since(&state.path, &state.key, time)
+                };
                 (tasks, has_commits)
             });
             measured.push((state.path.clone(), work.id, config, folders, tasks, has_commits));
@@ -1058,7 +1064,7 @@ impl Daemon {
         let mut changed = Vec::new();
         for repo in repos {
             // After a failed read, all branches would look deleted, and works would end.
-            let (Ok(worktrees), Ok(refs)) = (list_worktrees(&repo), read_refs(&repo)) else {
+            let Ok((worktrees, refs)) = self.repo_reads.read(&repo) else {
                 seen.extend(
                     known
                         .values()

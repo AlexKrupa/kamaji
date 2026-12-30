@@ -39,7 +39,8 @@ it knows no harness and no multiplexer.
   `submit-after-turn` request.
 - Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
   for conflicts with the trunk, computes the phases, finds the works that ended, tests the open works
-  against each other for conflicts, and starts watches.
+  against each other for conflicts, and starts watches. It reads the worktrees and refs of a repo with
+  git only after a change of the inode, size, or modification time of their files in the git folder.
 - Forge round, one loop for each repo: fetches origin, fast-forwards the main worktree, finds the
   PRs of new branches, and checks each target in parallel. The fetch and the fast-forward need a
   live agent, because a fetch can ask to unlock the SSH key. For a repo with no supported forge, the
