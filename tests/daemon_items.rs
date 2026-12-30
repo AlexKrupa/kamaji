@@ -152,7 +152,7 @@ fn review_moves() -> &'static Checks {
             ),
         );
         w.events(&review, &[ev("merged", 5)]);
-        w.watch_wait(&["--review", "--pr", "5"]);
+        w.wait();
         wait_for(5, || !w.has_watch(&review));
         c.check(
             "ended review: items go back to the hub",
