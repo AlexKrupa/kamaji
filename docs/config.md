@@ -151,8 +151,8 @@ Use exactly one form:
 ## Kinds and phases
 
 A kind is a type of work with its phases in order. kamaji shows the current phase and tells the
-agent which phases come next. It does not enforce them. With no kinds, it shows only its own phases:
-`watching`, `stopped`, and `done`.
+agent the kinds of the repo, the current work, and the next phases. It does not enforce them. With no
+kinds, it shows only its own phases: `watching`, `stopped`, and `done`.
 
 A work is `done` when its PRs ended or its branches are merged into the trunk of `origin`, and all
 its child works ended. Thus a work with no PR also ends. A work with nothing to merge is `done` after
@@ -175,7 +175,17 @@ change = ["design", "implement", "review", "pr", "merge"]
 change = ["design", "implement", "review", "merge"]
 ```
 
-`pr` and `merge` are examples: kamaji has no built-in phases with these names.
+The names `pr` and `merge` have a meaning. From them, kamaji tells the agent how to
+finish code in this repo:
+
+| Phases of the kind    | The agent                                              |
+| --------------------- | ------------------------------------------------------ |
+| `pr`                  | Puts the code into a PR, and does not merge it         |
+| `merge`, with no `pr` | Merges the code into the trunk and pushes it           |
+| Neither               | Ends code from this work in the way of the other kinds |
+
+If no kind has `pr`, the agent does not offer or open a PR. The other names are examples.
+`kamaji context` prints what the agent gets.
 
 | Key                     | Effect                                                                 |
 | ----------------------- | ---------------------------------------------------------------------- |

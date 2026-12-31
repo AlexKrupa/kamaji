@@ -548,6 +548,32 @@ test('a_read_handoff_adds_no_context', async ($, on) => {
   expect(result.context).toBeUndefined()
 })
 
+const DATE = { name: 'currentDate', text: '2026-01-01' }
+
+test('adds_the_workflow_to_the_context_of_the_conversation', async ($, on) => {
+  const calls = runs(on, { text: '# Workflow of this repo\n' })
+  on('prompt.context', () => ({ blocks: [DATE] }))
+
+  const { blocks } = await $.prompt.context({ blocks: [DATE] })
+
+  expect(blocks).toEqual([DATE, { name: 'kamajiWorkflow', text: '# Workflow of this repo' }])
+  expect(calls).toEqual([['kamaji', 'context', '--session', SESSION]])
+})
+
+for (const [name, options] of [
+  ['an_empty_output', {}],
+  ['a_failed_call', { fails: true }],
+] as const) {
+  test(`${name}_adds_no_block`, async ($, on) => {
+    runs(on, options)
+    on('prompt.context', () => ({ blocks: [DATE] }))
+
+    const { blocks } = await $.prompt.context({ blocks: [DATE] })
+
+    expect(blocks).toEqual([DATE])
+  })
+}
+
 test('forgets_the_views_of_an_ended_stream_at_the_first_new_line', async ($, on) => {
   const clock = mock.clock(on)
   follow(on, [line(stack()), '{"type": "sidebar"}\n'])

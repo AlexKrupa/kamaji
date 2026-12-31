@@ -176,6 +176,14 @@ pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
+/// A leading `~/` of a path in the config is the home folder.
+pub fn absolute(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", home().display()),
+        None => path.to_string(),
+    }
+}
+
 /// The kamaji folder, with `skills/` and `references/`: `KAMAJI_ROOT`, else the folder of the
 /// build.
 pub fn root() -> PathBuf {

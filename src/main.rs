@@ -54,6 +54,8 @@ enum Commands {
     Config(Trailing),
     /// Record a file of the active work of the worktree of the current folder, and print the next phases: [--new] PATH [--session ID]. With --new, print them only at the first record of the file. With --folders, the folders of such files below `artifacts.root`.
     Artifact(Trailing),
+    /// The workflow of the repo of the current folder and the current work, for the context of an agent, or nothing for a hub session and with no kinds: [--session ID].
+    Context(Trailing),
     /// The artifact folder of a repo: [REPO_NAME], by default the repo of the current folder.
     ArtifactsRoot(Trailing),
     /// The name of a repo, the value of `{repo}` in `artifacts.root`: [FOLDER], by default the current folder.
@@ -127,6 +129,7 @@ async fn main() {
         Commands::Root => client::root(),
         Commands::Route(Trailing { args }) => client::route(args).await,
         Commands::Artifact(Trailing { args }) => client::artifact(args, harness_session()).await,
+        Commands::Context(Trailing { args }) => client::context(args, harness_session()),
         Commands::ArtifactsRoot(Trailing { args }) => client::artifacts_root(args),
         Commands::RepoName(Trailing { args }) => client::repo_name(args),
         Commands::Pr(Trailing { args }) => Ok(forge::commands::pr(args).await),

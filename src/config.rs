@@ -14,7 +14,7 @@ use crate::core::phase::Phase;
 use crate::core::role::Role;
 use crate::core::ticket::{BranchFormat, Tickets};
 use crate::local::git;
-use crate::paths::home;
+use crate::paths::{absolute, home};
 
 const DEFAULTS: &str = include_str!("../defaults.toml");
 
@@ -141,11 +141,9 @@ pub struct ArtifactEntry {
 }
 
 impl Artifacts {
-    fn absolute_root(&self) -> String {
-        match self.root.strip_prefix("~/") {
-            Some(rest) => format!("{}/{rest}", home().display()),
-            None => self.root.clone(),
-        }
+    /// With `{repo}`.
+    pub fn absolute_root(&self) -> String {
+        absolute(&self.root)
     }
 
     pub fn folder_of(&self, slug: &str) -> PathBuf {
@@ -803,13 +801,15 @@ fn defaults_table() -> toml::Table {
 impl Config {
     /// The defaults with an agent for each built-in route, as in the user file of `docs/config.md`.
     pub fn with_agents() -> Config {
-        let file: toml::Table = tests::AGENTS.parse().unwrap();
-        parse(merge(defaults_table(), file), Path::new("")).unwrap()
+        Config::of(tests::AGENTS)
     }
 
     pub fn with_workflow() -> Config {
-        let file: toml::Table = include_str!("../tests/support/workflow.toml").parse().unwrap();
-        parse(merge(defaults_table(), file), Path::new("")).unwrap()
+        Config::of(include_str!("../tests/support/workflow.toml"))
+    }
+
+    pub fn of(text: &str) -> Config {
+        parse(merge(defaults_table(), text.parse().unwrap()), Path::new("")).unwrap()
     }
 }
 

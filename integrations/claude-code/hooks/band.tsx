@@ -8,8 +8,8 @@ import { deliverDuringTurns, endSession } from './delivery'
 const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-6' })
 
 const RESTART_MS = 2000
-/** A slow daemon start must not hold the tool call. */
-const ARTIFACT_TIMEOUT_MS = 2000
+/** A slow daemon start must not hold the tool call or the first prompt. */
+const KAMAJI_TIMEOUT_MS = 2000
 const LABEL_GAP = 3
 /** The border and the padding on both sides of the band. */
 const FRAME_COLUMNS = 4
@@ -186,7 +186,7 @@ async function recordArgs($: EngineInterface, args: string[]): Promise<string[]>
 /** The stdout of a `kamaji` call, or null. A failed call goes to the debug log. */
 async function runKamaji($: EngineInterface, args: string[]): Promise<string | null> {
   try {
-    const run = await $.process.run(['kamaji', ...args], { timeoutMs: ARTIFACT_TIMEOUT_MS })
+    const run = await $.process.run(['kamaji', ...args], { timeoutMs: KAMAJI_TIMEOUT_MS })
     if (run.exitCode === 0) {
       return run.stdout.trim()
     }
@@ -259,6 +259,13 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Write' }, async ($, e, next) => recordWrite($, e, await next(e)))
 
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => recordWrite($, e, await next(e)))
+
+  // The engine asks again after `/clear` and after a compaction.
+  on('prompt.context', async ($, e, next) => {
+    const result = await next(e)
+    const text = await runKamaji($, ['context', '--session', await $.session.id()])
+    return text ? { ...result, blocks: [...result.blocks, { name: 'kamajiWorkflow', text }] } : result
+  })
 
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const result = await next(e)

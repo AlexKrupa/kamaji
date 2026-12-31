@@ -22,6 +22,8 @@ description: >-
   `-review-<number>`, add `--review --pr <number>`.
 - `kamaji works`: the open works of the current repo and their ended children
 - `kamaji debug state`: all state as JSON, including what is only in memory
+- `kamaji context`: the kinds of the current repo, how code ends there, and the current work, as the
+  agent gets them
 - `kamaji config get <key>`: one value of the merged config of the current repo
 
 The daemon log is `kamaji.log` in the state folder, by default `~/.local/state/kamaji`.

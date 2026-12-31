@@ -27,6 +27,10 @@ use crate::protocol::{
 };
 use crate::view::view_text;
 
+mod workflow;
+
+pub use workflow::context;
+
 const UNEXPECTED: &str = "unexpected answer of the daemon";
 
 #[derive(Default)]

@@ -649,7 +649,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `context`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, `follow`, and `attach`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -1155,8 +1155,8 @@ design spec that the user approved.
 - W19.35 (spec) If the config of a phase has the patterns `task` and `done_task`, the daemon counts
   the lines of its newest file that match each pattern. `N` done tasks of `M` give `N/M` after the
   phase with `starts_on`. A file with no task gives no counter.
-- W19.36 (spec) The config defines the kinds and the workflow phases. kamaji has no name of a kind
-  or a workflow phase. With no workflow config, it shows only the PR phases, and `/work` tells the
+- W19.36 (spec) The config defines the kinds and the workflow phases. kamaji has no name of a kind,
+  and it knows only two names of workflow phases, `pr` and `merge` (W27.14). With no workflow config, it shows only the PR phases, and `/work` tells the
   agent nothing about a workflow. The sidebar gets the name of the kind.
 - W19.37 (spec) `references/workflow.md` has the rules to follow the config: pick and record the
   kind, do its phases in order with their skills, stop after a phase with `approval`, and read the
@@ -1275,7 +1275,8 @@ design spec that the user approved.
   harness file, and the rule to not start a watch again after a `kamaji error:` text. The upgrade
   error is not in this rule. A session with no watch gets no text.
 - W23.13 (spec) The plugin has a hooks module next to its command hooks: it draws the band (W13),
-  records artifacts (W27), gives the lines during a turn (W23.16), runs the texts of
+  records artifacts (W27), gives the workflow to the agent (W23.20), gives the lines during a turn
+  (W23.16), runs the texts of
   `submit-after-turn` (W23.18), and tells the daemon that the agent waits (W23.19).
 - W23.14 (spec) `wait.sh` adds `--dir <cwd>` with the `cwd` of the hook input JSON. With no `cwd`,
   it adds no `--dir`.
@@ -1298,6 +1299,10 @@ design spec that the user approved.
 - W23.19 (spec) The hooks module tells the daemon that the agent waits (W11.37) while the state of
   the session is `waiting`, also for a dialog that the user opened, for example `/resume`. The end of
   a session resets it. After a new connection, the module sends the value again.
+- W23.20 (spec) The hooks module adds the text of `kamaji context` (W27.13) as a block to the context
+  of the conversation. Claude Code builds this context for the first message, and again after
+  `/clear` and after a compaction. The other blocks stay. With no text, and if kamaji fails or needs
+  more than 2 s, there is no block.
 
 ## W24 Sample repo
 
@@ -1537,8 +1542,32 @@ design spec that the user approved.
 
   If the saved phase has `approval`, its text says to stop and wait after the phase is done. The
   last phase, a phase that is not in the list, a work with no kind, and a file of no phase give no
-  text. In `theirs` work, `kamaji kind` gives no text. `kamaji artifact --new <path>` prints the text
-  only if the file was not recorded before.
+  text. The agent has the workflow of W27.13 for these cases. In `theirs` work, `kamaji kind` gives
+  no text. `kamaji artifact --new <path>` prints the text only if the file was not recorded before.
+- W27.13 (spec) `kamaji context [--session <id>]` prints the workflow of the repo of the current
+  folder for the context of an agent: the phases of each kind, and how code ends (W27.14).
+
+  ```text
+  # Workflow of this repo
+  change: design > spec > plan > implement > review > merge
+  question: probe > implement > report. Code from it ends with: review > merge
+  This repo does not use PRs. Finished code is merged into the trunk and pushed.
+  Do not offer or open a PR.
+  ```
+
+  An open work with a kind or a phase adds its kind, its phase, all next phases as in W27.12, the
+  paths of its files, and the rule files: `references/workflow.md` of kamaji and
+  `workflow.instructions`. A work that is `done` is not open. In `theirs` work, the text has the
+  phases of `workflow.theirs` in place of the kinds, and it does not say how code ends. Outside git,
+  the work is the one of the session, and the text also does not say how code ends. A hub session and
+  a config with no kinds give no text. Another session in the worktree of a hub gets the text with no
+  work. The command reads the state files: it starts no daemon and no work.
+- W27.14 (spec) The ending of code is the phases after the phase with `starts_on = "commit"`. In a
+  kind with no such phase, it starts at the first of `pr` and `merge`. A kind has its own ending if it
+  includes `pr` or `merge`. `pr` means that the code goes into a PR and that the agent does not merge
+  it. `merge` with no `pr` means that the finished code is merged into the trunk and pushed. A kind
+  with neither name, and a work with no kind, use the endings of the other kinds. If these differ, the
+  text has each different one with a kind that has it. If no kind has `pr`, the repo does not use PRs.
 
 ## W28 Routes
 
@@ -1846,7 +1875,7 @@ GitHub:
 
 - W33.1 (spec) In a folder outside git, each session has its own work with the role `mine`. Two
   sessions in one folder do not change the work of each other.
-- W33.2 (spec) `kamaji kind`, `kamaji work`, `kamaji artifact`, and `kamaji done` take
+- W33.2 (spec) `kamaji kind`, `kamaji work`, `kamaji artifact`, `kamaji context`, and `kamaji done` take
   `--session <id>`. With no flag, the client uses the session ID that the harness gives to the
   commands of its agent. In a git repo, the session has no effect on these commands. With no session
   ID outside git, `kind`, `work`, and `artifact` do nothing and exit 0, and `done` exits 1. The same
