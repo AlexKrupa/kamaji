@@ -183,6 +183,35 @@ check "sidebar: work id, and a child token with an open parent" \
   '[["w1",""],["w1.2","1"],["w1.2.1","1"]]' "$(children '{"wA": "r", "wB": "r", "wC": "r"}')"
 check "sidebar: no child token if the parent is in another group or in none" \
   '[["w1",""],["w1.2",""],["w1.2.1",""]]' "$(children '{"wA": "s", "wB": "r"}')"
+# folder_sidebar <folder of the workspace> <work>...: the role, the kind, and the phase of a workspace.
+folder_sidebar() {
+  local folder=$1
+  shift
+  sidebar "$(printf '%s\n' "$@" | jq -sc --arg folder "$folder" \
+    '{watches: [], worktrees: {}, folders: {wF: $folder}, folder_works: .}')" \
+    | jq -c '.wF // {} | [.watch_role, .watch_kind, .watch_phase]'
+}
+# folder_work <kind> <phase> [live]: a work in /home/dots, outside git.
+folder_work() {
+  jq -nc --arg kind "$1" --arg phase "$2" --argjson live "${3:-true}" \
+    '{path: "/home/dots", live: $live, role: "mine", work_kind: $kind, phase: $phase}'
+}
+check "sidebar: one open work outside git" '["mine","change","spec"]' \
+  "$(folder_sidebar /home/dots "$(folder_work change spec)")"
+check "sidebar: an open work with no kind outside git shows its role" '["mine","",""]' \
+  "$(folder_sidebar /home/dots '{"path": "/home/dots", "live": true, "role": "mine", "work_kind": null, "phase": null}')"
+check "sidebar: two open works outside git give no tokens" '[null,null,null]' \
+  "$(folder_sidebar /home/dots "$(folder_work change spec)" "$(folder_work problem plan)")"
+check "sidebar: an open work outside git comes before a done one" '["mine","problem","plan"]' \
+  "$(folder_sidebar /home/dots "$(folder_work change done)" "$(folder_work problem plan)")"
+check "sidebar: only done works outside git" '["mine","change","done"]' \
+  "$(folder_sidebar /home/dots "$(folder_work change done)" "$(folder_work problem done)")"
+check "sidebar: a work outside git of a session that ended gives no tokens" '[null,null,null]' \
+  "$(folder_sidebar /home/dots "$(folder_work change spec false)")"
+check "sidebar: a session that ended does not hide the work of a live one" '["mine","problem","plan"]' \
+  "$(folder_sidebar /home/dots "$(folder_work change spec false)" "$(folder_work problem plan)")"
+check "sidebar: a work outside git does not match a folder below" '[null,null,null]' \
+  "$(folder_sidebar /home/dots/nvim "$(folder_work change spec)")"
 check "sidebar: conflict token" 1 \
   "$(sidebar '{"watches": [], "folders": {"wS": "/r/.wt/x"},
     "worktrees": {"/r/.wt/x": {"stack": ["a"], "conflict": ["f"]}}}' | jq -r '.wS.watch_conflict')"
@@ -449,7 +478,7 @@ check "state files removed while the follower runs: the next line gives the noti
 
 cat >"$tmp/bin/fake-kamaji" <<'EOF'
 #!/bin/sh
-echo '{"type": "sidebar", "last_id": 0, "watches": [], "forge_status": {}, "worktrees": {"/r/.wt/x": {"stack": ["a", "b"]}}}'
+echo '{"type": "sidebar", "last_id": 0, "watches": [], "forge_status": {}, "worktrees": {"/r/.wt/x": {"stack": ["a", "b"]}}, "folder_works": [{"path": "/home/dots", "live": true, "role": "mine", "work_kind": "change", "phase": "spec"}]}'
 exec sleep 20
 EOF
 chmod +x "$tmp/bin/fake-kamaji"
@@ -468,9 +497,12 @@ for _ in $(seq 50); do grep -q '^api snapshot' "$tmp/herdr.log" || sleep 0.1; do
 sleep 1
 folder /r/.wt/x/src
 for _ in $(seq 150); do grep -q 'wF.*watch_stack=1' "$tmp/herdr.log" || sleep 0.1; done
+folder /home/dots
+for _ in $(seq 150); do grep -q 'wF.*watch_phase=spec' "$tmp/herdr.log" || sleep 0.1; done
 kill "$follower"
 check "a cd into a stacked worktree shows with no new sidebar line" 1 \
   "$(grep -c 'wF.*watch_stack=1' "$tmp/herdr.log")"
+check "follower: a work outside git shows in its folder" 1 "$(grep -c 'wF.*watch_phase=spec' "$tmp/herdr.log")"
 
 # A daemon that restarts closes the socket, and `kamaji follow` then fails at once.
 printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/gone-kamaji"

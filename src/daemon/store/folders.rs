@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::{NO_WORK, Store, count_tasks, remove};
 use crate::core::artifacts::dated;
@@ -85,6 +85,21 @@ impl Store {
                 self.write_folder_work(&session, work);
             }
         }
+    }
+
+    pub(super) fn folder_sidebar(&self) -> Vec<Value> {
+        let works = self.folder_works().into_iter().map(|(session, work)| {
+            let active = work.state.active_work();
+            json!({
+                "path": work.state.path,
+                "live": self.live_session(&session),
+                "session": session,
+                "role": work.state.role,
+                "work_kind": active.map(|work| &work.kind),
+                "phase": active.map(|work| &work.phase),
+            })
+        });
+        works.collect()
     }
 
     fn set_folder_phase(&self, state: &mut WorktreeState) {

@@ -665,7 +665,7 @@ design spec that the user approved.
 - W11.8 Each `follow` event line has an id, a new connection with `--after <last id>` loses no
   event, and a new connection first gets the full sidebar.
 - W11.9 (spec) The sidebar state of `kamaji follow` has the state of each worktree, keyed by
-  worktree path.
+  worktree path, and the works outside git (W33.7).
 - W11.10 `kamaji watches --session ID` prints one line for each watch of the session, with its role,
   repo, and PRs. It reads the state files and starts no daemon. A session with no watch gives no
   output.
@@ -1049,7 +1049,7 @@ design spec that the user approved.
 - W19.3 The roles are `mine`, `theirs`, `bot`, and `hub`.
 - W19.4 (spec) A workspace with no role shows no watch glyphs.
 - W19.5 Each workspace with an agent shows role and phase glyphs, also for an agent that did not
-  start through `/work`.
+  start through `/work`. W33.8 has the exception outside git.
 - W19.6 A worktree with no role gets its role from its watch, with no extra GitLab call.
 - W19.7 A `theirs` worktree never shows the `mine` role. After `assigned`, the worktree is `mine`
   (W29.4).
@@ -1061,7 +1061,7 @@ design spec that the user approved.
   glyph with no cause.
 - W19.11 The `done` phase shows when all PRs are merged or closed, or the branches with no PR are
   merged into the trunk of `origin`. It stays while the workspace is open, until a branch gets a new
-  commit or a new PR. It also shows after `kamaji done`, until the work is open again (W32.9). A work
+  commit or a new PR. It also shows after `kamaji done`, until the work is open again (W32.9). W33.8 has the works outside git. A work
   with an open child work is not `done` (W32.21).
 - W19.12 A stack in which only some branches are merged is not `done`, also when the open branches
   have no PR, are on another side of a fork, or are not in the stack of the checked-out branch.
@@ -1207,11 +1207,11 @@ design spec that the user approved.
 - W21.3 The `kamaji` plugin joins the herdr workspaces with the worktree state of the daemon.
 - W21.4 (spec) The plugin finds the folder of a workspace from its checkout path or else from the
   focused pane of the active tab, and it maps the folder to the worktree with the longest path
-  prefix, with no git call.
+  prefix, with no git call. A folder in no worktree gets the tokens of a work outside git (W33.8).
 - W21.5 (spec) The `kamaji` plugin starts a separate follower at herdr startup, and a herdr event
   starts a dead follower again.
 - W21.6 (spec) At herdr startup the plugin writes all sidebar values again, and it keeps the last
-  role and phase of each workspace until the workspace closes.
+  role and phase of each workspace until the workspace closes. W33.8 has the works outside git.
 - W21.7 After the follower starts, its first pass clears old watch tokens on every workspace of its
   own daemon.
 - W21.8 During a restart of the agent session, the sidebar drops the watch token for a few seconds.
@@ -1863,5 +1863,12 @@ GitHub:
   fetch, or a conflict test for it. A child work, a message, `kamaji works`, `kamaji after`, a ticket,
   and a watch need a git repo.
 - W33.6 (spec) The work stays for 7 days after its session goes away. In this time, a resume of the
-  session continues it. After `/clear`, the new session has no work. If the folder is deleted, the
-  daemon deletes its works.
+  session continues it. After `/clear`, the new session has no work. If the folder is deleted or
+  becomes a git repo, the daemon deletes its works.
+- W33.7 (spec) The sidebar state of `kamaji follow` has the list `folder_works` with one entry for
+  each work outside git: the folder, the session, whether the session is live, the role, the kind, and
+  the phase.
+- W33.8 (spec) herdr shows a work outside git only in a workspace of exactly the same folder, and only
+  while its session is live. With one open work, it shows the role, the kind, and the phase of that
+  work, also if other works there are done. With several open works, it shows nothing, because the
+  phase of one is wrong for the others. With only done works, it shows `done`.

@@ -1762,6 +1762,7 @@ impl Store {
             "forge_status": forge_status,
             "status_order": STATUS_ORDER,
             "worktrees": worktrees,
+            "folder_works": self.folder_sidebar(),
         })
     }
 

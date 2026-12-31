@@ -89,6 +89,14 @@ impl Outside {
         json!([works[0]["kind"], works[0]["phase"], state["progress"]])
     }
 
+    /// The lines of the follower with this type.
+    fn followed(&self, kind: &str) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.w.env.dir.join("follow.out")).unwrap_or_default();
+        let complete = text.rfind('\n').map_or("", |end| &text[..end]);
+        let lines = complete.lines().map(|line| serde_json::from_str(line).unwrap());
+        lines.filter(|line: &Value| line["type"] == kind).collect()
+    }
+
     fn is_live(&self, id: &str) -> bool {
         self.stored(id)["away_since"].is_null()
     }
@@ -429,4 +437,27 @@ fn a_format_change_keeps_the_work() {
     assert_eq!(o.w.log_count("state reset: format 0"), 1);
     o.w.local_rounds(2);
     assert!(o.is_live("A"));
+}
+
+#[test]
+fn the_sidebar_has_each_work_with_the_state_of_its_session() {
+    let o = Outside::new();
+    let harness = o.harness("A");
+    let _other = o.harness("B");
+    let work = |session: &str, live: bool, kind: &str, phase: &str| json!({"path": o.folder, "live": live, "session": session, "role": "mine", "work_kind": kind, "phase": phase});
+    let shows = |works: Value| wait_for(10, || o.followed("sidebar").last().unwrap()["folder_works"] == works);
+
+    o.text("A", &["kind", "change"]);
+    assert!(shows(json!([work("A", true, "change", "design")])));
+    o.text("B", &["kind", "problem"]);
+    o.text("B", &["done", "In the report"]);
+    assert!(shows(json!([
+        work("A", true, "change", "design"),
+        work("B", true, "problem", "done")
+    ])));
+    drop(harness);
+    assert!(shows(json!([
+        work("A", false, "change", "design"),
+        work("B", true, "problem", "done")
+    ])));
 }

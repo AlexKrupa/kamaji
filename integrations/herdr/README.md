@@ -4,6 +4,9 @@ A herdr plugin that follows the daemon. It shows the notifications, writes the r
 status of each workspace to the sidebar, and sorts the worktrees: your work, then bots, then
 reviews. A child work is directly below its parent work.
 
+In a folder outside git, a workspace shows the work of the live session there. If several sessions
+have an open work in the folder, it shows nothing.
+
 ## Install
 
 ```sh

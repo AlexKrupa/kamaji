@@ -9,8 +9,8 @@
 #        watch.sh startup   forget the written tokens, then ensure
 #
 # `kamaji follow` sends the sidebar state first: the watches with their live state, the status
-# values of each agent, and the state of each worktree by path. Then one line for each new event log
-# line and each sidebar change. Each event log line has an id.
+# values of each agent, the state of each worktree by path, and the works outside git. Then one line
+# for each new event log line and each sidebar change. Each event log line has an id.
 # State of the plugin, in ${XDG_STATE_HOME:-~/.local/state}/herdr-kamaji/:
 #   reader         the id of the last event log line read
 #   tokens.json    the tokens written to each workspace
@@ -101,7 +101,7 @@ sidebar() { # sidebar <sidebar line>
   [ -n "$ids" ] || return 0
   folders=$(jq -c "$FOLDERS_PROGRAM" <<<"$snapshot" 2>/dev/null) || folders='{}'
   groups=$(jq -c "$GROUP_KEYS_PROGRAM" <<<"$snapshot" 2>/dev/null) || groups='{}'
-  desired=$(jq -c --argjson folders "$folders" --argjson groups "$groups" '{worktrees, status_order,
+  desired=$(jq -c --argjson folders "$folders" --argjson groups "$groups" '{worktrees, folder_works, status_order,
       folders: $folders, groups: $groups,
       watches: [.forge_status as $status | .watches[] | . + {forge_status: ($status[.key] // [])}]}' <<<"$1" \
     | jq -c -f "$root/sidebar.jq") || return 0
