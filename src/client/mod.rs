@@ -300,9 +300,11 @@ pub async fn wait(args: Vec<String>) -> Result<i32, String> {
         .map_or(Duration::from_secs(3), Duration::from_secs);
     let client = current_client();
     // No session record means no watch, and a stopped daemon has no watch of any session. A
-    // session in a managed repo can get a watch from the start rule.
+    // session in a managed repo can get a watch from the start rule. A resumed session shows its work
+    // outside git again.
     let start = inherit_watches
         || client.dirs.session(&session).exists()
+        || client.dirs.folder_work(&session).exists()
         || dir.as_deref().is_some_and(|dir| is_managed(&client, dir));
     let request = envelope(Request::Wait(WaitRequest {
         session,
@@ -470,7 +472,17 @@ pub async fn role(args: Vec<String>) -> Result<i32, String> {
     ask_ok(&current_client(), request).await
 }
 
-pub async fn kind(args: Vec<String>) -> Result<i32, String> {
+/// Takes `--session <id>` out of `args`, else gives the ID of the harness if it is valid.
+fn take_session(args: &mut Vec<String>, harness_session: Option<String>) -> Result<Option<String>, String> {
+    let Some(index) = args.iter().position(|arg| arg == "--session") else {
+        return Ok(session_id(harness_session).ok());
+    };
+    let value = args.drain(index..args.len().min(index + 2)).nth(1);
+    session_id(value).map(Some)
+}
+
+pub async fn kind(mut args: Vec<String>, harness_session: Option<String>) -> Result<i32, String> {
+    let session = take_session(&mut args, harness_session)?;
     let kind = one_value::<String>(args, "kind")?;
     let config = load_config(Path::new("."))?;
     let kinds: Vec<&str> = config.kinds.0.keys().map(String::as_str).collect();
@@ -480,14 +492,15 @@ pub async fn kind(args: Vec<String>) -> Result<i32, String> {
         (false, true) => return Err(format!("unknown kind: {kind}. The kamaji config has no kinds")),
     }
     let text = |work: &PhaseSource| next_phase::after_kind(&config, work);
-    ask_text(&current_client(), Request::Kind { kind }, text).await
+    ask_text(&current_client(), Request::Kind { kind, session }, text).await
 }
 
 fn load_config(repo: &Path) -> Result<Config, String> {
     crate::config::load(repo).map_err(|error| error.to_string())
 }
 
-pub async fn work(args: Vec<String>) -> Result<i32, String> {
+pub async fn work(mut args: Vec<String>, harness_session: Option<String>) -> Result<i32, String> {
+    let session = take_session(&mut args, harness_session)?;
     let mut args = args.into_iter();
     let (mut ticket, mut title, mut name, mut parent) = (None, None, None, None);
     while let Some(arg) = args.next() {
@@ -511,6 +524,7 @@ pub async fn work(args: Vec<String>) -> Result<i32, String> {
         title,
         name,
         parent,
+        session,
     };
     ask_ok(&current_client(), request).await
 }
@@ -535,9 +549,10 @@ pub async fn after(args: Vec<String>) -> Result<i32, String> {
     ask_ok(&current_client(), Request::After { work }).await
 }
 
-pub async fn done(args: Vec<String>) -> Result<i32, String> {
+pub async fn done(mut args: Vec<String>, harness_session: Option<String>) -> Result<i32, String> {
+    let session = take_session(&mut args, harness_session)?;
     let [result] = values(args, "done <result>")?;
-    ask_ok(&current_client(), Request::Done { result }).await
+    ask_ok(&current_client(), Request::Done { result, session }).await
 }
 
 fn values<const N: usize>(args: Vec<String>, usage: &str) -> Result<[String; N], String> {
@@ -699,7 +714,8 @@ fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
 
 /// A path prints the text for the phases after the phase of the file, with `--new` only at the
 /// first record of the file. A file outside the artifact folders needs no daemon.
-pub async fn artifact(args: Vec<String>) -> Result<i32, String> {
+pub async fn artifact(mut args: Vec<String>, harness_session: Option<String>) -> Result<i32, String> {
+    let session = take_session(&mut args, harness_session)?;
     let mut args = args.into_iter().peekable();
     let only_new = args.next_if(|arg| arg == "--new").is_some();
     let target = args.next().ok_or("artifact needs a path")?;
@@ -721,7 +737,12 @@ pub async fn artifact(args: Vec<String>) -> Result<i32, String> {
         let phase = folder.is_phase.then_some(&folder.name)?;
         next_phase::after_file(&config, work, phase)
     };
-    ask_text(&current_client(), Request::Artifact { target, only_new }, text).await
+    let request = Request::Artifact {
+        target,
+        only_new,
+        session,
+    };
+    ask_text(&current_client(), request, text).await
 }
 
 /// It needs no daemon and no repo.

@@ -25,7 +25,7 @@ use crate::daemon::Daemon;
 use crate::daemon::store::{NO_WORK, Store, UPGRADE_TEXT};
 use crate::forge::NoForge;
 use crate::key::{canonical_top, worktree_top};
-use crate::local::{repo_of, work_branch};
+use crate::local::{is_outside_git, repo_of, work_branch};
 use crate::paths::session_id;
 use crate::platform::{now_seconds, process_alive};
 use crate::protocol::{
@@ -79,6 +79,9 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
     if let Some(repo) = &folder_repo {
         daemon.lock().await.store.add_repo(repo);
     }
+    let folder_outside_git = folder
+        .as_deref()
+        .filter(|folder| folder_repo.is_none() && is_outside_git(folder));
     let response = match request {
         Request::Watch(request) => watch(&daemon, &request).await,
         Request::Wait(request) => return wait(daemon, request, reader, write).await,
@@ -178,20 +181,36 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             }
             Response::Ok { work: None }
         }
-        Request::Kind { kind } => {
-            let work = update_work(&daemon, folder.as_deref(), |_, state, first| {
+        Request::Kind { kind, session } => {
+            let change = |state: &mut WorktreeState, first| {
                 state.set_kind(kind, first, now_seconds());
                 state.phase_source()
-            })
-            .await;
-            Response::Ok { work: work.flatten() }
+            };
+            let work = match folder_place(&daemon, folder_outside_git, session).await {
+                Some(place) => {
+                    let update = |store: &Store| {
+                        store.update_folder_work(&place.session, &place.folder, |state| change(state, None))
+                    };
+                    change_folder_work(&daemon, &place.session, update).await
+                }
+                None => {
+                    let work = update_work(&daemon, folder.as_deref(), |_, state, first| change(state, first));
+                    work.await.flatten()
+                }
+            };
+            Response::Ok { work }
         }
         Request::Work {
             ticket,
             title,
             name,
             parent,
+            session,
         } => {
+            if let Some(place) = folder_place(&daemon, folder_outside_git, session).await {
+                let start = |store: &Store| store.start_folder_work(&place.session, &place.folder, now_seconds());
+                change_folder_work(&daemon, &place.session, start).await;
+            }
             let parent = match (folder_repo, parent) {
                 (Some(repo), Some(parent)) => match block_in_place(|| worktree_in(&repo, &parent)) {
                     Some(top) => {
@@ -250,11 +269,20 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             let change = |store: &Store, top: &Path| store.tell_after(top, &work).map(|()| Response::Ok { work: None });
             change_works(&daemon, folder.as_deref(), change).await
         }
-        Request::Done { result } => {
-            let change =
-                |store: &Store, top: &Path| store.finish_work(top, result).map(|()| Response::Ok { work: None });
-            change_works(&daemon, folder.as_deref(), change).await
-        }
+        Request::Done { result, session } => match folder_place(&daemon, folder_outside_git, session).await {
+            Some(place) => {
+                let finish = |store: &Store| store.finish_folder_work(&place.session, result);
+                match change_folder_work(&daemon, &place.session, finish).await {
+                    Ok(()) => Response::Ok { work: None },
+                    Err(text) => Response::Error { text },
+                }
+            }
+            None => {
+                let change =
+                    |store: &Store, top: &Path| store.finish_work(top, result).map(|()| Response::Ok { work: None });
+                change_works(&daemon, folder.as_deref(), change).await
+            }
+        },
         Request::Ticket { id, title } => {
             update_work(&daemon, folder.as_deref(), |store, state, branch| {
                 let tickets = store.config.get(&state.repo).tickets();
@@ -269,23 +297,20 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                 block_in_place(|| memory.store.views()).remove(&key)
             },
         },
-        Request::Artifact { target, only_new } => {
-            match folder.as_deref().map(|folder| block_in_place(|| worktree_top(folder))) {
-                Some(Ok(top)) => {
-                    let top = top.canonicalize().unwrap_or(top);
-                    // The branch at the time of the write: the state can have the branch of
-                    // before a checkout.
-                    let branch = block_in_place(|| work_branch(&top));
-                    let work = daemon.lock().await.store.add_artifact(&top, target, branch, only_new);
-                    daemon.changed.notify_waiters();
-                    Response::Ok { work }
-                }
-                Some(Err(text)) => Response::Error { text },
-                None => Response::Error {
-                    text: "artifact needs the folder of the client".to_string(),
-                },
+        Request::Artifact {
+            target,
+            only_new,
+            session,
+        } => match folder_place(&daemon, folder_outside_git, session).await {
+            Some(place) => {
+                let add = |state: &mut WorktreeState| state.add_artifact(target, None, only_new, now_seconds());
+                let update = |store: &Store| store.update_folder_work(&place.session, &place.folder, add);
+                let work = change_folder_work(&daemon, &place.session, update).await;
+                Response::Ok { work }
             }
-        }
+            None if folder_outside_git.is_some() => Response::Ok { work: None },
+            None => artifact(&daemon, folder.as_deref(), target, only_new).await,
+        },
         Request::SubmitAfterTurn(request) => match daemon.submit_after_turn(request).await {
             Ok(()) => Response::Ok { work: None },
             Err(text) => Response::Error { text },
@@ -337,6 +362,53 @@ fn worktree_in(repo: &Path, folder: &Path) -> Option<PathBuf> {
     canonical_top(folder).filter(|top| repo_of(top).as_deref() == Some(repo))
 }
 
+struct FolderPlace {
+    folder: PathBuf,
+    session: String,
+}
+
+/// `folder` is none in git. A session in a managed worktree has its work there, also if a command of
+/// it runs in a folder outside git. A work that it has outside git continues.
+async fn folder_place(daemon: &Arc<Daemon>, folder: Option<&Path>, session: Option<String>) -> Option<FolderPlace> {
+    let (folder, session) = (folder?.canonicalize().ok()?, session?);
+    let memory = daemon.lock().await;
+    let is_linked = memory
+        .store
+        .session(&session)
+        .is_some_and(|state| state.worktree.is_some());
+    if is_linked && memory.store.folder_work(&session).is_none() {
+        return None;
+    }
+    let folder = memory.start_folder(&session).unwrap_or(folder);
+    Some(FolderPlace { folder, session })
+}
+
+async fn change_folder_work<T>(daemon: &Arc<Daemon>, session: &str, change: impl FnOnce(&Store) -> T) -> T {
+    let memory = daemon.lock().await;
+    let result = block_in_place(|| change(&memory.store));
+    memory.link_folder_work(session);
+    daemon.changed.notify_waiters();
+    result
+}
+
+async fn artifact(daemon: &Arc<Daemon>, folder: Option<&Path>, target: String, only_new: bool) -> Response {
+    let Some(folder) = folder else {
+        return Response::Error {
+            text: "artifact needs the folder of the client".to_string(),
+        };
+    };
+    let top = match block_in_place(|| worktree_top(folder)) {
+        Ok(top) => top.canonicalize().unwrap_or(top),
+        Err(text) => return Response::Error { text },
+    };
+    // The branch at the time of the write: the state can have the branch of before a checkout.
+    let branch = block_in_place(|| work_branch(&top));
+    let add = |state: &mut WorktreeState| state.add_artifact(target, branch, only_new, now_seconds());
+    let work = daemon.lock().await.store.update_worktree(&top, add);
+    daemon.changed.notify_waiters();
+    Response::Ok { work }
+}
+
 /// Outside a git worktree, nothing changes, and the result is none.
 async fn update_work<T>(
     daemon: &Arc<Daemon>,
@@ -375,19 +447,19 @@ fn session_of(request: &Request) -> Option<&str> {
         Request::Watch(watch) => Some(&watch.session),
         Request::Wait(wait) => Some(&wait.session),
         Request::Unwatch { session, .. } => Some(session),
-        Request::Role { session, .. } => session.as_deref(),
+        Request::Role { session, .. }
+        | Request::Kind { session, .. }
+        | Request::Work { session, .. }
+        | Request::Done { session, .. }
+        | Request::Artifact { session, .. } => session.as_deref(),
         Request::Subscribe(_)
         | Request::Status
-        | Request::Kind { .. }
-        | Request::Work { .. }
         | Request::Works
         | Request::Message { .. }
         | Request::After { .. }
-        | Request::Done { .. }
         | Request::Ticket { .. }
         | Request::Route { .. }
         | Request::Answer { .. }
-        | Request::Artifact { .. }
         | Request::SubmitAfterTurn(_)
         | Request::View { .. }
         | Request::Report { .. }
@@ -542,6 +614,7 @@ async fn wait(
         takes_lines,
     } = request;
     // With a folder, the link of the session changes to the worktree of the folder.
+    let start_folder = dir.as_deref().and_then(|dir| dir.canonicalize().ok());
     let top = dir.map(|dir| block_in_place(|| canonical_top(&dir)));
     let (number, worktree) = {
         let mut memory = daemon.lock().await;
@@ -549,11 +622,13 @@ async fn wait(
             memory.waiters.remove(&old);
         }
         let link = top.map(|top| top.filter(|top| memory.store.worktree(top).is_some()));
-        // A session with no watch and no managed worktree gets no session file: its next wait does
-        // not start the daemon.
+        memory.set_harness(&session, harness_pid, start_folder);
+        // A session with no watch, no managed worktree, and no work outside git gets no session file:
+        // its next wait does not start the daemon.
         let state = memory.store.session(&session);
         let mut worktree = None;
-        if state.is_some() || link.clone().flatten().is_some() {
+        let has_folder_work = memory.store.folder_work(&session).is_some();
+        if state.is_some() || link.clone().flatten().is_some() || has_folder_work {
             let mut state = state.unwrap_or_default();
             state.harness_pid = Some(harness_pid);
             state.harness_gone_at = None;

@@ -209,13 +209,13 @@ fn a_missing_file_leaves_the_view() {
 }
 
 #[test]
-fn artifact_outside_a_worktree_fails_with_the_folder() {
+fn artifact_in_a_repo_with_no_worktree_fails_with_the_folder() {
     let w = Kamaji::new();
-    let outside = w.env.dir.join("outside");
-    std::fs::create_dir_all(&outside).unwrap();
+    let bare = w.env.dir.join("bare.git");
+    w.env.git(&w.env.dir, &["init", "-q", "--bare", bare.to_str().unwrap()]);
 
     let spec = w.env.write_artifact("specs/spec.md", "# Spec\n");
-    let run = w.client_in(&outside, &["artifact", &spec]);
+    let run = w.client_in(&bare, &["artifact", &spec]);
 
     assert_eq!(run.code, 1);
     assert!(run.err.contains("not a git worktree"), "{}", run.err);

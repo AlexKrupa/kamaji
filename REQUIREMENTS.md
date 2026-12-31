@@ -22,7 +22,8 @@ design spec that the user approved.
 - W1.10 (spec) If no daemon answers on the socket, the client removes the old socket file and starts
   the daemon.
 - W1.11 `kamaji wait` of a session with no watch connects to a running daemon but does not start a
-  daemon. A `--dir` in a managed repo starts the daemon (W30.1).
+  daemon. A `--dir` in a managed repo starts the daemon (W30.1), and so does a session with a work
+  outside git (W33.6).
 - W1.12 (spec) Only one daemon runs on each machine, and a start lock stops a second daemon.
 - W1.13 (spec) The daemon runs apart from the session that started it, and a stop of that session or
   a Claude Code `TaskStop` does not stop the daemon.
@@ -31,7 +32,7 @@ design spec that the user approved.
   can put a fake `glab` on `PATH`.
 - W1.16 The inside of the daemon and the client has no Claude Code names or knowledge, a session is
   any agent conversation that has an ID, and only the plugin, or a narrow part at the program
-  boundary, knows Claude Code.
+  boundary, knows Claude Code. For example, only that part knows the variable of the session ID.
 - W1.17 `kamaji` makes herdr calls only through one explicit interface for agents and panes, and no
   other daemon code calls herdr.
 - W1.18 The daemon reacts to events from any data source, and a new source such as Jira needs no new
@@ -598,8 +599,8 @@ design spec that the user approved.
   sync.
 - W10.4 The daemon keeps the role, `done`, and `stopped` state of each worktree, and a herdr server
   restart does not lose them.
-- W10.5 The daemon keys the role, the work kind, the stage, and the phase by worktree path and keeps
-  no herdr workspace IDs.
+- W10.5 The daemon keys the role, the work kind, the stage, and the phase by worktree path, outside
+  git by session, and keeps no herdr workspace IDs.
 - W10.6 The daemon keeps only states, and the display picks the glyphs.
 - W10.7 When the `kamaji` binary changes, the daemon completes the current forge round, writes its
   state, and starts the new binary in the same process.
@@ -613,7 +614,7 @@ design spec that the user approved.
   and no agent turn, except for a watch that a format change cannot keep (W10.13).
 - W10.13 An upgrade has no migrations: at a change of the format version, the daemon deletes all
   state, except the watches, the review links, the works of each repo, and the facts of each worktree
-  that the new format can read. The facts are the path, repo, role, works with their last phases, artifacts, ended PRs,
+  and of each work outside git that the new format can read. The facts are the path, repo, role, works with their last phases, artifacts, ended PRs,
   merged branches, closed branches, end stage, hub session, and waiting work lines, because the daemon cannot compute them again. A fact
   that the new format cannot read does not drop the others. The rounds compute the rest, for example
   the phase of the active work. A first check fetches the PR state again.
@@ -1145,8 +1146,7 @@ design spec that the user approved.
   work. `work-start.sh` gives it the ticket id in each mode, but never the placeholder id. Its first
   branch is the checked-out branch, or none on trunk. The branch leaves the work that had it.
   `kamaji kind <kind>` sets the kind of the active work, the newest work of the worktree. With no
-  work, it starts one, as `kamaji work` with no flags does. Outside a git worktree, both do nothing
-  and exit 0. A kind that is not in the config exits 1 with an error that has the value and lists
+  work, it starts one, as `kamaji work` with no flags does. In a repo folder with no worktree, both do nothing and exit 0. W33 has the works outside git. A kind that is not in the config exits 1 with an error that has the value and lists
   the kinds. Each local round puts each stack branch that is in no work into the work of the nearest
   branch below it in the git-spice tree that has a work, else of the nearest branch above it, else
   into the active work. A branch that is not in the git-spice stack goes to the active work. A
@@ -1478,8 +1478,9 @@ design spec that the user approved.
 - W27.4 (spec) `kamaji artifact <path>` records an artifact for the active work of the worktree of
   the current folder, with the branch that `git branch --show-current` gives at the time of the
   call, never a cached branch. A path in no artifact folder of the config records nothing, exit
-  code 0. The same target again adds nothing: the file time gives the change. Outside a git
-  worktree, the command exits 1 with the folder in the error. `kamaji artifact --folders` prints the
+  code 0. The same target again adds nothing: the file time gives the change. In a
+  repo folder with no worktree, for example a bare repo, the command exits 1 with the folder in the
+  error. W33 has the files of a work outside git. `kamaji artifact --folders` prints the
   folder names, one for each line.
 - W27.5 (spec) The config gives the folder of the files of a phase, `[phases.<name>]`, and of the
   files that belong to no phase, `[artifacts.<name>]`. Their rules:
@@ -1839,3 +1840,28 @@ GitHub:
   files show. It ends after its last child ends, also if a follow-up replaced it. If its worktree is
   gone first, it ends as `done` or `closed`. A new child opens an ended work again, also after
   `kamaji done`, but not if a follow-up replaced the work after `kamaji done`.
+
+## W33 Works outside git
+
+- W33.1 (spec) In a folder outside git, each session has its own work with the role `mine`. Two
+  sessions in one folder do not change the work of each other.
+- W33.2 (spec) `kamaji kind`, `kamaji work`, `kamaji artifact`, and `kamaji done` take
+  `--session <id>`. With no flag, the client uses the session ID that the harness gives to the
+  commands of its agent. In a git repo, the session has no effect on these commands. With no session
+  ID outside git, `kind`, `work`, and `artifact` do nothing and exit 0, and `done` exits 1. The same
+  applies to a session that is linked to a managed worktree (W30.1) and has no work outside git,
+  because its work is in the worktree. A repo that git cannot read is not outside git.
+- W33.3 (spec) `kind` and `artifact` change the work of the session and start one if it has none.
+  They print the next phases (W27.12). The work is in the folder where the session started, also if a
+  command runs in another folder. That is the folder of the first `kamaji wait --dir` of its harness
+  process. If the daemon does not know it, the work starts in the current folder. `kamaji work` starts
+  a new work with no kind and no files. The old one goes away. Its flags have no effect.
+- W33.4 (spec) The phase comes from rules 6, 8, and 9 of W19.33: there are no PRs and no commits. The
+  task of a plan file starts the phase with `starts_on`. The phase is `done` after `kamaji done`, until
+  `kamaji kind` opens the work again.
+- W33.5 (spec) The daemon does not add the folder to the managed repos, and no round runs git, a
+  fetch, or a conflict test for it. A child work, a message, `kamaji works`, `kamaji after`, a ticket,
+  and a watch need a git repo.
+- W33.6 (spec) The work stays for 7 days after its session goes away. In this time, a resume of the
+  session continues it. After `/clear`, the new session has no work. If the folder is deleted, the
+  daemon deletes its works.

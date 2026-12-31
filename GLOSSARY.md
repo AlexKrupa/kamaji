@@ -38,7 +38,8 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | trunk                | The branch that `origin/HEAD` of the repo points to                                                                                                                  |
 | multiplexer          | herdr or Rex                                                                                                                                                         |
 | workspace, tab, pane | Multiplexer parts. The hub has the workspace of the main worktree. `/work` opens one workspace for each linked worktree. A pane runs one harness process or a shell. |
-| work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, and maybe a ticket.                                          |
+| work                 | A task in a worktree: 0 to N stack branches. Outside git, a folder work. It has a kind, a phase, and maybe a ticket.                                                 |
+| folder work          | The one work of a session outside git, in the folder where it started. It has no branch, no work id, and no ticket, and is open until `kamaji done` (`FolderWork`).                                   |
 | open work            | A work that has not ended and is the active work of its worktree, has an open branch, or waits for its child works after all its branches ended. A hub has none.                                         |
 | work id              | The id of a work in its repo, for example `w12.1`. The part before the last dot is the id of the parent work (`WorkId`).                                             |
 | parent work          | The work that coordinates its child works. It ends only after they have ended.                                                                                       |

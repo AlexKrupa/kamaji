@@ -339,6 +339,7 @@ impl TestEnv {
         // The tests must never reach the real herdr, and the variables of the test process do
         // not go to the child.
         for name in [
+            "CLAUDE_CODE_SESSION_ID",
             "HERDR_ENV",
             "HERDR_WORKSPACE_ID",
             "HERDR_PANE_ID",

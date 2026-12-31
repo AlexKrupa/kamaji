@@ -633,6 +633,23 @@ impl WorktreeState {
         }
     }
 
+    /// The same file again adds nothing: the file time gives the change. Returns the active work,
+    /// and with `only_new`, none for the same file again.
+    pub fn add_artifact(
+        &mut self,
+        target: String,
+        branch: Option<String>,
+        only_new: bool,
+        now: i64,
+    ) -> Option<PhaseSource> {
+        if self.artifacts.iter().any(|old| old.target == target) {
+            return self.phase_source().filter(|_| !only_new);
+        }
+        let work = self.active_work_mut(branch.clone(), now).id;
+        self.artifacts.push(StoredArtifact { target, work, branch });
+        self.phase_source()
+    }
+
     /// With no work, it starts one with the stack branches: a watch or a role gives a phase also to
     /// a worktree that `kamaji work` did not start.
     pub fn ensure_work(&mut self, now: i64) -> &mut Work {
@@ -943,6 +960,33 @@ pub fn conflict_tests(
 #[cfg(test)]
 pub(crate) fn spice_branches(text: &str) -> Vec<SpiceBranch> {
     parse_spice_log(text, &|url| ForgeKind::Gitlab.pr_of_url(url, "group/sub/app"))
+}
+
+/// The work of a session outside git. `state` has one work and no branch. Its `path`
+/// and its `repo` are the folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FolderWork {
+    /// The time when the session went away, none while it is live.
+    pub away_since: Option<i64>,
+    pub state: WorktreeState,
+}
+
+impl FolderWork {
+    pub fn new(state: WorktreeState) -> FolderWork {
+        FolderWork {
+            away_since: None,
+            state,
+        }
+    }
+
+    pub fn in_folder(folder: &Path) -> FolderWork {
+        FolderWork::new(WorktreeState {
+            path: folder.to_path_buf(),
+            repo: folder.to_path_buf(),
+            role: Some(Role::Mine),
+            ..WorktreeState::default()
+        })
+    }
 }
 
 #[cfg(test)]

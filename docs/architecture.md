@@ -34,7 +34,7 @@ it knows no harness and no multiplexer.
 ## Rounds
 
 - Main loop, every 5 seconds: ends the watches of gone sessions and worktrees, restarts on a new
-  binary, and runs the local round. It stops the daemon after 10 minutes with no live session in a
+  binary, updates the works outside git from their files, and runs the local round. It stops the daemon after 10 minutes with no live session in a
   managed worktree, no live watch, no follower, no attached integration, and no waiting
   `submit-after-turn` request.
 - Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
@@ -58,7 +58,8 @@ All tasks share one lock on the state. No task holds it during a network call or
 ## Managed repos
 
 The daemon watches each repo that a client command ran in. `wait`, `follow`, and `attach` add no
-repo. A repo goes away when its folder is gone.
+repo. A repo goes away when its folder is gone. Outside git, a session has its own work with a kind, a
+phase, and files, but the daemon runs no round there.
 
 If a repo sets the git config key `kamaji.stateHome`, its clients use the daemon with that state
 folder, and never start one. The [sample](../sample/README.md) uses it for its test daemon.
@@ -79,6 +80,7 @@ the hub, plus a hash of the worktree for other watches, plus `-review-<number>` 
 | `repos.json`                               | The managed repos                                                 |
 | `reviews.json`                             | The PR that each review worktree reviews                          |
 | `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts, work lines   |
+| `folder-works/ID.json`                     | The work of one session outside git, and when the session went away |
 | `works/HASH.json`                          | One repo: the last work ids, gone works, and conflicts of works   |
 | `watches/KEY.json`                         | One watch                                                         |
 | `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches     |

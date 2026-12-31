@@ -125,6 +125,10 @@ impl StateDirs {
         self.kamaji.join(format!("worktrees/{hash}.json"))
     }
 
+    pub fn folder_work(&self, session: &str) -> PathBuf {
+        self.kamaji.join(format!("folder-works/{session}.json"))
+    }
+
     pub fn works(&self, repo: &Path) -> PathBuf {
         let hash = shasum12(&repo.to_string_lossy());
         self.kamaji.join(format!("works/{hash}.json"))

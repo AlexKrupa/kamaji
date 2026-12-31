@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, MutexGuard, Notify, RwLock, watch};
 use tokio::task::{JoinHandle, JoinSet, block_in_place};
 
-use self::store::Store;
+use self::store::{Store, count_tasks};
 use crate::attach::Integrations;
 use crate::cable::Cables;
 use crate::config::{Config, Matcher};
@@ -22,12 +22,10 @@ use crate::core::artifacts::dated;
 use crate::core::eventlog::{LogLine, start_failed_line};
 use crate::core::filter::{filter, handled_rows};
 use crate::core::items::RowEvent;
-use crate::core::phase::{
-    Phase, commit_time, counted_file, needs_commits, older_phase, phase, phase_before_end, phase_facts,
-};
+use crate::core::phase::{Phase, commit_time, needs_commits, older_phase, phase, phase_before_end, phase_facts};
 use crate::core::role::Role;
 use crate::core::start::start_rule;
-use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, SessionKey, Watch, assignment_role};
+use crate::core::watches::{DEFAULT_MAX_INTERVAL_SECONDS, HubMode, Session, SessionKey, Watch, assignment_role};
 use crate::core::worktrees::{
     ReviewLink, SpiceBranch, Target, Work, WorktreeState, conflict_tests, lookup_branch, stack_branches, stack_trees,
     targets,
@@ -40,7 +38,7 @@ use crate::interval::{INTERVAL_STEP, IntervalEnd, elapse};
 use crate::key::{author_key, is_review_key, is_worktree_key, key_of, repo_slug};
 use crate::local::{
     CommitReads, FETCH_TIMEOUT, FetchError, RepoReads, conflict, contains_head, fast_forward, fetch, fetch_head,
-    file_time, follow_head, merged_commit_time, repo_of, shared_refs, spice_log, worktree_key,
+    file_time, follow_head, is_outside_git, merged_commit_time, repo_of, shared_refs, spice_log, worktree_key,
 };
 use crate::paths::StateDirs;
 use crate::platform::{first_line, full_wake, now_seconds, online, process_alive, redirect_output};
@@ -138,6 +136,11 @@ fn wait_left(interval: Duration, elapsed: Duration, throttle: Throttle, now: i64
     }
 }
 
+struct Harness {
+    pid: u32,
+    folder: Option<PathBuf>,
+}
+
 pub struct Memory {
     pub store: Store,
     pokes: HashMap<String, String>,
@@ -153,6 +156,9 @@ pub struct Memory {
     managed: HashMap<PathBuf, ManagedTask>,
     pub waiters: HashMap<String, u64>,
     pub next_waiter: u64,
+    /// The harness of each session at its last wait. A session outside git has no session file before
+    /// its first work.
+    harnesses: HashMap<String, Harness>,
     /// The slugs with a `notice` event since the daemon start.
     noticed: HashSet<String>,
     /// The rounds of each slug since the daemon start or the last failed summary fetch.
@@ -189,6 +195,7 @@ impl Memory {
             managed: HashMap::new(),
             waiters: HashMap::new(),
             next_waiter: 0,
+            harnesses: HashMap::new(),
             noticed: HashSet::new(),
             round_index: HashMap::new(),
         }
@@ -233,6 +240,38 @@ impl Memory {
             (false, true) => *quiet_rounds,
             (false, false) => quiet_rounds.saturating_add(1),
         };
+    }
+
+    /// One harness process shows one conversation at a time.
+    /// The folder of the first wait stays, because a later one can come after a `cd` of the agent.
+    pub fn set_harness(&mut self, session: &str, pid: u32, folder: Option<PathBuf>) {
+        let known = self.harnesses.remove(session).filter(|known| known.pid == pid);
+        self.harnesses
+            .retain(|_, other| other.pid != pid && process_alive(other.pid));
+        let harness = known.unwrap_or(Harness { pid, folder });
+        self.harnesses.insert(session.to_string(), harness);
+    }
+
+    /// The folder where the session started, none if it is not known or not outside git.
+    pub fn start_folder(&self, session: &str) -> Option<PathBuf> {
+        let work = self.store.folder_work(session).map(|work| work.state.path);
+        work.or_else(|| self.harnesses.get(session)?.folder.clone())
+            .filter(|folder| is_outside_git(folder))
+    }
+
+    /// The session file of a session with a work outside git. With no known harness process, the next
+    /// wait writes it.
+    pub fn link_folder_work(&self, session: &str) {
+        if self.store.folder_work(session).is_some()
+            && self.store.session(session).is_none()
+            && let Some(harness) = self.harnesses.get(session)
+        {
+            let state = Session {
+                harness_pid: Some(harness.pid),
+                ..Session::default()
+            };
+            self.store.write_session(session, &state);
+        }
     }
 
     pub fn forget(&mut self, key: &str) {
@@ -971,8 +1010,7 @@ impl Daemon {
             let folders = config.artifact_folders();
             let (tasks, has_commits) = block_in_place(|| {
                 let dated = dated(&state.artifacts, &folders, file_time);
-                let tasks = counted_file(&state, work, &dated)
-                    .and_then(|(path, counter)| counter.count(&std::fs::read_to_string(path).ok()?));
+                let tasks = count_tasks(&state, work, &dated);
                 let list = list_of(&config, &state, work);
                 let facts = phase_facts(&state, work, &dated, &watches, &reviews, list, tasks.is_some());
                 let has_commits = needs_commits(&facts) && {
@@ -1739,6 +1777,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
         for key in &ended {
             memory.forget(key);
         }
+        block_in_place(|| memory.store.refresh_folder_works(now));
         memory.store.sweep();
         for repo in memory.store.drop_gone_repos() {
             daemon.log("", "", &format!("repo gone: {}", repo.display()));

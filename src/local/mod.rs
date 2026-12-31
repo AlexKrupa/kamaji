@@ -176,6 +176,15 @@ impl RepoReads {
     }
 }
 
+/// For a folder with no `repo_of`. A `.git` entry is a repo that git cannot read, for example a
+/// worktree whose repo was moved.
+pub fn is_outside_git(folder: &Path) -> bool {
+    let has_git_entry = |folder: &Path| folder.join(".git").exists();
+    folder
+        .canonicalize()
+        .is_ok_and(|folder| !folder.ancestors().any(has_git_entry))
+}
+
 /// The main worktree is the first entry of the list, also when the folder is in a linked worktree.
 pub fn repo_of(folder: &Path) -> Option<PathBuf> {
     let worktrees = list_worktrees(folder).ok()?;

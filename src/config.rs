@@ -763,9 +763,18 @@ impl ConfigCache {
     /// With an invalid file, the last valid config of the repo, else the user file alone, else the
     /// defaults. The error goes to the log one time for each change of the files.
     pub fn get(&self, repo: &Path) -> Config {
+        self.cached(repo, || project_file(repo))
+    }
+
+    /// The config of each folder outside git: the user file. It runs no git command.
+    pub fn outside_git(&self) -> Config {
+        self.cached(Path::new(""), || None)
+    }
+
+    fn cached(&self, repo: &Path, project: impl FnOnce() -> Option<PathBuf>) -> Config {
         let mut repos = self.repos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = repos.entry(repo.to_path_buf()).or_insert_with(|| Cached {
-            project: project_file(repo),
+            project: project(),
             times: [None, None],
             config: None,
         });

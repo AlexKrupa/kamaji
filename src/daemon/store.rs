@@ -1,6 +1,7 @@
 //! The daemon state files, with the daemon as the only writer: each function runs under its state
 //! lock.
 
+mod folders;
 mod works;
 
 pub use self::works::NO_WORK;
@@ -19,10 +20,11 @@ use crate::core::filter::{STATUS_ORDER, status};
 use crate::core::items::{
     Item, Items, Owner, RowEvent, ask_item, assign_rows, daemon_item, move_items, prune_ended, prune_items, prune_moved,
 };
+use crate::core::phase::counted_file;
 use crate::core::role::Role;
 use crate::core::watches::{Session, SessionKey, Watch, add_ended};
 use crate::core::worktrees::{
-    EndedWatch, PhaseSource, Repos, ReviewLink, Reviews, Stage, Target, WorktreeState, set_role, stack_ended,
+    EndedWatch, FolderWork, Repos, ReviewLink, Reviews, Stage, Target, Work, WorktreeState, set_role, stack_ended,
 };
 use crate::forge::event::{Ask, Event, EventKind};
 use crate::forge::kind::kind_of_url;
@@ -36,7 +38,7 @@ use crate::protocol::{DebugState, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
 use crate::router::{RouteStart, Routing};
 use crate::submit::Submit;
-use crate::view::{StoredArtifact, View, compose, compose_hub};
+use crate::view::{View, compose, compose_hub};
 
 pub const ALL_ENDED: &str = "all PRs merged or closed";
 
@@ -86,6 +88,12 @@ fn draft_titles(dated: &[Dated]) -> BTreeMap<String, String> {
             Some((file.branch.clone()?, title.trim().to_string()))
         })
         .collect()
+}
+
+/// The done and total tasks in the counted file of `work`.
+pub fn count_tasks(state: &WorktreeState, work: &Work, dated: &[Dated]) -> Option<(u32, u32)> {
+    let (path, counter) = counted_file(state, work, dated)?;
+    counter.count(&std::fs::read_to_string(path).ok()?)
 }
 
 fn lines_of<T: Serialize>(values: &[T]) -> String {
@@ -194,6 +202,7 @@ impl Store {
             "routes",
             "submits",
             "works",
+            "folder-works",
         ] {
             std::fs::create_dir_all(self.dirs.kamaji.join(dir))?;
         }
@@ -205,9 +214,9 @@ impl Store {
     }
 
     /// No migrations: at a different format, all state goes away, except the watches, the review
-    /// links, the works of each repo, and the facts of each worktree that the current format can read. Each session of a
-    /// watch that it cannot read gets the upgrade error at its next wait. A new folder only gets
-    /// the format file.
+    /// links, the works of each repo, and the facts of each worktree and of each work outside git
+    /// that the current format can read. Each session of a watch that it cannot read gets the upgrade
+    /// error at its next wait. A new folder only gets the format file.
     pub fn reset_on_format_change(&self) {
         let format_path = self.dirs.kamaji.join(FORMAT_FILE);
         let format = std::fs::read_to_string(&format_path)
@@ -269,6 +278,16 @@ impl Store {
         let worktrees: Vec<WorktreeState> = paths_in("worktrees")
             .filter_map(|path| WorktreeState::from_facts(raw(path)?))
             .collect();
+        let folder_works: Vec<(String, WorktreeState)> = paths_in("folder-works")
+            .filter_map(|path| {
+                let id = path.file_stem()?.to_str()?.to_string();
+                Some((id, WorktreeState::from_facts(raw(path)?["state"].take())?))
+            })
+            .collect();
+        // The harness PID keeps the works of live sessions live.
+        for (id, _) in &folder_works {
+            keep_session(id, false);
+        }
         let reviews: Option<Reviews> = raw(self.dirs.reviews()).and_then(|value| serde_json::from_value(value).ok());
         let mut failed = false;
         for path in entries {
@@ -281,7 +300,7 @@ impl Store {
                 failed = true;
             }
         }
-        for folder in ["sessions", "watches", "worktrees"] {
+        for folder in ["sessions", "watches", "worktrees", "folder-works"] {
             let _ = std::fs::create_dir_all(self.dirs.kamaji.join(folder));
         }
         for (id, session) in sessions {
@@ -291,6 +310,9 @@ impl Store {
             // A local round removes a worktree that is in no known repo.
             self.add_repo(&worktree.repo);
             self.write_worktree(&worktree);
+        }
+        for (session, state) in folder_works {
+            self.write_folder_work(&session, FolderWork::new(state));
         }
         if let Some(Reviews { reviews }) = reviews {
             self.write_reviews(reviews);
@@ -681,25 +703,6 @@ impl Store {
         let result = change(&mut state);
         self.write_worktree(&state);
         result
-    }
-
-    /// The same file again adds nothing: the file time gives the change. Returns the active work,
-    /// and with `only_new`, none for the same file again.
-    pub fn add_artifact(
-        &self,
-        folder: &Path,
-        target: String,
-        branch: Option<String>,
-        only_new: bool,
-    ) -> Option<PhaseSource> {
-        self.update_worktree(folder, |state| {
-            if state.artifacts.iter().any(|old| old.target == target) {
-                return state.phase_source().filter(|_| !only_new);
-            }
-            let work = state.active_work_mut(branch.clone(), now_seconds()).id;
-            state.artifacts.push(StoredArtifact { target, work, branch });
-            state.phase_source()
-        })
     }
 
     fn forge_value(&self, key: &str) -> Option<serde_json::Value> {
@@ -1799,6 +1802,7 @@ impl Store {
                 .collect(),
             sessions: self.json_files(&self.dirs.kamaji.join("sessions")),
             works: self.json_files(&self.dirs.kamaji.join("works")),
+            folder_works: self.folder_works(),
             ..DebugState::default()
         }
     }
@@ -1821,6 +1825,7 @@ mod tests {
     use crate::core::watches::HubMode;
     use crate::report::{Add, AddSection};
     use crate::scratch::Scratch;
+    use crate::view::StoredArtifact;
 
     #[test]
     fn record_of_an_unknown_format_is_removed_with_a_log_line() {
@@ -2382,11 +2387,14 @@ mod tests {
     #[test]
     fn artifact_gets_the_active_work_and_the_branch_of_the_record() {
         let (_scratch, store, path) = artifact_store("artifact-branch");
+        let add = |target: String, branch: Option<String>| {
+            store.update_worktree(&path, |state| state.add_artifact(target, branch, false, 1));
+        };
 
-        store.add_artifact(&path, "/s.md".to_string(), Some("a/x".to_string()), false);
+        add("/s.md".to_string(), Some("a/x".to_string()));
         store.update_worktree(&path, |state| state.start_work(Some("a/y".to_string()), None, 1).id);
-        store.add_artifact(&path, "/d.md".to_string(), Some("a/y".to_string()), false);
-        store.add_artifact(&path, "/s.md".to_string(), None, false);
+        add("/d.md".to_string(), Some("a/y".to_string()));
+        add("/s.md".to_string(), None);
 
         let state = store.worktree(&path).unwrap();
         let entry = |target: &str, work: u64, branch: &str| StoredArtifact {

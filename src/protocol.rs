@@ -12,7 +12,7 @@ use crate::core::items::{Items, RowEvent};
 use crate::core::role::Role;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
 use crate::core::works::{RepoWorks, WorkLine};
-use crate::core::worktrees::{PhaseSource, WorktreeState};
+use crate::core::worktrees::{FolderWork, PhaseSource, WorktreeState};
 use crate::forge::event::EventKind;
 use crate::report::ReportInput;
 use crate::view::View;
@@ -51,8 +51,11 @@ pub enum Request {
         #[serde(default)]
         hub_mode: HubMode,
     },
+    /// The session has an effect only outside git, as in `Work`, `Done`, and `Artifact`.
     Kind {
         kind: String,
+        #[serde(default)]
+        session: Option<String>,
     },
     Work {
         #[serde(default)]
@@ -66,6 +69,8 @@ pub enum Request {
         /// The worktree of the parent work.
         #[serde(default)]
         parent: Option<PathBuf>,
+        #[serde(default)]
+        session: Option<String>,
     },
     Works,
     Message {
@@ -77,6 +82,8 @@ pub enum Request {
     },
     Done {
         result: String,
+        #[serde(default)]
+        session: Option<String>,
     },
     Ticket {
         id: String,
@@ -117,6 +124,8 @@ pub enum Request {
         /// The answer has the work only if the file was not recorded before.
         #[serde(default)]
         only_new: bool,
+        #[serde(default)]
+        session: Option<String>,
     },
 }
 
@@ -263,6 +272,9 @@ pub struct DebugState {
     pub sessions: BTreeMap<String, Session>,
     #[serde(default)]
     pub works: BTreeMap<String, RepoWorks>,
+    /// By session.
+    #[serde(default)]
+    pub folder_works: BTreeMap<String, FolderWork>,
     pub repos: Option<BTreeMap<String, RepoTimes>>,
     pub rounds: Option<BTreeMap<String, u64>>,
     pub waiters: Option<BTreeMap<String, u64>>,

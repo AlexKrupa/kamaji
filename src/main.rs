@@ -1,6 +1,13 @@
 use clap::{Args, Parser, Subcommand};
 use kamaji::{client, daemon, forge, job};
 
+/// Claude Code gives the ID of the session to the commands of its agent.
+const HARNESS_SESSION: &str = "CLAUDE_CODE_SESSION_ID";
+
+fn harness_session() -> Option<String> {
+    std::env::var(HARNESS_SESSION).ok()
+}
+
 #[derive(Parser)]
 #[command(name = "kamaji", about = "The daemon, the forge checks, and the clients of kamaji")]
 struct Cli {
@@ -27,9 +34,9 @@ enum Commands {
     Watches(Trailing),
     /// Set the role of the worktree of the current folder: hub|mine|theirs|bot. With hub, --session ID [--manual] gives the session the hub watch.
     Role(Trailing),
-    /// Set the work kind of the worktree of the current folder, one of the kinds of the config, and print the next phases: KIND. It opens a work again that `kamaji done` ended.
+    /// Set the work kind of the worktree of the current folder, one of the kinds of the config, and print the next phases: KIND [--session ID]. It opens a work again that `kamaji done` ended. Outside git, the work is of the session, by default the session of the harness. This also applies to `work`, `artifact`, and `done`.
     Kind(Trailing),
-    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE] [--name TITLE] [--parent PATH]. PATH is the worktree of the parent work. With no --parent, the new work has no parent, but a work that starts again on its only branch keeps its id and its parent.
+    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE] [--name TITLE] [--parent PATH] [--session ID]. Outside git, only --session has an effect. PATH is the worktree of the parent work. With no --parent, the new work has no parent, but a work that starts again on its only branch keeps its id and its parent.
     Work(Trailing),
     /// The open works of the repo of the current folder and their ended children, one line each with tabs: ID, PHASE, TITLE, BRANCHES, FILES. An empty field is `-`.
     Works,
@@ -37,7 +44,7 @@ enum Commands {
     Message(Trailing),
     /// Give the end of another work to the agent of the current folder, at once if the work ended already: WORK_ID.
     After(Trailing),
-    /// End the active work of the current folder, which has nothing to merge, and give the result to its parent work and to each work that waits for it: RESULT.
+    /// End the active work of the current folder, which has nothing to merge, and give the result to its parent work and to each work that waits for it: RESULT [--session ID].
     Done(Trailing),
     /// Save the ticket of the work of the checked-out branch, or print its id with no arguments: [ID [--title TICKET_TITLE]].
     Ticket(Trailing),
@@ -45,7 +52,7 @@ enum Commands {
     BranchName(Trailing),
     /// One value of the merged config of the repo of the current folder: get KEY [--repo PATH].
     Config(Trailing),
-    /// Record a file of the active work of the worktree of the current folder, and print the next phases: [--new] PATH. With --new, print them only at the first record of the file. With --folders, the folders of such files below `artifacts.root`.
+    /// Record a file of the active work of the worktree of the current folder, and print the next phases: [--new] PATH [--session ID]. With --new, print them only at the first record of the file. With --folders, the folders of such files below `artifacts.root`.
     Artifact(Trailing),
     /// The artifact folder of a repo: [REPO_NAME], by default the repo of the current folder.
     ArtifactsRoot(Trailing),
@@ -108,18 +115,18 @@ async fn main() {
         Commands::Status => client::status().await,
         Commands::Watches(Trailing { args }) => client::watches(args),
         Commands::Role(Trailing { args }) => client::role(args).await,
-        Commands::Kind(Trailing { args }) => client::kind(args).await,
-        Commands::Work(Trailing { args }) => client::work(args).await,
+        Commands::Kind(Trailing { args }) => client::kind(args, harness_session()).await,
+        Commands::Work(Trailing { args }) => client::work(args, harness_session()).await,
         Commands::Works => client::works().await,
         Commands::Message(Trailing { args }) => client::message(args).await,
         Commands::After(Trailing { args }) => client::after(args).await,
-        Commands::Done(Trailing { args }) => client::done(args).await,
+        Commands::Done(Trailing { args }) => client::done(args, harness_session()).await,
         Commands::Ticket(Trailing { args }) => client::ticket(args).await,
         Commands::BranchName(Trailing { args }) => client::branch_name(args),
         Commands::Config(Trailing { args }) => client::config(args),
         Commands::Root => client::root(),
         Commands::Route(Trailing { args }) => client::route(args).await,
-        Commands::Artifact(Trailing { args }) => client::artifact(args).await,
+        Commands::Artifact(Trailing { args }) => client::artifact(args, harness_session()).await,
         Commands::ArtifactsRoot(Trailing { args }) => client::artifacts_root(args),
         Commands::RepoName(Trailing { args }) => client::repo_name(args),
         Commands::Pr(Trailing { args }) => Ok(forge::commands::pr(args).await),
