@@ -649,7 +649,7 @@ design spec that the user approved.
 ## W11 Client commands
 
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
-  `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `context`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
+  `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `context`, `after-command`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, `follow`, and `attach`.
 - W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
   each watch with its key, role, PRs, `live` or `away`, and inbox line count.
@@ -1303,6 +1303,10 @@ design spec that the user approved.
   of the conversation. Claude Code builds this context for the first message, and again after
   `/clear` and after a compaction. The other blocks stay. With no text, and if kamaji fails or needs
   more than 2 s, there is no block.
+- W23.21 (spec) After each `Bash` call whose command contains `commit` or the name of an artifact
+  folder of the config, the hooks module runs `kamaji after-command` (W27.15) with the start time of
+  the call, also if the command failed. The main session reads the text with the result of the tool.
+  A subagent gets no text. If kamaji fails or needs more than 2 s, the result does not change.
 
 ## W24 Sample repo
 
@@ -1506,14 +1510,16 @@ design spec that the user approved.
 - W27.6 (spec) The artifacts stay with the worktree state and go away with it. At each build of the
   view and the phase, the daemon reads the file time of each artifact. A missing file does not show.
   Its entry stays until the work ends, and shows when the file exists. A later change by any writer
-  counts. A file that only Bash created has no entry, except if a skill recorded its path (W27.8).
+  counts. A file that a shell command wrote has an entry only if W27.15 finds it, or if a skill
+  recorded its path (W27.8).
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of its newest file of branch
   scope.
 - W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in a folder of the
-  config (W27.5) below the artifact folder (W8.69), with the session (W33.2). A `Read` records only a handoff. A failed call
+  config (W27.5) below the artifact folder (W8.69), and the files of a `Bash` call (W27.15), with the
+  session (W33.2). A `Read` records only a handoff. A failed call
   does not block the tool call. A skill can record a path with `kamaji artifact` before the file
   exists, so the tool that writes the file does not matter. After the first record of a file of a
-  phase by a `Write` or an `Edit`, the main session reads the text of W27.12 with the result of the
+  phase by a `Write`, an `Edit`, or a `Bash` call, the main session reads the text of W27.12 with the result of the
   tool. A subagent gets no text.
 - W27.9 (spec) The skills read the placeholder id, the URL template of a ticket, and the branch
   format with `kamaji config get ticket.placeholder`, `kamaji config get ticket.url`, and
@@ -1568,6 +1574,20 @@ design spec that the user approved.
   it. `merge` with no `pr` means that the finished code is merged into the trunk and pushed. A kind
   with neither name, and a work with no kind, use the endings of the other kinds. If these differ, the
   text has each different one with a kind that has it. If no kind has `pr`, the repo does not use PRs.
+- W27.15 (spec) `kamaji after-command --since <Unix milliseconds> [--session <id>] <command text>`
+  records the artifact files that a shell command wrote, and prints the text of W27.12 for each file
+  that was not recorded before. A file counts if its change time (`ctime`) is not before the given
+  time, and the command contains its file name. A moved file thus counts, but not a file that the
+  command only read. A file that another session writes during the command counts only if the command
+  contains its name. It does not find a file whose name the shell builds, or a file that a background
+  command writes later. If HEAD has a new commit since
+  the given time, the command also prints the ending of the current work (W27.14):
+
+  ```text
+  When the implementation is done, next in this repo: `review`, skill `review-me`. Then: `merge`, no skill. No PR.
+  ```
+
+  `theirs` work, a hub session, and a config where no kind has an ending give no such line.
 
 ## W28 Routes
 
@@ -1875,7 +1895,8 @@ GitHub:
 
 - W33.1 (spec) In a folder outside git, each session has its own work with the role `mine`. Two
   sessions in one folder do not change the work of each other.
-- W33.2 (spec) `kamaji kind`, `kamaji work`, `kamaji artifact`, `kamaji context`, and `kamaji done` take
+- W33.2 (spec) `kamaji kind`, `kamaji work`, `kamaji artifact`, `kamaji after-command`,
+  `kamaji context`, and `kamaji done` take
   `--session <id>`. With no flag, the client uses the session ID that the harness gives to the
   commands of its agent. In a git repo, the session has no effect on these commands. With no session
   ID outside git, `kind`, `work`, and `artifact` do nothing and exit 0, and `done` exits 1. The same

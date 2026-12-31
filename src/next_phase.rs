@@ -144,6 +144,36 @@ fn current_lines(config: &Config, work: &CurrentWork) -> Vec<String> {
     texts.into_iter().flatten().chain(files).chain(rules).collect()
 }
 
+/// `theirs` work has no own code.
+pub fn after_commit(config: &Config, work: &PhaseSource) -> Option<String> {
+    if work.role == Some(Role::Theirs) {
+        return None;
+    }
+    let endings = endings(config);
+    let own = endings.iter().find(|ending| Some(ending.kind) == work.kind.as_deref());
+    let possible = own.map_or_else(|| different(&endings), |own| vec![own]);
+    let next = match possible[..] {
+        [] => return None,
+        [only] => format!(": {}", ending_steps(config, only)?),
+        _ => {
+            let steps = possible.iter().filter_map(|ending| {
+                let steps = ending_steps(config, ending)?;
+                Some(format!("as in `{}`: {steps}", ending.kind))
+            });
+            format!(", {}", steps.collect::<Vec<_>>().join(" Or "))
+        }
+    };
+    Some(format!("When the implementation is done, next in this repo{next}"))
+}
+
+fn ending_steps(config: &Config, ending: &Ending) -> Option<String> {
+    let rule = match ending.has_pr() {
+        true => "Do not merge the PR.",
+        false => "No PR.",
+    };
+    Some(format!("{} {rule}", steps(config, ending.phases)?))
+}
+
 /// The phases after the one that commits start, for each kind that has `pr` or `merge` there. In a
 /// kind with no such start, they begin with the first of these two names.
 fn endings(config: &Config) -> Vec<Ending<'_>> {
@@ -282,6 +312,10 @@ checker = "my-checker"
         context(&config(kinds), None, None, true).unwrap_or_default()
     }
 
+    fn commit_line(kinds: &str, kind: Option<&str>) -> Option<String> {
+        after_commit(&config(kinds), &source(Role::Mine, kind))
+    }
+
     const MERGE_ONLY: &str = r#"
 change = ["sketch", "build", "check", "merge"]
 question = ["build", "tell"]
@@ -306,6 +340,11 @@ question = ["build", "tell"]
              This repo does not use PRs. Finished code is merged into the trunk and pushed.\n\
              Do not offer or open a PR."
         );
+        let line = "When the implementation is done, next in this repo: `check`, skill `my-checker`. \
+                    Then: `merge`, no skill. No PR.";
+        for kind in [Some("change"), Some("question"), None] {
+            assert_eq!(commit_line(MERGE_ONLY, kind).as_deref(), Some(line), "{kind:?}");
+        }
     }
 
     #[test]
@@ -316,6 +355,11 @@ question = ["build", "tell"]
              change: sketch > build > check > pr > merge\n\
              question: build > tell. Code from it ends with: check > pr > merge\n\
              Finished code goes into a PR. Do not merge it yourself."
+        );
+        assert_eq!(
+            commit_line(WITH_PR, Some("question")).unwrap(),
+            "When the implementation is done, next in this repo: `check`, skill `my-checker`. \
+             Then: `pr`, no skill. Then: `merge`, no skill. Do not merge the PR."
         );
     }
 
@@ -330,10 +374,19 @@ question = ["build", "tell"]
              Finished code of `change` goes into a PR. Do not merge it yourself.\n\
              Finished code of `fix` is merged into the trunk and pushed. Do not offer or open a PR for it."
         );
+        assert_eq!(
+            commit_line(MIXED, Some("fix")).unwrap(),
+            "When the implementation is done, next in this repo: `merge`, no skill. No PR."
+        );
+        assert_eq!(
+            commit_line(MIXED, Some("question")).unwrap(),
+            "When the implementation is done, next in this repo, as in `change`: `check`, skill `my-checker`. \
+             Then: `pr`, no skill. Do not merge the PR. Or as in `fix`: `merge`, no skill. No PR."
+        );
     }
 
     #[test]
-    fn kinds_with_no_ending_use_no_prs() {
+    fn kinds_with_no_ending_give_no_commit_line() {
         let kinds = r#"question = ["build", "tell"]"#;
 
         assert_eq!(
@@ -341,6 +394,18 @@ question = ["build", "tell"]
             "# Workflow of this repo\n\
              question: build > tell\n\
              This repo does not use PRs. Do not offer or open a PR."
+        );
+        assert_eq!(commit_line(kinds, Some("question")), None);
+    }
+
+    #[test]
+    fn an_ending_with_no_commit_phase_starts_at_the_pr_or_the_merge() {
+        let kinds = r#"change = ["sketch", "check", "pr", "merge"]"#;
+
+        assert_eq!(
+            commit_line(kinds, Some("change")).unwrap(),
+            "When the implementation is done, next in this repo: `pr`, no skill. Then: `merge`, no skill. \
+             Do not merge the PR."
         );
     }
 
@@ -352,11 +417,13 @@ question = ["build", "tell"]
             context(&config, Some(Role::Theirs), None, true).unwrap(),
             "# Workflow of this repo\ntheirs: look"
         );
+        assert_eq!(after_commit(&config, &source(Role::Theirs, Some("change"))), None);
     }
 
     #[test]
     fn a_config_with_no_kinds_gives_no_text() {
         assert_eq!(context(&config(""), None, None, true), None);
+        assert_eq!(commit_line("", None), None);
     }
 
     #[test]

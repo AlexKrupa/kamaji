@@ -548,6 +548,43 @@ test('a_read_handoff_adds_no_context', async ($, on) => {
   expect(result.context).toBeUndefined()
 })
 
+const SINCE = 1_700_000_000_000
+const AFTER = ['kamaji', 'after-command', '--session', SESSION, '--since', String(SINCE)]
+
+test('starts_kamaji_after_a_command_with_a_folder_name_or_a_commit_only', async ($, on) => {
+  mock.clock(on, { now: SINCE })
+  const calls = runs(on)
+
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m a' })
+  await $.tool.call({ tool: 'Bash', command: 'ls /tmp' })
+  await $.tool.call({ tool: 'Bash', command: 'cat >/ai/app/thoughts/a.md' })
+
+  expect(calls).toEqual([[...AFTER, 'git commit -m a'], FOLDERS, [...AFTER, 'cat >/ai/app/thoughts/a.md']])
+})
+
+test('adds_the_text_after_a_command_to_the_context_of_the_main_session_only', async ($, on) => {
+  mock.clock(on, { now: SINCE })
+  const calls = runs(on, { text: `${NEXT}\n`, context: ['other'] })
+  const commit = { tool: 'Bash', command: 'git commit -m a' } as const
+
+  const main = await $.tool.call(commit)
+  const subagent = await $.tool.call({ ...commit, agentId: 'a1' })
+
+  expect(main.context).toEqual(['other', NEXT])
+  expect(subagent.context).toEqual(['other'])
+  expect(calls.length).toBe(2)
+})
+
+test('a_failed_call_after_a_command_does_not_change_the_result', async ($, on) => {
+  mock.clock(on, { now: SINCE })
+  runs(on, { fails: true })
+
+  const result = await $.tool.call({ tool: 'Bash', command: 'git commit -m a' })
+
+  expect(result.isError ?? false).toBe(false)
+  expect(result.context).toBeUndefined()
+})
+
 const DATE = { name: 'currentDate', text: '2026-01-01' }
 
 test('adds_the_workflow_to_the_context_of_the_conversation', async ($, on) => {

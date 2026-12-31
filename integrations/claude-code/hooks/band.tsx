@@ -227,11 +227,33 @@ async function recordWrite(
   if (result.deny !== undefined || result.isError === true || !isIn(await writtenFolders($), e.file_path)) {
     return result
   }
-  const text = await runKamaji($, await recordArgs($, ['--new', e.file_path]))
+  return withText(e, result, await runKamaji($, await recordArgs($, ['--new', e.file_path])))
+}
+
+/** Only the main session does the phases, so a subagent gets no text about them. */
+function withText(e: { agentId?: string }, result: ToolCallResult, text: string | null): ToolCallResult {
   if (!text || e.agentId !== undefined) {
     return result
   }
   return { ...result, context: [...(result.context ?? []), text] }
+}
+
+/** A failed command counts too, because it can have written a file before its error. */
+async function recordCommand(
+  $: EngineInterface,
+  e: { command: string; agentId?: string },
+  since: number,
+  result: ToolCallResult,
+): Promise<ToolCallResult> {
+  if (result.deny !== undefined) {
+    return result
+  }
+  const isCommit = e.command.includes('commit')
+  if (!isCommit && !(await writtenFolders($)).some(name => name !== '' && e.command.includes(name))) {
+    return result
+  }
+  const args = ['after-command', '--session', await $.session.id(), '--since', String(Math.floor(since)), e.command]
+  return withText(e, result, await runKamaji($, args))
 }
 
 export const register: Register = on => {
@@ -259,6 +281,11 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Write' }, async ($, e, next) => recordWrite($, e, await next(e)))
 
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => recordWrite($, e, await next(e)))
+
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const since = await $.clock.now()
+    return recordCommand($, e, since, await next(e))
+  })
 
   // The engine asks again after `/clear` and after a compaction.
   on('prompt.context', async ($, e, next) => {

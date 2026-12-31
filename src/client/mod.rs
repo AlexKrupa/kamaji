@@ -29,7 +29,7 @@ use crate::view::view_text;
 
 mod workflow;
 
-pub use workflow::context;
+pub use workflow::{after_command, context};
 
 const UNEXPECTED: &str = "unexpected answer of the daemon";
 
@@ -727,19 +727,28 @@ pub async fn artifact(mut args: Vec<String>, harness_session: Option<String>) ->
         return Err(format!("unexpected argument: {arg}"));
     }
     let config = load_config(Path::new("."))?;
-    let folders = config.artifact_folders();
     if target == "--folders" {
-        folders.names().for_each(|name| println!("{name}"));
+        config.artifact_folders().names().for_each(|name| println!("{name}"));
         return Ok(0);
     }
+    record_artifact(&config, target, only_new, session).await
+}
+
+async fn record_artifact(
+    config: &Config,
+    target: String,
+    only_new: bool,
+    session: Option<String>,
+) -> Result<i32, String> {
     let path = std::path::absolute(&target).map_err(|error| format!("{target}: {error}"))?;
     let target = path.to_string_lossy().into_owned();
+    let folders = config.artifact_folders();
     let Some(folder) = folders.find(&target) else {
         return Ok(0);
     };
     let text = |work: &PhaseSource| {
         let phase = folder.is_phase.then_some(&folder.name)?;
-        next_phase::after_file(&config, work, phase)
+        next_phase::after_file(config, work, phase)
     };
     let request = Request::Artifact {
         target,

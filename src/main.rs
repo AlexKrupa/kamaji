@@ -56,6 +56,8 @@ enum Commands {
     Artifact(Trailing),
     /// The workflow of the repo of the current folder and the current work, for the context of an agent, or nothing for a hub session and with no kinds: [--session ID].
     Context(Trailing),
+    /// After a shell command of an agent, record the artifact files that it wrote, and print the next phases for each new file and after a new commit: --since UNIX_MILLISECONDS [--session ID] COMMAND_TEXT.
+    AfterCommand(Trailing),
     /// The artifact folder of a repo: [REPO_NAME], by default the repo of the current folder.
     ArtifactsRoot(Trailing),
     /// The name of a repo, the value of `{repo}` in `artifacts.root`: [FOLDER], by default the current folder.
@@ -130,6 +132,7 @@ async fn main() {
         Commands::Route(Trailing { args }) => client::route(args).await,
         Commands::Artifact(Trailing { args }) => client::artifact(args, harness_session()).await,
         Commands::Context(Trailing { args }) => client::context(args, harness_session()),
+        Commands::AfterCommand(Trailing { args }) => client::after_command(args, harness_session()).await,
         Commands::ArtifactsRoot(Trailing { args }) => client::artifacts_root(args),
         Commands::RepoName(Trailing { args }) => client::repo_name(args),
         Commands::Pr(Trailing { args }) => Ok(forge::commands::pr(args).await),

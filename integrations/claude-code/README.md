@@ -6,9 +6,10 @@ A Claude Code plugin and the skills of kamaji. The plugin has these parts:
 - During a turn, its mod runs `wait.sh` and gives the agent the events between two tool calls.
 - The mod also draws the band above the prompt: the ticket, the phase, the PRs, and the open points.
   Outside git, it shows the work of the session.
-- The mod records the files that the agent writes in an artifact folder.
+- The mod records the files that the agent writes in an artifact folder, also with a shell command.
 - The mod puts the workflow of the repo and the current work into the context of the agent, at the
-  start, after `/clear`, and after a compaction.
+  start, after `/clear`, and after a compaction. After a commit, it tells the agent the phases that
+  finish the code.
 - The mod runs the commands and prompts of `kamaji submit-after-turn` in the session.
 - The mod tells kamaji when a dialog blocks the session, and the notifications of new events show it.
 
@@ -37,6 +38,8 @@ entry. These need your attention:
 - The hooks and the `wait.sh` of the mod run `~/.local/bin/kamaji`. For its other commands, the mod
   runs the `kamaji` on `PATH`.
 - `wait.sh` wakes Claude one time for the same error text.
+- The mod finds a file of a shell command by its name in the command. It does not see a name that the
+  shell builds, for example with `$(date)`, or a file that a background command writes later.
 - After you press Esc, Claude Code takes no text from a mod until your next prompt. The mod keeps a
   text that did not reach the agent and gives it with that prompt. If you close the session, run
   `/resume`, or reload the plugin first, the text is lost.
