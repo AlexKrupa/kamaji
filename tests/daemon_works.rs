@@ -90,7 +90,7 @@ fn the_list_has_the_phase_the_title_the_branches_and_the_files() {
 }
 
 #[test]
-fn a_follow_up_keeps_the_parent_and_gets_its_own_id() {
+fn a_follow_up_is_a_top_level_work() {
     let w = repo();
     let parent = work(&w, "parent", None);
     let child = work(&w, "child", Some(&parent));
@@ -101,7 +101,7 @@ fn a_follow_up_keeps_the_parent_and_gets_its_own_id() {
 
     assert_eq!(
         ids(&w),
-        ["w1 parent", "w1.1 child", "w1.2 child-next", "w2 parent-next"],
+        ["w1 parent", "w1.1 child", "w2 child-next", "w3 parent-next"],
         "an older work with an open branch stays in the list"
     );
 }
@@ -122,7 +122,7 @@ fn a_work_that_starts_again_on_its_branch_keeps_its_id_and_ends_once() {
 }
 
 #[test]
-fn a_split_from_the_main_worktree_is_a_top_level_work() {
+fn a_work_with_the_main_worktree_as_parent_is_a_top_level_work() {
     let w = repo();
     run_in(&w, &w.env.repo, &["kind", "change"]);
     let main = w.env.repo.clone();
@@ -136,7 +136,7 @@ fn a_split_from_the_main_worktree_is_a_top_level_work() {
 }
 
 #[test]
-fn a_split_from_a_worktree_with_no_work_starts_the_parent_work() {
+fn a_child_of_a_worktree_with_no_work_starts_the_parent_work() {
     let w = repo();
     let parent = add_worktree(&w, "parent");
 
@@ -399,7 +399,7 @@ fn a_merged_work_that_a_follow_up_replaced_ends_after_its_child() {
     assert!(has_no_prs, "{}", w.worktree_state(&child));
     w.local_rounds(2);
     assert!(w.worktree_state(&child)["ended_watches"].is_null());
-    assert_eq!(ids(&w), ["w1 parent", "w1.1 child", "w1.1.1 deep", "w1.2 next"]);
+    assert_eq!(ids(&w), ["w1 parent", "w1.1 child", "w1.1.1 deep", "w2 next"]);
     assert!(agent.running(), "the child of the merged work is open");
     run_in(&w, &deep, &["done", "Report"]);
 
@@ -423,25 +423,25 @@ fn a_merged_work_with_an_open_child_is_done_when_its_worktree_goes_away() {
 }
 
 #[test]
-fn a_new_child_does_not_open_a_replaced_work_after_done() {
+fn a_child_that_opens_again_does_not_open_a_replaced_work_after_done() {
     let w = repo();
     let parent = work(&w, "parent", None);
     let child = work(&w, "child", Some(&parent));
     run_in(&w, &child, &["done", "Part"]);
     run_in(&w, &parent, &["done", "Report"]);
-    for (folder, branch) in [(&parent, "parent-next"), (&child, "child-next")] {
-        w.env.git(folder, &["checkout", "-q", "-b", branch]);
-        run_in(&w, folder, &["work"]);
-    }
+    w.env.git(&parent, &["checkout", "-q", "-b", "parent-next"]);
+    run_in(&w, &parent, &["work"]);
+    run_in(&w, &child, &["kind", "change"]);
     w.local_rounds(2);
 
+    assert!(w.worktree_state(&child)["works"][0]["end"].is_null());
     let old = &w.worktree_state(&parent)["works"][0];
     assert_eq!(old["end"], json!({"state": "done", "result": "Report"}));
     assert_eq!(old["phase"], "done");
 }
 
 #[test]
-fn a_split_opens_an_ended_work_again() {
+fn a_new_child_opens_an_ended_work_again() {
     let w = repo();
     let parent = work(&w, "parent", None);
     run_in(&w, &parent, &["kind", "change"]);
@@ -470,6 +470,20 @@ fn done_fails_with_an_open_child() {
     let error = "kamaji: the work has an open child work: it can end after its children";
     assert_eq!((run.code, run.err.as_str()), (1, error));
     run_in(&w, &parent, &["done", "Report"]);
+}
+
+#[test]
+fn a_follow_up_of_an_ended_child_does_not_keep_the_parent_open() {
+    let w = repo();
+    let parent = work(&w, "parent", None);
+    let child = work(&w, "child", Some(&parent));
+    run_in(&w, &child, &["done", "Part"]);
+    w.env.git(&child, &["checkout", "-q", "-b", "next"]);
+    run_in(&w, &child, &["work"]);
+
+    run_in(&w, &parent, &["done", "Report"]);
+
+    assert_eq!(ids(&w), ["w2 next"]);
 }
 
 #[test]
@@ -760,12 +774,12 @@ fn a_message_goes_to_the_parent_and_to_the_open_children() {
 }
 
 #[test]
-fn a_child_and_its_follow_up_get_a_message_to_the_children_once() {
+fn two_children_in_one_worktree_get_a_message_to_the_children_once() {
     let w = repo();
     let parent = work(&w, "parent", None);
     let child = work(&w, "child", Some(&parent));
     w.env.git(&child, &["checkout", "-q", "-b", "next"]);
-    run_in(&w, &child, &["work"]);
+    run_in(&w, &child, &["work", "--parent", parent.to_str().unwrap()]);
 
     run_in(&w, &parent, &["message", "children", "Down"]);
 

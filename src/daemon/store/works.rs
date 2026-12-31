@@ -58,8 +58,8 @@ impl Store {
         works
     }
 
-    /// The parent of a split from the worktree `top`: its active work, or none for the main worktree.
-    pub fn split_parent(&self, repo: &Path, top: &Path) -> Option<WorkId> {
+    /// The parent of a new child work of `top`: its active work, or none for the main worktree.
+    pub fn parent_work(&self, repo: &Path, top: &Path) -> Option<WorkId> {
         if top == repo {
             return None;
         }
@@ -238,7 +238,7 @@ impl Store {
             "children" => {
                 let mut works = self.works(&state.repo);
                 works.retain(|work| work.end.is_none() && work.id.parent().as_ref() == Some(&own_id));
-                // A child and its follow-up are in one worktree with one agent.
+                // Several children can be in one worktree with one agent.
                 let mut worktrees = HashSet::new();
                 works.retain(|work| worktrees.insert(work.worktree.clone()));
                 works

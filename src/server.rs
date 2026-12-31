@@ -192,29 +192,26 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
             name,
             parent,
         } => {
-            let split = match (folder_repo, parent) {
+            let parent = match (folder_repo, parent) {
                 (Some(repo), Some(parent)) => match block_in_place(|| worktree_in(&repo, &parent)) {
                     Some(top) => {
                         let memory = daemon.lock().await;
-                        Ok(Some(block_in_place(|| memory.store.split_parent(&repo, &top))))
+                        Ok(Some(block_in_place(|| memory.store.parent_work(&repo, &top))))
                     }
                     None => Err(format!("no worktree of this repo: {}", parent.display())),
                 },
                 (_, _) => Ok(None),
             };
-            match split {
-                Ok(split) => {
+            match parent {
+                Ok(parent) => {
                     update_work(&daemon, folder.as_deref(), |store, state, first| {
-                        // A follow-up keeps the parent of the work that it replaces.
-                        let replaced = || state.agent_work()?.work_id.as_ref()?.parent();
-                        let parent = split.clone().unwrap_or_else(replaced);
-                        let continued = first.as_deref().filter(|_| split.is_none());
+                        let continued = first.as_deref().filter(|_| parent.is_none());
                         let continued = continued
                             .and_then(|first| state.continued_work(first, ticket.as_deref()))
                             .cloned();
                         let id = match &continued {
                             Some(old) => old.work_id.clone(),
-                            None => Some(store.next_work_id(&state.repo, parent.as_ref())),
+                            None => Some(store.next_work_id(&state.repo, parent.flatten().as_ref())),
                         };
                         let work = state.start_work_with_ticket(first, ticket, title, now_seconds());
                         work.work_id = id;

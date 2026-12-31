@@ -1769,11 +1769,12 @@ GitHub:
   `<path>`. If that worktree has no work, the command starts one there. With the main worktree as
   `<path>`, the new work is a top-level work. A path outside the worktrees of the repo exits 1 and
   starts no work.
-- W32.3 (spec) With no `--parent`, `kamaji work` in a worktree with a work makes a follow-up: it
-  keeps the parent and gets its own id. If the first branch of the follow-up is the only branch of
-  the open work that it replaces, and it has no other ticket, for example after `/work <branch>` for a closed workspace, it
-  continues that work: it keeps the id, the works of `kamaji after`, and the title if it has no new
-  one. A child keeps its id when its parent is gone.
+- W32.3 (spec) With no `--parent`, `kamaji work` in a worktree with a work makes a follow-up: a
+  top-level work with its own id, also if the work that it replaces is a child. If the first branch
+  of the follow-up is the only branch of the open work that it replaces, and it has no other ticket,
+  for example after `/work <branch>` for a closed workspace, it continues that work: it keeps the
+  id and thus the parent, the works of `kamaji after`, and the title if it has no new one. A child
+  keeps its id when its parent is gone.
 - W32.4 (spec) The title of a work comes from `kamaji work --name <title>`, else it is the name of
   its first branch.
 - W32.5 (spec) A work from before the work ids gets an id and no parent.

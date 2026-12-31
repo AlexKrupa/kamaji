@@ -29,7 +29,7 @@ enum Commands {
     Role(Trailing),
     /// Set the work kind of the worktree of the current folder, one of the kinds of the config, and print the next phases: KIND. It opens a work again that `kamaji done` ended.
     Kind(Trailing),
-    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE] [--name TITLE] [--parent PATH]. PATH is the worktree of the parent work. With no --parent, the new work keeps the parent of the work that it replaces.
+    /// Start a new work in the worktree of the current folder: [--ticket ID] [--title TICKET_TITLE] [--name TITLE] [--parent PATH]. PATH is the worktree of the parent work. With no --parent, the new work has no parent, but a work that starts again on its only branch keeps its id and its parent.
     Work(Trailing),
     /// The open works of the repo of the current folder and their ended children, one line each with tabs: ID, PHASE, TITLE, BRANCHES, FILES. An empty field is `-`.
     Works,
