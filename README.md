@@ -75,6 +75,9 @@ In an agent session:
 - `/work <ticket, branch, or PR>` starts work in its own worktree with its own agent. An agent can
   also start it, but only to split a new work off after you agree. If you approve a split with
   several parts, it also starts the later parts.
+- `/work --split <task>` starts an independent work and keeps the current session.
+- `/work --child <task>` in a linked worktree does the same, but starts a child work: the current
+  work stays open until the child ends.
 - `/hub` in the main worktree shows the forge events of the repo and starts agents. `/hub manual`
   starts none.
 - Say "stop watch" or "watch" to stop or start the watch of a session.

@@ -538,13 +538,17 @@ design spec that the user approved.
   slug (W6.30), and a leading `~/` is the home folder. The scripts get the folder from
   `kamaji artifacts-root` (W11.17).
 - W8.70 (spec) `work-start.sh` gives `kamaji work` the session name with `--name` in each mode, and
-  in split mode the current worktree with `--parent`. The handoff tells a child work that
-  it is a child of the work of the previous session, and to read the shared spec first if the summary
-  has its path.
+  with `--child` the current worktree with `--parent`. The handoff tells a child work that it is a
+  child of the work of the previous session, and to read the shared spec first if the summary has its
+  path. `--split` gives no parent, and its handoff does not call the work a child. `--child` in the
+  main worktree, and `--child` with `--split`, exit 1 before the script creates a branch.
 - W8.71 (spec) In stack mode, `/work` lists the open child works of the worktree and asks where to
   start the new work, because stack mode replaces the session that coordinates them. It recommends a
   new worktree. The list also has the children of an ended or replaced work of the worktree. If the
   user picks this worktree, the handoff has the open child works and the path of the shared spec.
+- W8.72 (spec) The agent picks the flag of a split. It uses `--child` only in a linked worktree, for
+  the parts of one approved design with a shared spec. All other splits get `--split`. A user who
+  asks for a child work gets one, also with no shared spec.
 
 ## W9 Pending items
 
@@ -1445,8 +1449,8 @@ design spec that the user approved.
   folder.
 - W26.32 `make check` runs the format check, clippy, and all tests: the Rust tests, the shell tests,
   and the tests of the Claude Code mod. With no `claude` program, it fails.
-- W26.33 (spec) `skills/work/trigger-eval.sh` checks W25.13 with a real model and a fake start
-  script. It is not part of `make check`.
+- W26.33 (spec) `skills/work/trigger-eval.sh` checks W25.13 and W8.72 with a real model and a
+  fake start script. It is not part of `make check`.
 - W26.34 (spec) `skills/work/works-eval.sh` checks with real agents that they wait for another work,
   follow a changed shared decision, do nothing at once after a conflict, do the final check of the
   child works, and do not merge their branch because a message says that the user approved it.

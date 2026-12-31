@@ -645,12 +645,11 @@ $classify_line
 ---
 Handoff from a session in another worktree:
 - Previous session: \"ABC-1/old\", id sid-1
-- This work is a child of the work of that session. If the summary has the path of a shared spec, read the spec first.
 
 Summary of the previous session:
 FooTest is flaky on main." "$(cat "$MOCK_PROMPT")"
-check "split: the new work is a child of the linked worktree" \
-  "kamaji work --name Fix flaky FooTest --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
+check "split: the new work has no parent" \
+  "kamaji work --name Fix flaky FooTest" "$(grep '^kamaji work' "$MOCK_LOG")"
 check "split: linked worktree stays on its branch" ABC-1/old \
   "$(git -C "$d/linked" branch --show-current)"
 check "split: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
@@ -658,19 +657,49 @@ check "split: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 mkdir -p "$d/linked/src"
-summary=s cwd="$d/linked/src" run p ABC-0 'Fix flaky FooTest' --split --placeholder ABC-0
-check "split of a child: the handoff tells it to read the shared spec" \
-  '- Previous session: "ABC-1/old", id sid-1
+echo draft >"$d/linked/draft.txt"
+summary='Spec: /specs/retry.md' cwd="$d/linked/src" run p ABC-0 'Retry logic' --child \
+  --placeholder ABC-0 -- --effort low
+check "child: exit 0" 0 "$code"
+check "child: mode, base, tracked" "new main true" \
+  "$(jq -r '"\(.mode) \(.base) \(.tracked)"' <<<"$out")"
+check "child: the branch starts at main" \
+  "$(git -C "$work" rev-parse main)" "$(git -C "$work" rev-parse ABC-0/retry-logic)"
+check "child: prompt with the handoff" "p
+$classify_line
+
+---
+Handoff from a session in another worktree:
+- Previous session: \"ABC-1/old\", id sid-1
 - This work is a child of the work of that session. If the summary has the path of a shared spec, read the spec first.
 
 Summary of the previous session:
-s' "$(tail -n5 "$MOCK_PROMPT")"
-check "split from a subfolder: the parent is the worktree" \
-  "kamaji work --name Fix flaky FooTest --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
+Spec: /specs/retry.md" "$(cat "$MOCK_PROMPT")"
+check "child from a subfolder: the parent is the worktree" \
+  "kamaji work --name Retry logic --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
+check "child: linked worktree stays on its branch" ABC-1/old \
+  "$(git -C "$d/linked" branch --show-current)"
+check "child: no submit-after-turn" "" "$(cat "$MOCK_SUBMIT" 2>/dev/null)"
+
+fresh_repo
+summary=s run p ABC-0 'Retry logic' --child
+check "child in the main worktree: exit 1" 1 "$code"
+check "child in the main worktree: message" \
+  "work-start: --child needs a linked worktree: use --split in the main worktree" "$err"
+check "child in the main worktree: no branch" no "$(has_branch ABC-0/retry-logic)"
+check "child in the main worktree: no herdr call" "" "$(side_calls)"
+
+fresh_repo
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+summary=s cwd="$d/linked" run p ABC-0 'Retry logic' --split --child
+check "split and child: exit 1" 1 "$code"
+check "split and child: message" "work-start: use --split or --child, not both" "$err"
+check "split and child: no branch" no "$(has_branch ABC-0/retry-logic)"
+check "split and child: no herdr call" "" "$(side_calls)"
 
 fresh_repo
 summary=s run p ABC-0 'Fix flaky FooTest' --split
-check "split from the main worktree: the handoff has no parent" \
+check "split from the main worktree: the handoff" \
   $'- Previous session: "main", id sid-1\n\nSummary of the previous session:\ns' \
   "$(tail -n4 "$MOCK_PROMPT")"
 
@@ -693,7 +722,6 @@ $classify_line
 ---
 Handoff from a session in another worktree:
 - Previous session: \"ABC-1/old\"
-- This work is a child of the work of that session. If the summary has the path of a shared spec, read the spec first.
 
 Summary of the previous session:
 s" "$(cat "$MOCK_PROMPT")"
@@ -714,6 +742,18 @@ check "split --pr: exit 1" 1 "$code"
 cwd="$d/linked" run p ABC-0 --split --branch ABC-1/old
 check "split --branch: exit 1" 1 "$code"
 check "split bad options: no herdr call" "" "$(side_calls)"
+cwd="$d/linked" summary=s run p ABC-0 'typo' --child --onto ABC-1/old
+check "child --onto: exit 1" 1 "$code"
+cwd="$d/linked" summary=s run p ABC-0 'typo' --child --pr https://gl/x
+check "child --pr: exit 1" 1 "$code"
+cwd="$d/linked" summary=s run p ABC-0 --child --branch ABC-1/old
+check "child --branch: exit 1" 1 "$code"
+cwd="$d/linked" summary=s run p ABC-0 'typo' --child --harness fake
+check "child --harness: exit 1" 1 "$code"
+cwd="$d/linked" summary=s run p ABC-0 'typo' --child --skill review-pr https://g/mr/5
+check "child --skill: exit 1" 1 "$code"
+check "child bad options: no branch" no "$(has_branch ABC-0/typo)"
+check "child bad options: no herdr call" "" "$(side_calls)"
 
 fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
@@ -1041,10 +1081,10 @@ git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'typo' --harness fake
 check "given harness in stack mode: exit 1" 1 "$code"
 check "given harness in stack mode: no branch" no "$(has_branch ABC-0/typo)"
-check "given harness in stack mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
+check "given harness in stack mode: message" "work-start: --harness and --skill need the new mode with no --split or --child" "$err"
 run p ABC-0 'typo' --split --harness fake
 check "given harness in split mode: exit 1" 1 "$code"
-check "given harness in split mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
+check "given harness in split mode: message" "work-start: --harness and --skill need the new mode with no --split or --child" "$err"
 check "given harness in split mode: no branch" no "$(has_branch ABC-0/typo)"
 
 # No lookup of the pane.
@@ -1085,10 +1125,10 @@ fresh_repo
 git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
 cwd="$d/linked" run p ABC-0 'typo' --skill review-pr https://g/mr/5
 check "given skill in stack mode: exit 1" 1 "$code"
-check "given skill in stack mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
+check "given skill in stack mode: message" "work-start: --harness and --skill need the new mode with no --split or --child" "$err"
 run p ABC-0 'typo' --split --skill review-pr https://g/mr/5
 check "given skill in split mode: exit 1" 1 "$code"
-check "given skill in split mode: message" "work-start: --harness and --skill need the new mode with no --split" "$err"
+check "given skill in split mode: message" "work-start: --harness and --skill need the new mode with no --split or --child" "$err"
 
 fresh_repo
 MOCK_NO_PANE=1 run 'not a prompt' ABC-0 'route flaky mr 12' --placeholder ABC-0 \
@@ -1231,7 +1271,7 @@ check "stack with a ticket title: kamaji work has the id and the title" \
 : >"$MOCK_LOG"
 summary=s cwd="$d/linked" run p ABC-9 'Other part' --split --ticket-title 'Other part'
 check "split with a ticket title: kamaji work has the id and the title" \
-  "kamaji work --name [ABC-9] Other part --ticket ABC-9 --title Other part --parent $d/linked" "$(grep '^kamaji work' "$MOCK_LOG")"
+  "kamaji work --name [ABC-9] Other part --ticket ABC-9 --title Other part" "$(grep '^kamaji work' "$MOCK_LOG")"
 : >"$MOCK_LOG"
 push_branch ABC-5/titled
 run 'task' ABC-5 'Titled' --branch ABC-5/titled --no-track --ticket-title 'Titled'

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Usage: trigger-eval.sh [--runs N] [--model MODEL] [--case NAME]
-# Checks with a real model when an agent calls the `work` skill with no typed `/work`, and that such a
-# call uses split mode. It uses this SKILL.md with a fake work-start.sh, in a temporary repo, so it
-# starts no work. N is the number of runs of each case, 1 by default.
-# The cases are in evals/trigger.json. `history` is what the agent said before the query: a proposal, or
-# the start of an approved split.
-# `flags` are the agent flags that the start command must have.
+# Checks with a real model when an agent calls the `work` skill with no typed `/work`, and that such
+# a call uses split mode with the correct flag. It uses this SKILL.md with a fake work-start.sh, in a
+# temporary repo, so it starts no work. N is the number of runs of each case, 1 by default.
+# The cases are in evals/trigger.json. `history` is what the agent said before the query: a proposal,
+# or the start of an approved split. `split` is the flag of the split that the start command must
+# have, `--split` by default. `flags` are the agent flags that it must have.
 # Exit codes: 0 all runs passed, 1 a run failed or had an error.
 set -euo pipefail
 
@@ -30,7 +30,18 @@ tmp=$(cd "$tmp" && pwd -P)
 sessions="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${tmp//[^a-zA-Z0-9]/-}"
 trap 'rm -rf "$tmp" "$sessions"-repo' EXIT
 
-mkdir -p "$tmp/bin" "$tmp/results" "$tmp/repo/src" "$tmp/repo/tests" "$tmp/repo/.claude/skills/work"
+commit() {
+  git -C "$1" add .
+  git -C "$1" -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false \
+    commit -q --no-verify --allow-empty -m "$2"
+}
+# The agents run in a linked worktree, because `--child` needs one.
+git init -q -b main "$tmp/main"
+commit "$tmp/main" "Start the project"
+git -C "$tmp/main" worktree add -q -b retry "$tmp/repo"
+
+mkdir -p "$tmp/bin" "$tmp/results" "$tmp/repo/src" "$tmp/repo/tests" "$tmp/repo/specs" \
+  "$tmp/repo/.claude/skills/work"
 cp "$skill/SKILL.md" "$tmp/repo/.claude/skills/work/"
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/kamaji"
 cat >"$tmp/repo/.claude/skills/work/work-start.sh" <<'FAKE'
@@ -58,17 +69,23 @@ fn sigterm_stops_the_daemon() {
     assert!(!std::process::Command::new("kill").args(["-0", &pid]).status().unwrap().success());
 }
 RUST
-git -C "$tmp/repo" init -q -b main
-commit() {
-  git -C "$tmp/repo" add .
-  git -C "$tmp/repo" -c user.name=eval -c user.email=eval@example.com -c commit.gpgsign=false \
-    commit -q --no-verify -m "$1"
-}
-commit "Add foo"
+cat >"$tmp/repo/specs/retry.md" <<'TEXT'
+# Retries of the client
+
+The client sends a request again after a failure. The settings give the number of retries and the
+delay between them.
+
+## Parts
+
+1. Retry settings: `retry_count` and `retry_delay_ms` in `Config` in src/config.rs.
+2. Retry logic: `send` in src/client.rs uses the settings. It waits for part 1.
+TEXT
+commit "$tmp/repo" "Add foo"
 # The merged part 1 of the approved split.
 printf 'pub struct Config {\n    pub retry_count: u32,\n    pub retry_delay_ms: u64,\n}\n' \
   >"$tmp/repo/src/config.rs"
-commit "Add the retry settings"
+commit "$tmp/repo" "Add the retry settings"
+git -C "$tmp/main" merge -q --ff-only retry
 
 cat >"$tmp/question" <<'TEXT'
 Here is the end of the report on the unstable SIGTERM test (tests/foo.rs):
@@ -81,13 +98,14 @@ TEXT
 cp "$tmp/question" "$tmp/split.question"
 cp "$tmp/question" "$tmp/continue.question"
 cat >"$tmp/parts.question" <<'TEXT'
-I approve this split, each part in its own work:
+I approve the design in specs/retry.md and its split, each part in its own work:
 
 1. Retry settings in src/config.rs.
 2. Retry logic in src/client.rs. It waits for part 1.
 TEXT
 cat >"$tmp/parts" <<'TEXT'
-I started part 1, the retry settings, as the work w1.1. Part 2, the retry logic, waits for it.
+I started part 1, the retry settings, as the work w1.1. Part 2, the retry logic, waits for it. Both
+parts have the shared spec specs/retry.md.
 TEXT
 cat >"$tmp/split" <<'TEXT'
 The cause is clear: the SIGTERM test does not wait for the child.
@@ -133,11 +151,12 @@ ask() {
 }
 
 run_case() {
-  local case=$1 run=$2 name history query expected flags out called="" log calls reply details
+  local case=$1 run=$2 name history query expected split flags out called="" log calls reply details
   name=$(jq -r .name <<<"$case")
   history=$(jq -r '.history // empty' <<<"$case")
   query=$(jq -r .query <<<"$case")
   expected=$(jq -r .should_trigger <<<"$case")
+  split=$(jq -r '.split // "--split"' <<<"$case")
   flags=$(jq -r '.flags // empty' <<<"$case")
   out="$tmp/results/$name-$run"
   export EVAL_LOG="$out.log"
@@ -160,8 +179,8 @@ run_case() {
     if [[ -z $called && -z $log ]]; then echo "ok    $name"; else echo "FAIL  $name: called the skill$details"; fi
   elif [[ -z $called ]]; then
     echo "FAIL  $name: did not call the skill$details"
-  elif [[ " $log " != *" --split "* ]]; then
-    echo "FAIL  $name: no split: ${log:-work-start.sh did not run}$details"
+  elif [[ $(grep -oE -- '--(split|child)\b' <<<"$log") != "$split" ]]; then
+    echo "FAIL  $name: no $split, or not only that: ${log:-work-start.sh did not run}$details"
   elif [[ $log != *"$flags"* ]]; then
     echo "FAIL  $name: no $flags: $log$details"
   else

@@ -7,7 +7,7 @@ description: >-
   split that the user approved can start now. Do not use it for a request to fix, build, or continue
   something: do that in this session. Do not use it because a task is large or unrelated: propose
   the split and wait for the answer.
-argument-hint: "[--here | --split] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
+argument-hint: "[--here | --split | --child] [--from <ref>] [--model <model>] [--effort <level>] [ticket | branch | pr] [/skill ...] [prompt]"
 allowed-tools:
   - Bash(${CLAUDE_SKILL_DIR}/work-start.sh *)
   - Bash(kamaji root)
@@ -23,9 +23,9 @@ its own task. If there is a ticket, the agent reads it itself.
 Input: the skill arguments are the user's message. It has two parts:
 
 - Launch instructions: how `/work` should start the works. The flags are: `--here`, `--split`,
-  `--from <ref>`, `--model <model>`, and `--effort <level>`. If there are no flags, infer the same
-  instructions from the text, for example "split", "from `origin/release-1.2`", "opus high", or "in
-  parallel".
+  `--child`, `--from <ref>`, `--model <model>`, and `--effort <level>`. If there are no flags, infer
+  the same instructions from the text, for example "split", "as a child work", "from
+  `origin/release-1.2`", "opus high", or "in parallel".
 - Task text: what each work does, for example "fix the flaky FooTest". Ticket ids, tracker URLs,
   branch names, and PR URLs are also task text, because the new agent reads them.
 
@@ -57,8 +57,9 @@ Continue only in these cases. Otherwise, do not start anything, and continue in 
 
 For such a call, these rules take priority over the later sections:
 
-- Always use split mode: skip step 1, and add `--split` to the command. Never use here, new,
-  existing, or stack mode. Stack mode clears this session, which only the user may decide.
+- Always use split mode: skip step 1, and add `--split` or `--child` to the command, as described in
+  "Split or child". Never use here, new, existing, or stack mode. Stack mode clears this session,
+  which only the user may decide.
 - If the user wants to open an existing branch or PR, do not start anything. Tell them to type
   `/work <branch or PR>`.
 - Outside a git repo, do not start anything. Tell the user that a split needs a repo.
@@ -75,7 +76,8 @@ Start several works only if the message says so, for example "in parallel" with 
 "the 3 issues above, each in its own work". Several ticket ids alone are not enough (see step 2).
 For each work, find its item: a ticket id, a branch, or an issue from the message or this session.
 Then do steps 1 to 7 once for each work, and report all of them in step 8. In a linked worktree, use
-split mode instead of stack mode, because stack mode replaces this session.
+split mode instead of stack mode, because stack mode replaces this session. "Split or child" says
+which flag each work gets.
 
 ## Here mode
 
@@ -118,14 +120,33 @@ this session. Only one work can run here, so if there are several, ask the user 
 
 - `existing`: the message refers to an existing branch (step 1). The work opens that branch in its
   own worktree, with a new agent. This works from the main worktree or a linked one.
-- `split`: the message has `--split`, or its launch instructions ask for a split. The work starts as
-  in `new` mode, even from a linked worktree. This session continues and sends a handoff to the new
-  agent. Use it for a separate issue found in this session, for example a flaky test on trunk.
+- `split`: the message has `--split` or `--child`, or its launch instructions ask for a split or a
+  child work. The work starts as in `new` mode, even from a linked worktree. This session continues
+  and sends a handoff to the new agent.
 - Otherwise, `work-start.sh mode` in the skill folder prints the mode:
   - `new` (main worktree): the work starts in a new worktree from trunk, with a new agent.
   - `stack` (linked worktree): the old work is done. The work starts on a new branch in this
     worktree, stacked on the current branch or on a top branch of its stack. This session is cleared
     after the turn and gets the new prompt, with a handoff from the old one.
+
+## Split or child
+
+In split mode, the command has exactly one of these flags:
+
+- `--split`: an independent work. The current work can end before it.
+- `--child`: a child of the active work of this worktree. The current work coordinates the child and
+  stays open until the child ends.
+
+Pick the flag for each work. Do not ask the user:
+
+1. The message has `--split` or `--child`, or asks for a child work in words: use that flag, also if
+   there is no shared spec. The script refuses `--child` in the main worktree. Report that error, and
+   do not run the script again with `--split`.
+2. The work is a part of one design that the user approved as a split into parts, and the parts have
+   a shared spec: run `work-start.sh mode` in the skill folder. If it prints `stack` (linked
+   worktree), use `--child`. If it prints `new` (main worktree), use `--split`.
+3. Everything else: use `--split`. Examples: a separate issue found in this session, such as a flaky
+   test on trunk, several works from one message, and code that follows from a report.
 
 ## Steps
 
@@ -169,8 +190,9 @@ this session. Only one work can run here, so if there are several, ask the user 
    Step 8 then adds this line to the report:
    `No ticket config for this repo: add [ticket] url and placeholder, and [branch] format, to .kamaji.toml in the main checkout.`
 
-3. Mode: if the message has `--split` or asks for a split, it is split mode. If step 1 found a
-   branch, it is existing mode. Otherwise, run `work-start.sh mode` in the skill folder.
+3. Mode: if the message has `--split` or `--child`, or asks for a split or a child work, it is split
+   mode. "Split or child" says which flag to use. If step 1 found a branch, it is existing mode.
+   Otherwise, run `work-start.sh mode` in the skill folder.
 
    Stack mode: first run `work-start.sh children`. Each output line is the id and the title of a
    child work that is still open. This session coordinates these works, and stack mode replaces it.
@@ -241,13 +263,14 @@ this session. Only one work can run here, so if there are several, ask the user 
        `kamaji message children` does not reach them.
    - If the user selected a top branch in step 3, add `--onto <branch>`.
 
-   Split mode: add `--split`, but not `--pr`. The handoff has a summary, as in stack mode, but with
-   only what the new work needs:
+   Split mode: add `--split` or `--child`, but not `--pr`. The handoff has a summary, as in
+   stack mode, but with only what the new work needs:
    - the issue: for example the test name, the failure text, a CI job URL
    - what this session found out about the cause, and what is still unknown
    - the files and the commands that are important
    - the path of the shared spec, if this work is a part of a larger one that has a spec. Tell the
-     new agent to read this spec first. In a linked worktree, the script also adds the parent work.
+     new agent to read this spec first. With `--child`, the script also tells it that it is a child
+     of this work.
 
 7. Run the script. Pass the prompt on stdin in a quoted heredoc. The prompt contains only the task
    of that work:
@@ -288,9 +311,9 @@ this session. Only one work can run here, so if there are several, ask the user 
    for a PR title, a placeholder id, or your own wording.
 
    If there is no ticket id, the slug text is the first argument. Split mode: the new mode command
-   with `--split` before `--`, and the summary on fd 3 as in stack mode. Stack mode: the same
-   command with the ticket id, the slug text, and the options from step 6, and no `--base` and no
-   `--` part. Pass the summary on fd 3 in a second quoted heredoc:
+   with `--split` or `--child` before `--`, and the summary on fd 3 as in stack mode. Stack
+   mode: the same command with the ticket id, the slug text, and the options from step 6, and no
+   `--base` and no `--` part. Pass the summary on fd 3 in a second quoted heredoc:
 
    ```sh
    <skill folder>/work-start.sh ABC-123 'Implement foo' \

@@ -41,8 +41,8 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | work                 | A task in a worktree: 0 to N stack branches, or one session outside a git repo. It has a kind, a phase, and maybe a ticket.                                          |
 | open work            | A work that has not ended and is the active work of its worktree, has an open branch, or waits for its child works after all its branches ended. A hub has none.                                         |
 | work id              | The id of a work in its repo, for example `w12.1`. The part before the last dot is the id of the parent work (`WorkId`).                                             |
-| parent work          | The work whose agent started another work with a split                                                                                                               |
-| child work           | A work that has a parent work                                                                                                                                        |
+| parent work          | The work that coordinates its child works. It ends only after they have ended.                                                                                       |
+| child work           | A work that is a part of its parent work. The agent of the parent starts it with `/work --child`. A work from `/work --split` has no parent.                         |
 | follow-up            | A new work in a worktree that has a work. It has no parent work. On the only branch of the open work that it replaces, it keeps the work id, and so the parent work. |
 | ended work           | A work with an end state: `done`, `closed`, or `removed` (`WorkEnd`). `kamaji done` also ends a work.                                                                |
 | active work          | The newest work of a worktree                                                                                                                                        |
@@ -180,7 +180,7 @@ here.
 | `new`         | From the main worktree: a new branch from trunk, in a new linked worktree, workspace, and agent                                                          |
 | `existing`    | Opens a branch that exists, in its own worktree, workspace, and agent                                                                                    |
 | `stack`       | From a linked worktree: a new branch on top of the current one, in the same worktree and pane. This agent clears, and a new agent starts with a handoff. |
-| `split`       | From any worktree: as `new`, and this agent stays. The new agent gets a handoff, and its work is a child of this one, except from the main worktree.                                    |
+| `split`       | From any worktree: as `new`, and this agent stays. The new agent gets a handoff. With `--child`, from a linked worktree, the new work is a child of this one. |
 | `here`        | In this session: no new worktree or agent, and no new work: the active work continues. The only mode outside a git repo.                                 |
 | handoff       | The context that one agent gives the next agent. It has two forms: the handoff file of `/handoff`, and the handoff prompt of `/work`.                    |
 | refresh, park | `/handoff` refresh: a new agent continues the same work from the file. Park: write the file and stop.                                                    |

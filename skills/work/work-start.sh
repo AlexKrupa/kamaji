@@ -3,7 +3,7 @@
 #        work-start.sh tops
 #        work-start.sh children
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
-#          [--split] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
+#          [--split | --child] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--placeholder ID] [--harness HARNESS]
 #          [--skill SKILL ARGS] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID] [--pr URL]
@@ -19,21 +19,23 @@
 # is the title), or NAME with no title. A leading "Draft: " and ticket id ("[<ticket-id>] ",
 # "<ticket-id>: ", "<ticket-id> ") of the title go.
 # In new and stack mode, the agent in the multiplexer pane of this script gives the harness of the
-# new agent. In new mode with no --split, --harness HARNESS gives it, and with no multiplexer pane
-# the harness of the only integration gives it.
+# new agent. In new mode with no --split or --child, --harness HARNESS gives it, and with no
+# multiplexer pane the harness of the only integration gives it.
 # In existing mode, --harness HARNESS gives it, else the harness of the only integration. Existing
 # mode has no pane lookup. bin/agent-lib.sh finds the integration of that harness, and its adapter
-# gives the agent arguments. In existing mode and in new mode with no --split, --skill SKILL ARGS
-# gives the first prompt in place of stdin: the adapter line that runs the skill SKILL with ARGS,
-# one argument.
+# gives the agent arguments. In existing mode and in new mode with no --split or --child, --skill
+# SKILL ARGS gives the first prompt in place of stdin: the adapter line that runs the skill SKILL
+# with ARGS, one argument.
 # "mode" prints the mode of the current folder: new, stack, or here (outside a git repo). /work does
 # the work of mode "here" in its own session, with no call of this script.
 # Mode "new" (main worktree): creates the branch from trunk (origin/HEAD) after a fast-forward, or
 # from the remote ref REF. Tracks it on trunk with git-spice. Opens it as a new workspace, starts an
-# agent there, and submits the prompt. --split selects this mode in a linked worktree too. Then the
-# prompt gets a handoff: the current branch, the session id of the agent in the pane (left out if
-# the multiplexer gives none), that the new work is a child, if it has a parent, and the summary on
+# agent there, and submits the prompt. --split and --child select this mode in a linked worktree too.
+# Then the prompt gets a handoff: the current branch, the session id of the agent in the pane (left
+# out if the multiplexer gives none), with --child that the new work is a child, and the summary on
 # fd 3.
+# --split starts an independent work. --child starts a child of the active work of the current
+# worktree, and is an error in the main worktree.
 # "tops" prints the top branches of the git-spice stack above the current branch, one on each
 # line. No output: no branch is above the current branch.
 # "children" prints the id and the title of each open child work of the works of the current
@@ -55,8 +57,7 @@
 # In each mode, `kamaji work` starts a new work in the worktree of the branch, before `kamaji role`.
 # It gets the ticket id with `--ticket`, except the placeholder ID. --ticket-title TITLE gives it
 # the title of the ticket, with `--title`. The session name is its title, with `--name`. With
-# --split it also gets the current worktree with `--parent`, so the new work is its child. A split
-# from the main worktree has no parent.
+# --child it also gets the current worktree with `--parent`.
 # --role ROLE (mine, theirs, or bot) is the role of the worktree, set with `kamaji role`. With no
 # --role, existing mode gets the role from `kamaji pr role`, which reads the author of the open PR of
 # the branch. No PR or an error of the lookup gives mine. Other modes default to mine. For mine and
@@ -115,7 +116,7 @@ register_work() {
   local work_args=(--name "$title")
   [[ -z $ticket || $ticket == "$placeholder" ]] || work_args+=(--ticket "$ticket")
   [[ -z $ticket_title ]] || work_args+=(--title "$ticket_title")
-  [[ -z $split ]] || work_args+=(--parent "$(git rev-parse --show-toplevel)")
+  [[ -z $child ]] || work_args+=(--parent "$(git rev-parse --show-toplevel)")
   (cd "$1" && "$watch_client" work "${work_args[@]}") >/dev/null 2>&1 || true
   (cd "$1" && "$watch_client" role "$role") >/dev/null 2>&1 || true
 }
@@ -152,7 +153,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
   exit 0
 fi
 
-ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split=""
+ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split="" child=""
 reset_local="" no_track="" harness="" skill="" skill_args="" role="" ticket_title=""
 agent_args=()
 while (($#)); do
@@ -163,6 +164,7 @@ while (($#)); do
     --pr) [[ $# -ge 2 ]] || die "--pr needs a URL"; pr=$2; shift 2 ;;
     --placeholder) [[ $# -ge 2 ]] || die "--placeholder needs an id"; placeholder=$2; shift 2 ;;
     --split) split=1; shift ;;
+    --child) child=1; shift ;;
     --reset-local) reset_local=1; shift ;;
     --no-track) no_track=1; shift ;;
     --harness) [[ $# -ge 2 ]] || die "--harness needs a harness"; harness=$2; shift 2 ;;
@@ -184,6 +186,13 @@ while (($#)); do
 done
 
 [[ -z $role || $role == mine || $role == theirs || $role == bot ]] || die "--role needs mine, theirs, or bot"
+[[ -z $split || -z $child ]] || die "use --split or --child, not both"
+if [[ -n $child ]]; then
+  [[ $(mode_of) == stack ]] \
+    || die "--child needs a linked worktree: use --split in the main worktree"
+  # A child starts as a split does: in new mode, with a handoff.
+  split=1
+fi
 if [[ -n $existing ]]; then mode=existing
 elif [[ -n $split ]]; then mode=new
 else mode=$(mode_of); fi
@@ -208,7 +217,7 @@ else
   [[ -n $text && -z $reset_local$no_track ]] \
     || die "usage: work-start.sh [<ticket-id>] <slug-text> [--base REF] [-- <agent flags>...]"
   [[ -z $harness$skill || ( -z $split && $mode == new ) ]] \
-    || die "--harness and --skill need the new mode with no --split"
+    || die "--harness and --skill need the new mode with no --split or --child"
   slug=$(short_slug "$text" 40)
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
   if [[ -z $ticket || $ticket == "$placeholder" ]]; then title=$text
@@ -438,7 +447,7 @@ if [[ -n $handoff_needed ]]; then
 ---
 Handoff from a session in another worktree:
 - Previous session: \"$(git branch --show-current)\"${session:+, id $session}"
-  [[ -z $split || $(git rev-parse --show-toplevel) == "$main" ]] || prompt+="
+  [[ -z $child ]] || prompt+="
 - This work is a child of the work of that session. If the summary has the path of a shared spec, \
 read the spec first."
   prompt+="
