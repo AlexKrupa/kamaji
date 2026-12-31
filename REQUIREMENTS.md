@@ -1875,3 +1875,6 @@ GitHub:
   phase of one is wrong for the others. With only done works, it shows `done`.
 - W33.9 (spec) `kamaji follow` sends a view for each work outside git, with the folder as its path, the
   session of the work, and no branch. The band shows only the view of its own session.
+- W33.10 (spec) `/work` outside git runs `kamaji work` before `kamaji kind`, so that the new work has
+  no kind and no files of an earlier one. The agent runs `kamaji done` after the user accepts the
+  result.

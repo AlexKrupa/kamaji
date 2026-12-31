@@ -80,6 +80,8 @@ In an agent session:
   work stays open until the child ends.
 - `/hub` in the main worktree shows the forge events of the repo and starts agents. `/hub manual`
   starts none.
+- `/work <task>` outside a git repo, for example in a folder of dotfiles, runs in the current session.
+  The sidebar and the band show its phase until the session ends.
 - Say "stop watch" or "watch" to stop or start the watch of a session.
 
 In a shell:

@@ -94,10 +94,14 @@ Do these steps instead of the sections below:
 1. The task is the task text of the message, or the item from this session that it refers to. If it
    has a ticket id, read the ticket.
 2. Run `kamaji config get kinds`. If it prints nothing, there is no workflow, so do the task and
-   skip step 3. Otherwise, read `<kamaji>/references/workflow.md` and run `classify`, then record
-   the kind with `kamaji kind <kind>`. Here mode does not start a new kamaji work, so the kind is
+   skip steps 3 and 4. Otherwise, outside a git repo, first run `kamaji work`. It starts a new work
+   for this session, without the kind and the files of an earlier one. Then, in a git repo too, read
+   `<kamaji>/references/workflow.md` and run `classify`, then record the kind with
+   `kamaji kind <kind>`. In a git repo, here mode does not start a new kamaji work, so the kind is
    recorded for the worktree's active work.
 3. Start the entry phase of the kind.
+4. Outside a git repo, nothing is merged, so kamaji cannot see the end of the work. After the user
+   accepts the result, run `kamaji done "<result>"`. The result says what changed.
 
 If the current branch is trunk, create a branch with `git-spice branch create <name> --no-prompt`
 before the first commit. `kamaji branch-name [--ticket <id>] <slug>` prints the name. If the message
