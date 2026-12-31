@@ -32,8 +32,9 @@ the forge code run the real binary with a fake `glab` or `gh`. The answers in
 `tests/fixtures/github/` are real, with the data of other people removed.
 
 `standalone.test.sh` also fails if a file depends on one personal setup. Outside the tests, do not
-write a path, a phase, a kind, or a skill of a setup: these come from the config. The script has the
-list of names.
+write a path, a phase, a kind, or a skill of a setup: these come from the config. The phases `pr` and
+`merge` are an exception, because kamaji tells agents how code ends (W19.36). The script has the list
+of names.
 
 `works-eval.sh` runs real agents in temporary repos, each with its own daemon. It calls a model, so
 `make check` does not run it. Run it after a change to `references/works.md` or to the lines about other
