@@ -4,8 +4,10 @@ export type View = {
   path: string
   hub: boolean
   main: boolean
+  /** The path is a folder outside git: the view is only for `session`. */
+  outside_git: boolean
   forge: 'gitlab' | 'github'
-  /** The session of the watch of `key`, or `null` with no watch. */
+  /** The session of the watch of `key`, or `null` with no watch. Outside git, the session of the work. */
   session: string | null
   /** The ticket that all branches of the view share. */
   ticket: Ticket | null

@@ -461,3 +461,31 @@ fn the_sidebar_has_each_work_with_the_state_of_its_session() {
         work("B", true, "problem", "done")
     ])));
 }
+
+#[test]
+fn each_work_has_a_view_for_its_session() {
+    let o = Outside::new();
+    let _harnesses = ["A", "B"].map(|id| o.harness(id));
+    let spec = o.w.env.write_artifact("specs/s.md", "# S\n");
+    o.text("A", &["kind", "change"]);
+    o.text("A", &["artifact", &spec]);
+    o.text("B", &["kind", "problem"]);
+    let view = |session: &str, phase: &str, artifacts: Value| {
+        json!({
+            "type": "view", "key": format!("session-{session}"), "path": o.folder, "hub": false, "main": false,
+            "outside_git": true, "forge": "gitlab", "session": session, "ticket": null, "stack_count": 0,
+            "works": [{"id": 1, "ticket": null, "phase": phase, "artifacts": artifacts, "branches": []}],
+        })
+    };
+
+    let expected = [
+        view("A", "spec", json!([{"kind": "spec", "target": spec}])),
+        view("B", "diagnose", json!([])),
+    ];
+
+    assert!(
+        wait_for(10, || expected.iter().all(|view| o.followed("view").contains(view))),
+        "{:?}",
+        o.followed("view")
+    );
+}

@@ -13,6 +13,7 @@ use crate::core::works::{EndState, WorkEnd};
 use crate::core::worktrees::{FolderWork, WorktreeState};
 use crate::local::{file_time, is_outside_git};
 use crate::persist::save;
+use crate::view::View;
 
 /// A session can be resumed in this time after it went away.
 const KEPT_SECONDS: i64 = 7 * 86400;
@@ -100,6 +101,21 @@ impl Store {
             })
         });
         works.collect()
+    }
+
+    pub(super) fn folder_views(&self) -> BTreeMap<String, View> {
+        let config = self.config.outside_git();
+        let views = self.folder_works().into_iter().map(|(session, work)| {
+            let key = format!("session-{session}");
+            let mut view = self.worktree_view(&key, &work.state, &config);
+            // With no branch, a worktree has a branch with no name for its rows.
+            view.works.iter_mut().for_each(|work| work.branches.clear());
+            view.main = false;
+            view.outside_git = true;
+            view.session = Some(session);
+            (key, view)
+        });
+        views.collect()
     }
 
     fn set_folder_phase(&self, state: &mut WorktreeState) {

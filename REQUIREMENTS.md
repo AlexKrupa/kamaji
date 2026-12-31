@@ -828,7 +828,8 @@ design spec that the user approved.
 - W13.2 (spec) `kamaji follow` sends a view line for each worktree and for the hub after each change
   of that view, and `{"type": "view", "key": K, "removed": true}` for a removed view. Two ticks with
   no change send no line.
-- W13.3 (spec) A view has the key, the worktree path, whether the path is the main worktree, the
+- W13.3 (spec) A view has the key, the worktree path, whether the path is the main worktree, whether
+  it is a folder outside git (W33.9), the
   session of the watch of the key or null, the ticket (W27.3) or null, the count of open stack
   branches, and the works, oldest first. A work has its id, its ticket or null, its phase (W19.33)
   or null, its artifacts of work scope (W27.5), and its branches: the ended branches that left the
@@ -857,8 +858,8 @@ design spec that the user approved.
   stream ends, the mod starts it again after 2 seconds and keeps the last view until the first new
   line. The first lines of a new stream replace all views.
 - W13.9 (spec) The band draws nothing for a folder with no view, for a view with no ticket, no
-  phase, no rows, and no artifacts, for a view of the main worktree that is not of the session, and
-  while a survey holds the band. A session in the main worktree with no `/hub` gets no band.
+  phase, no rows, and no artifacts, for a view of the main worktree that is not of the session, for a
+  work outside git of another session, and while a survey holds the band. A session in the main worktree with no `/hub` gets no band.
 - W13.10 (spec) The band has a dim rounded border and 1 column of padding. Line 1 is the ticket of
   the view in bold, with no ticket no line. Line 2 is `stack of N` with 2 or more open stack
   branches, then the phase as dim ` · phase` if the view has one work. With no `stack of N`, the
@@ -1504,7 +1505,7 @@ design spec that the user approved.
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of its newest file of branch
   scope.
 - W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in a folder of the
-  config (W27.5) below the artifact folder (W8.69). A `Read` records only a handoff. A failed call
+  config (W27.5) below the artifact folder (W8.69), with the session (W33.2). A `Read` records only a handoff. A failed call
   does not block the tool call. A skill can record a path with `kamaji artifact` before the file
   exists, so the tool that writes the file does not matter. After the first record of a file of a
   phase by a `Write` or an `Edit`, the main session reads the text of W27.12 with the result of the
@@ -1872,3 +1873,5 @@ GitHub:
   while its session is live. With one open work, it shows the role, the kind, and the phase of that
   work, also if other works there are done. With several open works, it shows nothing, because the
   phase of one is wrong for the others. With only done works, it shows `done`.
+- W33.9 (spec) `kamaji follow` sends a view for each work outside git, with the folder as its path, the
+  session of the work, and no branch. The band shows only the view of its own session.

@@ -5,7 +5,7 @@ import type { Artifact, Branch, Ticket, View, ViewRow, Work } from '../types'
 import { attach, setWaiting } from './attach'
 import { deliverDuringTurns, endSession } from './delivery'
 
-const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-5' })
+const shownView = atom({ plugin: 'kamaji', key: 'view' } as const, null, { shape: 'view-6' })
 
 const RESTART_MS = 2000
 /** A slow daemon start must not hold the tool call. */
@@ -24,11 +24,14 @@ const SECTION_COLORS: Record<ViewRow['section'], string> = {
 /**
  * The view of the folder: the view with the longest path that contains it. At the same path,
  * the hub view wins. A view of the main worktree is only for the session of its watch: a
- * different session there, for example a question with no `/hub`, gets no view.
+ * different session there, for example a question with no `/hub`, gets no view. Outside git, each
+ * session has its own view, also in the same folder.
  */
 function pick(views: Map<string, View>, folder: string, session: string): View | null {
   const containing = [...views.values()].filter(
-    view => folder === view.path || folder.startsWith(view.path + '/'),
+    view =>
+      (folder === view.path || folder.startsWith(view.path + '/')) &&
+      (!view.outside_git || view.session === session),
   )
   containing.sort((a, b) => b.path.length - a.path.length || Number(b.hub) - Number(a.hub))
   const view = containing[0] ?? null
@@ -175,6 +178,11 @@ const HANDOFFS = 'handoffs'
 /** The artifact folder names of the config, for each session folder. */
 const artifactFolders = new Map<string, string[]>()
 
+/** The arguments of `kamaji artifact`. Outside git, the work is of the session. */
+async function recordArgs($: EngineInterface, args: string[]): Promise<string[]> {
+  return ['artifact', '--session', await $.session.id(), ...args]
+}
+
 /** The stdout of a `kamaji` call, or null. A failed call goes to the debug log. */
 async function runKamaji($: EngineInterface, args: string[]): Promise<string | null> {
   try {
@@ -219,7 +227,7 @@ async function recordWrite(
   if (result.deny !== undefined || result.isError === true || !isIn(await writtenFolders($), e.file_path)) {
     return result
   }
-  const text = await runKamaji($, ['artifact', '--new', e.file_path])
+  const text = await runKamaji($, await recordArgs($, ['--new', e.file_path]))
   if (!text || e.agentId !== undefined) {
     return result
   }
@@ -255,7 +263,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true && isIn([HANDOFFS], e.file_path)) {
-      await runKamaji($, ['artifact', e.file_path])
+      await runKamaji($, await recordArgs($, [e.file_path]))
     }
     return result
   })

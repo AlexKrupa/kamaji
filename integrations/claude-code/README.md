@@ -5,6 +5,7 @@ A Claude Code plugin and the skills of kamaji. The plugin has these parts:
 - Its hooks run `kamaji wait` after each turn, and wake the session when events come.
 - During a turn, its mod runs `wait.sh` and gives the agent the events between two tool calls.
 - The mod also draws the band above the prompt: the ticket, the phase, the PRs, and the open points.
+  Outside git, it shows the work of the session.
 - The mod records the files that the agent writes in an artifact folder.
 - The mod runs the commands and prompts of `kamaji submit-after-turn` in the session.
 - The mod tells kamaji when a dialog blocks the session, and the notifications of new events show it.

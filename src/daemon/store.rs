@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{ConfigCache, user_file};
+use crate::config::{Config, ConfigCache, user_file};
 use crate::core::artifacts::{Dated, dated};
 use crate::core::eventlog::{EventRoute, LogLine, event_line, id_of, next_id, prune_lines, stopped_line};
 use crate::core::filter::{STATUS_ORDER, status};
@@ -1639,8 +1639,7 @@ impl Store {
             .unwrap_or_default()
     }
 
-    fn worktree_view(&self, key: &str, worktree: &WorktreeState) -> View {
-        let config = self.config.get(&worktree.repo);
+    fn worktree_view(&self, key: &str, worktree: &WorktreeState, config: &Config) -> View {
         let dated = dated(&worktree.artifacts, &config.artifact_folders(), file_time);
         compose(
             key,
@@ -1655,7 +1654,7 @@ impl Store {
 
     /// One view for each worktree of a repo with a watch, for each `theirs` watch, and for each hub
     /// watch. The view of a `theirs` watch takes the place of the `mine` view of its worktree. Each
-    /// view has the session of the watch of its key.
+    /// view has the session of the watch of its key. Also one view for each work outside git.
     pub fn views(&self) -> BTreeMap<String, View> {
         let watches = self.watches();
         let worktrees = self.worktrees();
@@ -1671,7 +1670,10 @@ impl Store {
         for state in &worktrees {
             if let Some(slug) = slugs.get(&state.repo) {
                 let key = author_key(slug, &state.path);
-                views.insert(key.clone(), self.worktree_view(&key, state));
+                views.insert(
+                    key.clone(),
+                    self.worktree_view(&key, state, &self.config.get(&state.repo)),
+                );
             }
         }
         let links = self.reviews().into_iter().map(|link| (link.worktree, link.number));
@@ -1695,7 +1697,10 @@ impl Store {
                 ..state.clone()
             };
             let key = review_key(&author, number);
-            views.insert(key.clone(), self.worktree_view(&key, &reviewed));
+            views.insert(
+                key.clone(),
+                self.worktree_view(&key, &reviewed, &self.config.get(&state.repo)),
+            );
         }
         for watch in watches.iter().filter(|watch| watch.role == Role::Hub) {
             let own = self.forge_state(&format!("{}-own", watch.slug));
@@ -1710,6 +1715,7 @@ impl Store {
                 view.session = Some(watch.session.clone());
             }
         }
+        views.extend(self.folder_views());
         views
     }
 

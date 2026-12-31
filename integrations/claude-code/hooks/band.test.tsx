@@ -27,6 +27,7 @@ function stack(): View {
     path: '/r-wt',
     hub: false,
     main: false,
+    outside_git: false,
     forge: 'gitlab',
     session: null,
     ticket: { id: 'APP-1', title: null, url: 'https://t/APP-1' },
@@ -350,6 +351,44 @@ test('hides_a_main_worktree_view_of_a_different_session', async ($, on) => {
   await ui.unmount()
 })
 
+/** The view of a work outside git: it has no branch. */
+function outside(session: string, phase: string): View {
+  const view: View = { ...stack(), key: `session-${session}`, path: '/dots', outside_git: true }
+  return withWork({ ...view, session, ticket: null, stack_count: 0 }, { phase, branches: [] })
+}
+
+test('draws_the_view_of_the_own_session_outside_git', async ($, on) => {
+  const clock = mock.clock(on)
+  const own = withWork(outside(SESSION, 'spec'), {
+    phase: 'spec',
+    branches: [],
+    artifacts: [{ kind: 'spec', target: '/ai/dots/specs/a.md' }],
+  })
+  follow(on, [line(outside('s0', 'plan')) + line(own) + line(outside('s2', 'plan'))])
+  await start($, '/dots')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const all = (await texts(ui)).join('\n')
+
+  expect(all).toContain('spec')
+  expect(all).toContain('/ai/dots/specs/a.md')
+  expect(all).not.toContain('plan')
+  await ui.unmount()
+})
+
+test('draws_no_view_of_another_session_outside_git', async ($, on) => {
+  const clock = mock.clock(on)
+  follow(on, [line(outside('s2', 'plan'))])
+  await start($, '/dots')
+  await clock.settle()
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  expect(await texts(ui)).toEqual([])
+  await ui.unmount()
+})
+
 /** A guard above the mod, or `/clear`, `/resume` and `/branch`, skip `session.start`. */
 function cwd(on: On, folder: string) {
   on('session.cwd', () => ({ value: folder }))
@@ -411,6 +450,7 @@ function runs(
 ): (readonly string[])[] {
   const calls: (readonly string[])[] = []
   on('session.cwd', () => ({ value: '/r-wt' }))
+  on('session.id', () => ({ value: SESSION }))
   on('process.run', (_, e) => {
     calls.push(e.argv)
     const isFolders = e.argv[2] === '--folders'
@@ -426,6 +466,7 @@ function runs(
 }
 
 const FOLDERS = ['kamaji', 'artifact', '--folders']
+const RECORD = ['kamaji', 'artifact', '--session', SESSION]
 
 test('records_a_write_and_an_edit_in_a_folder_of_the_config', async ($, on) => {
   const calls = runs(on)
@@ -435,8 +476,8 @@ test('records_a_write_and_an_edit_in_a_folder_of_the_config', async ($, on) => {
 
   expect(calls).toEqual([
     FOLDERS,
-    ['kamaji', 'artifact', '--new', '/ai/app/thoughts/a.md'],
-    ['kamaji', 'artifact', '--new', '/ai/app/thoughts/b.md'],
+    [...RECORD, '--new', '/ai/app/thoughts/a.md'],
+    [...RECORD, '--new', '/ai/app/thoughts/b.md'],
   ])
 })
 
@@ -446,7 +487,7 @@ test('records_a_read_handoff_only', async ($, on) => {
   await $.tool.call({ tool: 'Read', file_path: '/ai/app/thoughts/a.md' })
   await $.tool.call({ tool: 'Read', file_path: '/ai/app/handoffs/h.md' })
 
-  expect(calls).toEqual([['kamaji', 'artifact', '/ai/app/handoffs/h.md']])
+  expect(calls).toEqual([[...RECORD, '/ai/app/handoffs/h.md']])
 })
 
 test('ignores_a_write_outside_the_folders_of_the_config', async ($, on) => {
@@ -463,7 +504,7 @@ test('a_failed_call_does_not_block_the_tool', async ($, on) => {
 
   const result = await $.tool.call({ tool: 'Write', file_path: '/ai/app/thoughts/p.md', content: '# P' })
 
-  expect(calls).toEqual([FOLDERS, ['kamaji', 'artifact', '--new', '/ai/app/thoughts/p.md']])
+  expect(calls).toEqual([FOLDERS, [...RECORD, '--new', '/ai/app/thoughts/p.md']])
   expect(result.deny).toBeUndefined()
   expect(result.isError ?? false).toBe(false)
   expect(result.context).toBeUndefined()
@@ -487,7 +528,7 @@ test('records_the_file_of_a_subagent_with_no_text', async ($, on) => {
 
   const result = await $.tool.call({ ...THOUGHT, agentId: 'a1' })
 
-  expect(calls).toEqual([FOLDERS, ['kamaji', 'artifact', '--new', '/ai/app/thoughts/a.md']])
+  expect(calls).toEqual([FOLDERS, [...RECORD, '--new', '/ai/app/thoughts/a.md']])
   expect(result.context).toBeUndefined()
 })
 

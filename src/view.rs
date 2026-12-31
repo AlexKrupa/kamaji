@@ -23,9 +23,12 @@ pub struct View {
     /// The path is the main worktree of the repo.
     #[serde(default)]
     pub main: bool,
+    /// The path is a folder outside git. The view is only for its session.
+    #[serde(default)]
+    pub outside_git: bool,
     #[serde(default)]
     pub forge: ForgeKind,
-    /// `None` with no watch.
+    /// `None` with no watch. Outside git, the session of the work.
     #[serde(default)]
     pub session: Option<String>,
     /// The ticket that all branches of the view share.
@@ -293,6 +296,7 @@ pub fn compose(
         path: worktree.path.clone(),
         hub: false,
         main: worktree.path == worktree.repo,
+        outside_git: false,
         forge: worktree.forge,
         session: None,
         ticket,
@@ -476,6 +480,7 @@ pub fn compose_hub(key: &str, path: &Path, forge: ForgeKind, rows: &[Row], own: 
         path: path.to_path_buf(),
         hub: true,
         main: true,
+        outside_git: false,
         forge,
         session: None,
         ticket: None,

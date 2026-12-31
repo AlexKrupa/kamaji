@@ -889,6 +889,7 @@ mod tests {
             path: std::path::PathBuf::from("/r"),
             hub: false,
             main: false,
+            outside_git: false,
             forge: crate::forge::kind::ForgeKind::Gitlab,
             session: Some(session.to_string()),
             ticket: None,
