@@ -18,13 +18,16 @@ check() {
 # error text of a failed `agent start`. The first MOCK_START_BUSY calls of `agent start` fail with
 # agent_pane_busy. MOCK_WT_LIST is the output of `worktree list`. `agent get`
 # gives the harness MOCK_HARNESS (default fake) and the session id MOCK_SESSION (default sid-1). An
-# empty value gives null. MOCK_OPEN_WARNING is a stderr line of a `worktree open` that succeeds.
+# empty value gives null. MOCK_CREATE_FAIL and MOCK_PROMPT_FAIL are the error texts of a failed
+# `worktree create` and `agent prompt`. MOCK_AGENT_STATUS is the status of an agent in the pane
+# wT:p1 (default: no agent). MOCK_OPEN_WARNING is a stderr line of a `worktree open` that succeeds.
 mkdir -p "$tmp/bin" "$tmp/wt-path"
 cat >"$tmp/bin/herdr" <<'EOF'
 #!/bin/sh
 printf 'herdr %s\n' "$*" >>"$MOCK_LOG"
 case "$1 $2" in
   "worktree create")
+    if [ -n "${MOCK_CREATE_FAIL:-}" ]; then echo "$MOCK_CREATE_FAIL" >&2; exit 1; fi
     echo '{"result":{"worktree":{"path":"'"$TMPDIR"'/wt-path"},' \
       '"workspace":{"workspace_id":"wT","label":"wt-label"},' \
       '"root_pane":{"pane_id":"wT:p1"}}}' ;;
@@ -43,7 +46,13 @@ case "$1 $2" in
     fi
     if [ -n "${MOCK_START_FAIL:-}" ]; then echo "$MOCK_START_FAIL" >&2; exit 1; fi
     echo '{}' ;;
+  "pane list") echo '{"result":{"panes":[{"pane_id":"wT:p1"}]}}' ;;
+  "agent list")
+    if [ -n "${MOCK_AGENT_STATUS:-}" ]; then
+      echo '{"result":{"agents":[{"pane_id":"wT:p1","agent_status":"'"$MOCK_AGENT_STATUS"'"}]}}'
+    else echo '{"result":{"agents":[]}}'; fi ;;
   "agent prompt")
+    if [ -n "${MOCK_PROMPT_FAIL:-}" ]; then echo "$MOCK_PROMPT_FAIL" >&2; exit 1; fi
     printf '%s' "$4" >"$MOCK_PROMPT"; echo '{}' ;;
   "pane current")
     if [ -n "${MOCK_NO_PANE:-}" ]; then echo "no pane" >&2; exit 1; fi
@@ -462,6 +471,92 @@ check "not ready: exit 4" 4 "$code"
 check "not ready: message has the pane id" \
   "work-start: agent not ready in pane wT:p1 (branch ABC-0/typo stays)" "$err"
 check "not ready: no prompt" "" "$(grep '^herdr agent prompt' "$MOCK_LOG")"
+
+# A start after a failed start continues it.
+# open_list <branch>: the `worktree list` output for the open worktree of the branch. Adds it to git.
+open_list() {
+  [ -d "$d/wt" ] || git -C "$work" worktree add -q "$d/wt" "$1"
+  printf '{"result":{"worktrees":[{"branch":"%s","path":"%s","open_workspace_id":"wT"}]}}' \
+    "$1" "$d/wt"
+}
+calls() { grep -c "^$1" "$MOCK_LOG"; }
+mark_of() { git -C "$work" config --get "branch.$1.kamaji-unfinished-start"; }
+
+# check_retry <case> <worktree create calls> <agent start calls>: the calls of both starts.
+check_retry() {
+  check "retry after $1: exit 0" "0 " "$code $err"
+  check "retry after $1: worktree create, agent start, work, and prompt calls" "$2 $3 1 1" \
+    "$(calls 'herdr worktree create') $(calls 'herdr agent start') $(calls 'kamaji work') \
+$(grep -c '^herdr agent prompt wT:p1 second' "$MOCK_LOG")"
+  check "retry after $1: no mark" "" "$(mark_of ABC-0/typo)"
+}
+
+fresh_repo
+MOCK_SPICE_FAIL=1 run first ABC-0 'typo'
+run second ABC-0 'typo'
+check_retry "track" 1 1
+
+fresh_repo
+MOCK_CREATE_FAIL=broken run first ABC-0 'typo'
+run second ABC-0 'typo'
+check_retry "worktree-create" 2 1
+
+fresh_repo
+MOCK_START_FAIL=broken run first ABC-0 'typo'
+MOCK_WT_LIST=$(open_list ABC-0/typo) run second ABC-0 'typo'
+check_retry "agent-start" 1 2
+run third ABC-0 'typo'
+check "start after a finished start: the branch exists" "1 work-start: branch exists: ABC-0/typo" \
+  "$code $err"
+
+fresh_repo
+MOCK_START_FAIL='{"error":{"code":"agent_not_ready"}}' run first ABC-0 'typo'
+MOCK_WT_LIST=$(open_list ABC-0/typo) MOCK_AGENT_STATUS=blocked MOCK_PROMPT_FAIL=blocked \
+  run first ABC-0 'typo'
+check "retry with a blocked agent: exit 1" 1 "$code"
+check "retry with a blocked agent: the mark stays" registered "$(mark_of ABC-0/typo)"
+MOCK_WT_LIST=$(open_list ABC-0/typo) MOCK_AGENT_STATUS=idle run second ABC-0 'typo'
+check_retry "not ready" 1 1
+
+fresh_repo
+MOCK_PROMPT_FAIL=broken run first ABC-0 'typo'
+MOCK_WT_LIST=$(open_list ABC-0/typo) MOCK_AGENT_STATUS=working run second ABC-0 'typo'
+check "retry with a working agent: exit 5" \
+  "5 work-start: ABC-0/typo is open in workspace wT already" "$code $err"
+check "retry with a working agent: no prompt" 0 "$(calls 'herdr agent prompt wT:p1 second')"
+MOCK_WT_LIST=$(open_list ABC-0/typo) MOCK_AGENT_STATUS=idle run second ABC-0 'typo'
+check_retry "agent-submit" 1 1
+
+fresh_repo
+MOCK_START_FAIL=broken run first ABC-0 'typo'
+run second ABC-0 'typo'
+check "retry after the worktree is removed: a new work" "0 2" "$code $(calls 'kamaji work')"
+
+fresh_repo
+git -C "$work" worktree add -q "$d/linked" -b ABC-1/old
+cwd="$d/linked" summary=s MOCK_START_FAIL=broken run first ABC-0 'typo' --split
+cwd="$d/linked" summary=s MOCK_WT_LIST=$(open_list ABC-0/typo) run second ABC-0 'typo' --split
+check_retry "agent-start, split" 1 2
+
+fresh_repo
+chmod a-w "$work/.git/config"
+run p ABC-0 'typo'
+check "read-only git config: the start goes on" "0 " "$code $err"
+check "read-only git config: no mark" "" "$(mark_of ABC-0/typo)"
+
+fresh_repo
+git -C "$work" branch ABC-0/typo
+run p ABC-0 'typo'
+check "branch of somebody else: the branch exists" "1 work-start: branch exists: ABC-0/typo" \
+  "$code $err"
+
+fresh_repo
+git -C "$work" branch ABC-0/typo
+MOCK_START_FAIL=broken run first --branch ABC-0/typo --no-track --harness fake
+MOCK_WT_LIST=$(open_list ABC-0/typo) run second --branch ABC-0/typo --no-track --harness fake
+check_retry "agent-start, existing" 1 2
+MOCK_WT_LIST=$(open_list ABC-0/typo) run third --branch ABC-0/typo --no-track --harness fake
+check "existing, start after a finished start: exit 5" 5 "$code"
 
 fresh_repo
 MOCK_START_BUSY=2 run p ABC-0 'typo'

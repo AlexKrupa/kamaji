@@ -86,6 +86,11 @@ ask" command in the repo, as described in "Answer the ask":
   the agent, answer with `--action start`. If they start the work some other way, or do not want it,
   answer with `--action skip`.
 
+`start` continues the failed start: it uses the branch, the worktree, and the workspace that exist.
+Do not delete them. If `failed` contains `agent not ready`, the agent is open in that pane and waits
+for input. Tell the user to unblock it first. `start` then sends it the prompt. If the user sent the
+prompt by hand, answer with `--action skip`.
+
 If `start` exits `0`, use the printed cell and put the row in `agent`. If it exits `1`, use the
 stderr text as the cell. The ask stays open.
 

@@ -1722,6 +1722,14 @@ design spec that the user approved.
   does not count as open if its work ended. With an `ask`, W28.24 applies.
 - W28.31 (spec) If a route is due while an ask of it is open, the new time uses the row of that ask.
   A start or a skip then ends the ask.
+- W28.32 (spec) A start after a failed start of the same branch continues it, also with `/work` in a
+  new worktree. `work-start.sh` marks the branch with the git config key
+  `branch.NAME.kamaji-unfinished-start` until the prompt is submitted. On a marked branch, it uses
+  the branch, the worktree, and the workspace that exist, and starts no second work. If the first
+  pane of the workspace has an agent, it only submits the prompt. If that agent works, it exits 5. A
+  branch with no mark stops a start on a new branch (`branch exists`), and its open workspace stops a
+  start on an existing branch (exit 5). A `nono` sandbox cannot write the git config, so a start
+  there has no mark.
 
 ## W29 Assignment
 

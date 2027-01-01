@@ -52,10 +52,10 @@
 # Mode "existing" (--branch, from any worktree): fast-forwards the local branch NAME to origin, or
 # creates it from origin. Then the same as "new" mode. --no-track skips the git-spice tracking, for
 # the branch of another person. A worktree of NAME is used again. A workspace that is open already
-# stops the script. --reset-local first moves a local NAME to the origin tip, also in a worktree
-# with no local changes. The local commits go. With no --reset-local, a local NAME that diverged
-# from origin moves to the origin tip only if it is the head of a merged PR of NAME and its
-# worktree has no local changes: a bot can reuse the branch name of a merged PR.
+# stops the script, except after an unfinished start. --reset-local first moves a local NAME to the
+# origin tip, also in a worktree with no local changes. The local commits go. With no --reset-local,
+# a local NAME that diverged from origin moves to the origin tip only if it is the head of a merged
+# PR of NAME and its worktree has no local changes: a bot can reuse the branch name of a merged PR.
 # In each mode, `kamaji work` starts a new work in the worktree of the branch, before `kamaji role`.
 # It gets the ticket id with `--ticket`, except the placeholder ID. --ticket-title TITLE gives it
 # the title of the ticket, with `--title`. The session name is its title, with `--name`. With
@@ -66,12 +66,17 @@
 # bot, the first prompt gets a line after its first text: read references/workflow.md and classify
 # the work before the entry phase. Theirs work has no kind. If `kamaji config get kinds` prints
 # nothing, there is no such line.
+# New and existing mode mark the branch in the git config until the prompt is submitted. A start on a
+# marked branch continues the failed one: it uses the branch, the worktree, and the workspace that
+# exist. If the pane has an agent, it only submits the prompt. A nono sandbox cannot write the git
+# config, so a start there has no mark.
 # In a nono sandbox, new and existing mode start the agent with the start-* command of the
 # integration, and the only agent flag is --effort.
 # Prints JSON: mode, branch, base, tracked, worktree, pane_id, and in new and existing mode
 # workspace_id, agent.
-# Exit codes: 0 ok, 1 error, 4 agent not ready, 5 the branch is open in a workspace already. The
-# stderr text of an error after the branch exists ends with "(branch <branch> stays)".
+# Exit codes: 0 ok, 1 error, 4 agent not ready, 5 the branch is open in a workspace already, and its
+# start finished or its agent works. The stderr text of an error after the branch exists ends with
+# "(branch <branch> stays)".
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -86,6 +91,17 @@ spice_ref=refs/spice/data
 
 die() { echo "work-start: $1" >&2; exit 1; }
 fail() { echo "work-start: $1 (branch $branch stays)" >&2; exit 1; }
+
+# The mark of an unfinished start: "created", or "registered" after `register_work`. Empty: no mark.
+# Git deletes this config key with the branch.
+start_mark() { git config --local --get "branch.$branch.kamaji-unfinished-start" || true; }
+# A failed write must not stop the start: a nono sandbox cannot write the git config.
+mark_start() {
+  git config --local "branch.$branch.kamaji-unfinished-start" "$1" 2>/dev/null || true
+}
+unmark_start() {
+  git config --local --unset "branch.$branch.kamaji-unfinished-start" 2>/dev/null || true
+}
 
 # "new" in the main worktree, "stack" in a linked worktree, "here" outside a git repo.
 mode_of() {
@@ -280,7 +296,11 @@ fi
 if [[ $mode != existing ]]; then
   role=${role:-mine}
   add_role_lines
-  if git show-ref --verify --quiet "refs/heads/$branch"; then die "branch exists: $branch"; fi
+fi
+mark=""
+if git show-ref --verify --quiet "refs/heads/$branch"; then
+  [[ $mode == stack ]] || mark=$(start_mark)
+  [[ $mode == existing || -n $mark ]] || die "branch exists: $branch"
 fi
 
 if [[ $mode == stack ]]; then
@@ -340,6 +360,38 @@ trunk."
   exit 0
 fi
 [[ -z $onto$pr ]] || die "--onto and --pr apply only in a linked worktree"
+
+# Opens the worktree of the branch. A workspace that is open already stops the script, except after
+# an unfinished start. Sets worktree, workspace, pane, and has_agent.
+has_agent=""
+open_worktree() {
+  local opened agents status
+  # The removal of the worktree ended its work, so the new worktree needs a new one.
+  [[ -z $mark || -n $(worktree_of "$branch") ]] || mark=created
+  # Stdout only: a stderr warning of a success is not JSON. A failure shows its own stderr.
+  opened=$("$here/worktree.sh" "$branch" --repo "$main") || fail "worktree.sh failed"
+  worktree=$(jq -r '.path' <<<"$opened")
+  workspace=$(jq -r '.workspace_id' <<<"$opened")
+  pane=$(jq -r '.root_pane_id' <<<"$opened")
+  [[ -z $pane ]] || return 0
+  if [[ -n $mark ]]; then
+    pane=$("$bin/mux.sh" workspace-first-pane "$workspace") || fail "workspace-first-pane failed"
+    agents=$("$bin/mux.sh" agent-list) || fail "agent-list failed"
+    status=$(awk -F '\t' -v pane="$pane" '$1 == pane { print $2; exit }' <<<"$agents")
+    [[ -z $status ]] || has_agent=1
+    [[ $status == working ]] || return 0
+  fi
+  echo "work-start: $branch is open in workspace $workspace already" >&2
+  exit 5
+}
+
+# A second `kamaji work` for one start makes a second work.
+register_start() {
+  [[ $mark != registered ]] || return 0
+  register_work "$worktree"
+  mark_start registered
+}
+
 origin_head() { git symbolic-ref --quiet --short refs/remotes/origin/HEAD; }
 ref=$(origin_head || { git remote set-head origin --auto >/dev/null 2>&1 && origin_head; }) \
   || die "cannot find trunk: origin/HEAD is not set"
@@ -401,18 +453,10 @@ if [[ $mode == existing ]]; then
     tracked=true
   fi
 
-  # Stdout only: a stderr warning of a success is not JSON. A failure shows its own stderr.
-  opened=$("$here/worktree.sh" "$branch" --repo "$main") || die "worktree.sh failed"
-  worktree=$(jq -r '.path' <<<"$opened")
-  workspace=$(jq -r '.workspace_id' <<<"$opened")
-  pane=$(jq -r '.root_pane_id' <<<"$opened")
-  if [[ -z $pane ]]; then
-    echo "work-start: $branch is open in workspace $workspace already" >&2
-    exit 5
-  fi
+  open_worktree
   role=${role:-$("$watch_client" pr role "$branch" 2>/dev/null || echo mine)}
   add_role_lines
-  register_work "$worktree"
+  register_start
 else
   git -C "$main" fetch --quiet origin || die "git fetch origin failed"
 
@@ -428,9 +472,12 @@ else
       || die "base not found: $base"
   fi
 
-  # No checkout: the main worktree stays on trunk.
-  git -C "$main" branch --no-track "$branch" "$base" >/dev/null \
-    || die "git branch failed: $branch"
+  if [[ -z $mark ]]; then
+    # No checkout: the main worktree stays on trunk.
+    git -C "$main" branch --no-track "$branch" "$base" >/dev/null \
+      || die "git branch failed: $branch"
+    mark_start created
+  fi
 
   # git-spice needs a local base branch, so a remote base gets no tracking.
   tracked=false
@@ -439,9 +486,13 @@ else
     tracked=true
   fi
 
-  made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
-  IFS=$'\t' read -r worktree workspace pane <<<"$made"
-  register_work "$worktree"
+  if [[ -n $mark ]]; then
+    open_worktree
+  else
+    made=$("$bin/mux.sh" worktree-create "$main" "$branch") || fail "worktree-create failed"
+    IFS=$'\t' read -r worktree workspace pane <<<"$made"
+  fi
+  register_start
 fi
 
 if [[ -n $handoff_needed ]]; then
@@ -471,8 +522,9 @@ else
   start=("$bin/mux.sh" agent-start "$pane" "$name" "$harness" -- "${start_args[@]}")
 fi
 # The shell of a new pane needs some time to show its prompt: exit 5 until then.
-started=""
+started=$has_agent
 for _ in {1..30}; do
+  [[ -z $started ]] || break
   code=0
   out=$("${start[@]}" 2>&1) || code=$?
   if ((code == 0)); then started=1; break; fi
@@ -488,6 +540,7 @@ if [[ -z $started ]]; then
 fi
 
 "$bin/mux.sh" agent-submit "$pane" "$prompt" || fail "agent-submit failed"
+unmark_start
 
 jq -n --arg mode "$mode" --arg branch "$branch" --arg base "$base" --argjson tracked "$tracked" \
   --arg worktree "$worktree" --arg workspace "$workspace" --arg pane "$pane" --arg agent "$name" \

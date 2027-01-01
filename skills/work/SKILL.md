@@ -359,16 +359,18 @@ Pick the flag for each work. Do not ask the user:
    - Exit `1` or `5`: the stderr text, verbatim. Exit `5` means that, in existing mode, the branch
      is already open in a workspace. Report the error to the user, but do not try to fix it. Leave
      the repo and the worktree as they are. The user fixes the cause, then runs `/work` again.
-   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or stack mode:
-     also tell the user that the branch in the message still exists, so running `/work` again needs
-     a new branch name. If the message mentions `agent-start` or `agent-submit`, the workspace still
-     exists too. The user can continue there or remove both.
-   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, existing mode: also tell the
-     user that the workspace still exists. They can continue there, or close it and run `/work`
-     again.
+   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, stack mode: also tell the
+     user that the branch in the message still exists, so running `/work` again needs a new branch
+     name.
+   - Exit `1` and the stderr text ends with `(branch <branch> stays)`, new, split, or existing mode:
+     also tell the user that `/work` with the same ticket and slug text, or the same branch,
+     continues this start in the same branch and workspace. In a `nono` sandbox, `/work`
+     cannot continue a start. There, tell the user to use a new branch name, or in existing mode to
+     close the workspace, before they run `/work` again.
    - Exit `4`: the stderr text contains the pane id. Run
      `<kamaji>/bin/mux.sh pane-read <pane-id> 40` and report what blocks the agent. The prompt was
-     not sent. Tell the user to send the message in that pane once the agent is no longer blocked.
+     not sent. Tell the user to unblock the agent, then send the message in that pane, or run
+     `/work` again with the same ticket and slug text, or the same branch, to send it.
 
 If the new prompt does not appear in stack mode, kamaji sends a notification with the error and the
 path of the prompt file. The error is also in `kamaji.log` in the state folder, by default
