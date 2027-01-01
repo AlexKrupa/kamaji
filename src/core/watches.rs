@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::items::RowEvent;
 use crate::core::role::Role;
 use crate::forge::event::{Event, EventKind};
+use crate::platform::{process_alive, process_started_at_micros};
 
 /// `Manual`: the daemon starts no agent and retries no job for the hub.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -61,6 +62,9 @@ pub struct SessionKey {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub harness_pid: Option<u32>,
+    /// A different process can get the PID later, for example after a computer restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_started_at_micros: Option<u64>,
     pub harness_gone_at: Option<i64>,
     #[serde(default)]
     pub replaced: Vec<SessionKey>,
@@ -84,6 +88,20 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn set_harness(&mut self, pid: u32) {
+        self.harness_pid = Some(pid);
+        self.harness_started_at_micros = process_started_at_micros(pid);
+        self.harness_gone_at = None;
+    }
+
+    pub fn harness_runs(&self) -> bool {
+        self.harness_pid
+            .is_some_and(|pid| match self.harness_started_at_micros {
+                Some(started_at) => process_started_at_micros(pid) == Some(started_at),
+                None => process_alive(pid),
+            })
+    }
+
     /// Returns true if the session had a different worktree.
     pub fn link(&mut self, worktree: Option<PathBuf>, now: i64) -> bool {
         if self.worktree == worktree {

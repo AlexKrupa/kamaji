@@ -631,8 +631,7 @@ async fn wait(
         let has_folder_work = memory.store.folder_work(&session).is_some();
         if state.is_some() || link.clone().flatten().is_some() || has_folder_work {
             let mut state = state.unwrap_or_default();
-            state.harness_pid = Some(harness_pid);
-            state.harness_gone_at = None;
+            state.set_harness(harness_pid);
             state.delivered.retain(|key| memory.store.has_unreported(key));
             let relinked = link.is_some_and(|link| state.link(link, now_seconds()));
             memory.store.write_session(&session, &state);

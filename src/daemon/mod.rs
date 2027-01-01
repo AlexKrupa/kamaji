@@ -271,10 +271,8 @@ impl Memory {
             && self.store.session(session).is_none()
             && let Some(harness) = self.harnesses.get(session)
         {
-            let state = Session {
-                harness_pid: Some(harness.pid),
-                ..Session::default()
-            };
+            let mut state = Session::default();
+            state.set_harness(harness.pid);
             self.store.write_session(session, &state);
         }
     }
@@ -498,9 +496,10 @@ impl Daemon {
             .any(|watch| match watch.session == session {
                 true => watch.role != Role::Hub || watch.hub_mode == start.hub_mode,
                 // A session that a `/resume` made away keeps its watches while its harness runs.
-                false => memory.store.session(&watch.session).is_some_and(|other| {
-                    other.harness_gone_at.is_none() || other.harness_pid.is_some_and(process_alive)
-                }),
+                false => memory
+                    .store
+                    .session(&watch.session)
+                    .is_some_and(|other| other.harness_gone_at.is_none() || other.harness_runs()),
             });
         if taken {
             return false;

@@ -397,6 +397,23 @@ fn a_kept_watch_gets_events_after_a_format_change() {
     format_change().assert("a kept watch gets events after a format change with no new watch command");
 }
 
+#[test]
+fn a_format_change_keeps_the_start_time_of_the_harness_process() {
+    let w = Kamaji::new();
+    old_state(&w, Some("5"));
+    let id = w.session_id();
+    let ended = json!({"version": 5, "harness_pid": w.session_pid(), "harness_started_at_micros": 1,
+        "harness_gone_at": null});
+    std::fs::write(w.kamaji.join(format!("sessions/{id}.json")), ended.to_string()).unwrap();
+
+    let follow = w.follower(&w.env.dir);
+    let away = wait_for(5, || w.state()["sessions"][&id]["harness_gone_at"].is_i64());
+    end(follow);
+
+    assert_eq!(w.log_count("state reset: format 5 to 6"), 1, "{}", w.log());
+    assert!(away, "{}", w.state());
+}
+
 /// The state file of a worktree of an older format, with a value in `status` that no format has.
 fn old_worktree(w: &Kamaji, path: &Path, facts: serde_json::Value) {
     let mut state = json!({

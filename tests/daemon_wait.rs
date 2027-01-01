@@ -466,6 +466,24 @@ fn an_inherit_wait_takes_no_watch_of_an_away_session_with_the_same_harness_pid()
 }
 
 #[test]
+fn an_inherit_wait_takes_no_watch_of_an_ended_process_that_had_the_same_harness_pid() {
+    let w = Kamaji::new();
+    let old = w.session_id();
+    // The next tick makes the old session away, and an away session keeps its watches anyway.
+    let mut watch = w.watch_command(&[]);
+    watch.env("KAMAJI_TICK", "600");
+    assert_eq!(w.run(watch).code, 0);
+    let ended = json!({"version": 6, "harness_pid": w.session_pid(), "harness_started_at_micros": 1,
+        "harness_gone_at": null});
+    w.write_state(&format!("sessions/{old}.json"), &ended.to_string());
+
+    let run = w.run(inherit_wait(&w, "cleared"));
+
+    assert_eq!((run.code, run.out.as_str(), run.err.as_str()), (0, "", ""));
+    assert_eq!(w.watch_of("app")["session"], json!(old));
+}
+
+#[test]
 fn a_second_session_takes_the_key_and_the_first_gets_one_replaced_event() {
     let w = Kamaji::new();
     assert_eq!(w.watch(&[]).code, 0);

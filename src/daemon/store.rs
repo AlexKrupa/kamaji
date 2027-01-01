@@ -34,7 +34,7 @@ use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug, review_k
 use crate::local::{file_time, repo_of};
 use crate::paths::{StateDirs, session_id};
 use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, write_atomic, write_json};
-use crate::platform::{first_line, local_date_time, local_time, now_seconds, process_alive, utc_timestamp};
+use crate::platform::{first_line, local_date_time, local_time, now_seconds, utc_timestamp};
 use crate::protocol::{DebugState, RouteStatus, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
 use crate::router::{RouteStart, Routing};
@@ -244,7 +244,7 @@ impl Store {
         // watch means that the watch ended or that the user stopped it. A session that still waits
         // for the upgrade error of an earlier reset keeps it, because that reset deleted the
         // watches.
-        // The harness PID lets an inherit after `/clear` take the upgrade error.
+        // The harness process lets an inherit after `/clear` take the upgrade error.
         let raw = |path: PathBuf| {
             let text = std::fs::read_to_string(path).ok()?;
             serde_json::from_str::<serde_json::Value>(&text).ok()
@@ -258,9 +258,10 @@ impl Store {
             let Ok(id) = session_id(Some(id.to_string())) else {
                 return;
             };
-            let harness_pid = raw(self.dirs.session(&id)).and_then(|session| session["harness_pid"].as_u64());
+            let old = raw(self.dirs.session(&id)).unwrap_or_default();
             let session = sessions.entry(id).or_default();
-            session.harness_pid = harness_pid.and_then(|pid| u32::try_from(pid).ok());
+            session.harness_pid = old["harness_pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+            session.harness_started_at_micros = old["harness_started_at_micros"].as_u64();
             session.upgraded |= upgraded;
         };
         let mut watches: Vec<Watch> = Vec::new();
@@ -287,7 +288,7 @@ impl Store {
                 Some((id, WorktreeState::from_facts(raw(path)?["state"].take())?))
             })
             .collect();
-        // The harness PID keeps the works of live sessions live.
+        // The harness process keeps the works of live sessions live.
         for (id, _) in &folder_works {
             keep_session(id, false);
         }
@@ -407,7 +408,7 @@ impl Store {
         for (id, mut session) in self.sessions() {
             let gone_at = match session.harness_gone_at {
                 Some(gone_at) => gone_at,
-                None if session.harness_pid.is_some_and(process_alive) => continue,
+                None if session.harness_runs() => continue,
                 None => {
                     session.harness_gone_at = Some(now);
                     self.write_session(&id, &session);
@@ -433,10 +434,9 @@ impl Store {
         if self.session(id).is_some() {
             return None;
         }
-        let (old, state) = self
-            .sessions()
-            .into_iter()
-            .find(|(_, state)| state.harness_pid == Some(harness_pid) && state.harness_gone_at.is_none())?;
+        let (old, state) = self.sessions().into_iter().find(|(_, state)| {
+            state.harness_pid == Some(harness_pid) && state.harness_gone_at.is_none() && state.harness_runs()
+        })?;
         for watch in self.session_watches(&old) {
             self.write_watch(&Watch {
                 session: id.to_string(),

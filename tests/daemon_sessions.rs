@@ -530,3 +530,38 @@ fn watches_prints_nothing_and_starts_no_daemon_for_a_session_with_no_watch() {
     assert_eq!((run.code, run.out.as_str(), run.err.as_str()), (0, "", ""));
     assert_eq!(w.daemon_pid(), None);
 }
+
+#[test]
+fn a_session_goes_away_when_a_different_process_has_its_harness_pid_after_a_restart() {
+    let w = Kamaji::new();
+    let id = w.session_id();
+    let author = w.author_key();
+    let repo = w.env.repo.canonicalize().unwrap();
+    w.fake(&author, "state", r#"{"version": 6, "present": []}"#);
+    assert_eq!(w.watch(&["--pr", "5"]).code, 0);
+    let first = session();
+    let waiter = w.start(w.as_session(w.wait_command(), &id, first.id()));
+    wait_for(10, || w.waiting(&id));
+    let phase = || w.worktree_state(&repo)["works"][0]["phase"].clone();
+    let watching = wait_for(10, || phase() == "watching");
+
+    w.kill_daemon();
+    end(first);
+    drop(waiter);
+    // macOS gives no way to choose a PID: the file gets the PID of a process that started later.
+    let other = session();
+    let file = w.kamaji.join(format!("sessions/{id}.json"));
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    state["harness_pid"] = json!(other.id());
+    std::fs::write(&file, state.to_string()).unwrap();
+    let mut follower = w.follower(&w.env.repo);
+    let away = wait_for(5, || !harness_gone_at(&w, &id).is_null());
+    let left = wait_for(5, || phase() != "watching");
+
+    let _ = follower.kill();
+    let _ = follower.wait();
+    end(other);
+    assert!(watching);
+    assert!(away, "{}", w.state());
+    assert!(left, "{}", w.worktree_state(&repo));
+}

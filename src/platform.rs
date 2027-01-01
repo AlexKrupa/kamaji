@@ -18,6 +18,18 @@ pub fn process_alive(pid: u32) -> bool {
     }
 }
 
+/// In microseconds since 1970. None for a process that ended, or a process of a different user.
+pub fn process_started_at_micros(pid: u32) -> Option<u64> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: `proc_bsdinfo` has only integers, and zero is valid for each of them.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size_bytes = size_of_val(&info) as libc::c_int;
+    // SAFETY: proc_pidinfo writes at most `size_bytes` to `info`.
+    let written_bytes =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size_bytes) };
+    (written_bytes == size_bytes).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+}
+
 /// A maintenance wake during system sleep has no Graphics capability.
 pub async fn full_wake() -> bool {
     let output = tokio::process::Command::new("pmset")
@@ -286,5 +298,21 @@ mod tests {
         assert!(!process_alive(ended));
         assert!(!process_alive(0));
         assert!(!process_alive(u32::MAX));
+    }
+
+    #[test]
+    fn process_started_at_micros_differs_between_processes_and_is_none_for_an_ended_process() {
+        let mut child = Command::new("sleep").arg("600").spawn().unwrap();
+        let own = process_started_at_micros(std::process::id());
+        let started_at = process_started_at_micros(child.id());
+        let repeated = process_started_at_micros(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert!(own.is_some());
+        assert!(started_at > own);
+        assert_eq!(repeated, started_at);
+        assert_eq!(process_started_at_micros(child.id()), None);
+        assert_eq!(process_started_at_micros(u32::MAX), None);
     }
 }

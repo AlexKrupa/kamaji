@@ -382,7 +382,8 @@ design spec that the user approved.
   the hub, but the notification and the sidebar still show it.
 - W7.10 A session that has no connected waiter between turns keeps its watches.
 - W7.11 (spec) A session is live while its harness process is alive, and away when the harness
-  process is gone, with its watches and inbox kept.
+  process is gone, with its watches and inbox kept. A different process that gets the PID later, for
+  example after a computer restart, does not keep the session live.
 - W7.12 (spec) An away session is back when a waiter with the same session ID comes, also with a new
   harness PID.
 - W7.13 (spec) A session that stays away for the grace period ends, its watches end, and the daemon

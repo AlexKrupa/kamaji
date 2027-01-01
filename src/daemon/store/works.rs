@@ -11,7 +11,7 @@ use crate::core::works::{EndState, RepoWork, RepoWorks, WorkEnd, WorkId, WorkLin
 use crate::core::worktrees::{Work, WorktreeState};
 use crate::local::file_time;
 use crate::persist::save;
-use crate::platform::{now_seconds, process_alive};
+use crate::platform::now_seconds;
 use crate::view::phase_text;
 
 pub const NO_WORK: &str = "this folder has no work";
@@ -300,7 +300,7 @@ impl Store {
         self.sessions()
             .into_iter()
             .filter(|(_, session)| session.worktree.as_deref() == Some(worktree))
-            .filter(|(_, session)| session.harness_gone_at.is_none() && session.harness_pid.is_some_and(process_alive))
+            .filter(|(_, session)| session.harness_gone_at.is_none() && session.harness_runs())
             .max_by_key(|(id, session)| (has_watch(id), session.linked_at))
             .map(|(id, _)| id)
     }
