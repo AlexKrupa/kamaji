@@ -226,7 +226,7 @@ Keys of `[phases.<name>]`, all optional:
 | `skill`             | The skill of the phase                                                                                                                    |
 | `approval`          | `true`: the agent stops after the phase and waits for you                                                                                 |
 | `starts_on`         | `"commit"`: your first commit starts the phase. One phase at most in each list.                                                           |
-| `folder`            | The folder below `artifacts.root`. The newest file gives the current phase.                                                               |
+| `folder`            | The folder below `artifacts.root`. The newest `.md` file gives the current phase.                                                         |
 | `scope`             | `"work"` (default) or `"branch"`: what a file belongs to                                                                                  |
 | `newest_only`       | `true`: only the newest file shows                                                                                                        |
 | `keep_after_end`    | `true`: the files still show after the work ends                                                                                          |
@@ -235,6 +235,9 @@ Keys of `[phases.<name>]`, all optional:
 
 `[artifacts.<name>]` is a folder that belongs to no phase. It has `folder` (required), `scope`,
 `newest_only`, and `keep_after_end`.
+
+In all these folders, only `.md` files count, also in subfolders. kamaji ignores other files, for
+example the pictures of a report.
 
 ## Errors
 

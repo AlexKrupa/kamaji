@@ -71,13 +71,14 @@ impl ArtifactFolders {
     /// `root` is an absolute path with `{repo}` for the repo.
     pub fn new(root: &str, folders: Vec<ArtifactFolder>) -> ArtifactFolders {
         let parts: Vec<String> = root.trim_end_matches('/').split("{repo}").map(regex::escape).collect();
-        let path = format!("^{}/([^/]+)/.", parts.join("[^/]+"));
+        let path = format!("^{}/([^/]+)/.+\\.md$", parts.join("[^/]+"));
         ArtifactFolders {
             path: Regex::new(&path).expect("the parts are escaped"),
             folders: folders.into_iter().map(Arc::new).collect(),
         }
     }
 
+    /// The other files in a folder only support a Markdown file, so they are not artifacts.
     pub fn find(&self, path: &str) -> Option<&Arc<ArtifactFolder>> {
         let captures = self.path.captures(path)?;
         self.folders.iter().find(|folder| folder.folder == captures[1])
@@ -174,32 +175,39 @@ mod tests {
     #[test]
     fn newest_only_keeps_the_newest_file_of_the_work() {
         let entries = [
-            entry("plans/1", 1, None),
-            entry("plans/2", 1, None),
-            entry("reviews/1", 1, None),
-            entry("reviews/2", 2, None),
-            entry("handoffs/1", 1, None),
-            entry("handoffs/2", 1, None),
+            entry("plans/1.md", 1, None),
+            entry("plans/2.md", 1, None),
+            entry("reviews/1.md", 1, None),
+            entry("reviews/2.md", 2, None),
+            entry("handoffs/1.md", 1, None),
+            entry("handoffs/2.md", 1, None),
         ];
 
         let kept = targets(
             &entries,
             &[
-                ("plans/1", 5),
-                ("plans/2", 3),
-                ("reviews/1", 1),
-                ("reviews/2", 1),
-                ("handoffs/1", 2),
-                ("handoffs/2", 2),
+                ("plans/1.md", 5),
+                ("plans/2.md", 3),
+                ("reviews/1.md", 1),
+                ("reviews/2.md", 1),
+                ("handoffs/1.md", 2),
+                ("handoffs/2.md", 2),
             ],
         );
 
-        assert_eq!(kept, ["plans/1", "reviews/1", "reviews/2", "handoffs/2"]);
+        assert_eq!(kept, ["plans/1.md", "reviews/1.md", "reviews/2.md", "handoffs/2.md"]);
     }
 
     #[test]
     fn other_folders_keep_all_files() {
-        let names = ["specs/1", "specs/2", "reports/1", "reports/2", "tickets/1", "tickets/2"];
+        let names = [
+            "specs/1.md",
+            "specs/2.md",
+            "reports/1.md",
+            "reports/2.md",
+            "tickets/1.md",
+            "tickets/2.md",
+        ];
 
         let kept = targets(&names.map(|name| entry(name, 1, None)), &names.map(|name| (name, 1)));
 
@@ -209,18 +217,18 @@ mod tests {
     #[test]
     fn a_branch_keeps_its_newest_file_of_branch_scope() {
         let entries = [
-            entry("prs/a1", 1, Some("a")),
-            entry("prs/b", 1, Some("b")),
-            entry("prs/a2", 1, Some("a")),
+            entry("prs/a1.md", 1, Some("a")),
+            entry("prs/b.md", 1, Some("b")),
+            entry("prs/a2.md", 1, Some("a")),
         ];
 
         assert_eq!(
-            targets(&entries, &[("prs/a1", 1), ("prs/a2", 2), ("prs/b", 1)]),
-            ["prs/b", "prs/a2"]
+            targets(&entries, &[("prs/a1.md", 1), ("prs/a2.md", 2), ("prs/b.md", 1)]),
+            ["prs/b.md", "prs/a2.md"]
         );
         assert_eq!(
-            targets(&entries, &[("prs/a1", 3), ("prs/a2", 2), ("prs/b", 1)]),
-            ["prs/a1", "prs/b"],
+            targets(&entries, &[("prs/a1.md", 3), ("prs/a2.md", 2), ("prs/b.md", 1)]),
+            ["prs/a1.md", "prs/b.md"],
             "a later change by another writer"
         );
     }
@@ -228,17 +236,35 @@ mod tests {
     #[test]
     fn a_missing_file_and_a_file_in_no_known_folder_do_not_show() {
         let entries = [
-            entry("plans/1", 1, None),
-            entry("plans/2", 1, None),
-            entry("notes/1", 1, None),
+            entry("plans/1.md", 1, None),
+            entry("plans/2.md", 1, None),
+            entry("notes/1.md", 1, None),
         ];
 
-        assert_eq!(targets(&entries, &[("plans/1", 1), ("notes/1", 1)]), ["plans/1"]);
+        assert_eq!(
+            targets(&entries, &[("plans/1.md", 1), ("notes/1.md", 1)]),
+            ["plans/1.md"]
+        );
+    }
+
+    #[test]
+    fn only_markdown_files_show() {
+        let names = [
+            "reports/r.md",
+            "reports/mockups/a.png",
+            "reports/b.html",
+            "reports/md",
+            "prs/ABC-0/p.md",
+        ];
+
+        let kept = targets(&names.map(|name| entry(name, 1, None)), &names.map(|name| (name, 1)));
+
+        assert_eq!(kept, ["reports/r.md", "prs/ABC-0/p.md"]);
     }
 
     #[test]
     fn a_file_of_work_scope_has_no_branch() {
-        let entries = [entry("specs/1", 1, Some("a"))];
+        let entries = [entry("specs/1.md", 1, Some("a"))];
 
         assert_eq!(dated(&entries, &folders("/ai/{repo}"), |_| Some(1))[0].branch, None);
     }

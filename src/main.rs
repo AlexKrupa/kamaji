@@ -52,7 +52,7 @@ enum Commands {
     BranchName(Trailing),
     /// One value of the merged config of the repo of the current folder: get KEY [--repo PATH].
     Config(Trailing),
-    /// Record a file of the active work of the worktree of the current folder, and print the next phases: [--new] PATH [--session ID]. With --new, print them only at the first record of the file. With --folders, the folders of such files below `artifacts.root`.
+    /// Record a Markdown file of the active work of the worktree of the current folder, and print the next phases: [--new] PATH [--session ID]. With --new, print them only at the first record of the file. With --folders, the folders of such files below `artifacts.root`.
     Artifact(Trailing),
     /// The workflow of the repo of the current folder and the current work, for the context of an agent, or nothing for a hub session and with no kinds: [--session ID].
     Context(Trailing),

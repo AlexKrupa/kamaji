@@ -6,7 +6,7 @@ A Claude Code plugin and the skills of kamaji. The plugin has these parts:
 - During a turn, its mod runs `wait.sh` and gives the agent the events between two tool calls.
 - The mod also draws the band above the prompt: the ticket, the phase, the PRs, and the open points.
   Outside git, it shows the work of the session.
-- The mod records the files that the agent writes in an artifact folder, also with a shell command.
+- The mod records the Markdown files that the agent writes in an artifact folder, also with a shell command.
 - The mod puts the workflow of the repo and the current work into the context of the agent, at the
   start, after `/clear`, and after a compaction. After a commit, it tells the agent the phases that
   finish the code.

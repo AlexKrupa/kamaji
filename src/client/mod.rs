@@ -718,7 +718,7 @@ fn phase_skill(config: &Config, phase: &str) -> Result<String, String> {
 }
 
 /// A path prints the text for the phases after the phase of the file, with `--new` only at the
-/// first record of the file. A file outside the artifact folders needs no daemon.
+/// first record of the file. A file that is no artifact needs no daemon.
 pub async fn artifact(mut args: Vec<String>, harness_session: Option<String>) -> Result<i32, String> {
     let session = take_session(&mut args, harness_session)?;
     let mut args = args.into_iter().peekable();

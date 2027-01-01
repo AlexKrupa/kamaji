@@ -1469,8 +1469,9 @@ design spec that the user approved.
 
 ## W27 Artifacts
 
-- W27.1 (spec) An artifact is a file of a work in `<folder>/` of the artifact folder (W8.69), with a
-  target. Its kind is the name of the phase or of the `[artifacts]` entry with the folder. A link is
+- W27.1 (spec) An artifact is a Markdown file (`.md`) of a work in `<folder>/` of the artifact folder
+  (W8.69), at any depth, with a target. Any other file, for example a picture of a report, is not an
+  artifact: it does not show and does not change the phase. Its kind is the name of the phase or of the `[artifacts]` entry with the folder. A link is
   a URL that kamaji derives: PR, CI, and ticket. A client never sends a link, and its scope is a
   branch.
 - W27.2 (spec) kamaji adds the PR link, and the CI link of an open PR while CI runs and after it
@@ -1488,8 +1489,8 @@ design spec that the user approved.
   which the daemon reads again after a change.
 - W27.4 (spec) `kamaji artifact <path>` records an artifact for the active work of the worktree of
   the current folder, with the branch that `git branch --show-current` gives at the time of the
-  call, never a cached branch. A path in no artifact folder of the config records nothing, exit
-  code 0. The same target again adds nothing: the file time gives the change. In a
+  call, never a cached branch. A path in no artifact folder of the config, or of a file that is not
+  Markdown, records nothing, exit code 0. The same target again adds nothing: the file time gives the change. In a
   repo folder with no worktree, for example a bare repo, the command exits 1 with the folder in the
   error. W33 has the files of a work outside git. `kamaji artifact --folders` prints the
   folder names, one for each line.
@@ -1515,7 +1516,7 @@ design spec that the user approved.
   recorded its path (W27.8).
 - W27.7 (spec) The title of a branch with no PR is the first `# ` line of its newest file of branch
   scope.
-- W27.8 (spec) The mod records each successful `Write` and `Edit` of a file in a folder of the
+- W27.8 (spec) The mod records each successful `Write` and `Edit` of a Markdown file in a folder of the
   config (W27.5) below the artifact folder (W8.69), and the files of a `Bash` call (W27.15), with the
   session (W33.2). A `Read` records only a handoff. A failed call
   does not block the tool call. A skill can record a path with `kamaji artifact` before the file

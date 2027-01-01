@@ -170,6 +170,22 @@ fn the_files_of_the_session_change_the_phase_from_any_folder() {
 }
 
 #[test]
+fn a_supporting_file_changes_no_phase() {
+    let o = Outside::new();
+    let _harness = o.harness("A");
+    o.text("A", &["kind", "change"]);
+    let spec = o.w.env.write_artifact("specs/s.md", "# S\n");
+    o.text("A", &["artifact", &spec]);
+    let picture = o.w.env.write_artifact("reports/mockups/a.png", "");
+
+    let saved = o.text("A", &["artifact", "--new", &picture]);
+
+    assert_eq!(saved, "");
+    assert_eq!(o.work("A"), json!(["change", "spec", null]));
+    assert_eq!(o.stored("A")["state"]["artifacts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn done_ends_the_work_and_a_new_work_has_no_kind_and_no_files() {
     let o = Outside::new();
     let _harness = o.harness("A");

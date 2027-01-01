@@ -127,7 +127,7 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | PR status       | The display text of one PR in the view (`pr_status`)                                                                                                   |
 | sidebar         | The herdr sidebar                                                                                                                                      |
 | band            | The Claude Code strip above the prompt that draws the view                                                                                             |
-| artifact        | A file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.                                     |
+| artifact        | A Markdown file of a work in a folder below `artifacts.root`. A phase, an `[artifacts]` entry, or `handoff` has the folder.                            |
 | link            | A URL that kamaji derives for a branch: PR, CI, and ticket                                                                                             |
 | stage           | The end state of the last agent of a worktree: `done` or `stopped`. It is an input of the phase, not the phase.                                        |
 | event log       | The file of the events and the router actions (`events.jsonl`)                                                                                         |
