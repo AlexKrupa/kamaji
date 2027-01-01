@@ -94,8 +94,12 @@ pub fn daemon_item(n: u64, key: String, event: &Event, now: i64) -> Item {
 
 /// The item of an asked row that has no item of the forge. `kamaji route --row` and the next hub
 /// session find the ask by its row, and only an item keeps a row.
-pub fn ask_item(route: &str, number: u64) -> String {
-    format!("ask:{route}:{number}")
+/// With no PR, a route has one ask at most.
+pub fn ask_item(route: &str, number: Option<u64>) -> String {
+    match number {
+        Some(number) => format!("ask:{route}:{number}"),
+        None => format!("ask:{route}"),
+    }
 }
 
 fn is_ask_item(key: &str) -> bool {
@@ -207,7 +211,7 @@ mod tests {
     #[test]
     fn prune_moved_keeps_the_ask_items() {
         let mut items = Items::default();
-        let key = ask_item("flaky", 5);
+        let key = ask_item("flaky", Some(5));
         assign_rows(&mut items, vec![event(EventKind::Labels, Some(&key))], 100);
 
         prune_moved(&mut items, &[5], &[]);

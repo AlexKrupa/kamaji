@@ -97,7 +97,8 @@ pub fn wakes(role: Role, event: &Event) -> bool {
         | EventKind::Closed
         | EventKind::Unaddressed
         | EventKind::PullBlocked
-        | EventKind::Notice => role == Role::Hub,
+        | EventKind::Notice
+        | EventKind::Scheduled => role == Role::Hub,
     }
 }
 

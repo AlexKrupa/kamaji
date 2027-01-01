@@ -139,7 +139,9 @@ Core terms do not use the words of one forge. Only the code and the files of a f
 | hub          | The role of the agent in the main worktree. It watches the project target and the own target, and starts other agents.                                                                         |
 | hub mode     | `auto`: the router starts agents and retries jobs. `manual`: rows only.                                                                                                                        |
 | router       | The daemon part that selects an action for each hub event                                                                                                                                      |
-| route        | A rule of the hub: an event match and the agent that it starts. Built-in: `review`, `bump`, `debug`. Others are custom routes. The agent of a route has its name, for example the debug agent. |
+| route        | A rule of the hub: an event match or a schedule, and the agent that it starts. Built-in: `review`, `bump`, `debug`. Others are custom routes. The agent of a route has its name, for example the debug agent. |
+| scheduled route | A custom route with a `cron` match |
+| due | A scheduled route is due if one of its times has passed and the daemon has not used it yet |
 | route action | The route of an `opened` PR: `review`, `bump`, or `none`                                                                                                                                       |
 | triage       | The first analysis of a failed trunk job by the hub agent, before it starts a debug agent                                                                                                      |
 

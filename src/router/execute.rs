@@ -1,11 +1,11 @@
 //! The side effects of the router actions: the agent starts and the route lines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::retry::Retry;
 use super::{Action, Decision, RouteStart, Routing, routing};
-use crate::config::{Config, Vars, glob_matches, route_role};
+use crate::config::{Config, Route, Vars, glob_matches, route_role};
 use crate::core::eventlog::{EventRoute, LogLine, RouteAction, StartFailedLine, route_line, start_failed_line};
 use crate::core::items::RowEvent;
 use crate::core::role::Role;
@@ -23,6 +23,7 @@ pub struct ExecuteContext<'a> {
     pub workspaces: &'a dyn Workspaces,
     pub config: &'a Config,
     pub dirs: &'a StateDirs,
+    pub branches_of_ended_works: &'a BTreeSet<String>,
     /// The task runs after the forge round.
     pub spawn_retry: &'a (dyn Fn(Retry) + Sync),
 }
@@ -84,7 +85,8 @@ pub async fn execute(
                 let pair = start.number.map(|number| (start.route.clone(), number));
                 let open =
                     open.get_or_insert_with(|| tokio::task::block_in_place(|| ctx.workspaces.agent_branches(ctx.repo)));
-                if let Some(ask) = ask_of(ctx.config, &start, open) {
+                let of_route = open_branches(ctx, &start, open);
+                if let Some(ask) = ask_of(ctx.config, &start, &of_route) {
                     routing.asks.insert(row, ask);
                     routing.started.extend(pair);
                     continue;
@@ -96,6 +98,10 @@ pub async fn execute(
                         continue;
                     }
                 };
+                if let Some(cell) = skip_cell(ctx.config, &start, &of_route) {
+                    route_cell(&mut routing, row, cell);
+                    continue;
+                }
                 let result = run_start(ctx.workspaces, ctx.repo, &start.route, launch);
                 match &result {
                     Ok((_, branch)) => {
@@ -163,21 +169,8 @@ fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String
     // With an error, no answer can start the agent.
     new_branch_id(config, &start.route).ok()?;
     let text = config.routes.get(&start.route)?.ask.clone()?;
-    // `-mr-` and `-ci-` keep a route `a` from matching the workspaces of a route `a-b`.
-    let patterns = match start.route.as_str() {
-        "debug" => vec!["debug-*".to_string()],
-        name => vec![format!("route-{name}-mr-*"), format!("route-{name}-ci-*")],
-    };
-    let patterns: Vec<String> = patterns.iter().map(|slug| config.branch.format.glob(slug)).collect();
-    let (workspaces, error): (Vec<String>, _) = match open {
-        Ok(branches) => (
-            branches
-                .iter()
-                .filter(|branch| patterns.iter().any(|pattern| glob_matches(pattern, branch)))
-                .cloned()
-                .collect(),
-            None,
-        ),
+    let (workspaces, error) = match open {
+        Ok(branches) => (branches.clone(), None),
         Err(error) => (Vec::new(), Some(error.clone())),
     };
     let asks = start.route == "debug" || !workspaces.is_empty() || error.is_some();
@@ -188,6 +181,52 @@ fn ask_of(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String
         error,
         failed: None,
     })
+}
+
+/// The branches of `open` that belong to the route. For a scheduled route, an ended work does not
+/// count: nobody closes its workspace before the next time.
+fn open_branches(
+    ctx: &ExecuteContext<'_>,
+    start: &RouteStart,
+    open: &Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
+    // `-mr-`, `-ci-`, and `-at-` keep a route `a` from matching the workspaces of a route `a-b`.
+    let slugs = match start.route.as_str() {
+        "debug" => vec!["debug-*".to_string()],
+        name => ["mr", "ci", "at"]
+            .map(|source| format!("route-{name}-{source}-*"))
+            .to_vec(),
+    };
+    let patterns: Vec<String> = slugs.iter().map(|slug| ctx.config.branch.format.glob(slug)).collect();
+    let is_scheduled = is_scheduled(ctx.config, start);
+    let is_open = |branch: &&String| {
+        patterns.iter().any(|pattern| glob_matches(pattern, branch))
+            && !(is_scheduled && ctx.branches_of_ended_works.contains(*branch))
+    };
+    Ok(open
+        .as_ref()
+        .map_err(String::clone)?
+        .iter()
+        .filter(is_open)
+        .cloned()
+        .collect())
+}
+
+fn is_scheduled(config: &Config, start: &RouteStart) -> bool {
+    config.routes.get(&start.route).is_some_and(Route::is_scheduled)
+}
+
+/// A scheduled route with no ask starts only if no agent of the route is open.
+fn skip_cell(config: &Config, start: &RouteStart, open: &Result<Vec<String>, String>) -> Option<String> {
+    if !is_scheduled(config, start) {
+        return None;
+    }
+    let reason = match open {
+        Ok(branches) if branches.is_empty() => return None,
+        Ok(_) => "an agent is open",
+        Err(error) => error,
+    };
+    Some(format!("Route {} skipped: {reason}", start.route))
 }
 
 /// The hub agent decides on a new start after a failed one.
@@ -391,7 +430,7 @@ mod tests {
     use crate::scratch::Scratch;
 
     use super::*;
-    use crate::config::{Config, Route, RouteRole};
+    use crate::config::{Config, Match, Route, RouteRole};
     use crate::daemon::store::Store;
     use crate::forge::event::{Ask, Event};
     use crate::router::RouteStart;
@@ -402,6 +441,7 @@ mod tests {
         store: Store,
         workspaces: FakeWorkspaces,
         config: Config,
+        branches_of_ended_works: BTreeSet<String>,
         retried: Arc<Mutex<Vec<u64>>>,
         spawn_retry: Box<dyn Fn(Retry) + Sync>,
     }
@@ -422,6 +462,7 @@ mod tests {
                 spawn_retry: Box::new(move |retry: Retry| spawned.lock().unwrap().push(retry.job.id)),
                 workspaces: FakeWorkspaces { dir: fake },
                 config: Config::with_agents(),
+                branches_of_ended_works: BTreeSet::new(),
                 store,
                 base,
             }
@@ -434,6 +475,7 @@ mod tests {
                 workspaces: &self.workspaces,
                 config: &self.config,
                 dirs: &self.store.dirs,
+                branches_of_ended_works: &self.branches_of_ended_works,
                 spawn_retry: self.spawn_retry.as_ref(),
             }
         }
@@ -823,6 +865,73 @@ mod tests {
             }
         );
         assert!(routing.handled.is_empty());
+    }
+
+    fn scheduled_setup(name: &str) -> (Setup, Decision) {
+        let mut setup = route_setup(name, "ok", None);
+        let lint = setup.config.routes.0.get_mut("lint").unwrap();
+        lint.prompt = Some("Lint all.".to_string());
+        lint.matcher = Some(Match {
+            cron: Some("@daily".to_string()),
+            ..Match::default()
+        });
+        let start = start_route_at(3, trunk_start("lint", "route lint at 2027-01-04 0000"));
+        (setup, start)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scheduled_route_with_a_failed_branch_list_is_skipped_with_the_error() {
+        let (setup, start) = scheduled_setup("scheduled-list-failed");
+        std::fs::write(setup.base.join("fake/branches-error"), "hub-status: no multiplexer").unwrap();
+
+        let (routing, _) = execute(vec![start], &[], &setup.context()).await;
+
+        assert_eq!(setup.starts(), [""; 0]);
+        assert_eq!(
+            routing.input.cells["3"],
+            "Route lint skipped: hub-status: no multiplexer"
+        );
+        assert_eq!(routing.handled, [3]);
+        assert!(routing.input.agent.is_empty());
+        assert!(routing.asks.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scheduled_route_with_no_placeholder_gives_the_cell_also_with_an_open_agent() {
+        let (mut setup, start) = scheduled_setup("scheduled-no-placeholder");
+        setup.config.ticket.placeholder = None;
+        std::fs::write(
+            setup.base.join("fake/branches"),
+            "ABC-0/route-lint-at-2027-01-03-0000\n",
+        )
+        .unwrap();
+
+        let (routing, _) = execute(vec![start], &[], &setup.context()).await;
+
+        assert_eq!(setup.starts(), [""; 0]);
+        assert_eq!(
+            routing.input.cells["3"],
+            "No placeholder id in the kamaji config, no lint agent"
+        );
+        assert_eq!(routing.handled, [3]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn scheduled_route_starts_with_an_open_agent_of_another_route() {
+        let (setup, start) = scheduled_setup("scheduled-other-route");
+        std::fs::write(
+            setup.base.join("fake/branches"),
+            "ABC-0/route-lint-all-at-2027-01-03-0000\n",
+        )
+        .unwrap();
+
+        let (routing, _) = execute(vec![start], &[], &setup.context()).await;
+
+        assert_eq!(
+            setup.starts(),
+            ["start_new route lint at 2027-01-04 0000 prompt Lint all."]
+        );
+        assert_eq!(routing.input.cells["3"], "Route lint: agent started");
     }
 
     #[tokio::test(flavor = "multi_thread")]

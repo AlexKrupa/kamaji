@@ -134,6 +134,12 @@ impl StateDirs {
         self.kamaji.join(format!("works/{hash}.json"))
     }
 
+    /// How far the schedule of each scheduled route is done. Two repos can have one slug.
+    pub fn schedules(&self, repo: &Path) -> PathBuf {
+        let hash = shasum12(&repo.to_string_lossy());
+        self.kamaji.join(format!("schedules/{hash}.json"))
+    }
+
     /// A stop or a restart does not wait for a round, so the next daemon start deletes the folder.
     pub fn rounds(&self) -> PathBuf {
         self.kamaji.join("rounds")

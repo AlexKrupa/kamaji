@@ -46,6 +46,14 @@ impl Store {
         self.worktrees().into_iter().filter(move |state| state.repo == repo)
     }
 
+    /// The checked-out branches of the worktrees whose active work has ended.
+    pub fn branches_of_ended_works(&self, repo: &Path) -> BTreeSet<String> {
+        self.worktrees_of(repo)
+            .filter(|state| state.active_work().is_some_and(|work| work.end.is_some()))
+            .filter_map(|state| state.branch)
+            .collect()
+    }
+
     /// Each parent comes before its children.
     pub fn works(&self, repo: &Path) -> Vec<RepoWork> {
         let folders = self.config.get(repo).artifact_folders();

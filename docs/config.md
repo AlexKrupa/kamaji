@@ -103,7 +103,7 @@ old one. The saved ticket comes before an id in a branch name. `kamaji ticket` p
 
 ## Routes
 
-A route is a rule of the hub: an event, and the agent that it starts.
+A route is a rule of the hub: an event or a schedule, and the agent that it starts.
 
 | Route    | Starts when                                | Role     | Branch    |
 | -------- | ------------------------------------------ | -------- | --------- |
@@ -122,11 +122,11 @@ A built-in route with no `skill` and no `prompt` is off.
 | `role`   | see above                      | `mine` or `bot`. A custom route with `bot` and a PR starts on the PR branch. Not allowed on `review`.       |
 | `ask`    | only for `debug`               | A question for the hub agent before the start (see [Asks](watches.md#asks)). `review` and `bump` ignore it. |
 | `notify` | `true` for `review` and `bump` | Shows "agent started" in place of the notification of the event                                             |
-| `match`  | none                           | The event of a custom route. Not allowed on a built-in route.                                               |
+| `match`  | none                           | The event or the schedule of a custom route. Not allowed on a built-in route.                               |
 
 Variables of `args` and `prompt`: `{url}`, `{number}`, `{title}`, `{branch}`, and `{note}`, the note
 of the answer to an ask. For a trunk job, `{url}` is the CI run, `{branch}` is the trunk, and
-`{number}` and `{title}` are empty.
+`{number}` and `{title}` are empty. A route with a `cron` match can use only `{note}`.
 
 ### Match
 
@@ -138,6 +138,7 @@ Use exactly one form:
 | `{ comment = "^/fix", author = "anna" }`           | A regex in a comment. `author` is optional and exact.                             |
 | `{ trunk-job = "detekt*" }`                        | A failed trunk job. All failed jobs must match, else the `debug` route gets them. |
 | `{ branch = "renovate/major-*", author = "ren*" }` | A new PR of another person. One of the two is enough.                             |
+| `{ cron = "0 9 * * 1" }`                           | A time, with no event (see [Scheduled routes](#scheduled-routes))                 |
 
 - In a glob, `*` matches any text, also `/`. Case counts.
 - Custom routes come before the built-in ones. If two match, the first name in the alphabet wins.
@@ -147,6 +148,31 @@ Use exactly one form:
 - With no `author`, each person who can comment can start the agent. A branch name also does not
   prove who opened the PR.
 - The hub sees comments only on watched PRs and on PRs that you commented on in the last 14 days.
+
+### Scheduled routes
+
+A route with a `cron` match starts its agent at the times of a cron expression, on a new branch from
+the trunk. This route starts each Monday at 9:00:
+
+```toml
+[routes.weekly-report]
+skill = "my-report"
+match = { cron = "0 9 * * 1" }
+```
+
+- The expression has 5 fields: minute, hour, day of the month, month, and day of the week. A name such
+  as `@weekly` also works. The times are in local time.
+- The agent starts only while a hub runs in `auto` mode and the remote answers. A repo with no remote
+  does not wait for one.
+- If times pass without this, also during a sleep of the computer, the route starts one time as soon
+  as both are true.
+- If an agent of the route is still open at the next time, no second agent starts, and a row shows
+  this. With an `ask`, the hub agent gets the question.
+- An agent whose work ended, for example with `kamaji done`, does not count as open.
+- `kamaji status` shows the next time of each scheduled route, or `due`.
+- A new route, or a route with a new expression, does not start for earlier times.
+- A route in the user file starts an agent in each repo that has a hub in `auto` mode. To run it in
+  one repo, put it in the `.kamaji.toml` of that repo.
 
 ## Kinds and phases
 
@@ -219,7 +245,10 @@ Most errors include the file and the key. These need an explanation:
   names of kamaji.
 - `<folder> is also the folder of <name>`: kamaji finds the phase of a file from its folder, so two
   entries cannot share one. The folder `handoffs` is built in.
-- `unknown variable: {...}`: only the listed variables work, also in a `prompt`.
+- `unknown variable: {...}`: only the listed variables work, also in a `prompt`. A route with a `cron`
+  match has only `{note}`.
+- `... never matches a time`: the date of the `cron` expression does not exist, for example
+  February 31.
 
 ## Forge token
 

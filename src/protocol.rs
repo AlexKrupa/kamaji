@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use crate::core::eventlog::RouteAction;
 use crate::core::items::{Items, RowEvent};
 use crate::core::role::Role;
+use crate::core::schedule::Progress;
 use crate::core::watches::{HubMode, Session, SessionKey, Watch, default_max_interval_seconds};
 use crate::core::works::{RepoWorks, WorkLine};
 use crate::core::worktrees::{FolderWork, PhaseSource, WorktreeState};
@@ -272,6 +273,8 @@ pub struct DebugState {
     pub sessions: BTreeMap<String, Session>,
     #[serde(default)]
     pub works: BTreeMap<String, RepoWorks>,
+    #[serde(default)]
+    pub schedules: BTreeMap<String, Progress>,
     /// By session.
     #[serde(default)]
     pub folder_works: BTreeMap<String, FolderWork>,
@@ -295,7 +298,17 @@ pub struct RepoTimes {
 pub struct StatusReport {
     pub pid: Option<u32>,
     pub repos: Vec<RepoRound>,
+    #[serde(default)]
+    pub routes: Vec<RouteStatus>,
     pub watches: Vec<WatchStatus>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RouteStatus {
+    pub slug: String,
+    pub route: String,
+    /// As `2027-01-04 09:00`. None: the route is due.
+    pub next: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

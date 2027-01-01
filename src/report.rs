@@ -375,6 +375,7 @@ pub fn sentence(event: &Event) -> String {
         EventKind::Resolved => by(actor, "resolved your thread"),
         EventKind::PullBlocked => format!("Pull blocked: {detail}"),
         EventKind::Notice => format!("Notice: {detail}"),
+        EventKind::Scheduled => format!("Route {} at {detail}", event.route.as_deref().unwrap_or_default()),
     }
 }
 
@@ -615,6 +616,13 @@ mod tests {
         let event = pr_event(EventKind::Opened, 7, "anna", "opened", "u/7");
 
         assert_eq!(sentence(&event), "@anna opened a PR");
+    }
+
+    #[test]
+    fn scheduled_row_shows_the_route_and_the_time() {
+        let event = Event::scheduled("mine", "2027-01-04 09:00");
+
+        assert_eq!(sentence(&event), "Route mine at 2027-01-04 09:00");
     }
 
     #[test]

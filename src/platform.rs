@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
+
 /// `EPERM` is a live process of a different user, for example root. A PID of 0 or a PID that does
 /// not fit in `pid_t` is not a process: `kill` reads 0 and a negative `pid_t` as a process group.
 pub fn process_alive(pid: u32) -> bool {
@@ -227,6 +229,12 @@ pub fn utc_timestamp(seconds: i64) -> String {
         second_of_day / 60 % 60,
         second_of_day % 60
     )
+}
+
+pub fn local_date_time(seconds: i64) -> DateTime<Local> {
+    DateTime::from_timestamp(seconds, 0)
+        .unwrap_or_default()
+        .with_timezone(&Local)
 }
 
 pub fn local_time(seconds: i64) -> (i32, i32, i32) {

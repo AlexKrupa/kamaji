@@ -31,6 +31,7 @@ pub enum EventKind {
     Resolved,
     PullBlocked,
     Notice,
+    Scheduled,
 }
 
 /// The field order is the order that readers expect. An `Option<Option<_>>` field is absent for
@@ -85,6 +86,9 @@ pub struct Event {
     /// The full text of a comment. `detail` has its short form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// The due route of a `scheduled` event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -195,6 +199,15 @@ impl Event {
             waited: None,
             ask: None,
             body: None,
+            route: None,
+        }
+    }
+
+    /// `time` is the local time, as `2027-01-04 09:00`.
+    pub fn scheduled(route: &str, time: &str) -> Event {
+        Event {
+            route: Some(route.to_string()),
+            ..Event::new(EventKind::Scheduled, None, Some("Scheduled route"), "", "", time, "")
         }
     }
 

@@ -31,7 +31,7 @@ waiting events. If your watch is not there, look for the cause:
 | git-spice does not know the PR, and you opened it after the one lookup | Say "watch !12" or "watch #12", with the number of the PR.            |
 | You stopped the watch, or an error ended it                            | Say "watch". It removes the stop mark.                                |
 | The worktree has no role, because `/work` did not make it              | Say "watch". The worktree gets its role from the watch.               |
-| The repo has no [supported forge](../README.md#supported-tools)        | None: only the hub watch works there, with git events.                |
+| The repo has no [supported forge](../README.md#supported-tools)        | None: only the hub watch works there, with git events and schedules.  |
 | The repo is on GitHub, and `gh` is not installed or has no login       | Install it, and run `gh auth login`.                                  |
 | The daemon does not know the repo                                      | Run `kamaji rows` in the repo, then start a new turn.                 |
 | Another live session has a watch in the worktree                       | Use that session, or say "watch" here to take the watch.              |
@@ -116,16 +116,19 @@ A watch ends in these cases:
 | A trunk job fails because of a runner | Retry, 2 times at most                                       | Nothing                    |
 | A trunk job fails for another reason  | `debug` agent, after an ask                                  | Nothing                    |
 | A custom route matches                | Its agent, maybe after an ask                                | Row `Route <name> matched` |
+| A scheduled route is due              | Its agent, maybe after an ask                                | Nothing. It stays due.     |
 | To-dos, comments, a blocked pull      | Row                                                          | Row                        |
 
 A route that is off starts no agent (see [Routes](config.md#routes)). In `manual` mode, a comment on
-a watched PR goes to its watch and not to the route.
+a watched PR goes to its watch and not to the route. A [scheduled route](config.md#scheduled-routes)
+that is due waits for a hub in `auto` mode, and `kamaji status` shows it as `due`.
 
 ## Asks
 
 An ask is a question to the hub agent before a start. The agent answers with
-`kamaji route --row <row> --action start|skip`. The row stays in Needs you until then. The daemon
-asks in these cases:
+`kamaji route --row <row> --action start|skip`. The row stays in Needs you until then. The ask of a
+scheduled route also ends if the next time of the route starts or skips an agent. The daemon asks in
+these cases:
 
 - `debug`: always. The hub agent finds the cause of the failure first and gives it as `{note}`.
 - A custom route with an `ask` text: only if an agent of the route is already open.

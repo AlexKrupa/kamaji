@@ -21,9 +21,10 @@ use crate::key::{canonical_top, digits, key_of, repo_slug, worktree_top};
 use crate::local::{git, repo_of, shared_refs, work_branch};
 use crate::next_phase;
 use crate::paths::{ClientDirs, StateDirs, session_id};
-use crate::platform::{local_time, process_alive, spawn_detached};
+use crate::platform::{local_time, now_seconds, process_alive, spawn_detached};
 use crate::protocol::{
-    Answer, Envelope, Request, Response, StatusReport, SubmitRequest, WaitRequest, WatchRequest, receive, send,
+    Answer, Envelope, Request, Response, RouteStatus, StatusReport, SubmitRequest, WaitRequest, WatchRequest, receive,
+    send,
 };
 use crate::view::view_text;
 
@@ -940,11 +941,15 @@ pub async fn status() -> Result<i32, String> {
     let report = match ask(&client, Request::Status, false).await {
         Ok(Response::Status(report)) => report,
         Err(message) if !client.start => return Err(message),
-        _ => StatusReport {
-            pid: None,
-            repos: Vec::new(),
-            watches: Store::new(client.dirs).watch_status(),
-        },
+        _ => {
+            let store = Store::new(client.dirs);
+            StatusReport {
+                pid: None,
+                repos: Vec::new(),
+                routes: store.route_status(now_seconds()),
+                watches: store.watch_status(),
+            }
+        }
     };
     match report.pid {
         Some(pid) => println!("daemon {pid}"),
@@ -953,6 +958,12 @@ pub async fn status() -> Result<i32, String> {
     for repo in &report.repos {
         let (hour, minute, second) = local_time(repo.last_round);
         println!("{} last round {hour:02}:{minute:02}:{second:02}", repo.slug);
+    }
+    for RouteStatus { slug, route, next } in &report.routes {
+        match next {
+            Some(time) => println!("{slug} route {route} next {time}"),
+            None => println!("{slug} route {route} due"),
+        }
     }
     for status in &report.watches {
         let watch = &status.watch;

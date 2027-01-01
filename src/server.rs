@@ -351,6 +351,7 @@ async fn handle(daemon: Arc<Daemon>, stream: UnixStream) {
                         last_round: *time,
                     })
                     .collect(),
+                routes: block_in_place(|| memory.store.route_status(now_seconds())),
                 watches: memory.store.watch_status(),
             })
         }

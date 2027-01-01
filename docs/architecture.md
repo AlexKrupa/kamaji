@@ -34,7 +34,8 @@ it knows no harness and no multiplexer.
 ## Rounds
 
 - Main loop, every 5 seconds: ends the watches of gone sessions and worktrees, restarts on a new
-  binary, updates the works outside git from their files, and runs the local round. It stops the daemon after 10 minutes with no live session in a
+  binary, updates the works outside git from their files, starts the agents of the due scheduled routes in a
+  task, and runs the local round. It stops the daemon after 10 minutes with no live session in a
   managed worktree, no live watch, no follower, no attached integration, and no waiting
   `submit-after-turn` request.
 - Local round: git only, no network. It reads the worktrees and stacks of all managed repos, tests
@@ -82,6 +83,7 @@ the hub, plus a hash of the worktree for other watches, plus `-review-<number>` 
 | `worktrees/HASH.json`                      | One worktree: branches, PRs, role, works, artifacts, work lines   |
 | `folder-works/ID.json`                     | The work of one session outside git, and when the session went away |
 | `works/HASH.json`                          | One repo: the last work ids, gone works, and conflicts of works   |
+| `schedules/HASH.json`                      | One repo: for each scheduled route, its expression and the time up to which it is done |
 | `watches/KEY.json`                         | One watch                                                         |
 | `sessions/ID.json`                         | One session: its harness process, worktree, and ended watches     |
 | `inbox/KEY.*`                              | The new, the unreported, and the last reported events, the error  |

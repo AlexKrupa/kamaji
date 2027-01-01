@@ -22,6 +22,7 @@ use crate::core::items::{
 };
 use crate::core::phase::counted_file;
 use crate::core::role::Role;
+use crate::core::schedule::{Progress, Schedules, minute_text};
 use crate::core::watches::{Session, SessionKey, Watch, add_ended};
 use crate::core::worktrees::{
     EndedWatch, FolderWork, Repos, ReviewLink, Reviews, Stage, Target, Work, WorktreeState, set_role, stack_ended,
@@ -29,12 +30,12 @@ use crate::core::worktrees::{
 use crate::forge::event::{Ask, Event, EventKind};
 use crate::forge::kind::kind_of_url;
 use crate::forge::state::{PrsState, WorktreeStatus};
-use crate::key::{author_key, is_review_key, is_worktree_key, review_key};
+use crate::key::{author_key, is_review_key, is_worktree_key, repo_slug, review_key};
 use crate::local::{file_time, repo_of};
 use crate::paths::{StateDirs, session_id};
 use crate::persist::{FORMAT_FILE, FORMAT_VERSION, Load, LoadError, load, save, write_atomic, write_json};
-use crate::platform::{first_line, local_time, now_seconds, process_alive, utc_timestamp};
-use crate::protocol::{DebugState, WatchRequest, WatchStatus};
+use crate::platform::{first_line, local_date_time, local_time, now_seconds, process_alive, utc_timestamp};
+use crate::protocol::{DebugState, RouteStatus, WatchRequest, WatchStatus};
 use crate::report::{ReportInput, Row, RowSection, build_report, render};
 use crate::router::{RouteStart, Routing};
 use crate::submit::Submit;
@@ -186,9 +187,10 @@ impl Store {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
-    fn write_plain<T: Serialize>(&self, key: &str, name: &str, path: &Path, value: &T) {
+    /// Returns false if the write failed.
+    fn write_plain<T: Serialize>(&self, key: &str, name: &str, path: &Path, value: &T) -> bool {
         let text = serde_json::to_string(value).expect("a record serializes");
-        self.written("", key, name, write_atomic(path, &text));
+        self.written("", key, name, write_atomic(path, &text))
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
@@ -200,6 +202,7 @@ impl Store {
             "worktrees",
             "asks",
             "routes",
+            "schedules",
             "submits",
             "works",
             "folder-works",
@@ -524,6 +527,7 @@ impl Store {
         }
         for repo in &gone {
             remove(&self.dirs.works(repo));
+            remove(&self.dirs.schedules(repo));
         }
         gone
     }
@@ -1040,13 +1044,13 @@ impl Store {
         };
         let count = items.items.len();
         for routed in events {
-            let (Some(ask), Some(number)) = (asks.get(&routed.row), routed.event.number) else {
+            let Some(ask) = asks.get(&routed.row) else {
                 continue;
             };
             if items.items.iter().any(|item| item.n == routed.row) {
                 continue;
             }
-            let key = ask_item(&ask.route, number);
+            let key = ask_item(&ask.route, routed.event.number);
             let event = Event {
                 item: Some(key.clone()),
                 ..routed.event.clone()
@@ -1072,7 +1076,7 @@ impl Store {
         let mut rows = Vec::new();
         let mut asked = Vec::new();
         for routed in events {
-            let (Some(ask), Some(number)) = (routing.asks.get(&routed.row), routed.event.number) else {
+            let Some(ask) = routing.asks.get(&routed.row) else {
                 continue;
             };
             if rows.contains(&routed.row) {
@@ -1080,7 +1084,7 @@ impl Store {
             }
             rows.push(routed.row);
             asked.push(Event {
-                item: Some(ask_item(&ask.route, number)),
+                item: Some(ask_item(&ask.route, routed.event.number)),
                 ..routed.event.clone()
             });
         }
@@ -1099,9 +1103,13 @@ impl Store {
 
     /// An item of the forge stays: the forge ends it.
     pub fn remove_ask_item(&self, key: &str, start: &RouteStart) {
-        if let Some(number) = start.number {
-            self.remove_item(key, &ask_item(&start.route, number));
-        }
+        self.remove_item(key, &ask_item(&start.route, start.number));
+    }
+
+    /// Ends an ask that got no answer.
+    pub fn drop_ask(&self, key: &str, row: u64, start: &RouteStart) {
+        self.remove_ask_item(key, start);
+        self.take_ask(key, row);
     }
 
     pub fn take_ask(&self, key: &str, row: u64) -> Option<(RouteStart, Ask)> {
@@ -1129,6 +1137,46 @@ impl Store {
 
     fn write_started(&self, key: &str, started: &BTreeSet<(String, u64)>) {
         self.write_plain(key, "started routes", &self.dirs.started_routes(key), started);
+    }
+
+    /// None with an invalid config: its routes are not known, and they must keep their times.
+    fn schedules(&self, repo: &Path) -> Option<(Schedules, Progress)> {
+        let schedules = self.config.valid(repo)?.routes.schedules();
+        Some((schedules, self.read_plain(&self.dirs.schedules(repo))))
+    }
+
+    fn write_progress(&self, repo: &Path, progress: &Progress) -> bool {
+        self.write_plain("", "schedules", &self.dirs.schedules(repo), progress)
+    }
+
+    /// The first call for a new route saves the time from which it counts.
+    pub fn has_due_route(&self, repo: &Path, now: i64) -> bool {
+        let Some((schedules, saved)) = self.schedules(repo) else {
+            return false;
+        };
+        let mut progress = saved.clone();
+        progress.update(&schedules, now);
+        if progress != saved {
+            self.write_progress(repo, &progress);
+        }
+        !progress.take_due(&schedules, &local_date_time(now)).is_empty()
+    }
+
+    /// Each due route with its last time. The times are done before the starts, so that a restart gives
+    /// no second start.
+    pub fn take_due_routes(&self, repo: &Path, now: i64) -> Vec<(String, String)> {
+        let Some((schedules, mut progress)) = self.schedules(repo) else {
+            return Vec::new();
+        };
+        progress.update(&schedules, now);
+        let due = progress.take_due(&schedules, &local_date_time(now));
+        // With no saved time, each tick would start the routes again.
+        if due.is_empty() || !self.write_progress(repo, &progress) {
+            return Vec::new();
+        }
+        due.into_iter()
+            .map(|(route, time)| (route, minute_text(&time)))
+            .collect()
     }
 
     pub fn has_row(&self, key: &str, row: u64) -> bool {
@@ -1809,9 +1857,33 @@ impl Store {
                 .collect(),
             sessions: self.json_files(&self.dirs.kamaji.join("sessions")),
             works: self.json_files(&self.dirs.kamaji.join("works")),
+            schedules: self.json_files(&self.dirs.kamaji.join("schedules")),
             folder_works: self.folder_works(),
             ..DebugState::default()
         }
+    }
+
+    pub fn route_status(&self, now: i64) -> Vec<RouteStatus> {
+        let mut status = Vec::new();
+        for repo in self.repos() {
+            let Some((schedules, mut progress)) = self.schedules(&repo) else {
+                continue;
+            };
+            if schedules.is_empty() {
+                continue;
+            }
+            let Ok(slug) = repo_slug(&repo) else {
+                continue;
+            };
+            progress.update(&schedules, now);
+            let times = progress.next_times(&schedules, &local_date_time(now));
+            status.extend(times.into_iter().map(|(route, time)| RouteStatus {
+                slug: slug.clone(),
+                route,
+                next: time.as_ref().map(minute_text),
+            }));
+        }
+        status
     }
 
     pub fn watch_status(&self) -> Vec<WatchStatus> {

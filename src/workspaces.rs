@@ -192,10 +192,15 @@ impl FakeWorkspaces {
     }
 
     /// The file `<dir>/start` gives the result: `ok` (also with no file), `busy`, or an error text.
-    /// The file `<dir>/start-sleep` gives the seconds of the start.
+    /// The file `<dir>/start-sleep` gives the seconds of the start. A start waits while the file
+    /// `<dir>/start-hold` exists, but not longer than 20 seconds.
     fn start_result(&self) -> Result<(), StartError> {
         if let Ok(seconds) = std::fs::read_to_string(self.dir.join("start-sleep")) {
             std::thread::sleep(std::time::Duration::from_secs(seconds.trim().parse().unwrap_or(0)));
+        }
+        let held_from = std::time::Instant::now();
+        while self.dir.join("start-hold").exists() && held_from.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let result = std::fs::read_to_string(self.dir.join("start")).unwrap_or_default();
         match result.trim() {

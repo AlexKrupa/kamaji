@@ -205,7 +205,7 @@ pub fn decide(events: &[RowEvent], facts: &Facts) -> Vec<Decision> {
         .chain(facts.started.iter().map(|(name, number)| (name.as_str(), *number)))
         .filter(|(name, _)| match facts.routes.get(name).and_then(Route::matcher) {
             Some(Matcher::Pr { .. }) => true,
-            Some(Matcher::Label(_) | Matcher::Comment { .. } | Matcher::TrunkJob(_)) | None => false,
+            Some(Matcher::Label(_) | Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Cron(_)) | None => false,
         })
         .map(|(_, number)| number)
         .collect();
@@ -279,7 +279,7 @@ pub fn match_route<'a>(event: &Event, routes: &'a Routes) -> Option<&'a str> {
                             .is_some_and(|author| glob_matches(&glob, author))
                     })
             }
-            Matcher::TrunkJob(_) => false,
+            Matcher::TrunkJob(_) | Matcher::Cron(_) => false,
         };
         matches.then_some(name)
     })
@@ -399,6 +399,9 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
         (EventKind::TrunkFailed, HubMode::Auto) => return trunk_failed_actions(&routed.event, &facts.routes),
         (EventKind::TrunkFailed, HubMode::Manual) => manual_trunk_failed_action(&routed.event, &facts.routes),
         (EventKind::Opened, HubMode::Manual) => Action::Dismiss,
+        (EventKind::Scheduled, HubMode::Auto) => scheduled_action(&routed.event),
+        // A route is not due for a hub in manual mode.
+        (EventKind::Scheduled, HubMode::Manual) => Action::ReportOnly { cell: None },
         (EventKind::PullBlocked | EventKind::Notice | EventKind::Reaction, HubMode::Auto | HubMode::Manual) => {
             Action::ReportOnly { cell: None }
         }
@@ -430,6 +433,19 @@ fn actions_of(routed: &RowEvent, pr: &PrRound, facts: &Facts) -> Vec<Action> {
         ) => worktree_item_action(facts),
     };
     vec![action]
+}
+
+/// The title has the due time, so that each start gets its own branch.
+fn scheduled_action(event: &Event) -> Action {
+    let route = event.route.clone().unwrap_or_default();
+    Action::StartRoute(RouteStart {
+        title: format!("route {route} at {}", event.detail.replace(':', "")),
+        route,
+        number: None,
+        pr_title: String::new(),
+        branch: String::new(),
+        url: String::new(),
+    })
 }
 
 fn start_on(routed: &RowEvent, pr: &PrRound) -> Option<Action> {
@@ -506,7 +522,7 @@ fn is_runner_failure(job: &FailedJob) -> bool {
 fn job_route<'a>(job: &str, routes: &'a Routes) -> Option<&'a str> {
     routes.custom().find_map(|(name, route)| match route.matcher()? {
         Matcher::TrunkJob(glob) => glob_matches(&glob, job).then_some(name),
-        Matcher::Label(_) | Matcher::Comment { .. } | Matcher::Pr { .. } => None,
+        Matcher::Label(_) | Matcher::Comment { .. } | Matcher::Cron(_) | Matcher::Pr { .. } => None,
     })
 }
 
@@ -1333,6 +1349,7 @@ mod tests {
             author: Some(glob.to_string()),
             branch: None,
             trunk_job: None,
+            ..Match::default()
         }
     }
 
@@ -1343,6 +1360,7 @@ mod tests {
             author: author.map(str::to_string),
             branch: Some(branch.to_string()),
             trunk_job: None,
+            ..Match::default()
         }
     }
 
@@ -1353,6 +1371,7 @@ mod tests {
             author: None,
             branch: None,
             trunk_job: None,
+            ..Match::default()
         }
     }
 
@@ -1363,6 +1382,7 @@ mod tests {
             author: Some(author.to_string()),
             branch: None,
             trunk_job: None,
+            ..Match::default()
         }
     }
 
@@ -1535,6 +1555,7 @@ mod tests {
             author: None,
             branch: None,
             trunk_job: Some("detekt*".to_string()),
+            ..Match::default()
         };
         with_routes(vec![("lint", detekt)])
     }

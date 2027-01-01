@@ -651,8 +651,9 @@ design spec that the user approved.
 - W11.1 The CLI has the subcommands `watch`, `wait`, `unwatch`, `status`, `watches`, `role`, `kind`,
   `work`, `works`, `message`, `after`, `done`, `ticket`, `route`, `report`, `rows`, `artifact`, `context`, `after-command`, `artifacts-root`, `repo-name`, `pr`, `ci`, `job`,
   `submit-after-turn`, `config`, `branch-name`, `follow`, and `attach`.
-- W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, and one line for
-  each watch with its key, role, PRs, `live` or `away`, and inbox line count.
+- W11.2 `kamaji status` prints the daemon PID, the last round time of each repo, one line for each
+  scheduled route of a managed repo with its next time or `due`, and one line for each watch with its
+  key, role, PRs, `live` or `away`, and inbox line count.
 - W11.3 `live` in `kamaji status` and in the sidebar JSON means that the session is not away.
 - W11.4 (spec) `kamaji debug state` prints all state as JSON, also the parts in memory only, and
   with no daemon it reads the disk.
@@ -1603,7 +1604,7 @@ design spec that the user approved.
 - W28.3 (spec) A value in a config file replaces only its own field of a built-in route.
 - W28.4 (spec) The variables of `args` and `prompt` are `{url}`, `{number}`, `{title}`, `{branch}`,
   and `{note}`. `{note}` is the note of the answer to the ask, else empty. An unknown variable is a
-  config error.
+  config error. A scheduled route (W28.26) has only `{note}`.
 - W28.5 (spec) The built-in route `debug` has an `ask` and `notify = false`. The user file gives its
   `prompt`, the debug prompt of the hub. The prompt starts with `kamaji kind problem`, and the
   worktree gets the role `mine` from `work-start.sh`. A failed trunk job that is not a runner
@@ -1637,15 +1638,16 @@ design spec that the user approved.
   restart of the daemon. A new hub session gets the ask again with its pending event (W8.5).
 - W28.14 (spec) A custom route has `match` with exactly one kind: `label`, `comment` (a regex that
   is searched in the full body of a comment, where `^` and `$` anchor it, with an optional `author`
-  that is the exact author of the comment), `trunk-job` (a glob with `*` only), or a PR match. A PR
+  that is the exact author of the comment), `trunk-job` (a glob with `*` only), `cron` (W28.26), or
+  a PR match. A PR
   match is `branch`, `author`, or both: globs with `*` only on the source branch and the author of
   the PR, matched at the `opened` event of a PR. With both globs, both must match, and an event with
   no author does not match an `author` glob. A route with a PR match takes the whole PR: the router
   dismisses each other hub event of the PR that matches no custom route, also in a later round.
   `match` is not allowed on `review`, `bump`, and `debug`. A custom route name has only `[a-z0-9-]`.
   These are config errors: no `match`, a `match` on a built-in route, a bad name, two kinds,
-  `author` with `label` or `trunk-job`, `branch` with `label`, `comment`, or `trunk-job`, and a bad
-  regex (the error names `routes.<name>.match`). `author` with `comment` is the author of the comment,
+  `author` with `label`, `trunk-job`, or `cron`, `branch` with `label`, `comment`, `trunk-job`, or
+  `cron`, a bad cron expression, and a bad regex (the error names `routes.<name>.match`). `author` with `comment` is the author of the comment,
   else it is the PR author.
 - W28.15 (spec) Custom routes match before the built-in actions. With two matching custom routes,
   the first name in alphabetical order wins. A failed CI run of trunk starts one agent. After the
@@ -1670,18 +1672,21 @@ design spec that the user approved.
   `ask:<route>:<number>` (W28.20), and the next hub session gets it. In `manual` mode, a comment
   event goes to the watch, and a `labels` event is an Info row of the watch. A failed start on a
   watch row is an ask in the hub inbox (W28.25).
-- W28.20 (spec) An asked row with no hub item gets the daemon item `ask:<route>:<number>`.
+- W28.20 (spec) An asked row with no hub item gets the daemon item `ask:<route>:<number>`, or
+  `ask:<route>` for a scheduled route.
   `kamaji route --row` finds it by this item, and a new hub session gets it again. `skip` and a
   successful `start` remove the item.
 - W28.21 (spec) In manual mode, a matched route starts no agent and asks no question. The cell of
-  the row is `Route <name> matched`.
+  the row is `Route <name> matched`. A scheduled route has no row in manual mode (W28.27).
 - W28.22 (spec) For an MR route, `{url}`, `{number}`, `{title}` (the MR title), and `{branch}` are
   those of the MR. For `trunk-job` and `debug`, `{url}` is the URL of the CI run and `{branch}` is the
   trunk. `{number}` and `{title}` are empty.
-- W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> ci <id>`, and
-  `debug <branch> ci <id>`. For a commit SHA, `<id>` is its first 8 characters. The branch pattern
+- W28.23 (spec) The start titles are `route <name> mr <number>`, `route <name> ci <id>`,
+  `route <name> at <YYYY-MM-DD> <HHMM>` (the due local time), and `debug <branch> ci <id>`. The slug
+  of a new branch of the daemon has the full title, so that the number or the time at its end is not
+  cut. For a commit SHA, `<id>` is its first 8 characters. The branch pattern
   of an open workspace is `branch.format` with `*` for `{ticket-id}`, and `route-<name>-mr-*`,
-  `route-<name>-ci-*`, or `debug-*` for `{slug}`.
+  `route-<name>-ci-*`, `route-<name>-at-*`, or `debug-*` for `{slug}`.
 - W28.24 (spec) A custom route with `ask` asks only if a workspace of the route is open, or if the
   list of workspaces failed (`error` set, `workspaces` empty). Else it starts at once. With a
   missing placeholder id there is no ask (W28.11).
@@ -1693,6 +1698,30 @@ design spec that the user approved.
   PR branch gives `work-start.sh` the flag `--reset-local`. A start on the PR branch (`review`,
   `bump`, or a route with the role `bot`) needs no `ticket.placeholder`. After a successful `start`
   of `bump`, the report shows the stale bump agents, as after a bump start of the router.
+- W28.26 (spec) A custom route with the match `cron` is a scheduled route: it starts its agent at the
+  times of the cron expression, in local time, with no forge event and also in a repo with no
+  supported forge. The expression has 5 fields, or it is a name such as `@weekly`. An expression with
+  seconds or a year, and one that never matches a time, are config errors. A time in an hour that a
+  clock change skips counts at the end of that hour. A time in a repeated hour counts once.
+- W28.27 (spec) A scheduled route is due if a time of its expression has passed since the saved time
+  in `schedules/HASH.json` of the state folder, one file for each repo. It starts only with a hub
+  watch in `auto` mode in this repo, and after a fetch of the trunk with no network error. Else it
+  stays due with no row. A repo with no remote does not wait. Several missed times give one start,
+  with the last of them in the title.
+- W28.28 (spec) The daemon saves the time before the start, so a restart gives no second start. If it
+  cannot save the time, it starts no agent. A stop of the daemon waits for a start that runs. In one
+  repo, an agent start of the router, an answer `start`, and a fetch of the trunk run one after the
+  other.
+- W28.29 (spec) A route that is new or has a new expression counts from the time when the daemon
+  first sees it. So does a route whose saved time is more than one day ahead of the clock. If a route
+  leaves the config, its saved time is removed. With an invalid config and no valid one since the
+  daemon start, the saved times stay, and no scheduled route starts.
+- W28.30 (spec) If an agent of a scheduled route is open and the route has no `ask`, no agent starts.
+  The Info row has the cell `Route <name> skipped: an agent is open`, and the time is used. If the
+  list of workspaces failed, the cell has the error text in place of `an agent is open`. An agent
+  does not count as open if its work ended. With an `ask`, W28.24 applies.
+- W28.31 (spec) If a route is due while an ask of it is open, the new time uses the row of that ask.
+  A start or a skip then ends the ask.
 
 ## W29 Assignment
 

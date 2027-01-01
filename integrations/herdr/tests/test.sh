@@ -97,6 +97,9 @@ check "pull blocked: the reason" '["main","Pull blocked: the main worktree has c
   "$(notify "$(line r1 pull-blocked '' 'the main worktree has changes in tracked files' \
     '.event += {number: null, title: null, branch: "main"} | .sound = "request"')" \
     | jq -c '[.title, .body, .sound]')"
+check "scheduled route: the route and its time" '"Route mine at 2027-01-04 09:00"' \
+  "$(notify "$(line r1 scheduled '' '2027-01-04 09:00' \
+    '.event += {number: null, title: "Scheduled route", route: "mine"}')" | jq -c .body)"
 check "own-comment only: no notification" '' \
   "$(notify "$(line r1 own-comment me Done)" "$(line r1 unaddressed anna Nit)")"
 check "own merge: no notification" '' \

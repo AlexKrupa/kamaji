@@ -20,8 +20,9 @@ watch view: `pull-blocked`, `notice`, `comment`, `reaction`, and the items of th
 worktrees. Their rows are also in the next report.
 
 A `trunk-failed` event is a failed CI run on the trunk. Its `number` and `title` are null, and
-`previous` is the status of the previous trunk CI run. All other events are PR events. The `actor`
-of an `opened` event is the PR author.
+`previous` is the status of the previous trunk CI run. A `scheduled` event is a due scheduled route:
+`route` is its name, `detail` is the due time, and its `number` is null. You only get it with an
+`ask`. All other events are PR events. The `actor` of an `opened` event is the PR author.
 
 Each event has a `row`, the id of its row, which the user does not see. An event that is waiting for
 the user, for example a to-do item or a failed CI run, is a pending item. The watch keeps pending
@@ -132,8 +133,8 @@ Use each result below as the row's cell, or as an `agent` row with `number` null
 already been sent.
 
 `ask` has `route` (the route name), `text` (the question), and `workspaces` (the branches of the
-open workspaces of the route: the slug in `branch.format` is `route-<name>-mr-*` or
-`route-<name>-ci-*`, or `debug-*` for `debug`). If listing the branches failed, there is an `error`
+open workspaces of the route: the slug in `branch.format` is `route-<name>-mr-*`,
+`route-<name>-ci-*`, or `route-<name>-at-*`, or `debug-*` for `debug`). If listing the branches failed, there is an `error`
 instead of `workspaces`. In that case, treat the incident as new.
 
 1. Triage. Start one Agent call in the background with this prompt. `<logs command>` is the forge
@@ -167,7 +168,8 @@ while no hub session was running, you also get an ask. If the route itself has n
 is `No hub session ran when route <name> matched. Start it?`. Do what the ask's `text` says, taking
 its `workspaces` into account, then follow "Answer the ask". A `--note` fills `{note}` in the `args`
 or `prompt` of the route. A custom route also asks if one of its workspaces is already open, or if
-`error` is set, in which case `workspaces` is empty.
+`error` is set, in which case `workspaces` is empty. The ask of a scheduled route is open until your
+answer or the next time of the route.
 
 ### Answer the ask
 
@@ -177,6 +179,8 @@ Run the forge file's "Answer an ask" command in the repo:
   contains the triage lines of all jobs. The daemon starts the debug agent and passes it the note.
   On exit `0`, the command prints the cell to use, for example `Route debug: agent started`. On exit
   `1`, use the stderr text as the cell, verbatim. The ask stays open, and you can answer it again.
+  Exception: `no pending ask for row <row>` means that the ask has ended, for example because the
+  next time of a scheduled route started an agent. Do not answer it again.
 - The same incident: `kamaji route --row <row> --action skip`. It prints nothing. Set the cell to
   `A debug agent has this incident`.
 

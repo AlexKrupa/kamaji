@@ -16,7 +16,8 @@ description: >-
 
 - `kamaji --help`: the commands and their flags
 - `kamaji root`: the kamaji folder
-- `kamaji status`: the daemon, the last forge round of each repo, and the watches
+- `kamaji status`: the daemon, the last forge round of each repo, the next time of each
+  scheduled route, and the watches
 - `kamaji watches --session <id>`: the watches of one session
 - `kamaji rows`: what the watch of the current worktree shows. If the key of the watch ends with
   `-review-<number>`, add `--review --pr <number>`.

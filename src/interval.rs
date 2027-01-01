@@ -16,6 +16,9 @@ const NETWORK_ERRORS: &[&str] = &[
     "network is unreachable",
     "network is down",
     "no route to host",
+    "No route to host",
+    "Host is down",
+    "Network is down",
     "context deadline exceeded",
     "unexpected EOF",
     "broken pipe",
@@ -192,6 +195,7 @@ mod tests {
             "write tcp 10.0.0.2:51234->1.2.3.4:443: write: protocol wrong type for socket"
         ));
         assert!(is_network_error("dial: connect: no route to host"));
+        assert!(is_network_error("ssh: connect to host nas port 22: No route to host"));
         assert!(is_network_error("read: network is down"));
         assert!(is_network_error("Get \"https://g/api\": context deadline exceeded"));
         assert!(is_network_error("Post \"https://g/api/graphql\": unexpected EOF"));

@@ -12,6 +12,7 @@ use crate::core::artifacts::{ArtifactFolder, ArtifactFolders, HANDOFF, Scope, Ta
 use crate::core::kind::PhaseList;
 use crate::core::phase::Phase;
 use crate::core::role::Role;
+use crate::core::schedule::{Schedule, Schedules};
 use crate::core::ticket::{BranchFormat, Tickets};
 use crate::local::git;
 use crate::paths::{absolute, home};
@@ -188,6 +189,15 @@ impl Routes {
             .filter(|(name, _)| !BUILT_IN_ROUTES.contains(&name.as_str()))
             .map(|(name, route)| (name.as_str(), route))
     }
+
+    pub fn schedules(&self) -> Schedules {
+        self.custom()
+            .filter_map(|(name, route)| match route.matcher()? {
+                Matcher::Cron(schedule) => Some((name.to_string(), *schedule)),
+                Matcher::Label(_) | Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Pr { .. } => None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -227,9 +237,9 @@ pub fn route_role(name: &str, route: &Route) -> Role {
     }
 }
 
-/// Exactly one of `label`, `comment`, `trunk-job`, and a PR match. A PR match is `branch`, `author`,
-/// or both. `author` with `comment` is the author of the comment.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Exactly one of `label`, `comment`, `trunk-job`, `cron`, and a PR match. A PR match is `branch`,
+/// `author`, or both. `author` with `comment` is the author of the comment.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Match {
     pub label: Option<String>,
@@ -241,6 +251,8 @@ pub struct Match {
     pub branch: Option<String>,
     /// A glob for the job name.
     pub trunk_job: Option<String>,
+    /// A cron expression in local time.
+    pub cron: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -251,6 +263,7 @@ pub enum Matcher {
         author: Option<String>,
     },
     TrunkJob(String),
+    Cron(Box<Schedule>),
     /// Globs for a PR that opens. At least one is set, and each set glob must match.
     Pr {
         author: Option<String>,
@@ -258,12 +271,22 @@ pub enum Matcher {
     },
 }
 
-const NEEDS_ONE: &str = "needs exactly one of label, comment, trunk-job, and a PR match (branch, author, or both)";
+const NEEDS_ONE: &str =
+    "needs exactly one of label, comment, trunk-job, cron, and a PR match (branch, author, or both)";
 
 impl Match {
     fn kind(&self) -> Result<Matcher, String> {
         let author = self.author.clone();
         let branch = self.branch.clone();
+        if let Some(cron) = &self.cron {
+            let others = [&self.label, &self.comment, &self.trunk_job, &author, &branch];
+            return match others.iter().all(|other| other.is_none()) {
+                true => Schedule::parse(cron)
+                    .map(|schedule| Matcher::Cron(Box::new(schedule)))
+                    .map_err(|error| format!("cron: {error}")),
+                false => Err(NEEDS_ONE.to_string()),
+            };
+        }
         match (&self.label, &self.comment, &self.trunk_job) {
             (None, None, None) if author.is_some() || branch.is_some() => Ok(Matcher::Pr { author, branch }),
             (Some(_), None, None) | (None, Some(_), None) | (None, None, Some(_)) if branch.is_some() => {
@@ -303,14 +326,21 @@ impl Route {
         self.matcher.as_ref()?.kind().ok()
     }
 
+    pub fn is_scheduled(&self) -> bool {
+        self.matcher.as_ref().is_some_and(|matcher| matcher.cron.is_some())
+    }
+
     pub fn launch(&self, vars: &Vars) -> Result<Launch, String> {
-        let values = [
-            ("url", vars.url),
-            ("number", vars.number),
-            ("title", vars.title),
-            ("branch", vars.branch),
-            ("note", vars.note),
-        ];
+        let mut values = vec![("note", vars.note)];
+        // A scheduled route has no event.
+        if !self.is_scheduled() {
+            values.extend([
+                ("url", vars.url),
+                ("number", vars.number),
+                ("title", vars.title),
+                ("branch", vars.branch),
+            ]);
+        }
         match (&self.skill, &self.prompt) {
             (Some(skill), None) => Ok(Launch::Skill {
                 skill: skill.clone(),
@@ -743,6 +773,8 @@ struct Cached {
     project: Option<PathBuf>,
     times: [Option<SystemTime>; 2],
     config: Option<Config>,
+    /// No valid config of the repo was read yet.
+    is_fallback: bool,
 }
 
 fn modified(path: Option<&Path>) -> Option<SystemTime> {
@@ -761,35 +793,47 @@ impl ConfigCache {
     /// With an invalid file, the last valid config of the repo, else the user file alone, else the
     /// defaults. The error goes to the log one time for each change of the files.
     pub fn get(&self, repo: &Path) -> Config {
-        self.cached(repo, || project_file(repo))
+        self.cached(repo, || project_file(repo)).0
+    }
+
+    /// None in place of the user file alone or the defaults.
+    pub fn valid(&self, repo: &Path) -> Option<Config> {
+        let (config, is_fallback) = self.cached(repo, || project_file(repo));
+        (!is_fallback).then_some(config)
     }
 
     /// The config of each folder outside git: the user file. It runs no git command.
     pub fn outside_git(&self) -> Config {
-        self.cached(Path::new(""), || None)
+        self.cached(Path::new(""), || None).0
     }
 
-    fn cached(&self, repo: &Path, project: impl FnOnce() -> Option<PathBuf>) -> Config {
+    /// The config, and true for a fallback.
+    fn cached(&self, repo: &Path, project: impl FnOnce() -> Option<PathBuf>) -> (Config, bool) {
         let mut repos = self.repos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = repos.entry(repo.to_path_buf()).or_insert_with(|| Cached {
             project: project(),
             times: [None, None],
             config: None,
+            is_fallback: false,
         });
         let times = [modified(Some(&self.user)), modified(cached.project.as_deref())];
         if times != cached.times {
             cached.times = times;
             match load_files(&self.user, cached.project.as_deref()) {
-                Ok(config) => cached.config = Some(config),
+                Ok(config) => {
+                    cached.config = Some(config);
+                    cached.is_fallback = false;
+                }
                 Err(error) => {
                     (self.log)(&error);
                     if cached.config.is_none() {
+                        cached.is_fallback = true;
                         cached.config = load_files(&self.user, None).ok();
                     }
                 }
             }
         }
-        cached.config.clone().unwrap_or_default()
+        (cached.config.clone().unwrap_or_default(), cached.is_fallback)
     }
 }
 
@@ -1208,6 +1252,61 @@ mod tests {
     }
 
     #[test]
+    fn cron_match_is_a_schedule() {
+        let config = Config::of(
+            "[routes.mine]\nskill = \"mine\"\nargs = \"{note}\"\nmatch = { cron = \"0 9 * * 1\" }\n\
+             [routes.flaky]\nskill = \"fix\"\nmatch = { label = \"x\" }\n",
+        );
+
+        let schedules = config.routes.schedules();
+
+        assert_eq!(schedules.keys().collect::<Vec<_>>(), ["mine"]);
+    }
+
+    #[test]
+    fn bad_cron_expression_is_an_error() {
+        for (cron, expected) in [("bad", "cron: "), ("0 0 31 2 *", "never matches a time")] {
+            let text = project_error(
+                "bad-cron",
+                &format!("[routes.mine]\nskill = \"mine\"\nmatch = {{ cron = \"{cron}\" }}\n"),
+            );
+
+            assert!(text.contains("routes.mine.match: "), "{text}");
+            assert!(text.contains(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn cron_with_another_kind_is_an_error() {
+        for kind in ["label", "comment", "trunk-job", "author", "branch"] {
+            let text = project_error(
+                "cron-and-kind",
+                &format!("[routes.mine]\nskill = \"mine\"\nmatch = {{ cron = \"@daily\", {kind} = \"x\" }}\n"),
+            );
+
+            assert!(
+                text.contains("routes.mine.match: needs exactly one of"),
+                "{kind}: {text}"
+            );
+            assert!(text.contains("cron"), "{kind}: {text}");
+        }
+    }
+
+    #[test]
+    fn event_variable_in_a_scheduled_route_is_an_error() {
+        for variable in ["url", "number", "title", "branch"] {
+            for template in ["skill = \"mine\"\nargs", "prompt"] {
+                let text = project_error(
+                    "cron-variable",
+                    &format!("[routes.mine]\n{template} = \"{{{variable}}}\"\nmatch = {{ cron = \"@daily\" }}\n"),
+                );
+
+                assert!(text.contains("routes.mine: unknown variable: "), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn two_kinds_with_author_is_not_an_author_error() {
         let text = project_error(
             "two-kinds-author",
@@ -1271,6 +1370,7 @@ mod tests {
             author: Some("copy-bot*".to_string()),
             branch: None,
             trunk_job: None,
+            ..Match::default()
         };
 
         assert!(matches!(

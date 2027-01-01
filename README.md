@@ -87,7 +87,7 @@ In an agent session:
 In a shell:
 
 ```sh
-kamaji status            # The daemon, the last check of each repo, and the watches
+kamaji status            # The daemon, the last check of each repo, scheduled routes, and watches
 kamaji rows              # What the watch of this worktree shows
 kamaji works             # The open works of this repo, with their ids and files
 kamaji message <id> <text>

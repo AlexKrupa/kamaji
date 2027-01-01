@@ -191,7 +191,8 @@ pub fn sound(routed: &RowEvent) -> Sound {
         | EventKind::Closed
         | EventKind::Unaddressed
         | EventKind::Pushed
-        | EventKind::Resolved => Sound::None,
+        | EventKind::Resolved
+        | EventKind::Scheduled => Sound::None,
     }
 }
 

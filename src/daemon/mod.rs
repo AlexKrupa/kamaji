@@ -1,6 +1,7 @@
 //! The daemon: one process for each user, with one managed loop for each managed repo.
 
 mod conflicts;
+mod schedules;
 pub mod store;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -86,6 +87,10 @@ pub struct Daemon {
     pub integrations: Integrations,
     /// A stop waits for the retry tasks, so that each retry gets its last row.
     retries: std::sync::Mutex<JoinSet<()>>,
+    /// A stop waits for the starts of the due routes, because their times are used up.
+    scheduled_starts: std::sync::Mutex<JoinSet<()>>,
+    /// By slug: git fails if an agent start and an update of the trunk fetch one ref at the same time.
+    ref_locks: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     submits: std::sync::Mutex<JoinSet<()>>,
     pub submit_times: SubmitTimes,
     pub tick: Duration,
@@ -300,6 +305,8 @@ impl Daemon {
             followers: AtomicUsize::new(0),
             integrations: Integrations::default(),
             retries: std::sync::Mutex::new(JoinSet::new()),
+            scheduled_starts: std::sync::Mutex::new(JoinSet::new()),
+            ref_locks: std::sync::Mutex::new(HashMap::new()),
             submits: std::sync::Mutex::new(JoinSet::new()),
             submit_times: SubmitTimes {
                 turn: env_duration("KAMAJI_TURN_SECONDS").unwrap_or(Duration::from_secs(600)),
@@ -557,7 +564,10 @@ impl Daemon {
                     .custom()
                     .filter_map(|(_, route)| match route.matcher() {
                         Some(Matcher::Label(label)) => Some(label),
-                        Some(Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Pr { .. }) | None => None,
+                        Some(
+                            Matcher::Comment { .. } | Matcher::TrunkJob(_) | Matcher::Cron(_) | Matcher::Pr { .. },
+                        )
+                        | None => None,
                     })
                     .collect();
                 args.item_prs = memory.store.item_prs(&target.key);
@@ -773,7 +783,16 @@ impl Daemon {
         for (route, number) in &reserved {
             memory.store.mark_started(&target.slug, route, *number);
         }
+        let branches_of_ended_works = match route_starts.is_empty() {
+            true => BTreeSet::new(),
+            false => memory.store.branches_of_ended_works(&target.repo),
+        };
         drop(memory);
+        // It stays locked until the asks are saved, because an answer that waits for it reads them.
+        let _refs = match route_starts.is_empty() {
+            true => None,
+            false => Some(self.lock_refs(&target.slug).await),
+        };
         let (mut routing, lines) = match (&recipient, hub) {
             (Some(_), Some((decisions, config))) if queue_routes => {
                 (router::execute::queue(&decisions, &config), Vec::new())
@@ -790,6 +809,7 @@ impl Daemon {
                     workspaces: self.workspaces.as_ref(),
                     config: &config,
                     dirs: &self.dirs,
+                    branches_of_ended_works: &branches_of_ended_works,
                     spawn_retry: &spawn_retry,
                 };
                 execute(decisions, events, &ctx).await
@@ -804,7 +824,8 @@ impl Daemon {
                 }
             }
         }
-        routes.retain(|row, _| !routing.asks.contains_key(row));
+        // An ask and a skipped start have no agent.
+        routes.retain(|row, _| routing.input.agent.contains(&(*row).into()));
         let memory = self.lock().await;
         let waiting_pids = self.integrations.waiting_pids();
         memory.store.log_events(target, &routed, &routes, &waiting_pids, now);
@@ -820,6 +841,14 @@ impl Daemon {
             memory
                 .store
                 .save_ask(&target.slug, *hub_row, &route_starts[row], &routing.asks[row]);
+        }
+        for routed in routed.iter().filter(|routed| routed.event.kind == EventKind::Scheduled) {
+            if let Some(start) = route_starts
+                .get(&routed.row)
+                .filter(|_| !routing.asks.contains_key(&routed.row))
+            {
+                memory.store.drop_ask(&target.slug, routed.row, start);
+            }
         }
         if watch_routes {
             // The hub agent answers the asks of a watch, so they do not wake the watch.
@@ -845,6 +874,10 @@ impl Daemon {
         reset_local: bool,
     ) -> Result<Option<String>, String> {
         let no_ask = || format!("no pending ask for row {row}");
+        let _refs = match action {
+            Answer::Start => Some(self.lock_refs(key).await),
+            Answer::Skip => None,
+        };
         let (start, ask, repo, config) = {
             let memory = self.lock().await;
             let (start, ask) = memory.store.take_ask(key, row).ok_or_else(no_ask)?;
@@ -1218,10 +1251,32 @@ impl Daemon {
         true
     }
 
-    async fn send_to_hub(self: &Arc<Self>, memory: MutexGuard<'_, Memory>, slug: &str, repo: &Path, event: Event) {
-        let (memory, _) = self.route(memory, &hub_target(slug, repo), vec![event]).await;
+    async fn send_to_hub(
+        self: &Arc<Self>,
+        memory: MutexGuard<'_, Memory>,
+        slug: &str,
+        repo: &Path,
+        events: Vec<Event>,
+    ) {
+        let (memory, _) = self.route(memory, &hub_target(slug, repo), events).await;
         drop(memory);
         self.changed.notify_waiters();
+    }
+
+    /// A caller with the state lock can deadlock.
+    async fn lock_refs(&self, slug: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.ref_locks.lock().expect("the ref lock is never poisoned");
+            locks.entry(slug.to_string()).or_default().clone()
+        };
+        lock.lock_owned().await
+    }
+
+    /// Returns true if the trunk branch moved.
+    async fn update_trunk(self: &Arc<Self>, slug: &str, repo: &Path, trunk: &str) -> Result<bool, FetchError> {
+        let _refs = self.lock_refs(slug).await;
+        fetch(repo, "origin", trunk, FETCH_TIMEOUT).await?;
+        Ok(self.pull(slug, repo, trunk).await)
     }
 
     /// One pending item while the fast-forward is blocked: an unchanged reason sends no new event.
@@ -1256,7 +1311,7 @@ impl Daemon {
                     item: Some(item),
                     ..Event::new(EventKind::PullBlocked, None, None, "", "", &text, trunk)
                 };
-                self.send_to_hub(memory, slug, repo, event).await;
+                self.send_to_hub(memory, slug, repo, vec![event]).await;
                 return false;
             }
         };
@@ -1366,7 +1421,7 @@ impl Daemon {
         self.log(slug, "", &format!("notice: {text}"));
         // With no item: nothing closes it.
         let event = Event::new(EventKind::Notice, None, None, "", "", text, "");
-        self.send_to_hub(self.lock().await, slug, repo, event).await;
+        self.send_to_hub(self.lock().await, slug, repo, vec![event]).await;
     }
 
     /// `work` is None for a repo with no supported forge.
@@ -1491,8 +1546,8 @@ async fn managed_loop(daemon: Arc<Daemon>, repo: PathBuf, slug: String, wake: Ar
             }
             Some(trunk) if has_agent => {
                 no_trunk_logged = false;
-                match fetch(&repo, "origin", &trunk, FETCH_TIMEOUT).await {
-                    Ok(()) => moved = daemon.pull(&slug, &repo, &trunk).await,
+                match daemon.update_trunk(&slug, &repo, &trunk).await {
+                    Ok(has_moved) => moved = has_moved,
                     Err(FetchError::Network(text)) if !online(host.as_deref()).await => {
                         daemon.log(&slug, "", &format!("network down: {}", first_line(&text)));
                         match daemon.wait_network(&repo, host.as_deref()).await {
@@ -1704,6 +1759,9 @@ pub async fn main() -> i32 {
     }
     let mut retries = std::mem::take(&mut *daemon.retries.lock().expect("the retry lock is never poisoned"));
     while retries.join_next().await.is_some() {}
+    let starts = &daemon.scheduled_starts;
+    let mut starts = std::mem::take(&mut *starts.lock().expect("the schedule lock is never poisoned"));
+    while starts.join_next().await.is_some() {}
     let _deliveries = daemon.delivering.write().await;
     // The state folder has the requests: the next daemon continues them.
     let mut submits = std::mem::take(&mut *daemon.submits.lock().expect("the submit lock is never poisoned"));
@@ -1800,6 +1858,7 @@ async fn run(daemon: &Arc<Daemon>) -> End {
             daemon.ensure_managed(&mut memory, &repo);
         }
         drop(memory);
+        daemon.start_due_routes();
         daemon.local_round().await;
         // The tests count local rounds to know that an action had its effect.
         #[cfg(feature = "test-support")]
