@@ -5,7 +5,8 @@
 #        work-start.sh [<ticket-id>] <slug-text> [--base REF] [--placeholder ID]
 #          [--split | --child] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--placeholder ID] [--harness HARNESS]
-#          [--skill SKILL ARGS] [--role ROLE] [--ticket-title TITLE] [-- <agent flags>...]
+#          [--skill SKILL ARGS] [--role ROLE] [--ticket-title TITLE] [--whole-slug]
+#          [-- <agent flags>...]
 #        work-start.sh [<ticket-id>] <slug-text> [--onto BRANCH] [--placeholder ID] [--pr URL]
 #          [--role ROLE] [--ticket-title TITLE]
 #        work-start.sh [<ticket-id>] [<title>] --branch NAME [--reset-local] [--no-track]
@@ -13,6 +14,7 @@
 #          [-- <agent flags>...]
 # Starts work on a ticket, or work with no ticket. Reads the first prompt on stdin.
 # `kamaji branch-name` gives the name of a new branch from the ticket id, if any, and the slug.
+# The slug is cut at 40 characters, except with --whole-slug: the end of a route title makes it unique.
 # Session name: "[<ticket-id>] <slug-text>", only "<slug-text>" for the placeholder ID or no ticket
 # id. One positional argument is the slug text.
 # In existing mode: "[<ticket-id>] <title>", "<title>" with no ticket id (one positional argument
@@ -154,7 +156,7 @@ if [[ ${1:-} == tops && $# -eq 1 ]]; then
 fi
 
 ticket="" text="" base="" existing="" onto="" pr="" placeholder="" split="" child=""
-reset_local="" no_track="" harness="" skill="" skill_args="" role="" ticket_title=""
+reset_local="" no_track="" whole_slug="" harness="" skill="" skill_args="" role="" ticket_title=""
 agent_args=()
 while (($#)); do
   case "$1" in
@@ -167,6 +169,7 @@ while (($#)); do
     --child) child=1; shift ;;
     --reset-local) reset_local=1; shift ;;
     --no-track) no_track=1; shift ;;
+    --whole-slug) whole_slug=1; shift ;;
     --harness) [[ $# -ge 2 ]] || die "--harness needs a harness"; harness=$2; shift 2 ;;
     --skill)
       [[ $# -ge 3 ]] || die "--skill needs a skill and args"
@@ -218,7 +221,7 @@ else
     || die "usage: work-start.sh [<ticket-id>] <slug-text> [--base REF] [-- <agent flags>...]"
   [[ -z $harness$skill || ( -z $split && $mode == new ) ]] \
     || die "--harness and --skill need the new mode with no --split or --child"
-  slug=$(short_slug "$text" 40)
+  if [[ -n $whole_slug ]]; then slug=$(slugify "$text"); else slug=$(short_slug "$text" 40); fi
   [[ -n $slug ]] || die "slug text has no letters or digits: $text"
   if [[ -z $ticket || $ticket == "$placeholder" ]]; then title=$text
   else title="[$ticket] $text"; fi

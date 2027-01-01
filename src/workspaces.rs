@@ -143,7 +143,7 @@ impl Workspaces for ScriptWorkspaces {
 
     fn start_new(&self, repo: &Path, start: &NewStart) -> Result<String, StartError> {
         let title: &std::ffi::OsStr = start.title.as_ref();
-        let args = match &start.placeholder {
+        let mut args = match &start.placeholder {
             Some(placeholder) => vec![
                 placeholder.as_ref(),
                 title,
@@ -152,6 +152,7 @@ impl Workspaces for ScriptWorkspaces {
             ],
             None => vec![title],
         };
+        args.push("--whole-slug".as_ref());
         let output = self.run_launch(args, start.role, &start.launch, repo)?;
         serde_json::from_str::<serde_json::Value>(&output)
             .ok()
@@ -413,11 +414,11 @@ mod tests {
         assert_eq!(prompt_stdin, "do it");
         assert_eq!(
             skill_args,
-            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--role\nbot\n--skill\nreview-pr\nu\n"
+            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--whole-slug\n--role\nbot\n--skill\nreview-pr\nu\n"
         );
         assert_eq!(
             prompt_args,
-            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--role\nbot\n"
+            "route-x-1\nroute x mr 1\n--placeholder\nroute-x-1\n--whole-slug\n--role\nbot\n"
         );
     }
 
@@ -440,6 +441,6 @@ mod tests {
         let args = std::fs::read_to_string(folder.join("args")).unwrap();
 
         assert!(result.is_ok());
-        assert_eq!(args, "debug main ci 7\n--role\nmine\n");
+        assert_eq!(args, "debug main ci 7\n--whole-slug\n--role\nmine\n");
     }
 }

@@ -384,6 +384,11 @@ check "long: agent name cut at a word end, with the pane id" "abc-8-implement-th
   "$(jq -r .agent <<<"$out")"
 
 fresh_repo
+run p ABC-8 'route mine-claude-sessions-again at 2027-01-04 0900' --whole-slug
+check "whole slug: not cut" "ABC-8/route-mine-claude-sessions-again-at-2027-01-04-0900" \
+  "$(jq -r .branch <<<"$out")"
+
+fresh_repo
 run p ABC-9 '!!!'
 check "no slug: exit 1" 1 "$code"
 run '' ABC-9 'typo'
